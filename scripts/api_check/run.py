@@ -1,0 +1,180 @@
+"""Run the Postman collections in docs/api/ against a server, with newman.
+
+Two modes:
+
+* ``--mode full`` (local or a throwaway server only): seeds a complete test
+  hospital with ``manage.py seed_api_check``, logs in as the right role for
+  each folder, and runs every request except the Auth folder (whose Logout /
+  Change Password would end the run's own sessions). Creates and changes data.
+
+* ``--mode read-only`` (safe against the live API): runs only GET requests,
+  with the login given by ``--email`` and the password read from the
+  environment variable named by ``--password-env`` (never on the command line,
+  so it does not land in shell history or logs). IDs come from ``--var``.
+
+Examples:
+
+    uv run python scripts/api_check/run.py --mode full --base-url http://localhost:8100
+    API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \\
+        --base-url https://api.momcare.solutions --email someone@example.com --role hospital_admin
+
+Needs ``newman`` on PATH (``npm i -g newman``). Prints one line per request and
+exits non-zero if any request returned 5xx (or, in full mode, an unexpected 4xx
+is listed for a human to read: some 4xx are correct answers, such as a 404 for
+an id that a previous request deleted).
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+COLLECTIONS = {
+    "web": ROOT / "docs" / "api" / "MomCare Platform.postman_collection.json",
+    "mobile": ROOT / "docs" / "api" / "MomCare Mobile.postman_collection.json",
+}
+
+# Which account runs each folder. Anything not listed runs as the hospital admin
+# (web) or the patient (mobile).
+FOLDER_ROLE = {
+    "web": {
+        "Platform Admin": "platform_admin",
+        "Alerts": "provider",
+        "Readings & Risk": "provider",
+        "Care Plans": "provider",
+        "Monitoring": "provider",
+    },
+    "mobile": {},
+}
+SKIP_FOLDERS = {"Auth", "Patient Signup"}
+
+
+def login(base_url: str, email: str, password: str) -> str:
+    request = urllib.request.Request(
+        f"{base_url}/api/auth/login/",
+        data=json.dumps({"email": email, "password": password}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 -- URL is the operator's own
+        return json.loads(response.read())["access"]
+
+
+def only_gets(items: list) -> list:
+    kept = []
+    for item in items:
+        if "item" in item:
+            sub = only_gets(item["item"])
+            if sub:
+                kept.append({**item, "item": sub})
+        elif item["request"]["method"] == "GET":
+            kept.append(item)
+    return kept
+
+
+def run_folder(collection: dict, folder: dict, env: dict[str, str]) -> list[dict]:
+    single = copy.deepcopy(collection)
+    single["item"] = [folder]
+    with tempfile.TemporaryDirectory() as tmp:
+        coll_path = Path(tmp) / "c.json"
+        report = Path(tmp) / "r.json"
+        coll_path.write_text(json.dumps(single))
+        cmd = ["newman", "run", str(coll_path), "--reporters", "json", "--reporter-json-export", str(report)]
+        for key, value in env.items():
+            cmd += ["--env-var", f"{key}={value}"]
+        subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
+        if not report.exists():
+            return [{"name": folder["name"], "method": "?", "status": "newman failed", "code": 0}]
+        data = json.loads(report.read_text())
+    rows = []
+    for execution in data["run"]["executions"]:
+        response = execution.get("response") or {}
+        stream = (response.get("stream") or {}).get("data") or []
+        body = bytes(stream).decode("utf-8", "replace") if isinstance(stream, list) else ""
+        rows.append(
+            {
+                "name": execution["item"]["name"],
+                "method": execution["request"]["method"],
+                "code": response.get("code", 0),
+                "status": response.get("status", execution.get("requestError", {}).get("message", "no response")),
+                "body": body,
+            }
+        )
+    return rows
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--mode", choices=["full", "read-only"], required=True)
+    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--collection", choices=["web", "mobile", "both"], default="both")
+    parser.add_argument("--email", help="read-only mode: the account to sign in as")
+    parser.add_argument("--role", default="hospital_admin", help="read-only mode: that account's role")
+    parser.add_argument("--password-env", default="API_CHECK_PASSWORD")
+    parser.add_argument("--var", action="append", default=[], help="KEY=VALUE collection variable (repeatable)")
+    parser.add_argument("--show-errors", action="store_true", help="print the body of every non-2xx response")
+    args = parser.parse_args()
+    base_url = args.base_url.rstrip("/")
+
+    variables: dict[str, str] = dict(v.split("=", 1) for v in args.var)
+    tokens: dict[str, str] = {}
+    if args.mode == "full":
+        seed = subprocess.run(  # noqa: S603
+            ["uv", "run", "python", "manage.py", "seed_api_check"],  # noqa: S607
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        seed_data = json.loads(seed[seed.index("{") :])
+        variables = {**seed_data["vars"], **variables}
+        for role, email in seed_data["logins"].items():
+            tokens[role] = login(base_url, email, seed_data["password"])
+    else:
+        if not args.email:
+            parser.error("--email is required in read-only mode")
+        password = os.environ.get(args.password_env)
+        if not password:
+            parser.error(f"set the password in the environment variable {args.password_env}")
+        tokens[args.role] = login(base_url, args.email, password)
+
+    failures = 0
+    names = ["web", "mobile"] if args.collection == "both" else [args.collection]
+    for name in names:
+        collection = json.loads(COLLECTIONS[name].read_text(encoding="utf-8"))
+        default_role = "patient" if name == "mobile" else "hospital_admin"
+        print(f"\n=== {collection['info']['name']} ({args.mode}) against {base_url}")
+        for folder in collection["item"]:
+            if folder["name"] in SKIP_FOLDERS:
+                continue
+            role = FOLDER_ROLE[name].get(folder["name"], default_role)
+            if role not in tokens:
+                print(f"--- {folder['name']}: skipped (no {role} login)")
+                continue
+            if args.mode == "read-only":
+                kept = only_gets(folder.get("item", []))
+                if not kept:
+                    continue
+                folder = {**folder, "item": kept}
+            env = {"base_url": base_url, "access_token": tokens[role], **variables}
+            print(f"--- {folder['name']} (as {role})")
+            for row in run_folder(collection, folder, env):
+                code = row["code"]
+                mark = "ok " if 200 <= code < 300 else ("ERR" if code >= 500 or code == 0 else "4xx")
+                failures += mark == "ERR"
+                print(f"  {mark} {code:>3} {row['method']:<6} {row['name']}")
+                if mark != "ok " and args.show_errors:
+                    print(f"        {row['body'][:300]}")
+    print(f"\n{failures} request(s) with a server error or no response.")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

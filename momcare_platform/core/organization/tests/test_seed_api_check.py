@@ -1,0 +1,27 @@
+"""The API-check seed is a development tool: it must refuse to run on a real deployment."""
+
+import json
+from io import StringIO
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+
+pytestmark = pytest.mark.django_db
+
+
+def test_refuses_with_debug_off(settings):
+    settings.DEBUG = False
+    with pytest.raises(CommandError):
+        call_command("seed_api_check")
+
+
+def test_seeds_once_and_is_idempotent(settings):
+    settings.DEBUG = True
+    first, second = StringIO(), StringIO()
+    call_command("seed_api_check", stdout=first)
+    call_command("seed_api_check", stdout=second)
+    a, b = json.loads(first.getvalue()), json.loads(second.getvalue())
+    assert a["vars"]["patient_id"] == b["vars"]["patient_id"]
+    assert a["vars"]["pregnancy_id"] and a["vars"]["alert_id"]
+    assert set(a["logins"]) == {"hospital_admin", "provider", "nurse", "care_manager", "platform_admin", "patient"}
