@@ -628,8 +628,9 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
     first_name = serializers.CharField(max_length=60)
     last_name = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
     # Required since Phase 3 (D20): the risk model's age input comes from it,
-    # no longer from a number typed into each reading.
-    date_of_birth = serializers.DateField()
+    # no longer from a number typed into each reading. Enforced in validate()
+    # while settings.MOMCARE_STRICT_ONBOARDING is on (see config/settings/base.py).
+    date_of_birth = serializers.DateField(required=False, allow_null=True)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     national_id = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True, default="")
     blood_group = serializers.CharField(max_length=3, required=False, allow_blank=True, default="")
@@ -730,9 +731,12 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
             if Patient.objects.filter(organization_id=organization_id, national_id__iexact=national_id).exists():
                 errors["national_id"] = ["A patient with this national ID is already registered at this hospital."]
 
+        strict = settings.MOMCARE_STRICT_ONBOARDING
+        if strict and not attrs.get("date_of_birth"):
+            errors["date_of_birth"] = ["This field is required."]
         has_pregnancy = bool(attrs.get("pregnancy"))
         has_labs = bool(attrs.get("first_visit_labs"))
-        if has_pregnancy and not has_labs:
+        if strict and has_pregnancy and not has_labs:
             errors["first_visit_labs"] = [
                 "First-visit hemoglobin and glucose (with when it was taken) are required to open a pregnancy."
             ]

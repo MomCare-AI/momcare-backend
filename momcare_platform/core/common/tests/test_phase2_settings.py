@@ -31,6 +31,7 @@ print(json.dumps({
     "conn_max_age": db.get("CONN_MAX_AGE"),
     "health_checks": db.get("CONN_HEALTH_CHECKS"),
     "pool": db.get("OPTIONS", {}).get("pool"),
+    "strict_onboarding": p.MOMCARE_STRICT_ONBOARDING,
 }))
 """
 
@@ -106,3 +107,10 @@ def test_the_pool_turns_persistent_connections_off():
     assert got["conn_max_age"] == 0
     assert got["pool"] == {"min_size": 1, "max_size": 4, "timeout": 10}
     assert got["health_checks"] is True
+
+
+def test_strict_onboarding_is_off_in_production_until_the_portal_sends_the_fields(as_deployed_today):
+    # Phase 3 makes date_of_birth and first_visit_labs compulsory; the live portal's
+    # onboarding form does not send them yet, so production keeps them optional.
+    assert as_deployed_today["strict_onboarding"] is False
+    assert resolve(DJANGO_MOMCARE_STRICT_ONBOARDING="true")["strict_onboarding"] is True

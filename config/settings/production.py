@@ -217,3 +217,8 @@ if SENTRY_DSN:
         send_default_pii=False,
         before_send=scrub_sentry_event,
     )
+
+# Off in production until the portal's onboarding form sends date_of_birth and
+# first_visit_labs (Phase 3); set DJANGO_MOMCARE_STRICT_ONBOARDING=true on Railway
+# once it does. See base.py and docs/design/2026-12-01-phase-3-safety-net-design.md.
+MOMCARE_STRICT_ONBOARDING = env.bool("DJANGO_MOMCARE_STRICT_ONBOARDING", default=False)

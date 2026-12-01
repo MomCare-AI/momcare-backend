@@ -358,3 +358,16 @@ reading never closing a newer alert; sustained normal needing 6 readings; and ne
 glucose never carried past 24 h; a handled carried value not re-raising; the watch notifying tiers 1 and 2
 together; the review queue listing only level changes; my-risk hiding staff-side rule data; the SpO2 `%`
 escape (400, not 500). RLS by `verify_rls.py`.
+
+## Rollout guard: strict onboarding (added before merge)
+
+The portal's onboarding form (`momcare_web`, `dashboard/patients/new/page.tsx`) treats the date
+of birth as optional and does not send `first_visit_labs` yet. Making both compulsory on the live
+API would break onboarding on the demo the week of 7 Dec. **Builder's call:**
+`MOMCARE_STRICT_ONBOARDING` (env `DJANGO_MOMCARE_STRICT_ONBOARDING`) enforces both; it is **on by
+default** (local, tests, CI) and **off by default in `config/settings/production.py`**. With it
+off, a patient onboarded without them simply has no carried-forward Hb/glucose (`completeness =
+partial`, never assumed normal) and her age falls back to the reading's `age`. Turn it on on
+Railway (`DJANGO_MOMCARE_STRICT_ONBOARDING=true` on `web`) once the portal sends both fields.
+Tests: `test_with_strict_onboarding_off_dob_and_labs_are_optional`,
+`test_strict_onboarding_is_off_in_production_until_the_portal_sends_the_fields`.

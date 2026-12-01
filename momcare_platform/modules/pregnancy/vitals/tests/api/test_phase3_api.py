@@ -549,3 +549,14 @@ def test_first_visit_labs_are_validated(client, make_hospital, auth, labs):
     )
     assert response.status_code == 400
     assert "first_visit_labs" in response.json()
+
+
+def test_with_strict_onboarding_off_dob_and_labs_are_optional(client, make_hospital, auth, settings):
+    # Production keeps this off until the portal sends the new fields, so the live
+    # onboarding form keeps working; the missing inputs are then partial, not normal.
+    settings.MOMCARE_STRICT_ONBOARDING = False
+    hospital = make_hospital("Lenient Onboarding")
+    lmp = (timezone.now().date() - timedelta(weeks=12)).isoformat()
+    body = {k: v for k, v in ONBOARD.items() if k != "date_of_birth"}
+    response = post(client, "/api/patients/", {**body, "pregnancy": {"lmp": lmp}}, auth(hospital.admin.email))
+    assert response.status_code == 201, response.content

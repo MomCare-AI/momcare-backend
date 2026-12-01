@@ -272,6 +272,7 @@ browsers before others, which makes it look intermittent rather than broken.
 
 | Variable | Value |
 |---|---|
+| `DJANGO_MOMCARE_STRICT_ONBOARDING` | `true` once the portal's onboarding form sends `date_of_birth` and `first_visit_labs` (Phase 3). Default in production: off, so the live form keeps working. |
 | `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. |
 | `DJANGO_THROTTLE_AUTH_SENSITIVE` / `DJANGO_THROTTLE_AUTH_LOGIN` / `DJANGO_THROTTLE_META` | Per-IP rates, default `10/min` / `30/min` / `120/min` (Phase 1). Keyed on the client address DRF trusts after `DJANGO_NUM_PROXIES` proxies. |
 | `DJANGO_NUM_PROXIES` | Proxies in front of `web`. **Production defaults to `1`** (Railway's one edge proxy) since Phase 2, so the per-IP throttles cannot be dodged with a forged `X-Forwarded-For` even if this was never set. Raise it only if a CDN is added in front. |

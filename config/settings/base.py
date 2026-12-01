@@ -512,3 +512,10 @@ MOMCARE_AI_SUMMARY_DEFAULT_MAX_WORDS = env.int("DJANGO_MOMCARE_AI_SUMMARY_DEFAUL
 # How stale an AISummary must be before the periodic refresh command touches
 # it. Low-stakes, easy to tune once real cost data exists.
 MOMCARE_AI_SUMMARY_REFRESH_HOURS = env.int("DJANGO_MOMCARE_AI_SUMMARY_REFRESH_HOURS", default=4)
+
+# Phase 3 (D20): staff onboarding requires the date of birth and, with a pregnancy,
+# first-visit hemoglobin + glucose -- they are the risk engine's carried-forward
+# inputs. On by default; production.py turns it off until the portal's onboarding
+# form sends those fields, so the live portal keeps working (missing inputs are then
+# recorded as completeness=partial, never assumed normal).
+MOMCARE_STRICT_ONBOARDING = env.bool("DJANGO_MOMCARE_STRICT_ONBOARDING", default=True)
