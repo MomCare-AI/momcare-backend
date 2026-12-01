@@ -279,6 +279,7 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`). Default: none. Switch one on only after its backend phase ships. |
 | `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. |
 | `DJANGO_THROTTLE_AUTH_SENSITIVE` / `DJANGO_THROTTLE_AUTH_LOGIN` / `DJANGO_THROTTLE_META` | Per-IP rates, default `10/min` / `30/min` / `120/min` (Phase 1). Keyed on the client address DRF trusts after `DJANGO_NUM_PROXIES` proxies. |
+| `DJANGO_THROTTLE_DEVICE_UPLOAD` / `DJANGO_THROTTLE_DEVICE_STATUS` | Per paired band (Phase 5), default `120/hour` window uploads / `60/hour` status pings. |
 | `DJANGO_NUM_PROXIES` | Proxies in front of `web`. **Production defaults to `1`** (Railway's one edge proxy) since Phase 2, so the per-IP throttles cannot be dodged with a forged `X-Forwarded-For` even if this was never set. Raise it only if a CDN is added in front. |
 | `REDIS_URL` | `${{Redis.REDIS_URL}}` once Redis exists (see "Background jobs" below). Unset = every job runs inline in `web`, exactly as before Phase 2. Only `redis://`/`rediss://` count; `memory://` means "no broker". |
 | `DJANGO_BACKGROUND_JOBS` | Kill switch, default `true`. `false` runs every job inline again while keeping Redis (cache, health). Has no effect without Redis. |
@@ -369,6 +370,13 @@ arrives, and a failed week stays on the generic plan until her condition changes
 
 Safe to run as often as you like: a week that already has a plan is left alone.
 
+### Band "no data" check (`check_device_offline`, Phase 5)
+
+`python manage.py check_device_offline` opens a "no data for 4 hours" notice for her and a `device_offline`
+notification for her hospital, once per silence. Beat runs it as `monitoring.check_device_offline` every
+15 minutes once the `beat` service exists; until then it needs a cron (`*/15 * * * *`) only when real bands
+are paired — with no paired bands it does nothing. Idempotent, runs under `bypass_rls()`.
+
 ### One service for both AI sweeps (`run_ai_sweeps`)
 
 `python manage.py run_ai_sweeps` runs the care plan sweep, then the AI summary refresh. If one raises, the
@@ -442,7 +450,7 @@ ever rebuilt, recreate it from these steps.
 
 | Queue | Jobs |
 |---|---|
-| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily) |
+| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily), `monitoring.check_device_offline` (beat, every 15 min, Phase 5) |
 | `ai` | `ai.generate_summary` (debounced, coalesced per patient), `care_plans.process_assessment` (plan + reading advice per reading), `care_plans.run_ai_sweeps` (beat, every 15 min = the `run_ai_sweeps` command) |
 | `email` | `email.send` (OTP, password reset, staff invite/resend, hospital application emails), retried 4x with back-off |
 

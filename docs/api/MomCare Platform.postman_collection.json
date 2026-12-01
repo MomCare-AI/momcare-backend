@@ -2963,7 +2963,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"serial_number\": \"BAND-0001\",\n  \"acquisition\": \"loaned\"\n}",
+              "raw": "{\n  \"serial_number\": \"BAND-0001\",\n  \"acquisition\": \"loaned\",\n  \"model\": null\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2981,7 +2981,7 @@
                 ""
               ]
             },
-            "description": "Adds one unit to this hospital's stock, unassigned. `acquisition` is one of sold / loaned / subsidised.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key."
+            "description": "Adds one unit to this hospital's stock, unassigned. `acquisition` is one of sold / loaned / subsidised.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Phase 5.** Optional `model`: the id of an active entry from List Device Models (null = unknown model; its readings are marked unverified). Response fields: `id`, `serial_number`, `status` (in_stock / assigned / returned / faulty / lost), `status_display`, `acquisition`, `acquisition_display`, `assigned_pregnancy`, `wearer_name`, `is_assigned`, `assigned_at`, `notes`, `created_at`, and (Phase 5) `model` (catalogue id or null), `model_detail` (`{id, manufacturer, model_name, vitals_supported, clinically_validated, is_active}` or null), `is_verified` (false when the model is unknown, retired or not clinically validated: its readings carry `unverified_device=true`), `is_paired` (her app has claimed it), `paired_at`, `last_seen_at` (anything from the band), `last_data_at` (end of the newest window with a measurement), `battery_pct`, `firmware`, `connection_status` (connected / disconnected / unknown), `connection_status_display`."
           },
           "response": [],
           "event": [
@@ -3060,6 +3060,192 @@
               ]
             },
             "description": "Takes the band back. Readings already collected are never touched -- they are observations of things that already happened."
+          },
+          "response": []
+        },
+        {
+          "name": "List Device Models",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/device-models/?page=1&page_size=25",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "device-models",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "The active band-model catalogue, for the Register a Device picker. Platform reference data, the same for every hospital (no tenant filter).\n\nPermissions: any hospital staff role. Patients: 403.\n\nOptional: `page`, `page_size`.\n\nResponse 200: the standard pagination envelope; each item `id`, `manufacturer`, `model_name`, `vitals_supported` (codes: heart_rate, spo2, temperature, respiratory_rate, blood_pressure, stress, activity, steps, sleep), `clinically_validated`, `is_active`."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Device",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/devices/{{device_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "devices",
+                "{{device_id}}",
+                ""
+              ]
+            },
+            "description": "One band of this hospital, with its state and recent history.\n\nPermissions: any hospital staff role. Patients: 403.\n\nResponse 200: `id`, `serial_number`, `status` (in_stock / assigned / returned / faulty / lost), `status_display`, `acquisition`, `acquisition_display`, `assigned_pregnancy`, `wearer_name`, `is_assigned`, `assigned_at`, `notes`, `created_at`, and (Phase 5) `model` (catalogue id or null), `model_detail` (`{id, manufacturer, model_name, vitals_supported, clinically_validated, is_active}` or null), `is_verified` (false when the model is unknown, retired or not clinically validated: its readings carry `unverified_device=true`), `is_paired` (her app has claimed it), `paired_at`, `last_seen_at` (anything from the band), `last_data_at` (end of the newest window with a measurement), `battery_pct`, `firmware`, `connection_status` (connected / disconnected / unknown), `connection_status_display`. Plus `recent_events`: the 20 newest `{id, event_type (paired / unpaired / status_changed / low_battery / offline), event_type_display, message, detail, actor_name, created_at, resolved_at}`.\n\nErrors: 404 not a band of your hospital (another hospital's band is 404, never 403)."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Device",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/devices/{{device_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "devices",
+                "{{device_id}}",
+                ""
+              ]
+            },
+            "description": "Edit a band's details. Partial update.\n\nPermissions: any hospital staff role.\n\nOptional: `model` (id of an active catalogue entry, or null), `acquisition` (sold / loaned / subsidised), `notes`. The serial number (the band's identity) and the status (Mark Device Faulty / Lost) are not editable here; extra keys are ignored.\n\nResponse 200: the device (see Get Device).\n\nErrors: 400 retired or unknown model; 404 not a band of your hospital.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"notes\": \"Strap replaced 30 Nov; issued with charger.\",\n  \"acquisition\": \"loaned\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark Device Faulty",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/devices/{{device_id}}/status/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "devices",
+                "{{device_id}}",
+                "status",
+                ""
+              ]
+            },
+            "description": "Set a band's status: `faulty`, `lost`, `returned` or `in_stock`.\n\nPermissions: any hospital staff role.\n\nRequired: `status`. Optional: `reason` (max 500, kept in the band's history).\n\nA band being worn that is marked faulty, lost or returned comes off the pregnancy at once and its pairing ends (her app shows no band and uploads stop); readings already stored are untouched. `in_stock` is for a band that is not being worn (repaired, found, checked in). `assigned` is refused: assign through Assign Device to Pregnancy. Every change is a `status_changed` event in the band's history.\n\nResponse 200: the device.\n\nErrors: 400 bad status, or `in_stock` for a band being worn; 404 not a band of your hospital.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"faulty\",\n  \"reason\": \"Heart-rate sensor gives no signal after a fall.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark Device Lost",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/devices/{{device_id}}/status/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "devices",
+                "{{device_id}}",
+                "status",
+                ""
+              ]
+            },
+            "description": "Set a band's status: `faulty`, `lost`, `returned` or `in_stock`.\n\nPermissions: any hospital staff role.\n\nRequired: `status`. Optional: `reason` (max 500, kept in the band's history).\n\nA band being worn that is marked faulty, lost or returned comes off the pregnancy at once and its pairing ends (her app shows no band and uploads stop); readings already stored are untouched. `in_stock` is for a band that is not being worn (repaired, found, checked in). `assigned` is refused: assign through Assign Device to Pregnancy. Every change is a `status_changed` event in the band's history.\n\nResponse 200: the device.\n\nErrors: 400 bad status, or `in_stock` for a band being worn; 404 not a band of your hospital.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"lost\",\n  \"reason\": \"Patient reports the band lost while travelling.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Device Data Coverage",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/devices/{{device_id}}/coverage/?months=6",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "devices",
+                "{{device_id}}",
+                "coverage",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "months",
+                  "value": "6"
+                }
+              ]
+            },
+            "description": "How well a band has been delivering data: per calendar month, the days on which it sent at least one measured window. Empty windows (nothing usable) do not count.\n\nPermissions: any hospital staff role.\n\nOptional: `months` (1-24, default 6).\n\nResponse 200: `{device_id, timezone (the zone days are counted in: the wearer's clinic, else the hospital's first location), months: [{month: \"YYYY-MM\", reading_days, windows}]}`, newest month first, months without data included as 0.\n\nErrors: 400 bad `months`; 404 not a band of your hospital."
           },
           "response": []
         }
@@ -4402,6 +4588,178 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Platform Admin — Device Models",
+      "item": [
+        {
+          "name": "List Device Models",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/device-models/?page=1&page_size=25",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "device-models",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "Every catalogue entry, active or retired.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles 403).\n\nOptional: `is_active` (true/false), `search` (manufacturer or model name), `page`, `page_size`.\n\nResponse 200: pagination envelope; each item `id`, `manufacturer`, `model_name`, `vitals_supported` (list of codes), `clinically_validated`, `is_approved` (active and clinically validated: its bands' readings are verified), `notes`, `is_active`, `device_count` (bands registered with it, all hospitals), `created_at`, `updated_at`."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Device Model",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/device-models/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "device-models",
+                ""
+              ]
+            },
+            "description": "Add a band make/model to the catalogue.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nRequired: `manufacturer` (2-200, letters required), `model_name` (letters or digits). Optional: `vitals_supported` (codes: heart_rate, spo2, temperature, respiratory_rate, blood_pressure, stress, activity, steps, sleep; duplicates removed), `clinically_validated` (default false), `notes`, `is_active` (default true).\n\nA band whose model is missing, retired or not clinically validated can still pair; its readings carry `unverified_device=true` and the app shows a warning.\n\nResponse 201: `id`, `manufacturer`, `model_name`, `vitals_supported` (list of codes), `clinically_validated`, `is_approved` (active and clinically validated: its bands' readings are verified), `notes`, `is_active`, `device_count` (bands registered with it, all hospitals), `created_at`, `updated_at`.\n\nErrors: 400 the same manufacturer + model already listed (case-insensitive), unknown vital code, bad text.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"manufacturer\": \"Aurora Wearables\",\n  \"model_name\": \"MamaBand 2\",\n  \"vitals_supported\": [\n    \"heart_rate\",\n    \"spo2\",\n    \"temperature\",\n    \"respiratory_rate\",\n    \"stress\",\n    \"activity\",\n    \"steps\",\n    \"sleep\"\n  ],\n  \"clinically_validated\": true,\n  \"notes\": \"Validation study for heart rate and SpO2 on file (2026).\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_device_model_id = b.id;",
+                  "  if (v_device_model_id) {",
+                  "    pm.collectionVariables.set('device_model_id', v_device_model_id);",
+                  "    try { pm.environment.set('device_model_id', v_device_model_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Device Model",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/device-models/{{device_model_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "device-models",
+                "{{device_model_id}}",
+                ""
+              ]
+            },
+            "description": "One catalogue entry.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nResponse 200: `id`, `manufacturer`, `model_name`, `vitals_supported` (list of codes), `clinically_validated`, `is_approved` (active and clinically validated: its bands' readings are verified), `notes`, `is_active`, `device_count` (bands registered with it, all hospitals), `created_at`, `updated_at`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Device Model",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/device-models/{{device_model_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "device-models",
+                "{{device_model_id}}",
+                ""
+              ]
+            },
+            "description": "Edit an entry. Partial update; same fields as Create. `is_active: false` retires it: new bands cannot choose it and existing bands' new readings become unverified.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nResponse 200: the entry.\n\nErrors: 400 as Create; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"clinically_validated\": true,\n  \"notes\": \"Validation confirmed for heart rate, SpO2 and temperature.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Device Model",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/device-models/{{device_model_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "device-models",
+                "{{device_model_id}}",
+                ""
+              ]
+            },
+            "description": "Remove an entry that no band uses. An entry with bands registered against it stays, so their history keeps its meaning: retire it with `is_active: false` instead.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nResponse 204.\n\nErrors: 404; 409 bands are registered with this model."
+          },
+          "response": []
+        }
+      ],
+      "description": "The approved band-model catalogue (MC-005). Platform admin only; hospitals read it through List Device Models."
     },
     {
       "name": "Care Plans",
@@ -5878,6 +6236,10 @@
     },
     {
       "key": "auth_session_id",
+      "value": ""
+    },
+    {
+      "key": "device_model_id",
       "value": ""
     }
   ]

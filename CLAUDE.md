@@ -43,7 +43,8 @@ Patient → location__organization (never user__organization)
 Pregnancy / Reading / Alert / RiskAssessment → pregnancy__patient__location__organization
   (Pregnancy: patient__location__organization)
 Staff → user__organization
-SecondaryProvider, PatientJoinRequest, Device, OrganizationDeactivationRequest, Notification → organization
+SecondaryProvider, PatientJoinRequest, Device, DeviceEvent, OrganizationDeactivationRequest, Notification → organization
+DeviceModel → none (platform band catalogue, no RLS, like geo)
 DataBound, DataBoundChange → organization (always set; + location XOR patient for narrower levels)
 MonitoringSession, MonitoringNote, PatientStatus, PatientAnalytics → patient__organization
 ClinicalTag, StatusLabel, NoteTemplate → organization XOR location__organization (exactly one set)
@@ -167,7 +168,8 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   (nobody watches that channel — urgency goes through readings/alerts).
   Her readings/risk are read-only too: `pregnancies/{id}/my-readings|my-readings/latest|my-vitals-summary|my-risk`
   (patient serializers hide the device id and every staff review field; staff review filters are
-  ignored for her). **A patient can never record a reading** (manual entry is hospital-side), and
+  ignored for her). **A patient can never type or edit a reading** (manual entry is hospital-side);
+  her phone may only *forward band windows* (D4, `source=device`, below), and
   **the AI summary is staff-only**. `my-risk` adds a plain `reason` sentence; rule data stays staff-side.
 - **Onboarding (Phase 3, D20)**: `POST /api/patients/` requires `date_of_birth`, and
   `first_visit_labs` {hemoglobin, blood_glucose, glucose_context, measured_at?} whenever a pregnancy
@@ -185,6 +187,20 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   `missing_metrics`, `level_changed`. Confidence below the threshold → `flagged_for_review`, never
   changes the final level. A missing value never reads as Low. `current_risk()` = latest by
   `reading__recorded_at`. Thresholds/sources: never edit without the design doc's source table.
+- **Band data (Phase 5, `docs/design/2026-12-01-phase-5-device-ingestion-design.md`)**:
+  `/api/my-device/` (+ `pair|unpair|status|windows`) resolves through HER active pregnancy
+  (enrolment required, D18; no ids in the URLs). Pairing needs a band her hospital registered;
+  one band per pregnancy; uploads need `Device.paired_at`. `POST my-device/windows/` = up to 12
+  five-minute windows (gzip ok, 1 MB cap): per-second vitals are plausibility-filtered
+  (`VITAL_LIMITS`), **median if ≥150 of 300 usable else empty** (`ingestion.py`); temperature
+  arrives °C, stored °F; BP = last valid pair; one `VitalReading(source=device, window_start/end,
+  sample_counts, window_quality, unverified_device)` per window, **idempotent on (device,
+  window_start)** (DB constraint), each scored by the normal signal; an `empty` window is stored
+  but never scored. Windows ending before `assigned_at` (a previous wearer) or in the future are
+  rejected per window. `DeviceModel` catalogue (`/api/platform-admin/device-models/`): a band
+  whose model is missing/retired/unvalidated still pairs, readings flagged `unverified_device`.
+  Notices (`DeviceEvent`, low battery < 20%, no data > 4 h via `check_device_offline` beat/cron)
+  move to Phase 7's notification model. Owner = `Device.organization` (NGO owner: Phase 10A).
 - **No email for alerts or low-confidence flags** — deliberately deleted (shared Resend quota).
   Do not re-add without reading commit `da94b70`. In-portal alerts + `AlertEvent` audit remain.
 - **Alert escalation** climbs only when the sweep runs: `manage.py escalate_alerts` (Railway cron,
@@ -261,6 +277,9 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   test fails without it.
 - `manage.py demo_setup [--reset-alerts]` — walkthrough data; refuses with `DEBUG` off; skips
   superusers/platform admins (never pass `--include-admins` unless asked).
+- `manage.py simulate_band --email <patient> --scenario normal|gradual_hypertension|sensor_dropout|
+  offline_buffering|out_of_order [--setup-only]` — simulated band through the real ingestion
+  service (DEBUG only); `scripts/band_simulator.py` does the same over HTTP in mobile token mode.
 
 ## Deployment
 Live: frontend `https://momcare.solutions` (Vercel, auto-deploys `main`), API

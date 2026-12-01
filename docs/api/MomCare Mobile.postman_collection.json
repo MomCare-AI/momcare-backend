@@ -1148,6 +1148,195 @@
       ]
     },
     {
+      "name": "My Device",
+      "item": [
+        {
+          "name": "Pair Device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-device/pair/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-device",
+                "pair",
+                ""
+              ]
+            },
+            "description": "Claim a band by its serial number (printed on the band / its box).\n\nPermissions: IsAuthenticated + IsPatient, with an active pregnancy at her hospital.\n\nRequired: `serial_number` (case and surrounding spaces ignored).\n\nThe band must be registered by her hospital and either already handed to her pregnancy by the hospital, or in stock / returned. One band per pregnancy. Pairing twice is harmless.\n\nResponse 200: `{enrolled, pregnancy_id, device, warning, notices}`. `enrolled` false = no active hospital pregnancy (`device` null). `device`: `{id, serial_number, model_detail, unverified_device, is_paired, paired_at, assigned_at, last_seen_at, last_data_at, battery_pct, firmware, connection_status}` or null. `warning`: text to show when the band model is not clinically validated, else null. `notices`: open notices `[{id, type (low_battery / offline), message, created_at}]`; a notice closes by itself when the battery is charged past 20% or data arrives again (Phase 7 moves these onto the notification feed).\n\nErrors: 403 `code: enrolment_required` (no active hospital pregnancy); 404 no band with this serial is available at her hospital (the same answer for unknown, another hospital's, another woman's, faulty or lost); 409 a different band is already on her pregnancy (unpair it first).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"serial_number\": \"{{band_serial}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Device",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-device/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-device",
+                ""
+              ]
+            },
+            "description": "Her band, its status and her open notices: the band status card.\n\nPermissions: IsAuthenticated + IsPatient.\n\nResponse 200 (also before enrolment, with `enrolled: false`): `{enrolled, pregnancy_id, device, warning, notices}`. `enrolled` false = no active hospital pregnancy (`device` null). `device`: `{id, serial_number, model_detail, unverified_device, is_paired, paired_at, assigned_at, last_seen_at, last_data_at, battery_pct, firmware, connection_status}` or null. `warning`: text to show when the band model is not clinically validated, else null. `notices`: open notices `[{id, type (low_battery / offline), message, created_at}]`; a notice closes by itself when the battery is charged past 20% or data arrives again (Phase 7 moves these onto the notification feed)."
+          },
+          "response": []
+        },
+        {
+          "name": "Upload Device Windows",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-device/windows/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-device",
+                "windows",
+                ""
+              ]
+            },
+            "description": "Forward up to 12 five-minute windows (one hour) from her band. Band data only (D4): nothing here names a patient, pregnancy or device -- they are hers by construction.\n\n**The example is shortened**: a real window has **300 values per vital** (one per second, `null` for a missing second); with these 15 the server stores the window but every streamed vital is empty (fewer than 150 usable seconds), so only the blood pressure and scores are used. The pre-request script sets `window_start` to four minutes ago, so the example works right after Pair Device (a window ending before the band was handed to her is rejected).\n\nPermissions: IsAuthenticated + IsPatient, enrolled, with a paired band. Throttled per band (`DJANGO_THROTTLE_DEVICE_UPLOAD`, default 120/hour).\n\nBody: `{windows: [...]}`, 1-12 windows; `Content-Encoding: gzip` accepted (1 MB cap after decompression). Each window: `window_start` (ISO 8601 with time zone; the window is 300 s from it) required; `samples` (`heart_rate` bpm, `spo2` %, `temperature` **degrees Celsius** (stored in Fahrenheit), `respiratory_rate` /min; each at most 300 numbers or null); `bp` (`[{systolic, diastolic, measured_at}]`, spot measurements); `stress_score`, `activity_score` (0-10, the band's latest in the window); `steps`, `sleep_minutes` (stored for display, not risk inputs).\n\n**Window rule**: values outside the plausibility limits (`GET /api/meta/validation-rules/`) are dropped; with at least 150 of 300 usable seconds the vital is the **median**, else empty for that window. BP = the last valid pair measured inside the window. Each window becomes one reading (`source=device`) and is scored on its own by the risk engine (late or out-of-order windows included); a window with nothing usable is kept but not scored.\n\n**Idempotent** on the band + `window_start`: re-sending a window returns the stored result (same ids), never a second reading -- safe for retries and offline buffers.\n\nResponse 201 (at least one window stored) or 200 (none new): `{device_id, unverified_device, created, duplicates, rejected, results: [{window_start, status (created / duplicate / rejected), reading_id, risk_assessment_id, final_risk_level, window_quality (complete / partial / insufficient / empty), unverified_device, reason}]}`, in the order sent. `rejected` (drop it, do not retry): the window ends in the future, or before the band was handed to her.\n\nErrors: 400 malformed batch (nothing stored; message names the field), invalid JSON, NaN, bad gzip; 403 `enrolment_required`; 404 `no_paired_band`; 413 body too large; 415 other content encodings; 429 throttled.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"windows\": [\n    {\n      \"window_start\": \"{{window_start}}\",\n      \"samples\": {\n        \"heart_rate\": [\n          84,\n          85,\n          84,\n          83,\n          84,\n          86,\n          129,\n          84,\n          85,\n          84,\n          83,\n          84,\n          null,\n          84,\n          85\n        ],\n        \"spo2\": [\n          98,\n          98,\n          97,\n          98,\n          98,\n          98,\n          98,\n          97,\n          98,\n          98,\n          98,\n          98,\n          null,\n          98,\n          98\n        ],\n        \"temperature\": [\n          36.8,\n          36.8,\n          36.9,\n          36.8,\n          36.8,\n          36.8,\n          36.8,\n          36.9,\n          36.8,\n          36.8,\n          36.8,\n          36.8,\n          null,\n          36.8,\n          36.8\n        ],\n        \"respiratory_rate\": [\n          16,\n          16,\n          17,\n          16,\n          16,\n          16,\n          16,\n          16,\n          17,\n          16,\n          16,\n          16,\n          null,\n          16,\n          16\n        ]\n      },\n      \"bp\": [\n        {\n          \"systolic\": 118,\n          \"diastolic\": 76,\n          \"measured_at\": \"{{bp_measured_at}}\"\n        }\n      ],\n      \"stress_score\": 3.5,\n      \"activity_score\": 5,\n      \"steps\": 214,\n      \"sleep_minutes\": 0\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Window start = four minutes ago: the window ends a minute from now (inside the server's",
+                  "// five-minute clock allowance), so it is never older than a band paired just before.",
+                  "const d = new Date(Date.now() - 240000); d.setUTCMilliseconds(0);",
+                  "pm.variables.set('window_start', d.toISOString());",
+                  "const bp = new Date(d.getTime() + 120000); pm.variables.set('bp_measured_at', bp.toISOString());"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send Device Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-device/status/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-device",
+                "status",
+                ""
+              ]
+            },
+            "description": "Report the band's battery, firmware and connection.\n\nPermissions: IsAuthenticated + IsPatient, enrolled, with a paired band. Throttled per band (`DJANGO_THROTTLE_DEVICE_STATUS`, default 60/hour).\n\nRequired: `battery_pct` (0-100). Optional: `firmware` (max 64), `connected` (bool).\n\nBelow 20% opens one `low_battery` notice (not one per ping); 20% or more closes it.\n\nResponse 200: `{enrolled, pregnancy_id, device, warning, notices}`. `enrolled` false = no active hospital pregnancy (`device` null). `device`: `{id, serial_number, model_detail, unverified_device, is_paired, paired_at, assigned_at, last_seen_at, last_data_at, battery_pct, firmware, connection_status}` or null. `warning`: text to show when the band model is not clinically validated, else null. `notices`: open notices `[{id, type (low_battery / offline), message, created_at}]`; a notice closes by itself when the battery is charged past 20% or data arrives again (Phase 7 moves these onto the notification feed).\n\nErrors: 400 validation; 403 `enrolment_required`; 404 `no_paired_band`; 429 throttled.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"battery_pct\": 18,\n  \"firmware\": \"2.3.1\",\n  \"connected\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unpair Device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-device/unpair/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-device",
+                "unpair",
+                ""
+              ]
+            },
+            "description": "Release her band (lost phone, swapping bands). The band leaves her pregnancy as `returned` for the hospital to check in, and can be paired again. Readings already stored stay.\n\nPermissions: IsAuthenticated + IsPatient, enrolled.\n\nResponse 200: `{enrolled, pregnancy_id, device, warning, notices}`. `enrolled` false = no active hospital pregnancy (`device` null). `device`: `{id, serial_number, model_detail, unverified_device, is_paired, paired_at, assigned_at, last_seen_at, last_data_at, battery_pct, firmware, connection_status}` or null. `warning`: text to show when the band model is not clinically validated, else null. `notices`: open notices `[{id, type (low_battery / offline), message, created_at}]`; a notice closes by itself when the battery is charged past 20% or data arrives again (Phase 7 moves these onto the notification feed). (with `device: null`).\n\nErrors: 403 `enrolment_required`; 404 `no_paired_band`."
+          },
+          "response": []
+        }
+      ],
+      "description": "Her band (Phase 5). No ids in these URLs: everything resolves through her own active pregnancy at her hospital. Monitoring needs enrolment (D18). Band data forwarded by her phone is `source=device`; she can never type or edit a reading."
+    },
+    {
       "name": "Meta",
       "item": [
         {
@@ -1592,6 +1781,22 @@
     },
     {
       "key": "auth_session_id",
+      "value": ""
+    },
+    {
+      "key": "band_serial",
+      "value": ""
+    },
+    {
+      "key": "device_model_id",
+      "value": ""
+    },
+    {
+      "key": "window_start",
+      "value": ""
+    },
+    {
+      "key": "bp_measured_at",
       "value": ""
     }
   ]
