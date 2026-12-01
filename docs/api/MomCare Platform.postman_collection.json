@@ -587,7 +587,7 @@
                 }
               ]
             },
-            "description": "The bell icon's feed -- \"something needs your attention,\" newest first. Currently the only producer is a new patient join request (see Patient Requests -> Requests From Patients), but `notification_type` is a string code so a second producer is a new value here, not a schema change.\n\nPermissions: IsAuthenticated + any hospital-side role -- same visibility as the request queue these notifications point at, not admin-only.\n\nOptional `is_read=true`/`false` narrows the list. The response always carries a top-level `unread_count` -- the true unread total, computed independently of whatever filter is applied, so the badge number stays correct even while viewing a filtered slice.\n\nNo email, no push. This is the entire notification mechanism -- purely something the portal shows when staff are logged in and looking."
+            "description": "**Alias (Phase 7)** of Notifications → List Notifications (`/api/notifications/`), kept because the live portal's bell calls this path. Since Phase 7 the feed is per person: your own notifications only, and marking read marks only yours. Same response shape as before (`unread_count` in the list body; `related_object_id` on each row), plus `target`.\n\n**Permissions:** hospital staff.\n\n**Errors:** 404 not yours / not found; 403 not hospital staff."
           },
           "response": [],
           "event": [
@@ -636,7 +636,7 @@
                 ""
               ]
             },
-            "description": "Mark one notification as seen -- clears it off the unread count. Idempotent: marking an already-read notification again just returns it unchanged, the `read_at` timestamp is not moved.\n\nPermissions: IsAuthenticated + any hospital-side role. Another hospital's notification id resolves to 404, never 403.",
+            "description": "**Alias (Phase 7)** of Notifications → Mark Notification Read (`/api/notifications/{id}/mark-read/`), kept because the live portal's bell calls this path. Since Phase 7 the feed is per person: your own notifications only, and marking read marks only yours. Same response shape as before (`unread_count` in the list body; `related_object_id` on each row), plus `target`.\n\n**Permissions:** hospital staff.\n\n**Errors:** 404 not yours / not found; 403 not hospital staff.",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -1634,7 +1634,7 @@
                 ""
               ]
             },
-            "description": "Create a patient and, optionally, her current pregnancy — ONE atomic transaction (patients/services.py::onboard_patient). If any part fails, no patient row is created.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`location` and `organization` are NEVER accepted from the client -- both are resolved server-side from the caller's own hospital, so onboarding cannot place a patient in another tenant.\n\nRequired: `first_name`. Everything else optional.\n\n`national_id` is UNIQUE PER HOSPITAL (not globally -- the same woman may legitimately hold a record at two hospitals). A duplicate within one hospital returns 400 with 'A patient with this national ID is already registered at this hospital.' Blank national ID is stored as NULL, so any number of national ID-less patients coexist fine. `phone` is deliberately NOT unique -- rural households share one number.\n\n`pregnancy.provider` / `.nurse` / `.care_manager` are the care team, one of each at a time. Each is validated three ways: the staff member must belong to YOUR hospital (another hospital's clinician fails as 'does not exist', never confirming they exist elsewhere), their actual role must match the slot (a nurse cannot fill `provider`), and they must not already be at `max_patients` capacity. All three return 400 under `pregnancy`.\n\n`consent_date` is when she agreed to be monitored — a single optional date, not an event log. A hospital recording consent on paper leaves it blank rather than inventing one.\n\nThe seven obstetric-history answers (`previous_c_section`, `previous_preeclampsia`, `previous_gestational_diabetes`, `previous_preterm_birth`, `chronic_hypertension`, `diabetes`, `multiple_pregnancy`) are plain fields ON the pregnancy. Each is `yes`/`no`/`unknown` and defaults to `unknown` — deliberately three-state, because \"not asked\" is clinically different from \"no\", and a boolean would silently turn an unknown into a negative. Note the risk model does not currently read them.\n\n`pregnancy` requires at least one of `lmp` or `edd` -- without one, gestational age cannot be derived and no reading can be interpreted.\n\n`program_enrollments` is optional and explicit; today the only valid `program_code` is `rpm` (displayed as 'Maternal Monitoring'). Omitting it opens no enrollment.\n\n`mrn` is SUPPLIED BY YOU, never generated. Hospitals arrive with their own numbering (paper files, lab slips, an older system), and a number this platform invented would become a second competing identifier for the same woman. It is optional -- leave it out and the patient simply has none (stored as NULL, so any number of MRN-less patients coexist). Uniqueness is GLOBAL and case-insensitive (unlike national ID, which is per-hospital): a duplicate returns 400 on the `mrn` field with 'A patient with this MRN already exists.'\n\nReturns 201 with the full patient detail, including `current_pregnancy` and `consents`.\n\nThere is no separate 'program enrollment' step: MomCare runs one programme, so a patient's enrol-to-discharge episode IS her pregnancy. Open a new one through 'Open New Pregnancy'; close it by setting its `status` and `outcome_date`. Address: all six fields are required -- `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country` -- stored on the Patient row itself (not a linked User) so a walk-in with no app account still has one.\n\n**Fields changed 7 Oct 2026:** `cnic` is now `national_id` (optional: not every country issues one) and `gender` no longer exists on a patient (the platform is for women). An optional `join_request` id turns this into the approval of a woman's join request -- see the next item.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.\n\n**Phase 3 (safety net):** CONTRACT CHANGE for the frontend: `date_of_birth` is now **required** (the model's age comes from it), and `first_visit_labs` is **required whenever `pregnancy` is sent** (400 under `first_visit_labs` without it; also 400 if sent without a pregnancy): `{hemoglobin (g/dL, 2-25), blood_glucose (mg/dL, 20-800), glucose_context (fasting / random / post_meal_1h / post_meal_2h / unknown), measured_at (optional, not in the future; default now)}`. They are stored as the pregnancy's first reading and become the first carried-forward values. The pregnancy block also returns `watch_until` and `on_watch` (48-hour watch).\n\nPhase 6 (optional): `documents` -- up to 5 `document.id`s from Create Extraction — Onboarding/Pregnancy Pre-fill this form was filled from; `document_storage_consent` (bool) -- she agreed to her documents being stored (recorded as her consent). With consent (given here, or already in her app) the uploads are attached to her record; without it they are deleted at once. Response then adds `documents: {kept: [...], removed: [...]}`. 400 `documents` for an id that is not an unsaved upload of your hospital (or has expired).",
+            "description": "Create a patient and, optionally, her current pregnancy — ONE atomic transaction (patients/services.py::onboard_patient). If any part fails, no patient row is created.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`location` and `organization` are NEVER accepted from the client -- both are resolved server-side from the caller's own hospital, so onboarding cannot place a patient in another tenant.\n\nRequired: `first_name`. Everything else optional.\n\n`national_id` is UNIQUE PER HOSPITAL (not globally -- the same woman may legitimately hold a record at two hospitals). A duplicate within one hospital returns 400 with 'A patient with this national ID is already registered at this hospital.' Blank national ID is stored as NULL, so any number of national ID-less patients coexist fine. `phone` is deliberately NOT unique -- rural households share one number.\n\n`pregnancy.provider` / `.nurse` / `.care_manager` are the care team, one of each at a time. Each is validated three ways: the staff member must belong to YOUR hospital (another hospital's clinician fails as 'does not exist', never confirming they exist elsewhere), their actual role must match the slot (a nurse cannot fill `provider`), and they must not already be at `max_patients` capacity. All three return 400 under `pregnancy`.\n\n`consent_date` is when she agreed to be monitored — a single optional date, not an event log. A hospital recording consent on paper leaves it blank rather than inventing one.\n\nThe seven obstetric-history answers (`previous_c_section`, `previous_preeclampsia`, `previous_gestational_diabetes`, `previous_preterm_birth`, `chronic_hypertension`, `diabetes`, `multiple_pregnancy`) are plain fields ON the pregnancy. Each is `yes`/`no`/`unknown` and defaults to `unknown` — deliberately three-state, because \"not asked\" is clinically different from \"no\", and a boolean would silently turn an unknown into a negative. Note the risk model does not currently read them.\n\n`pregnancy` requires at least one of `lmp` or `edd` -- without one, gestational age cannot be derived and no reading can be interpreted.\n\n`program_enrollments` is optional and explicit; today the only valid `program_code` is `rpm` (displayed as 'Maternal Monitoring'). Omitting it opens no enrollment.\n\n`mrn` is SUPPLIED BY YOU, never generated. Hospitals arrive with their own numbering (paper files, lab slips, an older system), and a number this platform invented would become a second competing identifier for the same woman. It is optional -- leave it out and the patient simply has none (stored as NULL, so any number of MRN-less patients coexist). Uniqueness is GLOBAL and case-insensitive (unlike national ID, which is per-hospital): a duplicate returns 400 on the `mrn` field with 'A patient with this MRN already exists.'\n\nReturns 201 with the full patient detail, including `current_pregnancy` and `consents`.\n\nThere is no separate 'program enrollment' step: MomCare runs one programme, so a patient's enrol-to-discharge episode IS her pregnancy. Open a new one through 'Open New Pregnancy'; close it by setting its `status` and `outcome_date`. Address: all six fields are required -- `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country` -- stored on the Patient row itself (not a linked User) so a walk-in with no app account still has one.\n\n**Fields changed 7 Oct 2026:** `cnic` is now `national_id` (optional: not every country issues one) and `gender` no longer exists on a patient (the platform is for women). An optional `join_request` id turns this into the approval of a woman's join request -- see the next item.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.\n\n**Phase 3 (safety net):** CONTRACT CHANGE for the frontend: `date_of_birth` is now **required** (the model's age comes from it), and `first_visit_labs` is **required whenever `pregnancy` is sent** (400 under `first_visit_labs` without it; also 400 if sent without a pregnancy): `{hemoglobin (g/dL, 2-25), blood_glucose (mg/dL, 20-800), glucose_context (fasting / random / post_meal_1h / post_meal_2h / unknown), measured_at (optional, not in the future; default now)}`. They are stored as the pregnancy's first reading and become the first carried-forward values. The pregnancy block also returns `watch_until` and `on_watch` (48-hour watch).\n\nPhase 6 (optional): `documents` -- up to 5 `document.id`s from Create Extraction — Onboarding/Pregnancy Pre-fill this form was filled from; `document_storage_consent` (bool) -- she agreed to her documents being stored (recorded as her consent). With consent (given here, or already in her app) the uploads are attached to her record; without it they are deleted at once. Response then adds `documents: {kept: [...], removed: [...]}`. 400 `documents` for an id that is not an unsaved upload of your hospital (or has expired).\n\n**Phase 7 — emergency contacts:** optional `emergency_contacts` (a list of `{name, relation, phone, email?, is_primary?}`, at most 5, one primary). When it is absent, the single `emergency_contact_*` fields become her primary contact. While `MOMCARE_STRICT_ONBOARDING` is on, at least one contact (either way) is required (400 `emergency_contacts`); it is off on the live API. The response carries `emergency_contacts`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"mrn\": \"AC-2026-0042\",\n  \"first_name\": \"Ayesha\",\n  \"last_name\": \"Bibi\",\n  \"date_of_birth\": \"1998-04-12\",\n  \"phone\": \"03001234567\",\n  \"national_id\": \"61101-1234567-8\",\n  \"blood_group\": \"O+\",\n  \"emergency_contact_name\": \"Imran Bibi\",\n  \"emergency_contact_phone\": \"03007654321\",\n  \"emergency_contact_relation\": \"husband\",\n  \"emergency_contact_email\": \"imran@example.test\",\n  \"pregnancy\": {\n    \"lmp\": \"2026-02-01\",\n    \"gravida\": 2,\n    \"para\": 1,\n    \"provider\": \"{{provider_staff_id}}\",\n    \"nurse\": \"{{nurse_staff_id}}\",\n    \"care_manager\": \"{{care_manager_staff_id}}\",\n    \"previous_c_section\": \"yes\",\n    \"previous_preeclampsia\": \"no\",\n    \"chronic_hypertension\": \"unknown\"\n  },\n  \"consent_date\": \"2026-02-10\",\n  \"address_line1\": \"House 12, Street 4\",\n  \"address_line2\": \"F-7\",\n  \"city\": \"Islamabad\",\n  \"state\": \"ICT\",\n  \"postal_code\": \"44000\",\n  \"country\": \"Pakistan\",\n  \"first_visit_labs\": {\n    \"hemoglobin\": 10.8,\n    \"blood_glucose\": 92,\n    \"glucose_context\": \"fasting\"\n  }\n}",
@@ -2235,6 +2235,167 @@
             "description": "Every change to her consents, newest first (append-only).\n\n**Permissions:** hospital staff of her hospital.\n\n**Optional query:** `purpose`, `page`, `page_size`.\n\n**Response 200:** paginated envelope; each row `id`, `purpose`, `status`, `previous_status` (empty for the first answer), `text_version`, `recorded_via`, `recorded_by`, `note`, `created_at`.\n\n**Errors:** 404 patient not found; 403 not hospital staff."
           },
           "response": []
+        },
+        {
+          "name": "List Emergency Contacts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/emergency-contacts/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                "emergency-contacts",
+                ""
+              ]
+            },
+            "description": "Her emergency contacts (MC-003, Phase 7), primary first. They replace the single `emergency_contact_*` fields on the patient, which are kept, deprecated, as a mirror of the primary contact (writing them edits that contact).\n\n**Permissions:** hospital staff of her hospital.\n\n**Response 200:** `{count, results}`; each: `id`, `name`, `relation`, `phone`, `email` (may be empty), `is_primary`, `order`, `created_at`, `updated_at`.\n\n**Errors:** 404 patient not found (another hospital's patient is 404, never 403); 403 not hospital staff."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Emergency Contact",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/emergency-contacts/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                "emergency-contacts",
+                ""
+              ]
+            },
+            "description": "Add a contact. Her first contact is always primary; `is_primary: true` moves the mark here. Family alert emails go only to contacts with an email, and only with her `family_alerts` consent.\n\n**Permissions:** hospital staff of her hospital.\n\n**Required:** `name`, `relation` (letters, as a person's name), `phone`.\n**Optional:** `email`, `is_primary` (default false), `order` (0-99).\n\n**Response 201:** the contact.\n\n**Errors:** 400 field errors, or more than 5 contacts; 404 patient not found; 403 not hospital staff.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Amna Bibi\",\n  \"relation\": \"Sister\",\n  \"phone\": \"03007654399\",\n  \"email\": \"amna.bibi@example.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_emergency_contact_id = b.id;",
+                  "  if (v_emergency_contact_id) {",
+                  "    pm.collectionVariables.set('emergency_contact_id', v_emergency_contact_id);",
+                  "    try { pm.environment.set('emergency_contact_id', v_emergency_contact_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Emergency Contact",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/emergency-contacts/{{emergency_contact_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                "emergency-contacts",
+                "{{emergency_contact_id}}",
+                ""
+              ]
+            },
+            "description": "One contact.\n\n**Permissions:** hospital staff of her hospital.\n\n**Response 200:** the contact.\n\n**Errors:** 404 patient or contact not found (a contact of another patient is 404 here)."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Emergency Contact",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/emergency-contacts/{{emergency_contact_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                "emergency-contacts",
+                "{{emergency_contact_id}}",
+                ""
+              ]
+            },
+            "description": "Change a contact; `is_primary: true` makes it the primary one (the previous primary is un-marked).\n\n**Permissions:** hospital staff of her hospital.\n\n**Optional:** `name`, `relation`, `phone`, `email`, `is_primary`, `order`.\n\n**Response 200:** the contact.\n\n**Errors:** 400 field errors, or `is_primary: false` on the primary (choose another one instead); 404 not found.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"03007654300\",\n  \"is_primary\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Emergency Contact",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/emergency-contacts/{{emergency_contact_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                "emergency-contacts",
+                "{{emergency_contact_id}}",
+                ""
+              ]
+            },
+            "description": "Remove a contact (deactivated, never physically deleted; a removed primary passes the mark to the next contact). Her last contact cannot be removed.\n\n**Permissions:** hospital staff of her hospital.\n\n**Response 204.**\n\n**Errors:** 400 it is her last contact; 404 not found."
+          },
+          "response": []
         }
       ]
     },
@@ -2278,7 +2439,7 @@
                 ""
               ]
             },
-            "description": "One alert with its full `events` trail - raised, notified, worsened, acknowledged, resolved, each with its tier and timestamp.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`AlertEvent` is append-only: escalation that isn't written down is escalation that never happened.\n\n**Phase 3 (safety net):** as List Alerts, and each event also carries `reading` (the reading behind a raise, worsen or recovery) and `rule` (the guideline rule that fired)."
+            "description": "One alert with its full `events` trail - raised, notified, worsened, acknowledged, resolved, each with its tier and timestamp.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`AlertEvent` is append-only: escalation that isn't written down is escalation that never happened.\n\n**Phase 3 (safety net):** as List Alerts, and each event also carries `reading` (the reading behind a raise, worsen or recovery) and `rule` (the guideline rule that fired).\n\n**Phase 7 — `email_deliveries`:** every email decision about this alert, oldest first: `audience` (`staff`/`family`), `recipient_label`, `reason` (`raised`/`worsened`/`escalated`), `critical`, `status` (`queued`, `sent`, `failed`, `skipped_cooldown` — already emailed about this alert, `skipped_disabled` — alert emails are off or no test inbox, `skipped_no_consent` — no `family_alerts` consent, `skipped_muted`, `skipped_no_address`), `status_display`, `detail`, `redirected_to_test_inbox`, `created_at`, `sent_at`, `family_confirmed_present_at` (the family member used the \"I am with her\" link). Never the body or a link. `events` may include `family_present`."
           },
           "response": []
         },
@@ -6605,6 +6766,264 @@
       "description": "Phase 6. Verified lab results (never edited or deleted; a correction is a new verified report)."
     },
     {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "List Notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/notifications/?is_read=&type=&page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "notifications",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "is_read",
+                  "value": ""
+                },
+                {
+                  "key": "type",
+                  "value": ""
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Your own notifications, newest first.\n\n**Permissions:** hospital staff (admin, provider, nurse, care manager); only your own rows.\n\n**Optional query:** `is_read` (`true`/`false`), `type` (one code or a comma-separated list), `page`, `page_size`.\n\n**Response 200:** the paginated envelope plus `unread_count` (your true unread total, whatever the filter). Each item: `id`, `notification_type` (see below), `notification_type_display`, `message`, `target` (`{kind, id}` deep link, or null; kinds: `alert`, `join_request`, `lab_review`, `document_extraction`, `device`, `patient`, `care_plan`, `appointment`, `medication`), `related_object_id` (the same id, the pre-Phase-7 name), `is_read`, `read_at`, `created_at`.\n\nTypes: `patient_join_request`, `alert_raised`, `alert_worsened`, `alert_escalated`, `lab_review_pending`, `lab_review_verified`, `lab_review_rejected`, `document_extraction_ready`, `device_low_battery`, `device_offline`, `care_plan_ready`; `appointment_reminder` and `medication_reminder` arrive in Phase 8.\n\n**Errors:** 401 not signed in; 403 not hospital staff (patients use `/api/my-notifications/`)."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_notification_id = b.results && b.results[0] && b.results[0].id;",
+                  "  if (v_notification_id && !pm.variables.get('notification_id')) {",
+                  "    pm.collectionVariables.set('notification_id', v_notification_id);",
+                  "    try { pm.environment.set('notification_id', v_notification_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Unread Count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/notifications/unread-count/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "notifications",
+                "unread-count",
+                ""
+              ]
+            },
+            "description": "The badge number alone, for polling.\n\n**Permissions:** hospital staff.\n\n**Response 200:** `{unread_count}`.\n\n**Errors:** 401; 403 not hospital staff."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark Notification Read",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/notifications/{{notification_id}}/mark-read/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "notifications",
+                "{{notification_id}}",
+                "mark-read",
+                ""
+              ]
+            },
+            "description": "Mark one of your notifications read (idempotent: the first `read_at` is kept).\n\n**Permissions:** hospital staff; your own notification only.\n\n**Response 200:** the notification.\n\n**Errors:** 404 not found (someone else's notification, or another hospital's, is 404 like an id that does not exist); 403 not hospital staff."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark All Read",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/notifications/mark-all-read/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "notifications",
+                "mark-all-read",
+                ""
+              ]
+            },
+            "description": "Mark every one of your unread notifications read.\n\n**Permissions:** hospital staff; your own only.\n\n**Response 200:** `{marked, unread_count}` (`unread_count` is 0).\n\n**Errors:** 401; 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Notification Preferences",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/notifications/preferences/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "notifications",
+                "preferences",
+                ""
+              ]
+            },
+            "description": "Your email choices.\n\n**Permissions:** hospital staff, for yourself.\n\n**Response 200:** `email_critical_alerts` (always `true`: High alerts and their escalations are always emailed when alert emails are on), `email_non_critical` (Medium-alert escalation emails), `updated_at`.\n\n**Errors:** 401; 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Update My Notification Preferences",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/notifications/preferences/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "notifications",
+                "preferences",
+                ""
+              ]
+            },
+            "description": "Mute (or unmute) non-critical email. Critical alert emails cannot be muted.\n\n**Permissions:** hospital staff, for yourself.\n\n**Optional:** `email_non_critical` (boolean). `email_critical_alerts` may be sent only as `true`.\n\n**Response 200:** as Get My Notification Preferences.\n\n**Errors:** 400 `email_critical_alerts: false` (\"Critical alert emails ... cannot be turned off.\"); 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email_non_critical\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "The bell icon (Phase 7): one feed per person. Every hospital-side role has its own rows; marking read marks only yours. Producers: join requests (every hospital-side role), alerts raised/worsened/escalated (the staff at the rung being told), lab reports to review and band silences (the pregnancy's care team, else the hospital admins). In-app notifications are always on; alert emails are separate (see Get Alert's `email_deliveries`). The old `/api/organization/me/notifications/` paths are aliases of these."
+    },
+    {
+      "name": "Public",
+      "item": [
+        {
+          "name": "Check Presence Link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/public/acknowledge-presence/?token={{presence_token}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "public",
+                "acknowledge-presence",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "token",
+                  "value": "{{presence_token}}"
+                }
+              ]
+            },
+            "description": "Look at a link without using it (mail scanners open links on their own, so only the POST uses it).\n\n**Permissions:** none (no sign-in); rate-limited per IP.\n\n**Required query:** `token`.\n\n**Response 200:** `{status: \"valid\", patient_first_name, hospital_name, contact_name}`.\n\n**Errors:** 409 already used; 410 expired (24 hours by default); 404 not a valid link.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Acknowledge Presence",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/public/acknowledge-presence/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "public",
+                "acknowledge-presence",
+                ""
+              ]
+            },
+            "description": "\"I am with her\": records on the alert (an `AlertEvent` of kind `family_present`, shown to her care team) that the family member is with her. Works once.\n\n**Permissions:** none (no sign-in); the signed one-time token is the only key; rate-limited per IP.\n\n**Required:** `token` (from the email link).\n\n**Response 200:** `{status: \"confirmed\", detail, confirmed_at}`.\n\n**Errors:** 409 already used; 410 expired; 404 not a valid link; 400 no token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{presence_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "No sign-in. The one-time \"I am with her\" link from a family alert email (Phase 7). The email links to the web app's `/i-am-with-her?token=...` page, which calls these."
+    },
+    {
       "name": "Sessions",
       "item": [
         {
@@ -6876,6 +7295,22 @@
     },
     {
       "key": "my_extraction_id",
+      "value": ""
+    },
+    {
+      "key": "presence_token",
+      "value": ""
+    },
+    {
+      "key": "emergency_contact_id",
+      "value": ""
+    },
+    {
+      "key": "my_emergency_contact_id",
+      "value": ""
+    },
+    {
+      "key": "my_notification_id",
       "value": ""
     }
   ]

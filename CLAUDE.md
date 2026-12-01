@@ -43,7 +43,10 @@ Patient → location__organization (never user__organization)
 Pregnancy / Reading / Alert / RiskAssessment → pregnancy__patient__location__organization
   (Pregnancy: patient__location__organization)
 Staff → user__organization
-SecondaryProvider, PatientJoinRequest, Device, DeviceEvent, OrganizationDeactivationRequest, Notification → organization
+SecondaryProvider, PatientJoinRequest, Device, DeviceEvent, OrganizationDeactivationRequest → organization
+Notification → organization (= recipient's; NULL for her pre-enrolment rows) + ALWAYS recipient=request.user
+EmailOutbox → organization (the alert's hospital); NotificationPreference → user only, NO RLS
+EmergencyContact → organization (= patient's hospital; NULL = on her account before enrolment)
 DeviceModel → none (platform band catalogue, no RLS, like geo)
 DataBound, DataBoundChange → organization (always set; + location XOR patient for narrower levels)
 MonitoringSession, MonitoringNote, PatientStatus, PatientAnalytics → patient__organization
@@ -65,7 +68,7 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ```bash
 uv sync
 uv run python manage.py migrate | createsuperuser | runserver
-uv run pytest [--create-db]               # full suite, real Postgres (~2250 tests, 5 skipped)
+uv run pytest [--create-db]               # full suite, real Postgres (~2300 tests, 5 skipped)
 uv run pytest momcare_platform/core -q    # faster core subset (~1220)
 uv run ruff check . ; uv run ruff format .
 uv run mypy momcare_platform
@@ -78,7 +81,7 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
 
 ## Architecture
 - `momcare_platform/core/` — `common` (no models: base classes, permissions, scoping, gating,
-  middleware, validators), `geo` (countries/admin areas reference data, Phase 1), `users`, `organization`, `locations`, `staff`, `patients`, `monitoring`
+  middleware, validators), `geo` (countries/admin areas reference data, Phase 1), `users`, `organization`, `locations`, `staff`, `patients`, `notifications` (Phase 7: per-person `Notification` — table still `organization_notification` —, `EmailOutbox`, `NotificationPreference`, the `channels.notify()` seam), `monitoring`
   (app_label **`clinical_notes`**), `analytics`, `ai` (OpenRouter client, patient AI summary,
   summary templates, provider config; default model `google/gemini-2.5-flash`), `platform_admin`
   (no models; its API is the AI-config endpoints under `/api/platform-admin/ai-config/…`; the
@@ -206,7 +209,7 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   rejected per window. `DeviceModel` catalogue (`/api/platform-admin/device-models/`): a band
   whose model is missing/retired/unvalidated still pairs, readings flagged `unverified_device`.
   Notices (`DeviceEvent`, low battery < 20%, no data > 4 h via `check_device_offline` beat/cron)
-  move to Phase 7's notification model. Owner = `Device.organization` (NGO owner: Phase 10A).
+  stay the condition (`my-device` `notices`); opening one also notifies her (and, offline, her care team). Owner = `Device.organization` (NGO owner: Phase 10A).
 - **Documents and OCR (Phase 6, `docs/design/2026-12-01-phase-6-documents-ocr-design.md`)**:
   uploads are checked on the bytes (`media/validation.py`: JPEG/PNG/WebP/PDF magic bytes, images
   ≤10 MB, PDFs ≤10 pages, EXIF stripped) and stored under random keys (`MOMCARE_MEDIA_STORAGE`:
@@ -225,8 +228,25 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   normal signal, carried forward); `reject` needs a reason she reads. The manual reading endpoint
   never accepts `source=lab_report`. Real-document OCR accuracy is **unmeasured** (99% only on
   synthetic printed documents).
-- **No email for alerts or low-confidence flags** — deliberately deleted (shared Resend quota).
-  Do not re-add without reading commit `da94b70`. In-portal alerts + `AlertEvent` audit remain.
+- **Notifications and alert email (Phase 7, `docs/design/2026-12-01-phase-7-notifications-design.md`)**:
+  every producer calls `core/notifications/channels.notify()` (in_app always; email; push/SMS are
+  unregistered stubs). Feeds are per person (`/api/notifications/`, her `/api/my-notifications/`;
+  `/api/organization/me/notifications/` = alias for the live portal). Alert emails returned only
+  with the P1 safeguards (commit `da94b70` removed the unguarded ones — shared Resend quota):
+  `MOMCARE_ALERT_EMAILS_ENABLED` (**off in production by default**), every email to
+  `MOMCARE_TEST_INBOX` when set (outside production a real backend without one sends no alert
+  email), one email per alert per recipient (`EmailOutbox.dedupe_key` + partial unique index),
+  every decision an outbox row shown as the alert's `email_deliveries`. Critical = High (cannot be
+  muted); non-critical = a Medium alert's escalation. Family: one email per High alert, only with
+  `family_alerts` consent, agreed text only (first name, plain-word reason, doctor's phone, one-time
+  24 h "I am with her" link → `/api/public/acknowledge-presence/`, GET looks, POST uses once →
+  `AlertEvent family_present`). Email bodies live only in `alerts/notifications.py` and are tested
+  for PHI. Low-confidence flags still send no email.
+- **Emergency contacts (Phase 7)**: `EmergencyContact` rows (several, one primary, last one cannot be
+  removed, soft delete) on her record, or on her account before enrolment (moved at enrolment).
+  The `emergency_contact_*` columns on Patient/PatientProfile are a deprecated **mirror of the
+  primary** — only `patients/emergency_contacts.py` writes either. Onboarding requires one only
+  under `MOMCARE_STRICT_ONBOARDING`. Her alert history: `GET /api/my-alerts/` (plain words only).
 - **Alert escalation** climbs only when the sweep runs: `manage.py escalate_alerts` (Railway cron,
   every 5 min) or the beat task `alerts.escalate_due_alerts` (every minute, under `bypass_rls()`);
   both write the escalation heartbeat `/health/` reports. Idempotent, tier computed from the clock.

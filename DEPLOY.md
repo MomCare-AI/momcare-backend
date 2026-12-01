@@ -272,7 +272,10 @@ browsers before others, which makes it look intermittent rather than broken.
 
 | Variable | Value |
 |---|---|
-| `DJANGO_MOMCARE_STRICT_ONBOARDING` | `true` once the portal's onboarding form sends `date_of_birth` and `first_visit_labs` (Phase 3). Default in production: off, so the live form keeps working. |
+| `DJANGO_MOMCARE_STRICT_ONBOARDING` | `true` once the portal's onboarding form sends `date_of_birth` and `first_visit_labs` (Phase 3) and at least one emergency contact (Phase 7). Default in production: off, so the live form keeps working. |
+| `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED` | Phase 7: `true` turns on High-alert / escalation emails to staff and family emails (with her `family_alerts` consent). **Default in production: off** — one Resend quota is shared by every hospital (commit `da94b70`); the alert's `email_deliveries` then say "skipped_disabled". Turn on only after checking the Resend plan. |
+| `DJANGO_MOMCARE_TEST_INBOX` | Phase 7: one address that receives **every** email instead of its recipient (the body names who it was for). Optional in production — set it together with the variable above to try alert emails on the live API without reaching real people, then unset it. Outside production it is the P1 test inbox (alert emails are not sent from a real mail backend without it). |
+| `DJANGO_MOMCARE_PRESENCE_LINK_HOURS` | Phase 7: how long the family "I am with her" link works. Default `24`. The link opens `DJANGO_FRONTEND_URL/i-am-with-her?token=…` (a web page still to be built). |
 | `DJANGO_MOBILE_REFRESH_TOKEN_DAYS` | Life of a patient-app refresh token, sliding on every refresh (Phase 4). Default `30`. |
 | `DJANGO_MOMCARE_MOBILE_APP_LINK_BASE` | Where links in **patient** emails (password reset, email confirmation) open: `momcare://` (default) or a universal link such as `https://momcare.solutions/app/`. Empty = web link only. Staff emails always use `DJANGO_FRONTEND_URL`. |
 | `DJANGO_MOMCARE_APP_MIN_SUPPORTED_VERSION` / `DJANGO_MOMCARE_APP_LATEST_VERSION` | Served by `GET /api/app/config/`; below the minimum the app must update. Default `1.0.0` / `1.0.0`. |

@@ -45,3 +45,9 @@ judge. On a fresh database (1 Dec 2026: 149 ok) the 4xx that remain are correct 
   Locally the OCR engine is the fake one (`engine: "fake"` in the responses).
 - **Example data tied to a generated plan:** Create Care Plan Adjustment names a food (`oats`) that
   the generated plan may not contain.
+- **Notifications (Phase 7):** Organization → Mark Notification Read (the pre-Phase-7 alias) answers 404: the feed is
+  per person since Phase 7 and the hospital admin has none at that point (the seed's High alert tells the provider),
+  so List Notifications saved no id. The Notifications folder runs later, after other folders have produced rows.
+  The seed adds an emergency contact with her `family_alerts` consent before its High reading, so the family email is
+  written (in memory, never sent) and `presence_token` lets the Public folder use the "I am with her" link once.
+
