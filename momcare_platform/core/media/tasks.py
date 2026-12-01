@@ -32,6 +32,16 @@ def run_extraction_task(extraction_id: str) -> None:
             run_extraction(extraction)
 
 
+@shared_task(name="ocr.heartbeat")
+def ocr_heartbeat_task() -> None:
+    """Phase 9: routed to the ``ocr`` queue (``ocr.*``) by its name, so only the
+    OCR worker runs it -- its timestamp is what the console's system health
+    shows as the OCR worker's last sign of life."""
+    from momcare_platform.core.common import heartbeat  # noqa: PLC0415
+
+    heartbeat.beat(heartbeat.OCR_WORKER)
+
+
 @shared_task(name="media.cleanup")
 def cleanup_media_task() -> dict:
     from momcare_platform.core.media.services import cleanup  # noqa: PLC0415

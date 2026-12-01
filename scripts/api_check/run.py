@@ -46,8 +46,17 @@ COLLECTIONS = {
 # (web) or the patient (mobile).
 FOLDER_ROLE = {
     "web": {
-        "Platform Admin": "platform_admin",
+        # Phase 9: every console folder runs as the platform admin.
+        "Platform Admin — AI Config": "platform_admin",
+        "Platform Admin — Overview": "platform_admin",
+        "Platform Admin — Hospitals": "platform_admin",
+        "Platform Admin — Deactivation Requests": "platform_admin",
+        "Platform Admin — Organizations": "platform_admin",
+        "Platform Admin — Activity": "platform_admin",
+        "Platform Admin — Users": "platform_admin",
         "Platform Admin — Device Models": "platform_admin",
+        "Platform Admin — Safety Net Reference": "platform_admin",
+        "Platform Admin — System Health": "platform_admin",
         "Alerts": "provider",
         "Readings & Risk": "provider",
         "Care Plans": "provider",

@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 from timezone_field import TimeZoneField
 
 from momcare_platform.core.common import regions
@@ -107,6 +108,18 @@ class Organization(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStamped
         blank=True,
         null=True,
     )
+    # Phase 9: the licence scan itself, stored the way every other document is
+    # (Phase 6 media: private storage, EXIF stripped, short-lived signed links).
+    # ``license_image`` above is the never-wired legacy column; nothing writes
+    # it, and it stays only so old rows keep their meaning. Replacing the scan
+    # points here at the new asset and soft-deletes the old one.
+    license_document = models.ForeignKey(
+        "media.MediaAsset",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     timezone = TimeZoneField(default="UTC")
     phone = models.CharField(max_length=20, blank=True)
     email = models.EmailField(blank=True)
@@ -154,26 +167,40 @@ class Organization(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStamped
             return self.confidence_threshold
         return settings.MOMCARE_DEFAULT_CONFIDENCE_THRESHOLD
 
-    def set_review_status(self, status: str, *, by=None, note: str = "", notify: bool = True) -> None:
-        """Record a platform-admin review decision, with who decided and when.
+    def set_review_status(
+        self,
+        status: str,
+        *,
+        by=None,
+        note: str = "",
+        notify: bool = True,
+        action: str = "",
+    ) -> OrganizationDecision | None:
+        """Record a review decision, with who decided, when and why.
 
-        Notifies the owner by default: an applicant who is told to wait for a
-        decision has no other way of learning one was made. Pass
-        ``notify=False`` for data migrations and backfills.
+        The low-level writer. It applies no transition rules: those, and the
+        "a reason is required" rule, live in ``organization/review.py``
+        (``decide``), which the platform-admin API and Django admin both call
+        (Phase 9). This method is still what both end in, so the side effects
+        below happen the same way whichever path made the decision:
+
+        - the review stamp, and ``review_note`` set to *this* decision's note
+          (even when blank: a stale reason from an earlier decision must never
+          look like the reason for this one);
+        - the default Location on approval;
+        - on a genuine change only: one email to the owner and one append-only
+          ``OrganizationDecision`` row. Re-applying the current status does
+          neither, so re-running an action never re-notifies.
+
+        Pass ``notify=False`` for data migrations and backfills. Returns the
+        decision row, or None when the status did not change.
         """
-        from django.utils import timezone  # noqa: PLC0415
-
-        from momcare_platform.core.common.mail import (  # noqa: PLC0415
-            send_application_approved,
-            send_application_rejected,
-        )
-
         previous = self.status
+        cleaned = (note or "").strip()
         self.status = status
         self.reviewed_at = timezone.now()
         self.reviewed_by = by
-        if note:
-            self.review_note = note
+        self.review_note = cleaned
         self.save(
             update_fields=["status", "reviewed_at", "reviewed_by", "review_note", "updated_at"],
         )
@@ -185,13 +212,41 @@ class Organization(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStamped
 
             ensure_default_location(self)
 
-        # Only on a genuine change, so re-running an action doesn't re-notify.
-        if not (notify and self.owner and previous != status):
-            return
+        if previous == status:
+            return None
+
+        email_status = ""
+        if notify and self.owner:
+            outcome = self._notify_owner_of_decision(previous, status, cleaned)
+            email_status = str(outcome) if outcome is not None else ""
+
+        return OrganizationDecision.objects.create(
+            organization=self,
+            action=action or OrganizationDecision.ACTION_STATUS_CHANGE,
+            from_status=previous,
+            to_status=status,
+            decided_by=by if getattr(by, "pk", None) else None,
+            decided_by_email=getattr(by, "email", "") or "",
+            note=cleaned,
+            email_status=email_status,
+        )
+
+    def _notify_owner_of_decision(self, previous: str, status: str, note: str):
+        """One email per genuine change (Phase 9 adds suspension and
+        reactivation; a hospital that loses access mid-day must be told why,
+        not discover it at the sign-in screen). Returns the ``EmailOutcome``,
+        or None when this change has no email (back to pending)."""
+        from momcare_platform.core.common import mail  # noqa: PLC0415
+
+        if status == self.STATUS_APPROVED and previous == self.STATUS_SUSPENDED:
+            return mail.send_hospital_reactivated(self.owner, self, note=note)
         if status == self.STATUS_APPROVED:
-            send_application_approved(self.owner, self)
-        elif status == self.STATUS_REJECTED:
-            send_application_rejected(self.owner, self, note=self.review_note)
+            return mail.send_application_approved(self.owner, self)
+        if status == self.STATUS_REJECTED:
+            return mail.send_application_rejected(self.owner, self, note=note)
+        if status == self.STATUS_SUSPENDED:
+            return mail.send_hospital_suspended(self.owner, self, note=note)
+        return None
 
     # ── Computed counts (no denormalization — always fresh) ───────────────────
     @property
@@ -227,6 +282,89 @@ class Organization(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStamped
         # account, and counting via ``user__organization`` silently reported
         # zero for every patient enrolled without one.
         return Patient.objects.filter(is_active=True, location__organization=self).count()
+
+
+class AppendOnlyModel(models.Model):
+    """A row that is written once and never changed or removed.
+
+    The ORM half of the guarantee: ``save()`` on an existing row and
+    ``delete()`` raise. The database half is a trigger (see the migration that
+    creates each table) that refuses UPDATE and DELETE outright, so a queryset
+    ``.update()``, a raw query or a future admin form cannot get round it.
+    """
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            msg = f"{type(self).__name__} is append-only; write a new row instead."
+            raise RuntimeError(msg)
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        msg = f"{type(self).__name__} is append-only and is never deleted."
+        raise RuntimeError(msg)
+
+
+class OrganizationDecision(UUIDPrimaryKeyModel, AppendOnlyModel):
+    """One review decision on one hospital: from which status to which, by
+    whom, when and why (Phase 9).
+
+    Before this table only the latest decision existed (``reviewed_by``,
+    ``reviewed_at`` and ``review_note`` on ``Organization``), so a reject
+    followed by an approve erased the record of the rejection. Now every
+    genuine change appends a row here, written by
+    ``Organization.set_review_status`` whichever path decided. Tenant data
+    (RLS on ``organization_id``), though only the platform admin reads it.
+
+    ``decided_by_email`` is a copy taken at the time, so the history still says
+    who decided if that account is later renamed.
+    """
+
+    ACTION_APPROVE = "approve"
+    ACTION_REJECT = "reject"
+    ACTION_SUSPEND = "suspend"
+    ACTION_REACTIVATE = "reactivate"
+    # A status written without going through the review rules: data fixes and
+    # older code paths. Kept distinct so the history never pretends a rule ran.
+    ACTION_STATUS_CHANGE = "status_change"
+    ACTION_CHOICES = [
+        (ACTION_APPROVE, "Approved"),
+        (ACTION_REJECT, "Rejected"),
+        (ACTION_SUSPEND, "Suspended"),
+        (ACTION_REACTIVATE, "Reactivated"),
+        (ACTION_STATUS_CHANGE, "Status changed"),
+    ]
+
+    organization = models.ForeignKey(
+        "organization.Organization",
+        on_delete=models.PROTECT,
+        related_name="decisions",
+    )
+    action = models.CharField(max_length=20, choices=ACTION_CHOICES)
+    from_status = models.CharField(max_length=20, choices=Organization.STATUS_CHOICES)
+    to_status = models.CharField(max_length=20, choices=Organization.STATUS_CHOICES)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    decided_by_email = models.CharField(max_length=254, blank=True)
+    note = models.TextField(blank=True)
+    # What became of the owner's email: sent / queued / failed, or blank when
+    # none was due (notify=False, no owner, or a change with no email).
+    email_status = models.CharField(max_length=10, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        default_permissions = ("add", "view")
+
+    def __str__(self) -> str:
+        return f"{self.organization_id}: {self.from_status} -> {self.to_status}"
 
 
 class ModuleRegistry(UUIDPrimaryKeyModel):

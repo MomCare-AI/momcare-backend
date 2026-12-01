@@ -1,10 +1,12 @@
 from rest_framework import status
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalAdmin
+from momcare_platform.core.media.validation import UploadRejected
 from momcare_platform.core.organization.api.serializers import (
     AuditLogSerializer,
     OrganizationConfidenceThresholdSerializer,
@@ -13,7 +15,11 @@ from momcare_platform.core.organization.api.serializers import (
     OrganizationSerializer,
 )
 from momcare_platform.core.organization.models import AuditLog
-from momcare_platform.core.organization.services import DeactivationRequestError, request_deactivation
+from momcare_platform.core.organization.services import (
+    DeactivationRequestError,
+    request_deactivation,
+    store_license_document,
+)
 
 NO_HOSPITAL = {"detail": "This account is not attached to a hospital."}
 
@@ -175,3 +181,56 @@ class OrganizationAuditLogView(APIView):
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(queryset.order_by("-timestamp"), request, view=self)
         return paginator.get_paginated_response(AuditLogSerializer(page, many=True).data)
+
+
+class OrganizationLicenseImageView(APIView):
+    """The hospital's licence scan (Phase 9).
+
+    - ``GET``  -- any member of the hospital: whether one is on file, and a
+      short-lived signed link to view it (``link`` is null when none is).
+    - ``POST`` -- hospital_admin only, multipart ``file``: upload or replace
+      it. JPEG, PNG, WebP or PDF, checked by its bytes (Phase 6 media rules).
+
+    Scoped by ``request.user.organization`` -- there is no id in the URL to
+    tamper with -- and the document itself sits under media RLS on the same
+    hospital. The platform admin views it from the hospital's review page.
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request):
+        org = request.user.organization
+        if org is None:
+            return Response(NO_HOSPITAL, status=status.HTTP_404_NOT_FOUND)
+        return Response(license_image_payload(org, request))
+
+    def post(self, request):
+        org = request.user.organization
+        if org is None:
+            return Response(NO_HOSPITAL, status=status.HTTP_404_NOT_FOUND)
+        if not IsHospitalAdmin().has_permission(request, self):
+            return Response(
+                {"detail": "Only a hospital administrator can update this."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        uploaded = request.FILES.get("file")
+        if uploaded is None:
+            return Response({"file": ["Choose a file to upload."]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            store_license_document(org, uploaded, by=request.user)
+        except UploadRejected as exc:
+            return Response({"file": [str(exc)], "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(license_image_payload(org, request), status=status.HTTP_201_CREATED)
+
+
+def license_image_payload(org, request) -> dict:
+    """``{uploaded, uploaded_at, link}`` for a hospital's licence scan; ``link``
+    is a fresh signed link (``media/links.py``) or null. Minting a link writes
+    an AuditLog row, so who viewed the licence is on record."""
+    from momcare_platform.core.media import links  # noqa: PLC0415
+
+    document = org.license_document
+    if document is None or not document.has_file:
+        return {"uploaded": False, "uploaded_at": None, "link": None}
+    return {"uploaded": True, "uploaded_at": document.created_at, "link": links.mint_link(document, request=request)}

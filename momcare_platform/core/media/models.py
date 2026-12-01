@@ -55,11 +55,15 @@ class MediaAsset(UUIDPrimaryKeyModel, TimeStampedModel):
     CATEGORY_PREGNANCY_RECORD = "pregnancy_record"
     CATEGORY_LAB_REPORT = "lab_report"
     CATEGORY_OTHER = "other"
+    # Phase 9: a hospital's licence scan, the evidence a platform admin checks
+    # before approving it. Hospital-owned, never on a patient record.
+    CATEGORY_HOSPITAL_LICENCE = "hospital_licence"
     CATEGORY_CHOICES = [
         (CATEGORY_ID_DOCUMENT, "Identity document"),
         (CATEGORY_PREGNANCY_RECORD, "Previous pregnancy record"),
         (CATEGORY_LAB_REPORT, "Lab report"),
         (CATEGORY_OTHER, "Other document"),
+        (CATEGORY_HOSPITAL_LICENCE, "Hospital licence"),
     ]
 
     # Why it was uploaded, which decides its lifecycle.

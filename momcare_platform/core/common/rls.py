@@ -70,5 +70,13 @@ def bypass_rls() -> Iterator[None]:
         # bypass opened for one uniqueness check stayed on for the rest of
         # the request (found and fixed in Phase 1). Restored rather than
         # forced off, so a nested bypass does not end its parent's.
+        #
+        # Phase 9: unless the block was marked for rollback without raising
+        # (DRF does this for a 4xx answered inside a view that runs wholly in
+        # this bypass -- the platform console). No query may run then, and
+        # none is needed: leaving the atomic block rolls back to its
+        # savepoint, which undoes the SET LOCAL with everything else.
+        if connection.needs_rollback:
+            return
         with connection.cursor() as cursor:
             cursor.execute("SELECT set_config('app.rls_bypass', %s, true)", [previous])

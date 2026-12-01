@@ -273,6 +273,10 @@ class AuthSession(UUIDPrimaryKeyModel):
     REVOKED_PASSWORD = "password_changed"
     REVOKED_REPLAY = "refresh_token_replayed"
     REVOKED_ORG_ACCESS = "organization_access_denied"
+    # Phase 9: platform-admin governance and two-factor changes.
+    REVOKED_BY_PLATFORM_ADMIN = "revoked_by_platform_admin"
+    REVOKED_ACCOUNT_SUSPENDED = "account_suspended"
+    REVOKED_MFA_CHANGED = "two_factor_changed"
     REVOKED_CHOICES = [
         (REVOKED_LOGOUT, "Signed out"),
         (REVOKED_BY_USER, "Signed out from another device"),
@@ -280,6 +284,9 @@ class AuthSession(UUIDPrimaryKeyModel):
         (REVOKED_PASSWORD, "Password changed or reset"),
         (REVOKED_REPLAY, "Refresh token used twice"),
         (REVOKED_ORG_ACCESS, "Hospital access withdrawn"),
+        (REVOKED_BY_PLATFORM_ADMIN, "Signed out by the platform team"),
+        (REVOKED_ACCOUNT_SUSPENDED, "Account suspended"),
+        (REVOKED_MFA_CHANGED, "Two-factor sign-in changed"),
     ]
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="auth_sessions")
@@ -298,6 +305,11 @@ class AuthSession(UUIDPrimaryKeyModel):
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True)
     revoked_reason = models.CharField(max_length=30, choices=REVOKED_CHOICES, blank=True)
+    # Phase 9: this sign-in passed a second factor (TOTP or a recovery code).
+    # What MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED checks on every platform-admin
+    # request, through the token's ``sid`` claim -- a property of the session,
+    # so it survives refresh-token rotation without a claim to copy forward.
+    mfa_verified = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["-last_used_at"]
@@ -309,3 +321,49 @@ class AuthSession(UUIDPrimaryKeyModel):
     @property
     def is_active(self) -> bool:
         return self.revoked_at is None and self.expires_at > timezone.now()
+
+
+class TOTPDevice(UUIDPrimaryKeyModel):
+    """One authenticator app enrolled for one account (Phase 9, RFC 6238).
+
+    Only platform admins can enrol (``core/users/mfa.py``); once confirmed,
+    every sign-in of that account needs a code. ``last_used_step`` is the
+    30-second time step of the last accepted code, so the same code cannot be
+    used twice (RFC 6238 section 5.2).
+
+    The secret is stored as is (base32): a TOTP secret has to be readable to
+    check a code. The table has a platform-only RLS policy (only a
+    ``bypass_rls()`` path can read it, never a hospital session) and the
+    secret is shown once, at setup. Encryption at rest is a Phase 13 item.
+    """
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="totp_device")
+    secret = models.CharField(max_length=64)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_used_step = models.BigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:
+        return f"TOTP for {self.user_id} ({'confirmed' if self.confirmed_at else 'pending'})"
+
+    @property
+    def is_confirmed(self) -> bool:
+        return self.confirmed_at is not None
+
+
+class MFARecoveryCode(UUIDPrimaryKeyModel):
+    """A single-use fallback for a lost phone (Phase 9).
+
+    Only the SHA-256 of the code is kept. A plain hash is enough here, unlike a
+    password: each code is 64 random bits, so there is nothing to guess from a
+    dictionary, and a lookup by hash keeps verification one indexed query
+    instead of ten slow password-hash checks.
+    """
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mfa_recovery_codes")
+    code_hash = models.CharField(max_length=64, unique=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "used_at"])]

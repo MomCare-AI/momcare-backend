@@ -52,6 +52,11 @@ class OrganizationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seria
         decimal_places=3,
         read_only=True,
     )
+    # Phase 9: whether a licence scan is on file, and when it was uploaded. The
+    # file itself is only ever reached through a short-lived signed link
+    # (``organization/me/license-image/``), never a URL in this payload.
+    has_license_image = serializers.SerializerMethodField()
+    license_image_uploaded_at = serializers.SerializerMethodField()
 
     class Meta:
         model = Organization
@@ -60,6 +65,8 @@ class OrganizationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seria
             "name",
             "license_number",
             "license_image",
+            "has_license_image",
+            "license_image_uploaded_at",
             "status",
             "status_display",
             "reviewed_at",
@@ -106,6 +113,14 @@ class OrganizationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seria
             "effective_confidence_threshold",
             "created_at",
         ]
+
+    def get_has_license_image(self, obj) -> bool:
+        document = obj.license_document
+        return document is not None and document.has_file
+
+    def get_license_image_uploaded_at(self, obj):
+        document = obj.license_document
+        return document.created_at if document is not None and document.has_file else None
 
 
 class OrganizationDeactivationRequestSerializer(serializers.ModelSerializer):

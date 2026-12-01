@@ -96,3 +96,35 @@ def dismiss_deactivation_request(deactivation_request, *, by, note: str = "") ->
         update_fields=["status", "reviewed_by", "reviewed_at", "review_note", "updated_at"],
     )
     return deactivation_request
+
+
+def store_license_document(organization, uploaded, *, by):
+    """Phase 9: keep a hospital's licence scan as a private document.
+
+    Stored through the Phase 6 media module (bytes checked by magic number,
+    EXIF stripped, private storage, signed short-lived links), owned by the
+    hospital and attached at once -- it is evidence, not a pre-fill upload that
+    expires. A replacement soft-deletes the previous scan rather than erasing
+    it: what the reviewer saw at the time stays recorded until the media
+    cleanup's grace period ends.
+
+    Raises ``media.validation.UploadRejected`` for a file that cannot be stored.
+    """
+    from momcare_platform.core.media import services as media_services  # noqa: PLC0415
+    from momcare_platform.core.media.models import MediaAsset  # noqa: PLC0415
+
+    asset = media_services.store_upload(
+        uploaded,
+        category=MediaAsset.CATEGORY_HOSPITAL_LICENCE,
+        purpose=MediaAsset.PURPOSE_RECORD,
+        uploaded_by=by,
+        organization=organization,
+        description="Hospital licence",
+        attached=True,
+    )
+    previous = organization.license_document
+    organization.license_document = asset
+    organization.save(update_fields=["license_document", "updated_at"])
+    if previous is not None and previous.pk != asset.pk and not previous.is_deleted:
+        media_services.soft_delete(previous, by=by)
+    return asset

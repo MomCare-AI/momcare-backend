@@ -84,7 +84,10 @@ class UploadSerializer(serializers.Serializer):
 
 class PatientDocumentUploadSerializer(UploadSerializer):
     patient = serializers.UUIDField()
-    category = serializers.ChoiceField(choices=MediaAsset.CATEGORY_CHOICES)
+    # A hospital's licence is not a patient document (Phase 9 has its own upload).
+    category = serializers.ChoiceField(
+        choices=[c for c in MediaAsset.CATEGORY_CHOICES if c[0] != MediaAsset.CATEGORY_HOSPITAL_LICENCE]
+    )
     description = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
 

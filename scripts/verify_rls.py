@@ -470,6 +470,24 @@ def main() -> int:
                         text="x",
                         created_by=clinician,
                     )
+                # Phase 9: one review decision per hospital (tenant table), and
+                # the platform-only tables: an audit row naming hospital A, a
+                # TOTP device and a recovery code. No hospital session may see
+                # any of the platform-only rows, not even hospital A's.
+                from momcare_platform.core.organization.models import OrganizationDecision  # noqa: PLC0415
+                from momcare_platform.core.platform_admin.models import PlatformAuditLog  # noqa: PLC0415
+                from momcare_platform.core.users.models import MFARecoveryCode, TOTPDevice  # noqa: PLC0415
+
+                for org_id in (ours, theirs):
+                    OrganizationDecision.objects.create(
+                        organization_id=org_id, action="approve", from_status="pending", to_status="approved"
+                    )
+                PlatformAuditLog.objects.create(
+                    action="hospital.approve", target_type="organization", target_id=str(ours), organization_id=ours
+                )
+                totp_owner = User.objects.create_user(email="totp@rls-verify.test", password=PASSWORD)
+                TOTPDevice.objects.create(user=totp_owner, secret="JBSWY3DPEHPK3PXP")
+                MFARecoveryCode.objects.create(user=totp_owner, code_hash="0" * 64)
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -525,6 +543,8 @@ def main() -> int:
                         "appointments_availabilityslot",
                         "appointments_appointment",
                         "guidance_patientinstruction",
+                        # Phase 9: the hospital review history.
+                        "organization_organizationdecision",
                         "care_plans_careplan",
                         "care_plans_careplansectionversion",
                         "care_plans_careplanadjustment",
@@ -648,6 +668,42 @@ def main() -> int:
                             f"{table}: her pre-enrolment row is hidden from a hospital session, reachable by bypass",
                             as_hospital == 0 and as_bypass >= 1,
                         )
+
+                # Phase 9: the platform-only tables -- zero rows unscoped AND
+                # scoped to a hospital (even the hospital a row names), every
+                # row through the bypass; and append-only even for the bypass.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+                    for table in (
+                        "platform_admin_platformauditlog",
+                        "users_totpdevice",
+                        "users_mfarecoverycode",
+                    ):
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT count(*) FROM " + table)
+                        unscoped = cur.fetchone()[0]
+                        cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(ours)])
+                        cur.execute("SELECT count(*) FROM " + table)
+                        scoped = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                        cur.execute("SELECT count(*) FROM " + table)
+                        bypassed = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        check(
+                            f"{table}: platform-only -- unscoped 0, hospital A 0, bypass sees its rows",
+                            unscoped == 0 and scoped == 0 and bypassed >= 1,
+                        )
+                    for table in ("platform_admin_platformauditlog", "organization_organizationdecision"):
+                        refused = False
+                        try:
+                            cur.execute("BEGIN")
+                            cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                            cur.execute("UPDATE " + table + " SET note = 'rewritten'")
+                        except psycopg.errors.InsufficientPrivilege:
+                            refused = True
+                        conn.rollback()
+                        check(f"{table}: append-only, an UPDATE is refused even through the bypass", refused)
 
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
                     cur.execute("BEGIN")

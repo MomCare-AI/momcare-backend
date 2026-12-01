@@ -37,10 +37,62 @@ class HasRole(BasePermission):
         return user_role_code(user) in self.allowed_roles
 
 
-class IsPlatformAdmin(HasRole):
-    """Momcare's own staff — sees across every hospital."""
+class IsPlatformAdminAccount(HasRole):
+    """The platform-admin role alone, with no two-factor condition. Only for
+    the endpoints a platform admin needs in order to *set up* two-factor sign-in
+    (``/api/auth/mfa/...``); everything else uses ``IsPlatformAdmin``."""
 
     allowed_roles = frozenset({settings.ROLE_PLATFORM_ADMIN})
+
+
+def session_passed_mfa(request) -> bool:
+    """Did this request's sign-in session pass a second factor? Read from the
+    session named by the token's ``sid`` claim (Phase 4/9); a request with no
+    session (Django session auth, a pre-sessions token) has not."""
+    from django.apps import apps  # noqa: PLC0415
+
+    from momcare_platform.core.common.jwt_auth import SESSION_CLAIM  # noqa: PLC0415
+
+    token = getattr(request, "auth", None)
+    try:
+        session_id = token.get(SESSION_CLAIM) if token is not None else None
+    except AttributeError:
+        return False
+    if not session_id:
+        return False
+    auth_session = apps.get_model("users", "AuthSession")
+    try:
+        return auth_session.objects.filter(pk=session_id, user=request.user, mfa_verified=True).exists()
+    except ValueError, TypeError:
+        return False
+
+
+class IsPlatformAdmin(IsPlatformAdminAccount):
+    """Momcare's own staff — sees across every hospital.
+
+    Phase 9: with ``MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED`` on, the role is not
+    enough -- the session must also have passed two-factor sign-in, so an
+    account that never enrolled is refused (with ``code: mfa_required``) until
+    it enrols (confirming marks the current session) or signs in with a code. Off, a password session works as
+    before; an *enrolled* account still cannot get a session without a code
+    (the login step-up), so enforcement is per account either way.
+    """
+
+    def has_permission(self, request, view) -> bool:
+        if not super().has_permission(request, view):
+            return False
+        if not getattr(settings, "MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED", False):
+            return True
+        if session_passed_mfa(request):
+            return True
+        self.message = {
+            "detail": (
+                "Two-factor sign-in is required for the platform console. Set it up "
+                "(/api/auth/mfa/setup/ then /api/auth/mfa/confirm/), or sign in again with your code."
+            ),
+            "code": "mfa_required",
+        }
+        return False
 
 
 class IsHospitalAdmin(HasRole):

@@ -55,6 +55,7 @@ from momcare_platform.core.organization.api.views import (
     OrganizationAuditLogView,
     OrganizationConfidenceThresholdView,
     OrganizationDeactivationRequestView,
+    OrganizationLicenseImageView,
 )
 from momcare_platform.core.patients.api.consent_views import (
     MyConsentDetailView,
@@ -85,6 +86,24 @@ from momcare_platform.core.patients.api.views import (
     PatientWorklistView,
     PregnancyDetailView,
     PregnancyListCreateView,
+)
+from momcare_platform.core.platform_admin.api.console_views import (
+    AccountActionView,
+    AccountDetailView,
+    AccountListView,
+    ActivityListView,
+    ApplicationListView,
+    DeactivationRequestDecisionView,
+    DeactivationRequestDetailView,
+    DeactivationRequestListView,
+    HospitalDecisionView,
+    HospitalDetailView,
+    HospitalLicenseImageView,
+    HospitalListView,
+    OrganizationDirectoryView,
+    OverviewView,
+    PlatformSettingsView,
+    SystemHealthView,
 )
 from momcare_platform.core.platform_admin.api.views import (
     AIAvailableModelsView,
@@ -119,6 +138,14 @@ from momcare_platform.core.users.api.auth import (
     ResetPasswordView,
     VerifyPatientEmailView,
     VerifyResetTokenView,
+)
+from momcare_platform.core.users.api.mfa_views import (
+    MFAConfirmView,
+    MFADisableView,
+    MFARecoveryCodesView,
+    MFASetupView,
+    MFAStatusView,
+    MFAVerifyView,
 )
 from momcare_platform.core.users.api.session_views import (
     MySessionListView,
@@ -299,6 +326,13 @@ auth_urlpatterns = [
     re_path(r"^auth/me/?$", MeView.as_view(), name="auth-me"),
     # Sign-in sessions (Phase 4): one per refresh-token family, always the
     # caller's own. revoke-all before the id route so it is not read as an id.
+    # Phase 9: two-factor sign-in (TOTP) for platform admins.
+    re_path(r"^auth/mfa/?$", MFAStatusView.as_view(), name="auth-mfa-status"),
+    re_path(r"^auth/mfa/setup/?$", MFASetupView.as_view(), name="auth-mfa-setup"),
+    re_path(r"^auth/mfa/confirm/?$", MFAConfirmView.as_view(), name="auth-mfa-confirm"),
+    re_path(r"^auth/mfa/recovery-codes/?$", MFARecoveryCodesView.as_view(), name="auth-mfa-recovery-codes"),
+    re_path(r"^auth/mfa/disable/?$", MFADisableView.as_view(), name="auth-mfa-disable"),
+    re_path(r"^auth/mfa/verify/?$", MFAVerifyView.as_view(), name="auth-mfa-verify"),
     re_path(r"^auth/sessions/?$", MySessionListView.as_view(), name="auth-sessions"),
     re_path(r"^auth/sessions/revoke-all/?$", MySessionRevokeAllView.as_view(), name="auth-sessions-revoke-all"),
     re_path(
@@ -367,6 +401,12 @@ core_urlpatterns = [
         r"^organization/me/audit-log/?$",
         OrganizationAuditLogView.as_view(),
         name="organization-audit-log",
+    ),
+    # Phase 9: the hospital's licence scan (private; signed links only).
+    re_path(
+        r"^organization/me/license-image/?$",
+        OrganizationLicenseImageView.as_view(),
+        name="organization-license-image",
     ),
     # The bell icon (Phase 7: per person). /notifications/ is the feed; the two
     # organization/me/notifications routes are the pre-Phase-7 paths the live
@@ -803,10 +843,104 @@ core_urlpatterns = [
         AlertResolveView.as_view(),
         name="alert-resolve",
     ),
-    # Platform admin API — AI config is the first real endpoint here (see
-    # docs/design/2026-09-27-ai-summary-design.md). Reviewing organizations/
-    # deactivation requests still goes through Django admin
-    # (OrganizationAdmin, OrganizationDeactivationRequestAdmin) — unaffected.
+    # Platform admin console (Phase 9): cross-tenant by design, every view
+    # under bypass_rls() and IsPlatformAdmin (core/platform_admin/api/
+    # console_views.py). Django admin stays as a fallback; both call the same
+    # services (organization/review.py, platform_admin/services.py).
+    re_path(r"^platform-admin/overview/?$", OverviewView.as_view(), name="platform-admin-overview"),
+    re_path(r"^platform-admin/applications/?$", ApplicationListView.as_view(), name="platform-admin-applications"),
+    # Phase 10A adds platform-admin/ngos/... (NGO applications are their own
+    # model) and merges them into applications/ above.
+    re_path(r"^platform-admin/hospitals/?$", HospitalListView.as_view(), name="platform-admin-hospitals"),
+    re_path(
+        r"^platform-admin/hospitals/(?P<organization_id>[0-9a-f-]{36})/?$",
+        HospitalDetailView.as_view(),
+        name="platform-admin-hospital-detail",
+    ),
+    re_path(
+        r"^platform-admin/hospitals/(?P<organization_id>[0-9a-f-]{36})/license-image/?$",
+        HospitalLicenseImageView.as_view(),
+        name="platform-admin-hospital-license-image",
+    ),
+    re_path(
+        r"^platform-admin/hospitals/(?P<organization_id>[0-9a-f-]{36})/approve/?$",
+        HospitalDecisionView.as_view(decision_action="approve"),
+        name="platform-admin-hospital-approve",
+    ),
+    re_path(
+        r"^platform-admin/hospitals/(?P<organization_id>[0-9a-f-]{36})/reject/?$",
+        HospitalDecisionView.as_view(decision_action="reject"),
+        name="platform-admin-hospital-reject",
+    ),
+    re_path(
+        r"^platform-admin/hospitals/(?P<organization_id>[0-9a-f-]{36})/suspend/?$",
+        HospitalDecisionView.as_view(decision_action="suspend"),
+        name="platform-admin-hospital-suspend",
+    ),
+    re_path(
+        r"^platform-admin/hospitals/(?P<organization_id>[0-9a-f-]{36})/reactivate/?$",
+        HospitalDecisionView.as_view(decision_action="reactivate"),
+        name="platform-admin-hospital-reactivate",
+    ),
+    re_path(
+        r"^platform-admin/organizations/?$",
+        OrganizationDirectoryView.as_view(),
+        name="platform-admin-organizations",
+    ),
+    re_path(
+        r"^platform-admin/organizations/(?P<organization_id>[0-9a-f-]{36})/?$",
+        HospitalDetailView.as_view(),
+        name="platform-admin-organization-detail",
+    ),
+    re_path(
+        r"^platform-admin/deactivation-requests/?$",
+        DeactivationRequestListView.as_view(),
+        name="platform-admin-deactivation-requests",
+    ),
+    re_path(
+        r"^platform-admin/deactivation-requests/(?P<request_id>[0-9a-f-]{36})/?$",
+        DeactivationRequestDetailView.as_view(),
+        name="platform-admin-deactivation-request-detail",
+    ),
+    re_path(
+        r"^platform-admin/deactivation-requests/(?P<request_id>[0-9a-f-]{36})/approve/?$",
+        DeactivationRequestDecisionView.as_view(approve=True),
+        name="platform-admin-deactivation-request-approve",
+    ),
+    re_path(
+        r"^platform-admin/deactivation-requests/(?P<request_id>[0-9a-f-]{36})/dismiss/?$",
+        DeactivationRequestDecisionView.as_view(approve=False),
+        name="platform-admin-deactivation-request-dismiss",
+    ),
+    re_path(r"^platform-admin/activity/?$", ActivityListView.as_view(), name="platform-admin-activity"),
+    re_path(r"^platform-admin/users/?$", AccountListView.as_view(), name="platform-admin-users"),
+    re_path(
+        r"^platform-admin/users/(?P<user_id>[0-9a-f-]{36})/?$",
+        AccountDetailView.as_view(),
+        name="platform-admin-user-detail",
+    ),
+    re_path(
+        r"^platform-admin/users/(?P<user_id>[0-9a-f-]{36})/suspend/?$",
+        AccountActionView.as_view(decision_action="suspend"),
+        name="platform-admin-user-suspend",
+    ),
+    re_path(
+        r"^platform-admin/users/(?P<user_id>[0-9a-f-]{36})/reactivate/?$",
+        AccountActionView.as_view(decision_action="reactivate"),
+        name="platform-admin-user-reactivate",
+    ),
+    re_path(
+        r"^platform-admin/users/(?P<user_id>[0-9a-f-]{36})/force-password-reset/?$",
+        AccountActionView.as_view(decision_action="force-password-reset"),
+        name="platform-admin-user-force-password-reset",
+    ),
+    re_path(
+        r"^platform-admin/users/(?P<user_id>[0-9a-f-]{36})/revoke-sessions/?$",
+        AccountActionView.as_view(decision_action="revoke-sessions"),
+        name="platform-admin-user-revoke-sessions",
+    ),
+    re_path(r"^platform-admin/system-health/?$", SystemHealthView.as_view(), name="platform-admin-system-health"),
+    re_path(r"^platform-admin/settings/?$", PlatformSettingsView.as_view(), name="platform-admin-settings"),
     # Phase 5: the band-model catalogue (MC-005).
     re_path(
         r"^platform-admin/device-models/?$",

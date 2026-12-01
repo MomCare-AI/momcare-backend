@@ -66,6 +66,8 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Create Symptom Report": [("my_symptom_report_id", "b.id")],
     "Book Appointment": [("my_appointment_id", "b.id")],
     "Reschedule My Appointment": [("my_appointment_id", "b.id")],
+    # Phase 9: a two-factor login hands back an mfa_token for Verify Two-Factor Code.
+    "Login": [("mfa_token", "b.mfa_token")],
     # Always overwritten (a session id from another account would only be a
     # 404), preferring a session other than the one running the collection.
     "List My Sessions": [
@@ -89,6 +91,11 @@ LISTS: dict[str, list[tuple[str, str]]] = {
     "List Today's Doses": [("dose_id", "b.doses && b.doses[0] && b.doses[0].id")],
     "Get My Exercise": [("exercise_item_key", "b.items && b.items[0] && b.items[0].item_key")],
     "List My Instructions": [("my_instruction_id", "b.results && b.results[0] && b.results[0].id")],
+    # Phase 9: the console's ids, when the seed did not provide them.
+    "List Hospitals": [("pending_hospital_id", "b.results && b.results[0] && b.results[0].id")],
+    "List Deactivation Requests": [
+        ("deactivation_request_id", "b.results && b.results[0] && b.results[0].id"),
+    ],
     "List Platform Summary Templates": [
         ("template_id", "(b.results || b)[0] && (b.results || b)[0].id"),
     ],

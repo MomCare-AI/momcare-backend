@@ -19,6 +19,9 @@ from django.utils import timezone
 
 WORKER = "worker"
 ESCALATION = "escalation"
+# Phase 9: the OCR worker consumes only the ``ocr`` queue, so the default
+# worker's heartbeat says nothing about it; beat sends it its own.
+OCR_WORKER = "ocr_worker"
 
 # Long enough that a stopped clock is reported as stale (with its age) rather
 # than vanishing into "never" -- a week of silence is still worth seeing.

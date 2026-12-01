@@ -200,6 +200,44 @@ def send_application_rejected(user, organization, note: str = "") -> EmailOutcom
     )
 
 
+def send_hospital_suspended(user, organization, note: str = "") -> EmailOutcome:
+    """Phase 9: a suspension used to send nothing, so a hospital found out at
+    the sign-in screen, mid-shift, with no reason given. The reason is
+    required for a suspension (``organization/review.py``) and is quoted."""
+    reason = f"\nReason given:\n{note}\n" if note else ""
+    return _send(
+        subject=f"MomCare: access for {organization.name} has been suspended",
+        body=(
+            f"Hello {user.first_name or 'there'},\n\n"
+            f"Access to MomCare for {organization.name} has been suspended by the platform "
+            "team. Nobody at the hospital can sign in until it is restored.\n"
+            f"{reason}\n"
+            "Patient records are kept unchanged while access is suspended.\n\n"
+            f"To resolve this, contact {SUPPORT_EMAIL}.\n\n"
+            "— The MomCare team"
+        ),
+        to=user.email,
+    )
+
+
+def send_hospital_reactivated(user, organization, note: str = "") -> EmailOutcome:
+    """The suspension was lifted. Not the approval email: that one tells a new
+    hospital to start onboarding staff, which this hospital already did."""
+    extra = f"\nNote from the platform team:\n{note}\n" if note else ""
+    return _send(
+        subject=f"MomCare: access for {organization.name} has been restored",
+        body=(
+            f"Hello {user.first_name or 'there'},\n\n"
+            f"The suspension of {organization.name} has been lifted. You and your team can "
+            "sign in to MomCare again.\n"
+            f"{extra}\n"
+            f"If you have any questions, contact {SUPPORT_EMAIL}.\n\n"
+            "— The MomCare team"
+        ),
+        to=user.email,
+    )
+
+
 def _invite_hours() -> int:
     from momcare_platform.core.users.tokens import invite_lifetime_hours  # noqa: PLC0415
 

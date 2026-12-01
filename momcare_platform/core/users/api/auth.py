@@ -2,14 +2,12 @@ from typing import ClassVar
 
 from django.conf import settings
 from django.contrib.auth import authenticate
-from django.contrib.auth.tokens import default_token_generator
 from django.db import transaction
 from django.utils.decorators import method_decorator
-from django.utils.encoding import force_bytes
-from django.utils.http import urlsafe_base64_encode
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -17,12 +15,14 @@ from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.settings import api_settings as simplejwt_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from momcare_platform.core.common.links import mobile_app_link
-from momcare_platform.core.common.mail import send_application_received, send_email_otp, send_password_reset
+from momcare_platform.core.common.mail import send_application_received, send_email_otp
 from momcare_platform.core.common.permissions import user_role_code
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.throttling import AUTH_THROTTLES, LoginFailureLimiter
+from momcare_platform.core.media.validation import UploadRejected
+from momcare_platform.core.organization.services import store_license_document
 from momcare_platform.core.patients import profile as patient_profile
+from momcare_platform.core.users import mfa
 from momcare_platform.core.users import sessions as auth_sessions
 from momcare_platform.core.users.api.serializers import (
     ForgotPasswordSerializer,
@@ -35,6 +35,7 @@ from momcare_platform.core.users.api.serializers import (
     VerifyResetTokenSerializer,
 )
 from momcare_platform.core.users.models import AuthSession, User
+from momcare_platform.core.users.passwords import send_reset_link
 
 REFRESH_COOKIE = settings.REFRESH_COOKIE_NAME
 COOKIE_MAX_AGE = 7 * 24 * 60 * 60  # 7 days, matches JWT REFRESH_TOKEN_LIFETIME
@@ -107,13 +108,23 @@ class RegisterView(APIView):
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
+        # Phase 9: the licence scan may come with the application (multipart,
+        # field ``license_image``). Optional, so the JSON form keeps working.
+        license_file = request.FILES.get("license_image") if hasattr(request, "FILES") else None
+
         # No organization exists yet for this request to belong to — the
         # uniqueness checks in is_valid() and the insert in save() both need
         # to see across every hospital, which is what this request is for.
+        # One block, so a refused file undoes the whole application.
         with bypass_rls():
             serializer = RegisterSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
             user = serializer.save()
+            if license_file is not None:
+                try:
+                    store_license_document(user.organization, license_file, by=user)
+                except UploadRejected as exc:
+                    raise ValidationError({"license_image": [str(exc)], "code": exc.code}) from exc
 
         # Best-effort: the application is already saved, so a mail failure must
         # not turn a successful registration into an error.
@@ -217,10 +228,25 @@ class LoginView(APIView):
         if gate is not None:
             return Response(gate, status=status.HTTP_403_FORBIDDEN)
 
+        # Phase 9: an account with a confirmed authenticator gets no tokens for
+        # a password alone. The answer says what to do next and carries a
+        # short-lived, single-use proof that the password step passed.
+        if mfa.is_enrolled(user):
+            return Response(
+                {
+                    "mfa_required": True,
+                    "mfa_token": mfa.issue_login_token(user, auth_sessions.client_type_for(request)),
+                    "mfa_methods": ["totp", "recovery_code"],
+                    "expires_in": settings.MOMCARE_MFA_LOGIN_TOKEN_SECONDS,
+                    "detail": "Enter the code from your authenticator app to finish signing in.",
+                },
+                status=status.HTTP_200_OK,
+            )
+
         return _signed_in_response(request, user, {})
 
 
-def _signed_in_response(request, user, extra: dict) -> Response:
+def _signed_in_response(request, user, extra: dict, *, mfa_verified: bool = False) -> Response:
     """Start a session and deliver its first tokens -- the end of every sign-in.
 
     Web (no ``X-Client-Type: mobile``): exactly the response it always was,
@@ -229,7 +255,7 @@ def _signed_in_response(request, user, extra: dict) -> Response:
     changes how the tokens travel, never what the account may do.
     """
     client_type = auth_sessions.client_type_for(request)
-    _session, refresh = auth_sessions.start_session(user, request, client_type)
+    _session, refresh = auth_sessions.start_session(user, request, client_type, mfa_verified=mfa_verified)
     body = {**extra, "access": str(refresh.access_token)}
     if client_type == AuthSession.CLIENT_MOBILE:
         body["refresh"] = str(refresh)
@@ -542,21 +568,7 @@ class ForgotPasswordView(APIView):
         with bypass_rls():
             user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user is not None:
-            uid = urlsafe_base64_encode(force_bytes(user.pk))
-            token = default_token_generator.make_token(user)
-            # A patient has no web portal: her link opens the app (Phase 4),
-            # with the web page kept as a fallback for a mail client that will
-            # not open a custom-scheme link. Staff keep the web link only.
-            app_url = (
-                mobile_app_link("reset-password", uid=uid, token=token)
-                if user.role_code == settings.ROLE_PATIENT
-                else None
-            )
-            send_password_reset(
-                user,
-                f"{settings.FRONTEND_URL.rstrip('/')}/reset-password/{uid}/{token}",
-                app_url=app_url,
-            )
+            send_reset_link(user)
 
         return Response(
             {

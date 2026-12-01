@@ -199,6 +199,7 @@ class Command(BaseCommand):
         )
 
         phase8 = self._seed_phase8(org, location, staff, patient, pregnancy, admin)
+        phase9 = self._seed_phase9(org)
 
         return {
             "password": PASSWORD,
@@ -227,6 +228,7 @@ class Command(BaseCommand):
                 "band_serial": band.serial_number,
                 "presence_token": presence_token(family_email) if family_email else "",
                 **phase8,
+                **phase9,
             },
         }
 
@@ -312,4 +314,69 @@ class Command(BaseCommand):
             # Create Slot needs a future time that does not overlap the seeded ones.
             "new_slot_starts_at": (base + timedelta(days=2)).isoformat(),
             "new_slot_ends_at": (base + timedelta(days=2, minutes=30)).isoformat(),
+        }
+
+    def _seed_phase9(self, org) -> dict:
+        """Phase 9 (platform console): two pending applications (one to approve,
+        then suspend and reactivate; one to reject), two approved hospitals each
+        with a pending deactivation request (one to approve, one to dismiss),
+        and a staff account for the user-governance requests -- never one of
+        the logins the run itself signs in with."""
+        import io  # noqa: PLC0415
+
+        from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: PLC0415
+        from PIL import Image  # noqa: PLC0415
+
+        from momcare_platform.core.organization.models import OrganizationDeactivationRequest  # noqa: PLC0415
+        from momcare_platform.core.organization.services import store_license_document  # noqa: PLC0415
+
+        def hospital(slug: str, name: str, status: str):
+            owner = _user(f"{slug}@{DOMAIN}", settings.ROLE_HOSPITAL_ADMIN, first="Owner", last=name.split()[-2])
+            found = Organization.objects.filter(owner=owner).first()
+            if found is None:
+                found = Organization.objects.create(
+                    name=name,
+                    owner=owner,
+                    status=status,
+                    email=f"info-{slug}@{DOMAIN}",
+                    phone="0519876543",
+                    city="Lahore",
+                    state="Punjab",
+                    country="Pakistan",
+                    country_code="PK",
+                    license_number=f"PHC-{slug.upper()}-2026",
+                )
+            owner.organization = found
+            owner.save()
+            return found
+
+        pending = hospital("pending", "API Check Pending Hospital", Organization.STATUS_PENDING)
+        if pending.license_document is None:
+            buffer = io.BytesIO()
+            Image.new("RGB", (160, 100), "white").save(buffer, format="PNG")
+            store_license_document(
+                pending,
+                SimpleUploadedFile("licence.png", buffer.getvalue(), content_type="image/png"),
+                by=pending.owner,
+            )
+        reject = hospital("reject", "API Check Unverified Hospital", Organization.STATUS_PENDING)
+        closing = hospital("closing", "API Check Closing Hospital", Organization.STATUS_APPROVED)
+        staying = hospital("staying", "API Check Staying Hospital", Organization.STATUS_APPROVED)
+        requests = {}
+        for key, target in (("deactivation_request_id", closing), ("dismiss_deactivation_request_id", staying)):
+            row = target.deactivation_requests.order_by("-created_at").first()
+            if row is None:
+                row = OrganizationDeactivationRequest.objects.create(
+                    organization=target,
+                    requested_by=target.owner,
+                    reason="We are merging with another hospital group.",
+                )
+            requests[key] = str(row.id)
+        governed = _user(f"governance@{DOMAIN}", settings.ROLE_NURSE, org, first="Rabia", last="Malik")
+        Staff.objects.get_or_create(user=governed, defaults={"employee_id": "API-GOV"})
+        return {
+            "pending_hospital_id": str(pending.id),
+            "reject_hospital_id": str(reject.id),
+            "governed_user_id": str(governed.id),
+            **requests,
         }

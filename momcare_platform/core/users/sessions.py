@@ -92,9 +92,12 @@ def _issue(user, session: AuthSession) -> RefreshToken:
     return refresh
 
 
-def start_session(user, request, client_type: str) -> tuple[AuthSession, RefreshToken]:
-    """A fresh sign-in (login, verify email, or a pre-sessions token's first refresh)."""
-    session = AuthSession(user=user, client_type=client_type, **device_info(request, client_type))
+def start_session(user, request, client_type: str, *, mfa_verified: bool = False) -> tuple[AuthSession, RefreshToken]:
+    """A fresh sign-in (login, verify email, or a pre-sessions token's first refresh).
+    ``mfa_verified`` when the sign-in passed a second factor (Phase 9)."""
+    session = AuthSession(
+        user=user, client_type=client_type, mfa_verified=mfa_verified, **device_info(request, client_type)
+    )
     session.current_jti = ""
     session.expires_at = timezone.now()
     session.save()
@@ -211,3 +214,14 @@ def revoke_by_refresh_token(raw: str, user, reason: str) -> None:
         session = AuthSession.objects.filter(pk=session_id, user=user).first()
         if session is not None:
             revoke(session, reason)
+
+
+def end_all(user, reason: str) -> int:
+    """Sign ``user`` out of everything: every session, and every refresh token
+    still outstanding (including any minted before sessions existed). Used by
+    the platform admin's "revoke sessions", "suspend" and "force password
+    reset" (Phase 9). Returns how many sessions ended."""
+    ended = revoke_all(user, reason)
+    for outstanding in OutstandingToken.objects.filter(user=user, blacklistedtoken__isnull=True):
+        BlacklistedToken.objects.get_or_create(token=outstanding)
+    return ended

@@ -118,6 +118,10 @@ LOCAL_APPS = [
     "momcare_platform.modules.pregnancy.adherence",
     "momcare_platform.modules.pregnancy.appointments",
     "momcare_platform.modules.pregnancy.guidance",
+    # Phase 9: the super-admin console. Installed now that it has a table of its
+    # own (the platform admin's append-only audit trail); its API existed before
+    # as plain views without one.
+    "momcare_platform.core.platform_admin",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -387,6 +391,16 @@ CELERY_BEAT_SCHEDULE = {
     "appointment-reminders": {"task": "appointments.send_reminders", "schedule": 15 * 60.0},
     "missed-medication": {"task": "adherence.sweep_missed_medication", "schedule": 60 * 60.0},
 }
+# Phase 9: the OCR worker's own heartbeat (routed to the ocr queue by its name).
+# Opt-in, because with a broker but no OCR worker each beat would wait in Redis
+# for ever; set DJANGO_MOMCARE_OCR_HEARTBEAT=true where the OCR worker runs.
+MOMCARE_OCR_HEARTBEAT = env.bool("DJANGO_MOMCARE_OCR_HEARTBEAT", default=False)
+if MOMCARE_OCR_HEARTBEAT:
+    CELERY_BEAT_SCHEDULE["ocr-worker-heartbeat"] = {
+        "task": "ocr.heartbeat",
+        "schedule": 60.0,
+        "options": {"expires": 120},
+    }
 CELERY_WORKER_SEND_TASK_EVENTS = True
 CELERY_TASK_SEND_SENT_EVENT = True
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
@@ -661,3 +675,18 @@ MOMCARE_ALERT_EMAILS_ENABLED = env.bool("DJANGO_MOMCARE_ALERT_EMAILS_ENABLED", d
 MOMCARE_PRESENCE_LINK_HOURS = env.int("DJANGO_MOMCARE_PRESENCE_LINK_HOURS", default=24)
 # Most emergency contacts one patient may have (MC-003 asks for "several").
 MOMCARE_MAX_EMERGENCY_CONTACTS = 5
+
+# PLATFORM ADMIN CONSOLE (Phase 9)
+# ------------------------------------------------------------------------------
+# Two-factor sign-in (TOTP) for platform admins. Once an account has confirmed
+# an authenticator, every sign-in of that account needs a code, whatever this
+# says. When this is on, a platform admin who has NOT enrolled is refused by
+# every platform-admin endpoint (403, code "mfa_required") until they enrol and
+# sign in with a code; the enrolment endpoints stay open to them. Off by
+# default -- in production too -- so a deploy cannot lock out the live demo's
+# platform admin, who has no authenticator yet. See DEPLOY.md before turning on.
+MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED = env.bool("DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED", default=False)
+# The name an authenticator app shows beside the code.
+MOMCARE_MFA_ISSUER = env("DJANGO_MOMCARE_MFA_ISSUER", default="MomCare")
+# How long the password step's mfa_token stays usable.
+MOMCARE_MFA_LOGIN_TOKEN_SECONDS = 5 * 60

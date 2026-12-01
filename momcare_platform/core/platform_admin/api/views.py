@@ -26,7 +26,9 @@ from momcare_platform.core.ai.services import (
 )
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsPlatformAdmin
+from momcare_platform.core.platform_admin import audit
 from momcare_platform.core.platform_admin.api.serializers import AIProviderConfigSerializer
+from momcare_platform.core.platform_admin.models import PlatformAuditLog
 
 
 class AIProviderConfigView(APIView):
@@ -41,10 +43,22 @@ class AIProviderConfigView(APIView):
 
     def patch(self, request):
         config = get_ai_config()
+        before = AIProviderConfigSerializer(config).data
         serializer = AIProviderConfigSerializer(config, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(AIProviderConfigSerializer(config).data)
+        after = AIProviderConfigSerializer(config).data
+        # Phase 9: a platform-wide setting change is a platform-admin action.
+        audit.record(
+            actor=request.user,
+            action="ai_config.update",
+            target_type=PlatformAuditLog.TARGET_PLATFORM,
+            target_id="ai-config",
+            target_label="AI configuration",
+            metadata={"before": dict(before), "after": dict(after)},
+            request=request,
+        )
+        return Response(after)
 
 
 class AIAvailableModelsView(APIView):
