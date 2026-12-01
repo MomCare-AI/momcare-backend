@@ -54,6 +54,7 @@ class EmailContent:
     organization_id: object
     reason: str = ""
     critical: bool = True
+    audience: str = "staff"
 
 
 @dataclass
@@ -123,6 +124,7 @@ class EmailChannel:
                 body=content.body(recipient),  # type: ignore[operator]
                 reason=content.reason,
                 critical=content.critical,
+                audience=content.audience,
             )
             for recipient in _unique(message.recipients)
         ]

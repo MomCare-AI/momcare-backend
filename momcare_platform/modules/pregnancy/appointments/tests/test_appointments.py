@@ -1,0 +1,303 @@
+"""Availability slots and appointments (Phase 8, MC-029...031, MC-045)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.notifications.models import EmailOutbox, Notification
+from momcare_platform.modules.pregnancy.appointments import services
+from momcare_platform.modules.pregnancy.appointments.models import Appointment, AvailabilitySlot
+
+SLOTS = "/api/availability-slots/"
+APPTS = "/api/appointments/"
+MINE = "/api/my-appointments/"
+
+
+def iso(moment):
+    return moment.isoformat()
+
+
+def post(client, url, auth, body=None):
+    return client.post(url, data=body or {}, content_type="application/json", **auth)
+
+
+@pytest.fixture
+def slot_times():
+    start = (timezone.now() + timedelta(days=2)).replace(minute=0, second=0, microsecond=0)
+    return start, start + timedelta(minutes=30)
+
+
+@pytest.fixture
+def slot(client, clinic, slot_times):
+    start, end = slot_times
+    response = post(
+        client,
+        SLOTS,
+        clinic.admin_auth,
+        {
+            "location": str(clinic.location.pk),
+            "staff": str(clinic.provider.staff.pk),
+            "starts_at": iso(start),
+            "ends_at": iso(end),
+            "appointment_type": "anc_visit",
+        },
+    )
+    assert response.status_code == 201, response.content
+    return response.json()
+
+
+def make_slot(clinic, start, *, staff=None):
+    return AvailabilitySlot.objects.create(
+        organization=clinic.a.org,
+        location=clinic.location,
+        staff=staff or clinic.provider.staff,
+        starts_at=start,
+        ends_at=start + timedelta(minutes=30),
+        created_by=clinic.a.admin,
+    )
+
+
+def test_slots_who_may_create_and_the_rules(client, clinic, slot_times):
+    start, end = slot_times
+    base = {"location": str(clinic.location.pk), "starts_at": iso(start), "ends_at": iso(end)}
+    # A clinician adds their own availability (staff defaults to themselves)...
+    own = post(client, SLOTS, clinic.provider_auth, base)
+    assert own.status_code == 201 and own.json()["staff_id"] == str(clinic.provider.staff.pk)
+    # ...but not someone else's.
+    assert post(client, SLOTS, clinic.nurse_auth, {**base, "staff": str(clinic.provider.staff.pk)}).status_code == 403
+    # Overlap with the same person's slot.
+    assert post(client, SLOTS, clinic.admin_auth, {**base, "staff": str(clinic.provider.staff.pk)}).status_code == 409
+    # Past, inverted, too long, foreign location / staff.
+    past = {
+        **base,
+        "starts_at": iso(start - timedelta(days=5)),
+        "ends_at": iso(start - timedelta(days=5, minutes=-30)),
+    }
+    assert post(client, SLOTS, clinic.provider_auth, past).status_code == 400
+    assert post(client, SLOTS, clinic.provider_auth, {**base, "ends_at": iso(start)}).status_code == 400
+    long = {**base, "starts_at": iso(start + timedelta(days=1)), "ends_at": iso(start + timedelta(days=1, hours=13))}
+    assert post(client, SLOTS, clinic.provider_auth, long).status_code == 400
+    foreign = {**base, "location": str(clinic.other_patient.location.pk)}
+    assert post(client, SLOTS, clinic.provider_auth, foreign).status_code == 400
+    assert (
+        post(client, SLOTS, clinic.admin_auth, {**base, "staff": str(clinic.other_provider.staff.pk)}).status_code
+        == 400
+    )
+    assert post(client, SLOTS, clinic.mother_auth, base).status_code == 403
+
+
+def test_slot_detail_update_withdraw_and_tenancy(client, clinic, slot):
+    url = f"{SLOTS}{slot['id']}/"
+    assert client.get(url, **clinic.nurse_auth).json()["is_booked"] is False
+    assert client.get(url, **clinic.other_auth).status_code == 404
+    patched = client.patch(
+        url, data={"notes": "Bring your ANC card"}, content_type="application/json", **clinic.admin_auth
+    )
+    assert patched.status_code == 200 and patched.json()["notes"] == "Bring your ANC card"
+    # A nurse cannot change the provider's slot.
+    assert (
+        client.patch(url, data={"notes": "x"}, content_type="application/json", **clinic.nurse_auth).status_code == 403
+    )
+    assert client.delete(url, **clinic.other_auth).status_code == 404
+    assert client.delete(url, **clinic.provider_auth).status_code == 204
+    assert AvailabilitySlot.objects.get(pk=slot["id"]).is_active is False
+
+
+def test_she_books_a_listed_slot_and_nobody_can_book_it_twice(client, clinic, slot):
+    listed = client.get(f"{MINE}available-slots/", **clinic.mother_auth).json()
+    assert [s["id"] for s in listed["results"]] == [slot["id"]]
+    booked = post(client, MINE, clinic.mother_auth, {"slot": slot["id"], "reason": "Routine check"})
+    assert booked.status_code == 201, booked.content
+    body = booked.json()
+    assert body["status"] == "booked" and body["appointment_type"] == "anc_visit"
+    assert "staff_notes" not in body and "mrn" not in body
+    # The provider hears she booked.
+    assert Notification.objects.filter(recipient=clinic.provider, notification_type="appointment_booked").exists()
+
+    again = post(client, MINE, clinic.neighbour_auth, {"slot": slot["id"]})
+    assert again.status_code == 409
+    assert client.get(f"{MINE}available-slots/", **clinic.neighbour_auth).json()["count"] == 0
+    # A booked slot cannot be withdrawn or moved.
+    assert client.delete(f"{SLOTS}{slot['id']}/", **clinic.admin_auth).status_code == 409
+    moved = client.patch(
+        f"{SLOTS}{slot['id']}/",
+        data={"starts_at": iso(timezone.now() + timedelta(days=9))},
+        content_type="application/json",
+        **clinic.admin_auth,
+    )
+    assert moved.status_code == 409
+    # A slot of the wrong type for the request.
+    assert (
+        post(client, MINE, clinic.neighbour_auth, {"slot": slot["id"], "appointment_type": "lab"}).status_code == 409
+    )
+
+
+def test_the_database_holds_one_live_appointment_per_slot(clinic, slot_times):
+    """Fault-injection target: the partial unique index, independent of the
+    row lock in ``services.book``."""
+    slot = make_slot(clinic, slot_times[0])
+    common = dict(
+        organization=clinic.a.org,
+        slot=slot,
+        location=clinic.location,
+        staff=clinic.provider.staff,
+        appointment_type="review",
+        starts_at=slot.starts_at,
+        ends_at=slot.ends_at,
+    )
+    Appointment.objects.create(patient=clinic.patient, booked_by=clinic.patient.user, **common)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Appointment.objects.create(patient=clinic.neighbour, booked_by=clinic.neighbour.user, **common)
+    # A cancelled one does not hold the slot.
+    Appointment.objects.filter(slot=slot).update(status="cancelled")
+    Appointment.objects.create(patient=clinic.neighbour, booked_by=clinic.neighbour.user, **common)
+
+
+def test_other_hospitals_slots_and_appointments_are_404(client, clinic, slot):
+    assert client.get(f"{MINE}available-slots/", **clinic.other_mother_auth).json()["count"] == 0
+    assert post(client, MINE, clinic.other_mother_auth, {"slot": slot["id"]}).status_code == 404
+    appointment = post(client, MINE, clinic.mother_auth, {"slot": slot["id"]}).json()
+    for auth in (clinic.other_auth, clinic.other_provider_auth):
+        assert client.get(f"{APPTS}{appointment['id']}/", **auth).status_code == 404
+        assert post(client, f"{APPTS}{appointment['id']}/cancel/", auth).status_code == 404
+    assert client.get(f"{MINE}{appointment['id']}/", **clinic.neighbour_auth).status_code == 404
+    assert post(client, f"{MINE}{appointment['id']}/cancel/", clinic.neighbour_auth).status_code == 404
+    assert client.get(APPTS, **clinic.mother_auth).status_code == 403
+
+
+def test_reschedule_frees_the_old_slot_and_keeps_the_history(client, clinic, slot):
+    appointment = post(client, MINE, clinic.mother_auth, {"slot": slot["id"]}).json()
+    later = make_slot(clinic, timezone.now() + timedelta(days=4))
+    moved = post(client, f"{MINE}{appointment['id']}/reschedule/", clinic.mother_auth, {"slot": str(later.pk)})
+    assert moved.status_code == 201, moved.content
+    assert moved.json()["rescheduled_from_id"] == appointment["id"]
+    assert Appointment.objects.get(pk=appointment["id"]).status == "rescheduled"
+    # The first slot is bookable again.
+    assert post(client, MINE, clinic.neighbour_auth, {"slot": slot["id"]}).status_code == 201
+    # A moved appointment cannot be moved again.
+    assert (
+        post(client, f"{MINE}{appointment['id']}/reschedule/", clinic.mother_auth, {"slot": slot["id"]}).status_code
+        == 409
+    )
+
+
+def test_cancel_and_staff_calendar(client, clinic, slot, slot_times):
+    appointment = post(client, MINE, clinic.mother_auth, {"slot": slot["id"]}).json()
+    day = timezone.localtime(slot_times[0]).date()
+    calendar = client.get(f"{APPTS}?from={day}&to={day}&staff={clinic.provider.staff.pk}", **clinic.nurse_auth).json()
+    assert [a["id"] for a in calendar["results"]] == [appointment["id"]]
+    assert calendar["results"][0]["patient_name"]
+    assert client.get(f"{APPTS}?from={day}&to={day}", **clinic.other_auth).json()["count"] == 0
+    assert client.get(f"{APPTS}?assigned_to=me&from={day}&to={day}", **clinic.provider_auth).json()["count"] == 1
+    assert client.get(f"{APPTS}?from=2026-01-01&to=2026-12-31", **clinic.nurse_auth).status_code == 400
+
+    cancelled = post(client, f"{MINE}{appointment['id']}/cancel/", clinic.mother_auth, {"reason": "Travelling"})
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+    assert post(client, f"{MINE}{appointment['id']}/cancel/", clinic.mother_auth).status_code == 409
+    assert client.get(f"{SLOTS}{slot['id']}/", **clinic.nurse_auth).json()["is_booked"] is False
+
+
+def test_staff_book_for_her_and_she_hears_about_it(client, clinic, slot):
+    booked = post(client, APPTS, clinic.nurse_auth, {"slot": slot["id"], "patient": str(clinic.patient.pk)})
+    assert booked.status_code == 201, booked.content
+    assert Notification.objects.filter(recipient=clinic.patient.user, notification_type="appointment_booked").exists()
+    other = post(client, APPTS, clinic.nurse_auth, {"slot": slot["id"], "patient": str(clinic.other_patient.pk)})
+    assert other.status_code == 404
+
+
+def test_today_no_show_and_the_care_activity(client, clinic):
+    start = timezone.now() - timedelta(minutes=45)
+    past_slot = make_slot(clinic, start)
+    appointment = Appointment.objects.create(
+        organization=clinic.a.org,
+        patient=clinic.patient,
+        pregnancy=clinic.pregnancy,
+        slot=past_slot,
+        location=clinic.location,
+        staff=clinic.provider.staff,
+        appointment_type="anc_visit",
+        starts_at=past_slot.starts_at,
+        ends_at=past_slot.ends_at,
+        booked_by=clinic.patient.user,
+    )
+    future = make_slot(clinic, timezone.now() + timedelta(days=3))
+    future_appt = post(client, MINE, clinic.neighbour_auth, {"slot": str(future.pk), "appointment_type": "lab"}).json()
+    assert post(client, f"{APPTS}{future_appt['id']}/no-show/", clinic.nurse_auth).status_code == 409
+
+    today = client.get(f"{APPTS}today/", **clinic.nurse_auth).json()
+    if timezone.localtime(start, timezone.get_fixed_timezone(0)).date() == timezone.now().date():
+        assert str(appointment.pk) in [a["id"] for a in today["results"]]
+
+    marked = post(client, f"{APPTS}{appointment.pk}/no-show/", clinic.nurse_auth)
+    assert marked.status_code == 200 and marked.json()["status"] == "no_show"
+    listed = client.get("/api/patients/?care_activity=appointment_no_show", **clinic.nurse_auth).json()
+    assert [p["id"] for p in listed["results"]] == [str(clinic.patient.pk)]
+    assert (
+        client.get("/api/patients/dashboard-kpis/", **clinic.nurse_auth).json()["care_activities"][
+            "appointment_no_show"
+        ]
+        == 1
+    )
+    # Booking again takes her off the list.
+    again = make_slot(clinic, timezone.now() + timedelta(days=5))
+    post(client, MINE, clinic.mother_auth, {"slot": str(again.pk), "appointment_type": "review"})
+    assert client.get("/api/patients/?care_activity=appointment_no_show", **clinic.nurse_auth).json()["count"] == 0
+
+
+def test_complete_through_patch_and_staff_notes_stay_off_her_screen(client, clinic):
+    past_slot = make_slot(clinic, timezone.now() - timedelta(minutes=10))
+    appointment = Appointment.objects.create(
+        organization=clinic.a.org,
+        patient=clinic.patient,
+        pregnancy=clinic.pregnancy,
+        slot=past_slot,
+        location=clinic.location,
+        staff=clinic.provider.staff,
+        appointment_type="ultrasound",
+        starts_at=past_slot.starts_at,
+        ends_at=past_slot.ends_at,
+        booked_by=clinic.patient.user,
+    )
+    url = f"{APPTS}{appointment.pk}/"
+    response = client.patch(
+        url,
+        data={"status": "completed", "staff_notes": "Growth normal"},
+        content_type="application/json",
+        **clinic.provider_auth,
+    )
+    assert response.status_code == 200 and response.json()["status"] == "completed"
+    mine = client.get(f"{MINE}{appointment.pk}/", **clinic.mother_auth).json()
+    assert mine["status"] == "completed" and "staff_notes" not in mine
+    assert (
+        client.patch(
+            url, data={"status": "booked"}, content_type="application/json", **clinic.provider_auth
+        ).status_code
+        == 400
+    )
+
+
+def test_reminders_once_24_hours_before_in_app_and_through_the_outbox(client, clinic, settings):
+    settings.MOMCARE_ALERT_EMAILS_ENABLED = True
+    soon = make_slot(clinic, timezone.now() + timedelta(hours=20))
+    later = make_slot(clinic, timezone.now() + timedelta(hours=40))
+    for slot in (soon, later):
+        post(client, MINE, clinic.mother_auth, {"slot": str(slot.pk), "appointment_type": "anc_visit"})
+    with bypass_rls():
+        assert services.send_appointment_reminders() == 1
+        assert services.send_appointment_reminders() == 0
+    assert (
+        Notification.objects.filter(recipient=clinic.patient.user, notification_type="appointment_reminder").count()
+        == 1
+    )
+    assert (
+        Notification.objects.filter(recipient=clinic.provider, notification_type="appointment_reminder").count() == 1
+    )
+    with bypass_rls():
+        row = EmailOutbox.objects.get(audience="patient")
+    assert row.recipient_user_id == clinic.patient.user.pk
+    assert row.target_kind == "appointment"

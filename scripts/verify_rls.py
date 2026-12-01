@@ -386,6 +386,90 @@ def main() -> int:
                 EmergencyContact.objects.create(
                     user=unenrolled, name="Verify Contact", relation="Sister", phone="03000000001", is_primary=True
                 )
+
+                # Phase 8: one row of every clinical-workflow table per
+                # hospital, hung off the pregnancy and plan made above.
+                from momcare_platform.core.staff.models import Staff  # noqa: PLC0415
+                from momcare_platform.modules.pregnancy.adherence import models as adh  # noqa: PLC0415
+                from momcare_platform.modules.pregnancy.appointments import models as appt  # noqa: PLC0415
+                from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction  # noqa: PLC0415
+                from momcare_platform.modules.pregnancy.symptoms.models import SymptomReport  # noqa: PLC0415
+
+                for org_id in (ours, theirs):
+                    patient = Patient.objects.get(organization_id=org_id)
+                    pregnancy = Pregnancy.objects.filter(patient=patient).first()
+                    plan = cp.CarePlan.objects.filter(pregnancy=pregnancy).first()
+                    medication = cp.CarePlanMedication.objects.filter(care_plan=plan).first()
+                    clinician = User.objects.create_user(
+                        email=f"clinician-{str(org_id)[:8]}@rls-verify.test", password=PASSWORD, organization_id=org_id
+                    )
+                    staff = Staff.objects.create(user=clinician, employee_id=f"V8-{str(org_id)[:8]}")
+                    location = Location.objects.filter(organization_id=org_id).first()
+                    today = datetime.date.today()
+                    now = datetime.datetime.now(datetime.UTC)
+                    SymptomReport.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        signs=["fever"],
+                        severity="urgent",
+                        reported_by=clinician,
+                    )
+                    schedule = adh.MedicationSchedule.objects.create(
+                        organization_id=org_id,
+                        pregnancy=pregnancy,
+                        medication=medication,
+                        times=["08:00"],
+                        start_date=today,
+                        created_by=clinician,
+                        updated_by=clinician,
+                    )
+                    adh.MedicationDose.objects.create(
+                        organization_id=org_id,
+                        schedule=schedule,
+                        pregnancy=pregnancy,
+                        scheduled_date=today,
+                        slot="08:00",
+                    )
+                    adh.MedicationMissedFlag.objects.create(
+                        organization_id=org_id, pregnancy=pregnancy, first_missed_day=today
+                    )
+                    adh.ExerciseLog.objects.create(
+                        organization_id=org_id,
+                        pregnancy=pregnancy,
+                        care_plan=plan,
+                        item_key="walking",
+                        log_date=today,
+                        logged_by=clinician,
+                    )
+                    slot = appt.AvailabilitySlot.objects.create(
+                        organization_id=org_id,
+                        location=location,
+                        staff=staff,
+                        starts_at=now + datetime.timedelta(days=1),
+                        ends_at=now + datetime.timedelta(days=1, hours=1),
+                        created_by=clinician,
+                    )
+                    appt.Appointment.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        slot=slot,
+                        location=location,
+                        staff=staff,
+                        appointment_type="anc_visit",
+                        starts_at=slot.starts_at,
+                        ends_at=slot.ends_at,
+                        booked_by=clinician,
+                    )
+                    PatientInstruction.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        category="diet_note",
+                        text="x",
+                        created_by=clinician,
+                    )
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -432,6 +516,15 @@ def main() -> int:
                         "organization_notification",
                         "notifications_emailoutbox",
                         "patients_emergencycontact",
+                        # Phase 8: clinical workflows.
+                        "symptoms_symptomreport",
+                        "adherence_medicationschedule",
+                        "adherence_medicationdose",
+                        "adherence_medicationmissedflag",
+                        "adherence_exerciselog",
+                        "appointments_availabilityslot",
+                        "appointments_appointment",
+                        "guidance_patientinstruction",
                         "care_plans_careplan",
                         "care_plans_careplansectionversion",
                         "care_plans_careplanadjustment",
@@ -526,6 +619,11 @@ def main() -> int:
                     )
                     check(
                         "users_authsession has no RLS by design (user-scoped in the app)",
+                        cur.fetchone()[0] is False,
+                    )
+                    cur.execute("SELECT relrowsecurity FROM pg_class WHERE relname = 'guidance_pregnancytip'")
+                    check(
+                        "guidance_pregnancytip has no RLS by design (platform content, the same for every hospital)",
                         cur.fetchone()[0] is False,
                     )
                     cur.execute(

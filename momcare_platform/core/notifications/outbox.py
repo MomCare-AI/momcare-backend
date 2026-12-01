@@ -160,12 +160,15 @@ def send_staff_email(
     body: str,
     reason: str = "",
     critical: bool = True,
+    audience: str = EmailOutbox.AUDIENCE_STAFF,
 ) -> EmailOutbox:
+    """One email to a user with an account (staff, or -- Phase 8 -- her own
+    appointment reminder, ``audience="patient"``), with every P1 safeguard."""
     base = {
         "organization_id": organization_id,
         "target_kind": target_kind,
         "target_id": target_id,
-        "audience": EmailOutbox.AUDIENCE_STAFF,
+        "audience": audience,
         "reason": reason,
         "critical": critical,
         "recipient_user": user,

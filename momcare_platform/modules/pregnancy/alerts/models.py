@@ -99,6 +99,11 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
     # Raised during a 48-hour watch after a clinician resolved an earlier alert
     # (MC-013): High, and tiers 1 and 2 told together.
     raised_during_watch = models.BooleanField(default=False)
+    # Phase 8: what a non-vitals alert is about, in words ("Reported danger
+    # sign: Vaginal bleeding"). Vitals alerts leave it blank -- their reason is
+    # the assessment's. A symptom alert names the symptom (D19) here because it
+    # has no assessment to point at.
+    reason_text = models.CharField(max_length=255, blank=True)
     level = models.CharField(max_length=20, db_index=True)
     status = models.CharField(
         max_length=20,
@@ -176,7 +181,7 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
         rows, scored before the net existed, fall back to the vital
         categories outside normal."""
         if not self.assessment_id:
-            return []
+            return [self.reason_text] if self.reason_text else []
         net_reasons = getattr(self.assessment, "safety_net_reasons", None) or []
         if net_reasons:
             return [_net_reason_text(r) for r in net_reasons]
@@ -217,6 +222,9 @@ class AlertEvent(UUIDPrimaryKeyModel):
     # Phase 7: a family member opened the "I am with her" link from a High
     # alert email. No actor (they have no account); ``detail`` names the contact.
     KIND_FAMILY_PRESENT = "family_present"
+    # Phase 8: another report (a second danger sign) folded into a live
+    # non-vitals alert that already covered it -- no new episode, no re-notice.
+    KIND_UPDATED = "updated"
     KIND_CHOICES = [
         (KIND_RAISED, "Raised"),
         (KIND_WORSENED, "Worsened"),
@@ -225,6 +233,7 @@ class AlertEvent(UUIDPrimaryKeyModel):
         (KIND_ACKNOWLEDGED, "Acknowledged"),
         (KIND_RESOLVED, "Resolved"),
         (KIND_FAMILY_PRESENT, "Family member with her"),
+        (KIND_UPDATED, "Another report added"),
     ]
 
     alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="events")

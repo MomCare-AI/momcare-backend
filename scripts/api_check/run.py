@@ -54,6 +54,10 @@ FOLDER_ROLE = {
         "Monitoring": "provider",
         # Phase 6: reviewing a lab report is clinical work.
         "Lab Reviews": "provider",
+        # Phase 8: a medicine's schedule is a provider's to write; an
+        # instruction is a clinician's.
+        "Medication Adherence": "provider",
+        "Patient Instructions": "provider",
     },
     "mobile": {},
 }

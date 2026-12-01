@@ -46,6 +46,14 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     # Phase 8 producers; the types exist now so the apps can map them already.
     TYPE_APPOINTMENT_REMINDER = "appointment_reminder"
     TYPE_MEDICATION_REMINDER = "medication_reminder"
+    # Phase 8 (clinical workflows).
+    TYPE_SYMPTOM_REPORTED = "symptom_reported"
+    TYPE_SYMPTOM_RECEIVED = "symptom_received"
+    TYPE_MEDICATION_MISSED = "medication_missed"
+    TYPE_APPOINTMENT_BOOKED = "appointment_booked"
+    TYPE_APPOINTMENT_RESCHEDULED = "appointment_rescheduled"
+    TYPE_APPOINTMENT_CANCELLED = "appointment_cancelled"
+    TYPE_INSTRUCTION_RECEIVED = "instruction_received"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -60,6 +68,13 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_CARE_PLAN_READY, "Care plan ready"),
         (TYPE_APPOINTMENT_REMINDER, "Appointment reminder"),
         (TYPE_MEDICATION_REMINDER, "Medication reminder"),
+        (TYPE_SYMPTOM_REPORTED, "Symptom reported"),
+        (TYPE_SYMPTOM_RECEIVED, "Symptom report received"),
+        (TYPE_MEDICATION_MISSED, "Medicines missed"),
+        (TYPE_APPOINTMENT_BOOKED, "Appointment booked"),
+        (TYPE_APPOINTMENT_RESCHEDULED, "Appointment rescheduled"),
+        (TYPE_APPOINTMENT_CANCELLED, "Appointment cancelled"),
+        (TYPE_INSTRUCTION_RECEIVED, "New instruction from your care team"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -72,6 +87,9 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_CARE_PLAN = "care_plan"
     TARGET_APPOINTMENT = "appointment"
     TARGET_MEDICATION = "medication"
+    TARGET_SYMPTOM_REPORT = "symptom_report"
+    TARGET_INSTRUCTION = "instruction"
+    TARGET_PREGNANCY = "pregnancy"
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -82,6 +100,9 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_CARE_PLAN, "Care plan"),
         (TARGET_APPOINTMENT, "Appointment"),
         (TARGET_MEDICATION, "Medication"),
+        (TARGET_SYMPTOM_REPORT, "Symptom report"),
+        (TARGET_INSTRUCTION, "Instruction"),
+        (TARGET_PREGNANCY, "Pregnancy"),
     ]
 
     organization = models.ForeignKey(
@@ -181,7 +202,9 @@ class EmailOutbox(UUIDPrimaryKeyModel):
 
     AUDIENCE_STAFF = "staff"
     AUDIENCE_FAMILY = "family"
-    AUDIENCE_CHOICES = [(AUDIENCE_STAFF, "Staff"), (AUDIENCE_FAMILY, "Family contact")]
+    # Phase 8: her own appointment reminder, through the same safeguards.
+    AUDIENCE_PATIENT = "patient"
+    AUDIENCE_CHOICES = [(AUDIENCE_STAFF, "Staff"), (AUDIENCE_FAMILY, "Family contact"), (AUDIENCE_PATIENT, "Patient")]
 
     STATUS_QUEUED = "queued"
     STATUS_SENT = "sent"

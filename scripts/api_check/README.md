@@ -50,4 +50,8 @@ judge. On a fresh database (1 Dec 2026: 149 ok) the 4xx that remain are correct 
   so List Notifications saved no id. The Notifications folder runs later, after other folders have produced rows.
   The seed adds an emergency contact with her `family_alerts` consent before its High reading, so the family email is
   written (in memory, never sent) and `presence_token` lets the Public folder use the "I am with her" link once.
-
+- **Clinical workflows (Phase 8):** every new request answers 2xx on a fresh database. The seed adds a
+  scheduled care-plan medicine (`scheduled_medication_id`), a symptom report, an instruction, three free
+  slots (`bookable_slot_id`, `reschedule_slot_id`, `staff_reschedule_slot_id`), a booked appointment that has
+  already started (`past_appointment_id`, for Mark No-Show) and the time for Create Slot (`new_slot_starts_at`).
+  Stop Medication Schedule runs before Set Medication Schedule, which re-activates it for the app's doses.

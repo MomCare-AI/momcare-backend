@@ -57,6 +57,15 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     # Phase 7: emergency contacts (web, then her app).
     "Create Emergency Contact": [("emergency_contact_id", "b.id")],
     "Create My Emergency Contact": [("my_emergency_contact_id", "b.id")],
+    # Phase 8: slots, appointments, instructions (web); symptom reports and
+    # appointments (her app).
+    "Create Slot": [("slot_id", "b.id")],
+    "Book Appointment for Patient": [("appointment_id", "b.id")],
+    "Reschedule Appointment": [("appointment_id", "b.id")],
+    "Create Instruction": [("instruction_id", "b.id")],
+    "Create Symptom Report": [("my_symptom_report_id", "b.id")],
+    "Book Appointment": [("my_appointment_id", "b.id")],
+    "Reschedule My Appointment": [("my_appointment_id", "b.id")],
     # Always overwritten (a session id from another account would only be a
     # 404), preferring a session other than the one running the collection.
     "List My Sessions": [
@@ -76,6 +85,10 @@ LISTS: dict[str, list[tuple[str, str]]] = {
     "List My Documents": [("my_document_id", "b.results && b.results[0] && b.results[0].id")],
     "List My Care Plans": [("care_plan_id", "b.results && b.results[0] && b.results[0].id")],
     "List Hospital Preferences": [("preference_id", "b.results && b.results[0] && b.results[0].id")],
+    "List Symptom Reports": [("symptom_report_id", "b.results && b.results[0] && b.results[0].id")],
+    "List Today's Doses": [("dose_id", "b.doses && b.doses[0] && b.doses[0].id")],
+    "Get My Exercise": [("exercise_item_key", "b.items && b.items[0] && b.items[0].item_key")],
+    "List My Instructions": [("my_instruction_id", "b.results && b.results[0] && b.results[0].id")],
     "List Platform Summary Templates": [
         ("template_id", "(b.results || b)[0] && (b.results || b)[0].id"),
     ],

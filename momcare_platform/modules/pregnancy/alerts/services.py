@@ -448,6 +448,73 @@ def _close(alert: Alert, *, resolution: str, detail: str, actor=None, reading=No
     return alert
 
 
+# -- Alerts from other sources (Phase 8, D19) --------------------------------
+
+
+@transaction.atomic
+def raise_source_alert(pregnancy, *, source: str, level: str, reason: str, actor=None) -> Alert:
+    """Raise -- or sharpen -- the pregnancy's live alert for a non-vitals source.
+
+    Used by symptom reports (and later SOS). D19: these never touch the risk
+    level and never close on their own; only a clinician resolves them. The
+    one-live-alert-per-source rule holds here too: a second danger sign while
+    the first is still live is added to that alert (and re-notifies only when
+    it is worse), rather than opening a second row nobody can tell apart.
+    """
+    if source == Alert.SOURCE_VITALS:
+        raise ValueError("Vitals alerts come only from risk scoring (sync_alert_for).")
+    if level not in ACTIONABLE_LEVELS:
+        raise ValueError(f"Not an alert level: {level}")
+    reason = reason.strip()[:255]
+    live = (
+        Alert.objects.select_for_update()
+        .filter(pregnancy=pregnancy, source=source, status__in=Alert.LIVE_STATUSES)
+        .first()
+    )
+    if live is None:
+        alert = Alert.objects.create(
+            pregnancy=pregnancy,
+            source=source,
+            level=level,
+            tier=escalation.TIER_CLINICIAN,
+            reason_text=reason,
+        )
+        AlertEvent.objects.create(
+            alert=alert, kind=AlertEvent.KIND_RAISED, tier=alert.tier, detail=reason, actor=actor
+        )
+        _notify_or_climb(alert, cause="raised")
+        _email_family(alert, reason="raised")
+        return alert
+
+    if reason and reason not in live.reason_text:
+        combined = f"{live.reason_text}; {reason}" if live.reason_text else reason
+        live.reason_text = combined[:255]
+    if _worse(level, live.level):
+        previous = live.level
+        live.level = level
+        # As for vitals: accepting the milder state is not accepting this one.
+        live.status = Alert.STATUS_OPEN
+        live.acknowledged_at = None
+        live.acknowledged_by = None
+        live.save(update_fields=["level", "reason_text", "status", "acknowledged_at", "acknowledged_by", "updated_at"])
+        AlertEvent.objects.create(
+            alert=live,
+            kind=AlertEvent.KIND_WORSENED,
+            tier=live.tier,
+            detail=f"{previous} -> {level}. {reason}".strip()[:255],
+            actor=actor,
+        )
+        _notify_or_climb(live, cause="worsened")
+        _email_family(live, reason="worsened")
+        return live
+    live.save(update_fields=["reason_text", "updated_at"])
+    # Not a new episode, but the audit trail still shows the second report.
+    AlertEvent.objects.create(
+        alert=live, kind=AlertEvent.KIND_UPDATED, tier=live.tier, detail=f"Also reported: {reason}"[:255], actor=actor
+    )
+    return live
+
+
 # -- Responding ---------------------------------------------------------------
 
 

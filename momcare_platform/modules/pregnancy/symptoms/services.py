@@ -1,0 +1,94 @@
+"""Recording a symptom report and raising its alert (MC-026, D19)."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from django.db import transaction
+
+from momcare_platform.core.notifications import recipients
+from momcare_platform.core.notifications.channels import notify
+from momcare_platform.core.notifications.models import Notification
+from momcare_platform.modules.pregnancy.alerts.models import Alert
+from momcare_platform.modules.pregnancy.alerts.services import raise_source_alert
+from momcare_platform.modules.pregnancy.symptoms import catalogue
+from momcare_platform.modules.pregnancy.symptoms.models import SymptomReport
+from momcare_platform.modules.pregnancy.vitals.api.serializers import VITAL_FIELDS
+from momcare_platform.modules.pregnancy.vitals.services import latest_readings
+
+ALERT_LEVEL = {
+    catalogue.SEVERITY_EMERGENCY: Alert.LEVEL_HIGH,
+    catalogue.SEVERITY_URGENT: Alert.LEVEL_MEDIUM,
+}
+
+
+def vitals_snapshot(pregnancy) -> dict | None:
+    """Her latest reading as it stood when she reported -- the values, when it
+    was taken, and the level it was scored at. None when there is no reading
+    yet: absent is not normal."""
+    reading = latest_readings(pregnancy)
+    if reading is None:
+        return None
+    assessment = reading.risk_assessments.order_by("-assessed_at").first()
+    values = {}
+    for name in VITAL_FIELDS:
+        value = getattr(reading, name, None)
+        if value is None:
+            continue
+        values[name] = str(value) if isinstance(value, Decimal) else value
+    return {
+        "reading_id": str(reading.pk),
+        "recorded_at": reading.recorded_at.isoformat(),
+        "source": reading.source,
+        "values": values,
+        "final_risk_level": assessment.final_risk_level if assessment else None,
+    }
+
+
+def alert_reason(codes: list[str]) -> str:
+    return f"Reported danger sign: {', '.join(catalogue.labels(codes))}"
+
+
+@transaction.atomic
+def create_report(pregnancy, *, signs: list[str], note: str, by) -> SymptomReport:
+    """Store the report; a danger sign raises (or sharpens) the symptom alert.
+
+    The risk level is never touched (D19). Without a danger sign the care team
+    still hears, in the portal, so a note in her own words is never lost.
+    """
+    patient = pregnancy.patient
+    codes = list(dict.fromkeys(signs))  # keep her order, drop repeats
+    severity = catalogue.worst_severity(codes)
+    report = SymptomReport.objects.create(
+        organization_id=patient.organization_id,
+        patient=patient,
+        pregnancy=pregnancy,
+        signs=codes,
+        note=note.strip(),
+        severity=severity,
+        vitals_snapshot=vitals_snapshot(pregnancy),
+        reported_by=by,
+    )
+    if severity in ALERT_LEVEL:
+        report.alert = raise_source_alert(
+            pregnancy, source=Alert.SOURCE_SYMPTOM, level=ALERT_LEVEL[severity], reason=alert_reason(codes), actor=by
+        )
+        report.save(update_fields=["alert"])
+    else:
+        what = ", ".join(catalogue.labels(codes)) or "a note"
+        notify(
+            recipients.care_team(pregnancy),
+            notification_type=Notification.TYPE_SYMPTOM_REPORTED,
+            text=f"{patient.full_name} reported how she is feeling: {what}.",
+            target_kind=Notification.TARGET_SYMPTOM_REPORT,
+            target_id=report.pk,
+        )
+    # Her own feed: what she sent, and what to do now.
+    notify(
+        recipients.patient_user(patient),
+        notification_type=Notification.TYPE_SYMPTOM_RECEIVED,
+        text=catalogue.ADVICE[severity]["en"],
+        target_kind=Notification.TARGET_SYMPTOM_REPORT,
+        target_id=report.pk,
+    )
+    return report

@@ -46,6 +46,7 @@ from momcare_platform.core.patients.api.serializers import (
     WorklistPatientSerializer,
     attach_risk_this_month,
 )
+from momcare_platform.core.patients.baseline import clinical_baseline
 from momcare_platform.core.patients.consents import has_consent, record_consent
 from momcare_platform.core.patients.models import (
     CONSENT_DOCUMENT_STORAGE,
@@ -294,6 +295,16 @@ class PatientListCreateView(PatientScopedView):
                 if care_activity == "unseen_readings"
                 else patients_needing_reading_reminder(queryset)
             )
+        elif care_activity == "medication_missed":
+            # Phase 8: an open "3 days of missed medicines" flag (MC-028).
+            queryset = importlib.import_module(
+                "momcare_platform.modules.pregnancy.adherence.services"
+            ).patients_with_missed_medication(queryset)
+        elif care_activity == "appointment_no_show":
+            # Phase 8: a no-show in the last 30 days, not yet rebooked (MC-045).
+            queryset = importlib.import_module(
+                "momcare_platform.modules.pregnancy.appointments.services"
+            ).patients_with_recent_no_show(queryset)
 
         return queryset
 
@@ -527,6 +538,17 @@ class PatientDashboardKpisView(PatientScopedView):
                     "reading_reminder": patients_needing_reading_reminder(
                         roster.filter(pregnancies__status=Pregnancy.STATUS_ACTIVE).distinct(),
                     ).count(),
+                    # Phase 8.
+                    "medication_missed": importlib.import_module(
+                        "momcare_platform.modules.pregnancy.adherence.services"
+                    )
+                    .patients_with_missed_medication(roster)
+                    .count(),
+                    "appointment_no_show": importlib.import_module(
+                        "momcare_platform.modules.pregnancy.appointments.services"
+                    )
+                    .patients_with_recent_no_show(roster)
+                    .count(),
                 },
             },
         )
@@ -701,7 +723,12 @@ class PatientDetailView(PatientScopedView):
         if error:
             return error
         patient, missing = self.get_patient_or_404(patient_id)
-        return missing or Response(PatientDetailSerializer(patient).data)
+        if missing:
+            return missing
+        body = PatientDetailSerializer(patient).data
+        # Phase 8 (MC-004): the same flag her app's home shows.
+        body["clinical_baseline"] = clinical_baseline(patient)
+        return Response(body)
 
     def patch(self, request, patient_id):
         _, error = self.hospital_or_error(request)
@@ -719,7 +746,9 @@ class PatientDetailView(PatientScopedView):
             # Phase 7: the single-contact fields mirror her primary emergency
             # contact; editing them edits that contact.
             emergency_contacts.apply_legacy_fields(patient, legacy)
-        return Response(PatientDetailSerializer(patient).data)
+        body = PatientDetailSerializer(patient).data
+        body["clinical_baseline"] = clinical_baseline(patient)
+        return Response(body)
 
 
 class PregnancyListCreateView(PatientScopedView):

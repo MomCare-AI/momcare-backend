@@ -125,6 +125,15 @@ from momcare_platform.core.users.api.session_views import (
     MySessionRevokeAllView,
     MySessionRevokeView,
 )
+from momcare_platform.modules.pregnancy.adherence.api.views import (
+    ComplianceTimelineView,
+    ExerciseLogListView,
+    MedicationScheduleView,
+    MyDoseConfirmView,
+    MyDoseListView,
+    MyExerciseLogView,
+    MyExerciseView,
+)
 from momcare_platform.modules.pregnancy.alerts.api.views import (
     AcknowledgePresenceView,
     AlertAcknowledgeView,
@@ -132,6 +141,21 @@ from momcare_platform.modules.pregnancy.alerts.api.views import (
     AlertListView,
     AlertResolveView,
     MyAlertListView,
+)
+from momcare_platform.modules.pregnancy.appointments.api.views import (
+    AppointmentCancelView,
+    AppointmentDetailView,
+    AppointmentListCreateView,
+    AppointmentNoShowView,
+    AppointmentRescheduleView,
+    AppointmentTodayView,
+    AvailabilitySlotDetailView,
+    AvailabilitySlotListCreateView,
+    MyAppointmentCancelView,
+    MyAppointmentDetailView,
+    MyAppointmentListCreateView,
+    MyAppointmentRescheduleView,
+    MyAvailableSlotsView,
 )
 
 # Config wiring is allowed to import modules.pregnancy directly: routes are
@@ -166,6 +190,14 @@ from momcare_platform.modules.pregnancy.care_plans.api.views import (
     ReopenView,
     ReviewView,
 )
+from momcare_platform.modules.pregnancy.guidance.api.views import (
+    InstructionDetailView,
+    InstructionListCreateView,
+    MyInstructionListView,
+    MyInstructionReadView,
+    MyTipsView,
+)
+from momcare_platform.modules.pregnancy.home.views import MyHomeView
 from momcare_platform.modules.pregnancy.labs.api.views import (
     LabResultListView,
     LabReviewDetailView,
@@ -178,6 +210,13 @@ from momcare_platform.modules.pregnancy.labs.api.views import (
     MyDocumentListCreateView,
     MyLabResultListView,
     MyLabTrendView,
+)
+from momcare_platform.modules.pregnancy.symptoms.api.views import (
+    DangerSignCatalogueView,
+    MySymptomDetailView,
+    MySymptomListCreateView,
+    SymptomReportDetailView,
+    SymptomReportListView,
 )
 from momcare_platform.modules.pregnancy.vitals.api.bound_views import (
     DataBoundHistoryView,
@@ -957,4 +996,107 @@ document_urlpatterns = [
     re_path(r"^my-lab-results/trend/?$", MyLabTrendView.as_view(), name="my-lab-results-trend"),
 ]
 
-urlpatterns = router.urls + auth_urlpatterns + core_urlpatterns + document_urlpatterns
+# Phase 8: clinical workflows.
+clinical_workflow_urlpatterns = [
+    # Symptom / danger-sign reports (MC-026).
+    re_path(r"^meta/danger-signs/?$", DangerSignCatalogueView.as_view(), name="meta-danger-signs"),
+    re_path(r"^symptom-reports/?$", SymptomReportListView.as_view(), name="symptom-reports"),
+    re_path(
+        rf"^symptom-reports/{_UUID.format('report_id')}/?$",
+        SymptomReportDetailView.as_view(),
+        name="symptom-report-detail",
+    ),
+    re_path(r"^my-symptoms/?$", MySymptomListCreateView.as_view(), name="my-symptoms"),
+    re_path(rf"^my-symptoms/{_UUID.format('report_id')}/?$", MySymptomDetailView.as_view(), name="my-symptom-detail"),
+    # Medicine adherence and exercise (MC-025/027/028).
+    re_path(
+        rf"^care-plans/{_UUID.format('plan_id')}/medications/{_UUID.format('medication_id')}/schedule/?$",
+        MedicationScheduleView.as_view(),
+        name="care-plan-medication-schedule",
+    ),
+    re_path(
+        rf"^pregnancies/{_UUID.format('pregnancy_id')}/medication-adherence/?$",
+        ComplianceTimelineView.as_view(),
+        name="medication-adherence",
+    ),
+    re_path(
+        rf"^pregnancies/{_UUID.format('pregnancy_id')}/exercise-logs/?$",
+        ExerciseLogListView.as_view(),
+        name="exercise-logs",
+    ),
+    re_path(r"^my-medicines/doses/?$", MyDoseListView.as_view(), name="my-medicine-doses"),
+    re_path(
+        rf"^my-medicines/doses/{_UUID.format('dose_id')}/confirm/?$",
+        MyDoseConfirmView.as_view(),
+        name="my-medicine-dose-confirm",
+    ),
+    re_path(r"^my-exercise/?$", MyExerciseView.as_view(), name="my-exercise"),
+    re_path(r"^my-exercise/log/?$", MyExerciseLogView.as_view(), name="my-exercise-log"),
+    # Availability and appointments (MC-029...031, MC-045).
+    re_path(r"^availability-slots/?$", AvailabilitySlotListCreateView.as_view(), name="availability-slots"),
+    re_path(
+        rf"^availability-slots/{_UUID.format('slot_id')}/?$",
+        AvailabilitySlotDetailView.as_view(),
+        name="availability-slot-detail",
+    ),
+    re_path(r"^appointments/?$", AppointmentListCreateView.as_view(), name="appointments"),
+    re_path(r"^appointments/today/?$", AppointmentTodayView.as_view(), name="appointments-today"),
+    re_path(
+        rf"^appointments/{_UUID.format('appointment_id')}/?$",
+        AppointmentDetailView.as_view(),
+        name="appointment-detail",
+    ),
+    re_path(
+        rf"^appointments/{_UUID.format('appointment_id')}/cancel/?$",
+        AppointmentCancelView.as_view(),
+        name="appointment-cancel",
+    ),
+    re_path(
+        rf"^appointments/{_UUID.format('appointment_id')}/reschedule/?$",
+        AppointmentRescheduleView.as_view(),
+        name="appointment-reschedule",
+    ),
+    re_path(
+        rf"^appointments/{_UUID.format('appointment_id')}/no-show/?$",
+        AppointmentNoShowView.as_view(),
+        name="appointment-no-show",
+    ),
+    re_path(r"^my-appointments/available-slots/?$", MyAvailableSlotsView.as_view(), name="my-appointment-slots"),
+    re_path(r"^my-appointments/?$", MyAppointmentListCreateView.as_view(), name="my-appointments"),
+    re_path(
+        rf"^my-appointments/{_UUID.format('appointment_id')}/?$",
+        MyAppointmentDetailView.as_view(),
+        name="my-appointment-detail",
+    ),
+    re_path(
+        rf"^my-appointments/{_UUID.format('appointment_id')}/reschedule/?$",
+        MyAppointmentRescheduleView.as_view(),
+        name="my-appointment-reschedule",
+    ),
+    re_path(
+        rf"^my-appointments/{_UUID.format('appointment_id')}/cancel/?$",
+        MyAppointmentCancelView.as_view(),
+        name="my-appointment-cancel",
+    ),
+    # One-way instructions (MC-033/035), tips (MC-036/011), home (MC-036).
+    re_path(
+        rf"^pregnancies/{_UUID.format('pregnancy_id')}/instructions/?$",
+        InstructionListCreateView.as_view(),
+        name="pregnancy-instructions",
+    ),
+    re_path(
+        rf"^pregnancies/{_UUID.format('pregnancy_id')}/instructions/{_UUID.format('instruction_id')}/?$",
+        InstructionDetailView.as_view(),
+        name="pregnancy-instruction-detail",
+    ),
+    re_path(r"^my-instructions/?$", MyInstructionListView.as_view(), name="my-instructions"),
+    re_path(
+        rf"^my-instructions/{_UUID.format('instruction_id')}/read/?$",
+        MyInstructionReadView.as_view(),
+        name="my-instruction-read",
+    ),
+    re_path(r"^my-tips/?$", MyTipsView.as_view(), name="my-tips"),
+    re_path(r"^my-home/?$", MyHomeView.as_view(), name="my-home"),
+]
+
+urlpatterns = router.urls + auth_urlpatterns + core_urlpatterns + document_urlpatterns + clinical_workflow_urlpatterns

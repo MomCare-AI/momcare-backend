@@ -198,6 +198,8 @@ class Command(BaseCommand):
             else None
         )
 
+        phase8 = self._seed_phase8(org, location, staff, patient, pregnancy, admin)
+
         return {
             "password": PASSWORD,
             "logins": {
@@ -224,5 +226,90 @@ class Command(BaseCommand):
                 "tag_id": str(tag.id),
                 "band_serial": band.serial_number,
                 "presence_token": presence_token(family_email) if family_email else "",
+                **phase8,
             },
+        }
+
+    def _seed_phase8(self, org, location, staff, patient, pregnancy, admin) -> dict:
+        """Phase 8: a scheduled medicine, a symptom report, an instruction, and
+        appointment slots -- three bookable ones (staff booking, her booking and
+        her reschedule) plus a booked appointment that has already started, so
+        Mark No-Show has something to mark. Reached through ``importlib`` /
+        ``apps.get_model``: core never imports modules statically."""
+        import importlib  # noqa: PLC0415
+
+        provider_user = staff["provider"].user
+        care_plans = importlib.import_module("momcare_platform.modules.pregnancy.care_plans.services")
+        adherence = importlib.import_module("momcare_platform.modules.pregnancy.adherence.services")
+        symptoms = importlib.import_module("momcare_platform.modules.pregnancy.symptoms.services")
+        guidance = importlib.import_module("momcare_platform.modules.pregnancy.guidance.services")
+
+        plan = care_plans.ensure_care_plan(pregnancy)
+        Medication = apps.get_model("care_plans", "CarePlanMedication")
+        medication = Medication.objects.filter(care_plan=plan, text__startswith="Iron 60 mg").first()
+        if medication is None:
+            medication = Medication.objects.create(
+                care_plan=plan, text="Iron 60 mg + folic acid 400 mcg, once daily after food", added_by=provider_user
+            )
+        today = timezone.localdate()
+        adherence.save_schedule(
+            medication, times=["08:00", "20:00"], start_date=today, end_date=None, by=provider_user
+        )
+
+        SymptomReport = apps.get_model("symptoms", "SymptomReport")
+        report = SymptomReport.objects.filter(pregnancy=pregnancy).first() or symptoms.create_report(
+            pregnancy, signs=["swelling_face_hands_legs"], note="Ankles swollen since yesterday", by=patient.user
+        )
+        Instruction = apps.get_model("guidance", "PatientInstruction")
+        if not Instruction.objects.filter(pregnancy=pregnancy).exists():
+            guidance.create_instruction(
+                pregnancy,
+                category="care_advice",
+                text="Rest on your left side for an hour after lunch and keep your feet raised.",
+                by=provider_user,
+            )
+
+        Slot = apps.get_model("appointments", "AvailabilitySlot")
+        Appointment = apps.get_model("appointments", "Appointment")
+        base = (timezone.now() + timedelta(days=3)).replace(minute=0, second=0, microsecond=0)
+
+        def slot(start, minutes=30, appointment_type=""):
+            found = Slot.objects.filter(staff=staff["provider"], starts_at=start).first()
+            return found or Slot.objects.create(
+                organization=org,
+                location=location,
+                staff=staff["provider"],
+                starts_at=start,
+                ends_at=start + timedelta(minutes=minutes),
+                appointment_type=appointment_type,
+                created_by=admin,
+            )
+
+        bookable = slot(base)
+        reschedule_to = slot(base + timedelta(hours=1))
+        staff_reschedule_to = slot(base + timedelta(hours=2))
+        past = slot(timezone.now().replace(second=0, microsecond=0) - timedelta(hours=1), appointment_type="anc_visit")
+        past_appointment = Appointment.objects.filter(slot=past).first() or Appointment.objects.create(
+            organization=org,
+            patient=patient,
+            pregnancy=pregnancy,
+            slot=past,
+            location=location,
+            staff=staff["provider"],
+            appointment_type="anc_visit",
+            starts_at=past.starts_at,
+            ends_at=past.ends_at,
+            booked_by=admin,
+        )
+        return {
+            "medication_care_plan_id": str(plan.id),
+            "scheduled_medication_id": str(medication.id),
+            "symptom_report_id": str(report.id),
+            "bookable_slot_id": str(bookable.id),
+            "reschedule_slot_id": str(reschedule_to.id),
+            "staff_reschedule_slot_id": str(staff_reschedule_to.id),
+            "past_appointment_id": str(past_appointment.id),
+            # Create Slot needs a future time that does not overlap the seeded ones.
+            "new_slot_starts_at": (base + timedelta(days=2)).isoformat(),
+            "new_slot_ends_at": (base + timedelta(days=2, minutes=30)).isoformat(),
         }

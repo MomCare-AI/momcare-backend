@@ -110,6 +110,14 @@ LOCAL_APPS = [
     # users), the email outbox and per-user notification preferences. Core:
     # producers in core and in modules both call its notify().
     "momcare_platform.core.notifications",
+    # Phase 8: clinical workflows -- danger-sign reports (symptom alerts, D19),
+    # medicine schedules/doses and exercise logs, availability and appointments,
+    # one-way instructions and weekly tips. The patient app's home
+    # (modules/pregnancy/home) has no models and is not an app.
+    "momcare_platform.modules.pregnancy.symptoms",
+    "momcare_platform.modules.pregnancy.adherence",
+    "momcare_platform.modules.pregnancy.appointments",
+    "momcare_platform.modules.pregnancy.guidance",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -374,6 +382,10 @@ CELERY_BEAT_SCHEDULE = {
     "check-device-offline": {"task": "monitoring.check_device_offline", "schedule": 15 * 60.0},
     # Phase 6: expired unattached uploads and soft-deleted blobs past their grace.
     "cleanup-media": {"task": "media.cleanup", "schedule": 60 * 60.0},
+    # Phase 8: the 24-hour appointment reminder (once per appointment) and the
+    # "3 days of missed medicines" flag (each woman's own day, so hourly).
+    "appointment-reminders": {"task": "appointments.send_reminders", "schedule": 15 * 60.0},
+    "missed-medication": {"task": "adherence.sweep_missed_medication", "schedule": 60 * 60.0},
 }
 CELERY_WORKER_SEND_TASK_EVENTS = True
 CELERY_TASK_SEND_SENT_EVENT = True

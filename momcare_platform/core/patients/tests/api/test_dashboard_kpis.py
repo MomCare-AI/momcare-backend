@@ -72,7 +72,13 @@ def test_shape_with_an_empty_roster(client, make_hospital, auth):
             "care_plan_missing": 0,
             "lab_review": 0,
         },
-        "care_activities": {"monitoring_follow_up": 0, "unseen_readings": 0, "reading_reminder": 0},
+        "care_activities": {
+            "monitoring_follow_up": 0,
+            "unseen_readings": 0,
+            "reading_reminder": 0,
+            "medication_missed": 0,
+            "appointment_no_show": 0,
+        },
     }
 
 
