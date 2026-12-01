@@ -12,10 +12,10 @@ This file is the **single place that tracks progress**. Update the tracker whene
 
 | Phase | Name | Size | Status | Design doc | Plan |
 |---|---|---|---|---|---|
-| 0 | Baseline repair: AI back online, Railway check, docs | S | In review | `2026-12-01-phase-0-baseline-repair-design.md` | in the design doc |
-| 1 | Validation and security hardening | M | In review | `2026-12-01-phase-1-validation-security-design.md` | in the design doc |
-| 2 | Background jobs and request-path cleanup | M | In review | `2026-12-01-phase-2-background-jobs-design.md` | in the design doc |
-| 3 | Data bounds, clinical safety net and steady alerts (risk engine v2) | L | In review | `2026-12-01-phase-3-safety-net-design.md` | in the design doc |
+| 0 | Baseline repair: AI back online, Railway check, docs | S | Done (merged 1 Dec, live) | `2026-12-01-phase-0-baseline-repair-design.md` | in the design doc |
+| 1 | Validation and security hardening | M | Done (merged 1 Dec, live) | `2026-12-01-phase-1-validation-security-design.md` | in the design doc |
+| 2 | Background jobs and request-path cleanup | M | Done (merged 1 Dec, PR #27, live) | `2026-12-01-phase-2-background-jobs-design.md` | in the design doc |
+| 3 | Data bounds, clinical safety net and steady alerts (risk engine v2) | L | Done (merged 1 Dec, PR #28, live) | `2026-12-01-phase-3-safety-net-design.md` | in the design doc |
 | 4 | Mobile app foundations: authentication, sessions, consents | M | In review | `2026-12-01-phase-4-mobile-auth-design.md` | in the design doc |
 | 5 | Device data ingestion with 5-minute windows (simulator) | L | Not started | — | — |
 | 6 | Documents, media and EasyOCR (form pre-fill and lab review) | L | Not started | — | — |
