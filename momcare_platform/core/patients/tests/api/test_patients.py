@@ -832,11 +832,17 @@ def test_emergency_contact_email_is_accepted_and_stored(client, make_hospital, a
     response = post_patient(
         client,
         auth(hospital.admin.email),
+        emergency_contact_name="Omar Khan",
+        emergency_contact_phone="03001234567",
+        emergency_contact_relation="Brother",
         emergency_contact_email="brother@example.test",
     )
 
     patient = Patient.objects.get(id=response.json()["id"])
     assert patient.emergency_contact_email == "brother@example.test"
+    # Phase 7: the legacy fields became her primary contact row.
+    [contact] = response.json()["emergency_contacts"]
+    assert (contact["name"], contact["email"], contact["is_primary"]) == ("Omar Khan", "brother@example.test", True)
 
 
 # ── Care team: provider / nurse / care_manager ────────────────────────────────

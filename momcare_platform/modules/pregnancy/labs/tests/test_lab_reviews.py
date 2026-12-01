@@ -16,7 +16,7 @@ from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.media.tests.fixtures import consent
 from momcare_platform.core.media.tests.helpers import png_bytes, upload
-from momcare_platform.core.organization.models import Notification
+from momcare_platform.core.notifications.models import Notification
 from momcare_platform.modules.pregnancy.labs.models import LabResult, LabReview
 from momcare_platform.modules.pregnancy.vitals.models import RiskAssessment, VitalReading
 
@@ -75,8 +75,12 @@ def test_her_upload_needs_consent_and_opens_a_review_for_the_care_team(client, w
 
     review = LabReview.objects.get(document_id=body["id"])
     assert review.source == LabReview.SOURCE_PATIENT_APP and review.pregnancy == world.pregnancy
+    # Phase 7: per person, to her care team (else the hospital's administrators).
     assert Notification.objects.filter(
-        organization=world.a.org, notification_type="lab_review_pending", related_object_id=review.pk
+        organization=world.a.org,
+        notification_type="lab_review_pending",
+        related_object_id=review.pk,
+        target_kind="lab_review",
     ).exists()
     # Nothing is on her record yet.
     assert not LabResult.objects.exists()
@@ -169,6 +173,11 @@ def test_verify_writes_results_and_a_lab_reading_that_rescores_risk(client, worl
     # The normal post_save scoring ran: one assessment for this reading.
     assert RiskAssessment.objects.filter(pregnancy=world.pregnancy).count() == before + 1
     assert body["reading"]["risk_assessment_id"] == str(reading.risk_assessments.get().pk)
+    # Phase 7: she hears about it in her app's feed.
+    feed = client.get("/api/my-notifications/?type=lab_review_verified", **world.mother_auth).json()["results"]
+    assert [(n["message"], n["target"]) for n in feed] == [
+        ("Your care team has checked your lab report.", {"kind": "lab_review", "id": str(review.pk)})
+    ]
 
 
 def test_a_later_reading_carries_the_verified_hemoglobin_forward(client, world, report_text):
@@ -280,6 +289,9 @@ def test_reject_needs_a_reason_and_she_can_read_it(client, world, report_text):
     mine = client.get(f"{MY_DOCS}{review.document_id}/", **world.mother_auth).json()
     assert mine["lab_review"]["status"] == "rejected"
     assert mine["lab_review"]["reject_reason"] == reason
+    # Phase 7: and the reason reaches her feed.
+    feed = client.get("/api/my-notifications/?type=lab_review_rejected", **world.mother_auth).json()["results"]
+    assert feed[0]["message"] == f"Your lab report could not be accepted: {reason}"
     # Another woman cannot see her document.
     assert client.get(f"{MY_DOCS}{review.document_id}/", **world.other_mother_auth).status_code == 404
     assert client.get(f"{MY_DOCS}{review.document_id}/file-link/", **world.other_mother_auth).status_code == 404

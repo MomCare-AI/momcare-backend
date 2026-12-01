@@ -793,6 +793,7 @@ def test_a_failed_save_leaves_the_request_pending(client, make_hospital, ready_p
             "state": "Punjab",
             "postal_code": "54000",
             "country": "Pakistan",
+            "emergency_contacts": [{"name": "Bilal Ahmed", "relation": "Husband", "phone": "03007654321"}],
         },
         staff,
     )

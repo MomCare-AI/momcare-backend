@@ -75,7 +75,7 @@ def recipients_for_tier(alert: Alert, tier: int) -> list:
     )
 
 
-def notify(alert: Alert, tier: int) -> int:
+def notify(alert: Alert, tier: int, *, cause: str = "raised") -> int:
     """Tell everyone at this rung, and write down that we did.
 
     Returns how many people were reached. Zero is recorded explicitly rather
@@ -83,11 +83,14 @@ def notify(alert: Alert, tier: int) -> int:
     incident review needs, and it is why an empty tier escalates immediately
     instead of waiting out the clock.
 
-    "Reached" means the in-portal alert — the only channel. There is no
-    email leg: one Resend account is shared by every hospital with no
-    separate staging backend, so a clinical alert firing on every threshold
-    crossing during testing or model development would spend the same quota
-    a real emergency needs.
+    "Reached" means the in-portal alert. Phase 7 adds, through
+    ``alerts.notifications.announce``, one in-app notification per recipient
+    and, for High alerts and escalations, one email per recipient with the
+    proposal-P1 safeguards (switched off unless configured, test inbox outside
+    production, one email per alert per person, an outbox row for every
+    decision). Commit da94b70 removed the old, unguarded email leg because one
+    Resend quota is shared by every hospital; P1 is what lets it return.
+    ``cause`` (raised / worsened / escalated) words the notice.
     """
     recipients = recipients_for_tier(alert, tier)
 
@@ -110,6 +113,9 @@ def notify(alert: Alert, tier: int) -> int:
         tier=tier,
         detail=f"{escalation.tier_label(tier)}: {names}",
     )
+    from momcare_platform.modules.pregnancy.alerts.notifications import announce  # noqa: PLC0415
+
+    announce(alert, tier, recipients, cause=cause)
     return len(recipients)
 
 
@@ -328,10 +334,18 @@ def _raise(pregnancy, assessment, *, level: str, watch: bool = False) -> Alert:
         rule=_first_rule(assessment),
     )
     if watch:
-        _notify_watch_tiers(alert)
+        _notify_watch_tiers(alert, cause="raised")
     else:
-        _notify_or_climb(alert)
+        _notify_or_climb(alert, cause="raised")
+    _email_family(alert, reason="raised")
     return alert
+
+
+def _email_family(alert: Alert, *, reason: str) -> None:
+    """Phase 7: her emergency contacts, once per High alert (P1, D22)."""
+    from momcare_platform.modules.pregnancy.alerts.notifications import email_family  # noqa: PLC0415
+
+    email_family(alert, reason=reason)
 
 
 def _worsen(alert: Alert, assessment, *, level: str, watch: bool = False) -> Alert:
@@ -366,32 +380,33 @@ def _worsen(alert: Alert, assessment, *, level: str, watch: bool = False) -> Ale
         rule=_first_rule(assessment),
     )
     if watch:
-        _notify_watch_tiers(alert)
+        _notify_watch_tiers(alert, cause="worsened")
     else:
-        _notify_or_climb(alert)
+        _notify_or_climb(alert, cause="worsened")
+    _email_family(alert, reason="worsened")
     return alert
 
 
-def _notify_watch_tiers(alert: Alert) -> None:
+def _notify_watch_tiers(alert: Alert, *, cause: str) -> None:
     """MC-013: during a watch the assigned clinician AND the clinical team are
     told at once, rather than the team only after the 5-minute clock. The
     alert then sits at tier 2, so the ladder's next rung is the administrator."""
-    notify(alert, escalation.TIER_CLINICIAN)
+    notify(alert, escalation.TIER_CLINICIAN, cause=cause)
     if alert.tier < escalation.TIER_WARD:
         alert.tier = escalation.TIER_WARD
         alert.last_escalated_at = timezone.now()
         alert.save(update_fields=["tier", "last_escalated_at", "updated_at"])
-    _notify_or_climb(alert)
+    _notify_or_climb(alert, cause=cause)
 
 
-def _notify_or_climb(alert: Alert) -> None:
+def _notify_or_climb(alert: Alert, *, cause: str) -> None:
     """Notify the current tier; climb straight past it if nobody is there.
 
     Bounded by the height of the ladder, so an organization with no staff at
     all ends at the top rung with the emptiness recorded, rather than looping.
     """
     while alert.tier <= escalation.MAX_TIER:
-        if notify(alert, alert.tier):
+        if notify(alert, alert.tier, cause=cause):
             return
         if alert.tier == escalation.MAX_TIER:
             logger.error(
@@ -409,6 +424,8 @@ def _notify_or_climb(alert: Alert) -> None:
             tier=alert.tier,
             detail=f"Escalated to {escalation.tier_label(alert.tier).lower()} - previous tier empty.",
         )
+        # The rungs above were told because nobody was below them.
+        cause = "escalated"
 
 
 def _close(alert: Alert, *, resolution: str, detail: str, actor=None, reading=None, rule: str = "") -> Alert:
@@ -540,7 +557,7 @@ def escalate_due_alerts(now: datetime | None = None) -> int:
                 tier=target,
                 detail=f"No response - escalated to {escalation.tier_label(target).lower()}.",
             )
-            notify(alert, target)
+            notify(alert, target, cause="escalated")
         moved += 1
 
     return moved

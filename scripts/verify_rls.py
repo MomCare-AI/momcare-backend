@@ -347,6 +347,45 @@ def main() -> int:
                         verified_at=datetime.datetime.now(datetime.UTC),
                     )
                 make_document(None, owner=unenrolled)
+
+                # Phase 7: one notification, outbox row and emergency contact per
+                # hospital, plus her own pre-enrolment notification and contact
+                # (no hospital) that no hospital session may see.
+                from momcare_platform.core.notifications.models import (  # noqa: PLC0415
+                    EmailOutbox,
+                    Notification,
+                )
+                from momcare_platform.core.patients.models import EmergencyContact  # noqa: PLC0415
+
+                for org_id in (ours, theirs):
+                    staff_user = User.objects.create_user(
+                        email=f"notify-{str(org_id)[:8]}@rls-verify.test", password=PASSWORD, organization_id=org_id
+                    )
+                    Notification.objects.create(
+                        organization_id=org_id, recipient=staff_user, notification_type="alert_raised", message="x"
+                    )
+                    EmailOutbox.objects.create(
+                        organization_id=org_id,
+                        target_kind="alert",
+                        target_id=uuid.uuid4(),
+                        audience="staff",
+                        dedupe_key=f"verify:{org_id}",
+                        status="skipped_disabled",
+                    )
+                    EmergencyContact.objects.create(
+                        organization_id=org_id,
+                        patient=Patient.objects.get(organization_id=org_id),
+                        name="Verify Contact",
+                        relation="Husband",
+                        phone="03000000000",
+                        is_primary=True,
+                    )
+                Notification.objects.create(
+                    recipient=unenrolled, notification_type="document_extraction_ready", message="x"
+                )
+                EmergencyContact.objects.create(
+                    user=unenrolled, name="Verify Contact", relation="Sister", phone="03000000001", is_primary=True
+                )
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -388,6 +427,11 @@ def main() -> int:
                         "media_documentextraction",
                         "labs_labreview",
                         "labs_labresult",
+                        # Phase 7: her pre-enrolment notification and contact
+                        # (no hospital) are in neither count.
+                        "organization_notification",
+                        "notifications_emailoutbox",
+                        "patients_emergencycontact",
                         "care_plans_careplan",
                         "care_plans_careplansectionversion",
                         "care_plans_careplanadjustment",
@@ -484,6 +528,28 @@ def main() -> int:
                         "users_authsession has no RLS by design (user-scoped in the app)",
                         cur.fetchone()[0] is False,
                     )
+                    cur.execute(
+                        "SELECT relrowsecurity FROM pg_class WHERE relname = 'notifications_notificationpreference'",
+                    )
+                    check(
+                        "notifications_notificationpreference has no RLS by design (one person's own choices)",
+                        cur.fetchone()[0] is False,
+                    )
+                    for table in ("organization_notification", "patients_emergencycontact"):
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(ours)])
+                        cur.execute("SELECT count(*) FROM " + table + " WHERE organization_id IS NULL")
+                        as_hospital = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                        cur.execute("SELECT count(*) FROM " + table + " WHERE organization_id IS NULL")
+                        as_bypass = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        check(
+                            f"{table}: her pre-enrolment row is hidden from a hospital session, reachable by bypass",
+                            as_hospital == 0 and as_bypass >= 1,
+                        )
 
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
                     cur.execute("BEGIN")

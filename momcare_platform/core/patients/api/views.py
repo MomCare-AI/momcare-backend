@@ -33,6 +33,7 @@ from momcare_platform.core.common.scoping import (
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.media import services as media_services
 from momcare_platform.core.monitoring.models import PatientStatus
+from momcare_platform.core.patients import emergency_contacts
 from momcare_platform.core.patients import profile as patient_profile
 from momcare_platform.core.patients.api.serializers import (
     MyProfileSerializer,
@@ -407,6 +408,7 @@ class PatientListCreateView(PatientScopedView):
                     pregnancy_data=pregnancy_data,
                     decided_by=request.user,
                     first_visit_labs=serializer.validated_data.get("first_visit_labs"),
+                    emergency_contacts=serializer.validated_data.get("emergency_contacts"),
                 )
             else:
                 patient = onboard_patient(
@@ -415,6 +417,7 @@ class PatientListCreateView(PatientScopedView):
                     pregnancy_data=pregnancy_data,
                     first_visit_labs=serializer.validated_data.get("first_visit_labs"),
                     recorded_by=request.user,
+                    emergency_contacts=serializer.validated_data.get("emergency_contacts"),
                 )
         except AlreadyOnboardedError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
@@ -710,8 +713,13 @@ class PatientDetailView(PatientScopedView):
 
         serializer = PatientDetailSerializer(patient, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
+        legacy = {k: v for k, v in serializer.validated_data.items() if k in emergency_contacts.LEGACY_FIELDS}
+        patient = serializer.save()
+        if legacy:
+            # Phase 7: the single-contact fields mirror her primary emergency
+            # contact; editing them edits that contact.
+            emergency_contacts.apply_legacy_fields(patient, legacy)
+        return Response(PatientDetailSerializer(patient).data)
 
 
 class PregnancyListCreateView(PatientScopedView):

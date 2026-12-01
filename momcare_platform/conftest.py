@@ -156,11 +156,17 @@ ONBOARDING_DOB = "1996-04-12"
 FIRST_VISIT_LABS = {"hemoglobin": "11.8", "blood_glucose": "88", "glucose_context": "fasting"}
 
 
+# Phase 7 (MC-003): at least one emergency contact while strict onboarding is on.
+EMERGENCY_CONTACT = {"name": "Bilal Ahmed", "relation": "Husband", "phone": "03007654321"}
+
+
 def with_onboarding_defaults(body: dict) -> dict:
-    """``body`` plus a date of birth, and first-visit labs when it opens a
-    pregnancy -- only where the test did not set them itself."""
+    """``body`` plus a date of birth, an emergency contact, and first-visit labs
+    when it opens a pregnancy -- only where the test did not set them itself."""
     body = dict(body)
     body.setdefault("date_of_birth", ONBOARDING_DOB)
+    if not any(key.startswith("emergency_contact") for key in body):
+        body["emergency_contacts"] = [dict(EMERGENCY_CONTACT)]
     if body.get("pregnancy") and "first_visit_labs" not in body:
         body["first_visit_labs"] = dict(FIRST_VISIT_LABS)
     return body

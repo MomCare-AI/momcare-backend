@@ -1,10 +1,11 @@
 """``Notification`` model and its producer signal
-(``organization.signals.notify_hospital_of_join_request``).
+(``organization.signals.notify_hospital_of_join_request``). Phase 7: one row
+per hospital-side staff member, not one shared org-wide row.
 """
 
 import pytest
 
-from momcare_platform.core.organization.models import Notification
+from momcare_platform.core.notifications.models import Notification
 from momcare_platform.core.patients.models import PatientJoinRequest
 from momcare_platform.core.users.models import Role, User
 
@@ -22,8 +23,9 @@ def make_applicant(email="applicant@e2etest.test"):
     )
 
 
-def test_creating_a_join_request_creates_a_notification(make_hospital):
+def test_creating_a_join_request_creates_a_notification(make_hospital, make_staff):
     hospital = make_hospital("Notify Signal Hospital")
+    nurse = make_staff(hospital.org, "nurse", email="nurse@notifysignal.test")
     applicant = make_applicant()
 
     join_request = PatientJoinRequest.objects.create(
@@ -32,8 +34,11 @@ def test_creating_a_join_request_creates_a_notification(make_hospital):
         draft={"first_name": "Applicant"},
     )
 
-    notification = Notification.objects.get(organization=hospital.org)
+    # One per hospital-side person: the admin and the nurse.
+    assert {n.recipient for n in Notification.objects.filter(organization=hospital.org)} == {hospital.admin, nurse}
+    notification = Notification.objects.get(organization=hospital.org, recipient=hospital.admin)
     assert notification.notification_type == Notification.TYPE_PATIENT_JOIN_REQUEST
+    assert notification.target == {"kind": "join_request", "id": str(join_request.id)}
     assert notification.related_object_id == join_request.id
     assert notification.is_read is False
     assert "Applicant Woman" in notification.message
@@ -61,6 +66,7 @@ def test_mark_read_sets_timestamp_and_is_idempotent(make_hospital):
     hospital = make_hospital("Mark Read Hospital")
     notification = Notification.objects.create(
         organization=hospital.org,
+        recipient=hospital.admin,
         notification_type=Notification.TYPE_PATIENT_JOIN_REQUEST,
         message="Test notification.",
     )

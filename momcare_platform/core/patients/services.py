@@ -9,6 +9,7 @@ from django.utils import timezone
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.locations.services import ensure_default_location
 from momcare_platform.core.patients.consents import link_user_consents_to_patient
+from momcare_platform.core.patients.emergency_contacts import create_initial_contacts, link_user_contacts_to_patient
 from momcare_platform.core.patients.models import Patient, PatientJoinRequest, Pregnancy
 
 
@@ -25,6 +26,7 @@ def onboard_patient(
     location=None,
     first_visit_labs: dict | None = None,
     recorded_by=None,
+    emergency_contacts: list[dict] | None = None,
 ) -> Patient:
     """Create a patient and, optionally, her current pregnancy.
 
@@ -64,6 +66,10 @@ def onboard_patient(
             raise OnboardingError("A patient with this MRN already exists.") from None
         raise
 
+    # Phase 7: her contacts as rows (the legacy single-contact fields, if that
+    # is what the form sent, become the primary one).
+    create_initial_contacts(patient, emergency_contacts, patient_data)
+
     if pregnancy_data:
         pregnancy = create_pregnancy(patient=patient, data=pregnancy_data)
         if first_visit_labs:
@@ -99,6 +105,7 @@ def onboard_from_join_request(
     pregnancy_data: dict | None,
     decided_by,
     first_visit_labs: dict | None = None,
+    emergency_contacts: list[dict] | None = None,
 ) -> Patient:
     """Saving the onboarding form for a woman who asked to join: the approval.
 
@@ -125,6 +132,7 @@ def onboard_from_join_request(
         location=join_request.location,
         first_visit_labs=first_visit_labs,
         recorded_by=decided_by,
+        emergency_contacts=emergency_contacts,
     )
 
     # Link her login to the clinical record now that one exists, and make her
@@ -140,6 +148,8 @@ def onboard_from_join_request(
         # Consents she gave in the app before she had a hospital (D22) now
         # belong to this record, so the hospital can see them (Phase 4).
         link_user_consents_to_patient(patient)
+        # Phase 7: so do the emergency contacts she kept in the app.
+        link_user_contacts_to_patient(patient)
 
         join_request.status = PatientJoinRequest.STATUS_APPROVED
         join_request.patient = patient

@@ -49,9 +49,45 @@ class EmailOutcome(StrEnum):
         return self is not EmailOutcome.FAILED
 
 
-def deliver_now(subject: str, body: str, to: str) -> None:
+# Backends that never reach a real inbox: console output, the test outbox, a
+# file, or nothing at all. Outside production, alert emails are allowed to go to
+# these without a test inbox (Phase 7, P1); a real backend needs one.
+NON_DELIVERING_BACKENDS = (
+    "django.core.mail.backends.console.EmailBackend",
+    "django.core.mail.backends.locmem.EmailBackend",
+    "django.core.mail.backends.filebased.EmailBackend",
+    "django.core.mail.backends.dummy.EmailBackend",
+)
+
+
+def test_inbox() -> str:
+    """The one address every email goes to instead of its recipient, or ""."""
+    return (getattr(settings, "MOMCARE_TEST_INBOX", "") or "").strip()
+
+
+def backend_delivers() -> bool:
+    return settings.EMAIL_BACKEND not in NON_DELIVERING_BACKENDS
+
+
+def redirected(to: str, body: str) -> tuple[str, str]:
+    """Proposal P1: outside production (and in production only when the
+    variable is set) every email goes to the test inbox, never to the person it
+    names. The body says who it was for, so whoever reads the test inbox can
+    tell the messages apart."""
+    inbox = test_inbox()
+    if not inbox or inbox.lower() == (to or "").lower():
+        return to, body
+    return inbox, f"[MomCare test inbox: this email was addressed to {to}]\n\n{body}"
+
+
+def deliver_now(subject: str, body: str, to: str, *, redirect: bool = True) -> None:
     """Hand one message to the mail backend. Raises on failure (the worker
-    retries on that); request code goes through :func:`_send` instead."""
+    retries on that); request code goes through :func:`_send` instead.
+
+    ``redirect=False`` only for a caller that already applied
+    :func:`redirected` itself (the email outbox records where it went)."""
+    if redirect:
+        to, body = redirected(to, body)
     send_mail(
         subject=subject,
         message=body,

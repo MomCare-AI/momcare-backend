@@ -3,7 +3,6 @@ from django.utils.html import format_html
 
 from momcare_platform.core.organization.models import (
     AuditLog,
-    Notification,
     Organization,
     OrganizationDeactivationRequest,
 )
@@ -238,22 +237,4 @@ class AuditLogAdmin(admin.ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
-        return False
-
-
-@admin.register(Notification)
-class NotificationAdmin(admin.ModelAdmin):
-    """Read-only, same reasoning as AuditLog above -- these are only ever
-    written by ``organization.signals``, never by hand."""
-
-    list_display = ["organization", "notification_type", "message", "is_read", "created_at"]
-    list_filter = ["notification_type", "is_read", "created_at"]
-    search_fields = ["organization__name", "message"]
-    date_hierarchy = "created_at"
-    ordering = ["-created_at"]
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
         return False

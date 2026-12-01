@@ -476,6 +476,7 @@ def generate_week_plan(
     for section, (content, removed, model_name, is_fallback) in results.items():
         _write_version(plan, week, section, state, reading, content, removed, model_name, is_fallback)
 
+    is_replan = bool(week.baseline_state_key)
     if not retry:
         if week.baseline_state_key:  # this week already had a plan: it is a re-plan
             week.replans += 1
@@ -488,7 +489,27 @@ def generate_week_plan(
     _reopen_for_new_content(plan)
     week.save()
     plan.save()
+    if not retry:
+        _tell_her_plan_ready(plan, pregnancy, replan=is_replan)
     return len(results)
+
+
+def _tell_her_plan_ready(plan: CarePlan, pregnancy: Pregnancy, *, replan: bool) -> None:
+    """Phase 7: her app's feed hears about a new (or re-planned) week. A retry
+    that only replaced a generic fallback is not news."""
+    from momcare_platform.core.notifications import recipients  # noqa: PLC0415
+    from momcare_platform.core.notifications.channels import notify  # noqa: PLC0415
+    from momcare_platform.core.notifications.models import Notification  # noqa: PLC0415
+
+    notify(
+        recipients.patient_user(pregnancy.patient),
+        notification_type=Notification.TYPE_CARE_PLAN_READY,
+        text=(
+            "Your care plan for this week has been updated." if replan else "Your care plan for this week is ready."
+        ),
+        target_kind=Notification.TARGET_CARE_PLAN,
+        target_id=plan.pk,
+    )
 
 
 def _write_version(plan, week, section, state, reading, content, removed, model_name, is_fallback):

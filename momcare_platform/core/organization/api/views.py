@@ -1,20 +1,18 @@
-from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.pagination import DefaultPagination
-from momcare_platform.core.common.permissions import IsHospitalAdmin, IsHospitalStaff
+from momcare_platform.core.common.permissions import IsHospitalAdmin
 from momcare_platform.core.organization.api.serializers import (
     AuditLogSerializer,
-    NotificationSerializer,
     OrganizationConfidenceThresholdSerializer,
     OrganizationDeactivationRequestCreateSerializer,
     OrganizationDeactivationRequestSerializer,
     OrganizationSerializer,
 )
-from momcare_platform.core.organization.models import AuditLog, Notification
+from momcare_platform.core.organization.models import AuditLog
 from momcare_platform.core.organization.services import DeactivationRequestError, request_deactivation
 
 NO_HOSPITAL = {"detail": "This account is not attached to a hospital."}
@@ -177,57 +175,3 @@ class OrganizationAuditLogView(APIView):
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(queryset.order_by("-timestamp"), request, view=self)
         return paginator.get_paginated_response(AuditLogSerializer(page, many=True).data)
-
-
-class OrganizationNotificationsView(APIView):
-    """The hospital's own "things that need attention" feed -- what the
-    bell icon shows. Visible to any hospital-side role, matching who can
-    already see the events these notifications point at (e.g. any
-    hospital-side role can already read ``/patient-requests/``).
-
-    No email, no push -- these exist purely for a client to poll or show
-    on login. ``?is_read=true/false`` narrows the list; the response
-    always carries a top-level ``unread_count`` for the badge, computed
-    once per request rather than requiring the client to count the page
-    itself (which would be wrong the moment the list is paginated).
-    """
-
-    permission_classes = [IsAuthenticated, IsHospitalStaff]
-
-    def get(self, request):
-        org = request.user.organization
-        if org is None:
-            return Response(NO_HOSPITAL, status=status.HTTP_404_NOT_FOUND)
-
-        queryset = Notification.objects.filter(organization=org)
-
-        is_read = request.query_params.get("is_read")
-        if is_read is not None:
-            queryset = queryset.filter(is_read=is_read.lower() in ("1", "true", "yes"))
-
-        unread_count = Notification.objects.filter(organization=org, is_read=False).count()
-
-        paginator = DefaultPagination()
-        page = paginator.paginate_queryset(queryset.order_by("-created_at"), request, view=self)
-        body = paginator.get_paginated_response(NotificationSerializer(page, many=True).data)
-        body.data["unread_count"] = unread_count
-        return body
-
-
-class NotificationMarkReadView(APIView):
-    """Mark one notification as seen -- clears it off the badge count."""
-
-    permission_classes = [IsAuthenticated, IsHospitalStaff]
-
-    def post(self, request, notification_id):
-        org = request.user.organization
-        if org is None:
-            return Response(NO_HOSPITAL, status=status.HTTP_404_NOT_FOUND)
-
-        try:
-            notification = Notification.objects.get(organization=org, pk=notification_id)
-        except Notification.DoesNotExist, DjangoValidationError, ValueError:
-            return Response({"detail": "Notification not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        notification.mark_read()
-        return Response(NotificationSerializer(notification).data)

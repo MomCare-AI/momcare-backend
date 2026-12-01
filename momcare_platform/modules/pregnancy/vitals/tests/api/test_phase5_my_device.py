@@ -15,7 +15,7 @@ import pytest
 from django.conf import settings
 from django.utils import timezone
 
-from momcare_platform.core.organization.models import Notification
+from momcare_platform.core.notifications.models import Notification
 from momcare_platform.core.patients.services import onboard_patient
 from momcare_platform.core.users.models import Role, User
 from momcare_platform.modules.pregnancy.alerts.models import Alert
@@ -448,6 +448,8 @@ def test_low_battery_opens_one_notice_and_charging_resolves_it(client, setup):
     assert body["device"]["battery_pct"] == 15 and body["device"]["firmware"] == "1.4.2"
     ping(12)
     assert DeviceEvent.objects.filter(device=setup.device, event_type="low_battery").count() == 1
+    # Phase 7: one heads-up in her feed for the one open notice.
+    assert Notification.objects.filter(notification_type="device_low_battery").count() == 1
 
     assert ping(80).json()["notices"] == []
     assert DeviceEvent.objects.get(device=setup.device, event_type="low_battery").resolved_at is not None
@@ -463,10 +465,14 @@ def test_no_data_for_4_hours_tells_her_and_the_care_team_once(client, setup):
 
     notices = client.get(MINE, **setup.mine).json()["notices"]
     assert [n["type"] for n in notices] == ["offline"]
-    staff_note = Notification.objects.get(organization=setup.hospital.org, notification_type="device_offline")
-    assert staff_note.related_object_id == setup.patient.id
-    feed = client.get("/api/organization/me/notifications/", **setup.staff)
+    # Phase 7: per person. No care team is assigned here, so the hospital's
+    # administrator is told; she gets one in her own feed too.
+    staff_note = Notification.objects.get(recipient=setup.hospital.admin, notification_type="device_offline")
+    assert staff_note.target == {"kind": "patient", "id": str(setup.patient.id)}
+    feed = client.get("/api/notifications/", **setup.staff)
     assert any(n["id"] == str(staff_note.id) for n in feed.json()["results"])
+    her_feed = client.get("/api/my-notifications/", **setup.mine).json()["results"]
+    assert [n["notification_type"] for n in her_feed] == ["device_offline"]
 
     upload(client, setup.mine, [window(starts(1)[0])])
     assert client.get(MINE, **setup.mine).json()["notices"] == []

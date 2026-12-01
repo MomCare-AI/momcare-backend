@@ -117,6 +117,7 @@ def test_a_pregnancy_inherits_the_region_from_its_hospital(client, make_hospital
                 "postal_code": "44000",
                 "country": "Pakistan",
                 "consent": {"status": "granted", "version": "v1.0", "method": "in_person"},
+                "emergency_contacts": [{"name": "Bilal Ahmed", "relation": "Husband", "phone": "03007654321"}],
             },
         ),
         content_type="application/json",

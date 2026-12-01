@@ -54,6 +54,9 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Upload Lab Report for Patient": [("lab_review_id", "b.id")],
     "Upload Lab Report": [("my_document_id", "b.id")],
     "Create Extraction - ID Document": [("my_extraction_id", "b.extraction && b.extraction.id")],
+    # Phase 7: emergency contacts (web, then her app).
+    "Create Emergency Contact": [("emergency_contact_id", "b.id")],
+    "Create My Emergency Contact": [("my_emergency_contact_id", "b.id")],
     # Always overwritten (a session id from another account would only be a
     # 404), preferring a session other than the one running the collection.
     "List My Sessions": [
@@ -66,6 +69,7 @@ CREATES: dict[str, list[tuple[str, str]]] = {
 # List requests that fill an id only when it is still empty (first row).
 LISTS: dict[str, list[tuple[str, str]]] = {
     "List Notifications": [("notification_id", "b.results && b.results[0] && b.results[0].id")],
+    "List My Notifications": [("my_notification_id", "b.results && b.results[0] && b.results[0].id")],
     "Requests From Patients": [("patient_request_id", "b.results && b.results[0] && b.results[0].id")],
     "List Care Plans": [("care_plan_id", "b.results && b.results[0] && b.results[0].id")],
     "List Lab Reviews": [("lab_review_id", "b.results && b.results[0] && b.results[0].id")],

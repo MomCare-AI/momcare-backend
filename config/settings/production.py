@@ -229,3 +229,11 @@ if SENTRY_DSN:
 # first_visit_labs (Phase 3); set DJANGO_MOMCARE_STRICT_ONBOARDING=true on Railway
 # once it does. See base.py and docs/design/2026-12-01-phase-3-safety-net-design.md.
 MOMCARE_STRICT_ONBOARDING = env.bool("DJANGO_MOMCARE_STRICT_ONBOARDING", default=False)
+
+# Phase 7 (P1): alert and family emails stay off on the live API until the user
+# turns them on (DJANGO_MOMCARE_ALERT_EMAILS_ENABLED=true): one Resend quota is
+# shared by every hospital (see commit da94b70). The outbox records a
+# "skipped_disabled" row meanwhile. DJANGO_MOMCARE_TEST_INBOX, if set here,
+# redirects every email to that one address (a safe way to try it first).
+MOMCARE_IS_PRODUCTION = True
+MOMCARE_ALERT_EMAILS_ENABLED = env.bool("DJANGO_MOMCARE_ALERT_EMAILS_ENABLED", default=False)

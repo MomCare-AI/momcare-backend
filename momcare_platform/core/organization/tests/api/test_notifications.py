@@ -1,5 +1,6 @@
 """``/api/organization/me/notifications/`` -- the bell icon's feed, and
-marking one read.
+marking one read. Since Phase 7 these are aliases of ``/api/notifications/``
+(per person): the live portal still calls these paths.
 """
 
 import json
@@ -7,7 +8,7 @@ import json
 import pytest
 from django.conf import settings
 
-from momcare_platform.core.organization.models import Notification
+from momcare_platform.core.notifications.models import Notification
 
 pytestmark = pytest.mark.django_db
 
@@ -18,9 +19,10 @@ def mark_read_url(notification_id):
     return f"/api/organization/me/notifications/{notification_id}/mark-read/"
 
 
-def make_notification(org, *, message="Test notification.", is_read=False):
+def make_notification(org, *, message="Test notification.", is_read=False, recipient=None):
     n = Notification.objects.create(
         organization=org,
+        recipient=recipient or org.owner,
         notification_type=Notification.TYPE_PATIENT_JOIN_REQUEST,
         message=message,
     )
@@ -44,10 +46,11 @@ def test_hospital_admin_sees_its_own_notifications(client, make_hospital, auth):
 
 def test_a_nurse_can_also_see_the_feed(client, make_hospital, make_staff, auth):
     """Same visibility as the join-request queue itself -- any hospital-side
-    role, not admin-only."""
+    role, not admin-only. Per person since Phase 7: her own rows only."""
     hospital = make_hospital("Nurse Notification Hospital")
     nurse = make_staff(hospital.org, settings.ROLE_NURSE, email="nurse@notif.test")
-    make_notification(hospital.org)
+    make_notification(hospital.org, recipient=nurse)
+    make_notification(hospital.org, message="The admin's own.")
 
     response = client.get(LIST_URL, **auth(nurse.email))
 
@@ -59,6 +62,9 @@ def test_notifications_never_cross_hospitals(client, make_hospital, auth):
     alpha = make_hospital("Alpha Notification Hospital")
     beta = make_hospital("Beta Notification Hospital")
     make_notification(beta.org, message="Beta's own business.")
+    # Even addressed to alpha's admin, a row of beta's hospital is not shown
+    # in alpha's session (scoping + RLS on the row's organization).
+    make_notification(beta.org, message="Misaddressed.", recipient=alpha.admin)
 
     response = client.get(LIST_URL, **auth(alpha.admin.email))
 

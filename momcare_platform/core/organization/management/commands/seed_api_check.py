@@ -15,6 +15,7 @@ from datetime import timedelta
 from django.apps import apps
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.test import override_settings
 from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
@@ -63,7 +64,10 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         if not settings.DEBUG:
             raise CommandError("seed_api_check refuses to run with DEBUG off.")
-        with bypass_rls():
+        # Phase 7: the seed's High reading emails her family and care team. The
+        # in-memory backend keeps those messages out of this command's stdout,
+        # which the runner parses as JSON (the console backend would print them).
+        with override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend"), bypass_rls():
             out = self._seed()
         self.stdout.write(json.dumps(out, indent=2))
 
@@ -120,6 +124,27 @@ class Command(BaseCommand):
                 setattr(pregnancy, field, staff[role])
         pregnancy.save()
 
+        # Phase 7: one emergency contact with an email and her family_alerts
+        # consent, BEFORE the High reading below, so it emails her family and
+        # the public "I am with her" link has a real token to use.
+        from momcare_platform.core.patients import emergency_contacts  # noqa: PLC0415
+        from momcare_platform.core.patients.consents import has_consent, record_consent  # noqa: PLC0415
+
+        if not emergency_contacts.contacts_for(patient):
+            emergency_contacts.create_contact(
+                patient,
+                {"name": "Bilal Ahmed", "relation": "Husband", "phone": "03007654321", "email": f"bilal@{DOMAIN}"},
+            )
+        if not has_consent(patient, "family_alerts"):
+            record_consent(
+                purpose="family_alerts",
+                status="granted",
+                recorded_by=admin,
+                recorded_via="staff",
+                patient=patient,
+                note="API check seed",
+            )
+
         VitalReading = apps.get_model("monitoring", "VitalReading")
         if not VitalReading.objects.filter(pregnancy=pregnancy).exists():
             VitalReading.objects.create(
@@ -146,7 +171,6 @@ class Command(BaseCommand):
             band.save()
         # Phase 6: she agreed to document storage, so the document and lab-report
         # uploads in both collections can store their file.
-        from momcare_platform.core.patients.consents import has_consent, record_consent  # noqa: PLC0415
 
         if not has_consent(patient, "document_storage"):
             record_consent(
@@ -161,6 +185,18 @@ class Command(BaseCommand):
         tag = ClinicalTag.objects.filter(organization=org, name="API Check").first()
         if tag is None:
             tag = ClinicalTag.objects.create(organization=org, name="API Check", color="#00a86b")
+
+        # Phase 7: a usable "I am with her" link from the family email.
+        from momcare_platform.core.notifications.models import EmailOutbox  # noqa: PLC0415
+        from momcare_platform.core.notifications.outbox import presence_token  # noqa: PLC0415
+
+        family_email = (
+            EmailOutbox.objects.filter(audience="family", target_id=alert.id, status__in=("queued", "sent"))
+            .order_by("-created_at")
+            .first()
+            if alert
+            else None
+        )
 
         return {
             "password": PASSWORD,
@@ -187,5 +223,6 @@ class Command(BaseCommand):
                 "alert_id": str(alert.id) if alert else "",
                 "tag_id": str(tag.id),
                 "band_serial": band.serial_number,
+                "presence_token": presence_token(family_email) if family_email else "",
             },
         }

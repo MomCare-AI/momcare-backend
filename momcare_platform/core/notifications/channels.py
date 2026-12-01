@@ -1,0 +1,196 @@
+"""The channel seam: producers call ``notify()``, channels deliver (Phase 7).
+
+A producer (an alert being raised, a lab report verified, a band going quiet)
+says *who* should hear *what*, and through which channels. It never knows how a
+channel works, so adding Firebase push or SMS later is a new class registered
+here, not a change to any producer (roadmap Phase 7 item 7, decision D12).
+
+Registered today:
+
+- ``in_app`` -- a ``Notification`` row per recipient; always on.
+- ``email`` -- one email per recipient through the ``EmailOutbox``
+  (``notifications.outbox``), with the P1 safeguards: switched off unless
+  configured, redirected to the test inbox outside production, at most one
+  email per target per recipient, non-critical email mutable by preference.
+
+``push`` and ``sms`` exist as classes so the seam is visible, but are not
+registered: asking for them raises ``ChannelNotAvailable`` rather than quietly
+dropping a message somebody thinks was sent.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Protocol
+from uuid import UUID
+
+from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.notifications.models import Notification
+
+logger = logging.getLogger(__name__)
+
+IN_APP = "in_app"
+EMAIL = "email"
+PUSH = "push"
+SMS = "sms"
+
+
+class ChannelNotAvailable(Exception):
+    """A producer asked for a channel this deployment does not have."""
+
+
+@dataclass(frozen=True)
+class EmailContent:
+    """What the email channel sends, per recipient. ``subject``/``body`` are
+    callables of the recipient so a body can greet them by name; ``dedupe_key``
+    is called with the recipient to build "one email per target per person"."""
+
+    subject: object  # Callable[[User], str]
+    body: object  # Callable[[User], str]
+    target_kind: str
+    target_id: UUID | str
+    organization_id: object
+    reason: str = ""
+    critical: bool = True
+
+
+@dataclass
+class Message:
+    """One thing to tell a set of people."""
+
+    recipients: Sequence
+    notification_type: str
+    text: str
+    target_kind: str = ""
+    target_id: UUID | str | None = None
+    email: EmailContent | None = None
+    results: dict = field(default_factory=dict)
+
+
+class Channel(Protocol):
+    name: str
+
+    def deliver(self, message: Message) -> object: ...
+
+
+class InAppChannel:
+    """One ``Notification`` row per recipient, in their own organization."""
+
+    name = IN_APP
+
+    def deliver(self, message: Message) -> list[Notification]:
+        rows = [
+            Notification(
+                organization_id=recipient.organization_id,
+                recipient=recipient,
+                notification_type=message.notification_type,
+                message=message.text[:255],
+                target_kind=message.target_kind,
+                related_object_id=message.target_id,
+            )
+            for recipient in _unique(message.recipients)
+        ]
+        if not rows:
+            return []
+        # Written under the bypass on purpose: a producer may run in one
+        # hospital's request (a reading posted by staff) while a recipient has no
+        # hospital yet (her, before enrolment), and RLS checks an INSERT against
+        # the policy too. This writes rows it built itself; it reads nothing.
+        with bypass_rls():
+            return Notification.objects.bulk_create(rows)
+
+
+class EmailChannel:
+    """Through the outbox; see ``notifications.outbox.send_staff_email``."""
+
+    name = EMAIL
+
+    def deliver(self, message: Message) -> list:
+        if message.email is None:
+            return []
+        from momcare_platform.core.notifications import outbox  # noqa: PLC0415
+
+        content = message.email
+        return [
+            outbox.send_staff_email(
+                recipient,
+                organization_id=content.organization_id,
+                target_kind=content.target_kind,
+                target_id=content.target_id,
+                subject=content.subject(recipient),  # type: ignore[operator]
+                body=content.body(recipient),  # type: ignore[operator]
+                reason=content.reason,
+                critical=content.critical,
+            )
+            for recipient in _unique(message.recipients)
+        ]
+
+
+class PushChannel:
+    """Firebase push: not built (D12 chose email and in-app for now)."""
+
+    name = PUSH
+
+    def deliver(self, message: Message) -> object:
+        raise NotImplementedError("Push notifications are not built yet (decision D12).")
+
+
+class SmsChannel:
+    """SMS: not built (D12)."""
+
+    name = SMS
+
+    def deliver(self, message: Message) -> object:
+        raise NotImplementedError("SMS notifications are not built yet (decision D12).")
+
+
+# Only what really works is registered. Push/SMS are added here when built.
+REGISTRY: dict[str, Channel] = {
+    IN_APP: InAppChannel(),
+    EMAIL: EmailChannel(),
+}
+
+
+def _unique(recipients: Iterable) -> list:
+    seen: set = set()
+    result = []
+    for user in recipients:
+        if user is None or user.pk in seen:
+            continue
+        seen.add(user.pk)
+        result.append(user)
+    return result
+
+
+def notify(
+    recipients: Iterable,
+    *,
+    notification_type: str,
+    text: str,
+    target_kind: str = "",
+    target_id=None,
+    channels: Sequence[str] = (IN_APP,),
+    email: EmailContent | None = None,
+) -> Message:
+    """Tell ``recipients`` (users) about one event on each of ``channels``.
+
+    Returns the ``Message`` with ``results[channel]`` filled in. An unknown or
+    unregistered channel raises before anything is delivered, so a producer
+    never half-notifies.
+    """
+    missing = [name for name in channels if name not in REGISTRY]
+    if missing:
+        raise ChannelNotAvailable(f"Notification channel(s) not available: {', '.join(missing)}")
+    message = Message(
+        recipients=_unique(recipients),
+        notification_type=notification_type,
+        text=text,
+        target_kind=target_kind,
+        target_id=target_id,
+        email=email,
+    )
+    for name in channels:
+        message.results[name] = REGISTRY[name].deliver(message)
+    return message

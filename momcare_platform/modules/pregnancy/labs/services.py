@@ -26,7 +26,9 @@ from momcare_platform.core.common.validators import VITAL_LIMITS
 from momcare_platform.core.media import services as media_services
 from momcare_platform.core.media.models import DocumentExtraction, MediaAsset
 from momcare_platform.core.media.ocr.parsers import ANALYTES_BY_CODE, convert, num_str, unit_key
-from momcare_platform.core.organization.models import Notification
+from momcare_platform.core.notifications import recipients
+from momcare_platform.core.notifications.channels import notify
+from momcare_platform.core.notifications.models import Notification
 from momcare_platform.modules.pregnancy.labs.models import LabResult, LabReview
 from momcare_platform.modules.pregnancy.vitals.models import VitalReading
 
@@ -70,14 +72,28 @@ def open_review(*, asset: MediaAsset, patient, pregnancy, source: str, uploaded_
         uploaded_by=uploaded_by,
     )
     if source == LabReview.SOURCE_PATIENT_APP:
-        # The care team's in-app notice (org-wide feed until Phase 7's per-person one).
-        Notification.objects.create(
-            organization=patient.organization,
+        # Phase 7: her care team (else the hospital's administrators), per person.
+        notify(
+            recipients.care_team(pregnancy)
+            if pregnancy is not None
+            else recipients.hospital_admins(patient.organization_id),
             notification_type=Notification.TYPE_LAB_REVIEW_PENDING,
-            message=f"{patient.full_name} uploaded a lab report to review.",
-            related_object_id=review.pk,
+            text=f"{patient.full_name} uploaded a lab report to review.",
+            target_kind=Notification.TARGET_LAB_REVIEW,
+            target_id=review.pk,
         )
     return review
+
+
+def _tell_her(review: LabReview, notification_type: str, text: str) -> None:
+    """Phase 7: the decision on a report reaches her app (if she has one)."""
+    notify(
+        recipients.patient_user(review.patient),
+        notification_type=notification_type,
+        text=text,
+        target_kind=Notification.TARGET_LAB_REVIEW,
+        target_id=review.pk,
+    )
 
 
 def current_fields(review: LabReview) -> dict:
@@ -297,6 +313,7 @@ def verify(review: LabReview, *, results: list, collected_on, by) -> dict:
     review.reviewed_by = by
     review.reviewed_at = now
     review.save(update_fields=["fields", "status", "reviewed_by", "reviewed_at", "updated_at"])
+    _tell_her(review, Notification.TYPE_LAB_REVIEW_VERIFIED, "Your care team has checked your lab report.")
     return {"review": review, "results": created, "reading": reading, "reading_note": reading_note}
 
 
@@ -310,6 +327,11 @@ def reject(review: LabReview, *, reason: str, by) -> LabReview:
     review.reviewed_by = by
     review.reviewed_at = timezone.now()
     review.save(update_fields=["status", "reject_reason", "reviewed_by", "reviewed_at", "updated_at"])
+    _tell_her(
+        review,
+        Notification.TYPE_LAB_REVIEW_REJECTED,
+        f"Your lab report could not be accepted: {reason}"[:255],
+    )
     return review
 
 

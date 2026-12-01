@@ -347,20 +347,26 @@ def test_a_departed_clinician_is_not_a_valid_recipient(
     assert alert.tier > escalation.TIER_CLINICIAN
 
 
-def test_alerts_never_send_email_only_the_portal_notification(make_hospital, pregnancy_for, make_staff):
-    """There is one Resend account shared by every hospital and no separate
-    staging backend, so an email on every threshold crossing would spend the
-    same quota a real emergency needs. The in-portal alert is the only
-    channel — proven here by checking the one thing that must still happen:
+def test_with_alert_emails_switched_off_only_the_portal_is_told(
+    make_hospital, pregnancy_for, make_staff, settings, django_capture_on_commit_callbacks
+):
+    """One Resend account is shared by every hospital, so alert emails are off
+    unless switched on (production's default, Phase 7 / P1). With them off no
+    email leaves -- the outbox records why -- and what must still happen does:
     the alert itself, its tier, and the audit trail recording who was told."""
+    settings.MOMCARE_ALERT_EMAILS_ENABLED = False
     hospital = make_hospital("Quiet Hospital")
     doctor = make_staff(hospital.org, settings.ROLE_PROVIDER, "doc@quiet.test")
     pregnancy = pregnancy_for(hospital, clinician=doctor)
     mail.outbox.clear()
 
-    go_critical(pregnancy)
+    with django_capture_on_commit_callbacks(execute=True):
+        go_critical(pregnancy)
 
     assert mail.outbox == []
+    from momcare_platform.core.notifications.models import EmailOutbox  # noqa: PLC0415
+
+    assert list(EmailOutbox.objects.values_list("status", flat=True)) == ["skipped_disabled"]
     alert = Alert.objects.get(pregnancy=pregnancy)
     assert alert.tier == escalation.TIER_CLINICIAN
     notified = alert.events.get(kind=AlertEvent.KIND_NOTIFIED)

@@ -17,7 +17,13 @@ from momcare_platform.core.common.validators import (
 )
 from momcare_platform.core.geo.addresses import AddressInputSerializer, StructuredAddressMixin
 from momcare_platform.core.monitoring.services import format_duration
-from momcare_platform.core.patients.models import BLOOD_GROUP_CHOICES, Patient, PatientJoinRequest, Pregnancy
+from momcare_platform.core.patients.models import (
+    BLOOD_GROUP_CHOICES,
+    EmergencyContact,
+    Patient,
+    PatientJoinRequest,
+    Pregnancy,
+)
 from momcare_platform.core.patients.profile import ADDRESS_FIELDS
 from momcare_platform.core.staff.api.serializers import SecondaryProviderBriefSerializer
 from momcare_platform.core.staff.models import Staff
@@ -462,6 +468,32 @@ class PatientListSerializer(serializers.ModelSerializer):
         return humanize_days_ago(obj.last_monitoring_contact_at, obj.location.timezone)
 
 
+class EmergencyContactSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
+    """One emergency contact (Phase 7, MC-003). ``name``, ``relation`` and
+    ``phone`` are required; ``email`` is optional (needed only for family alert
+    emails). ``is_primary``: the first contact is always primary; marking
+    another primary moves the mark."""
+
+    field_rules = {
+        "name": "person_name",
+        "relation": "person_name",
+        "phone": "phone",
+        "email": "email",
+    }
+
+    name = serializers.CharField(max_length=60)
+    relation = serializers.CharField(max_length=50)
+    phone = serializers.CharField(max_length=20)
+    email = serializers.EmailField(max_length=254, required=False, allow_blank=True, default="")
+    is_primary = serializers.BooleanField(required=False, default=False)
+    order = serializers.IntegerField(required=False, min_value=0, max_value=99)
+
+    class Meta:
+        model = EmergencyContact
+        fields = ["id", "name", "relation", "phone", "email", "is_primary", "order", "created_at", "updated_at"]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+
 class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, serializers.ModelSerializer):
     field_rules = {
         "first_name": "person_name",
@@ -486,6 +518,9 @@ class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seri
     location_name = serializers.CharField(source="location.name", read_only=True)
     secondary_provider_detail = SecondaryProviderBriefSerializer(source="secondary_provider", read_only=True)
     statuses = serializers.SerializerMethodField()
+    # Phase 7: every active contact; the emergency_contact_* fields beside it
+    # are the deprecated mirror of the primary one.
+    emergency_contacts = serializers.SerializerMethodField()
 
     class Meta:
         model = Patient
@@ -505,6 +540,7 @@ class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seri
             "emergency_contact_phone",
             "emergency_contact_relation",
             "emergency_contact_email",
+            "emergency_contacts",
             *ADDRESS_FIELDS,
             "has_app_account",
             "location_name",
@@ -527,9 +563,15 @@ class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seri
             "secondary_provider_detail",
             "current_pregnancy",
             "statuses",
+            "emergency_contacts",
             "created_at",
             "updated_at",
         ]
+
+    def get_emergency_contacts(self, obj) -> list[dict]:
+        from momcare_platform.core.patients import emergency_contacts  # noqa: PLC0415
+
+        return EmergencyContactSerializer(emergency_contacts.contacts_for(obj), many=True).data
 
     def get_statuses(self, obj) -> list[dict]:
         """Full history, newest first -- same shape as ``PatientListSerializer``'s
@@ -644,6 +686,12 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
     emergency_contact_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     emergency_contact_relation = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
     emergency_contact_email = serializers.EmailField(max_length=254, required=False, allow_blank=True, default="")
+    # Phase 7 (MC-003): several contacts. Optional while the live portal still
+    # sends only the single emergency_contact_* fields above (they become the
+    # primary contact); at least one contact either way is required while
+    # MOMCARE_STRICT_ONBOARDING is on. Not a Patient column (absent from
+    # PATIENT_FIELDS).
+    emergency_contacts = EmergencyContactSerializer(many=True, required=False, allow_null=True)
     # When she agreed to be monitored. Optional — a hospital that records
     # consent on paper leaves it blank rather than inventing a date.
     consent_date = serializers.DateField(required=False, allow_null=True, default=None)
@@ -741,6 +789,14 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
         strict = settings.MOMCARE_STRICT_ONBOARDING
         if strict and not attrs.get("date_of_birth"):
             errors["date_of_birth"] = ["This field is required."]
+        contacts = attrs.get("emergency_contacts") or []
+        if len(contacts) > settings.MOMCARE_MAX_EMERGENCY_CONTACTS:
+            errors["emergency_contacts"] = [f"At most {settings.MOMCARE_MAX_EMERGENCY_CONTACTS} emergency contacts."]
+        elif sum(1 for c in contacts if c.get("is_primary")) > 1:
+            errors["emergency_contacts"] = ["Only one emergency contact can be primary."]
+        legacy_contact = attrs.get("emergency_contact_name") and attrs.get("emergency_contact_phone")
+        if strict and not contacts and not legacy_contact:
+            errors["emergency_contacts"] = ["Add at least one emergency contact (name, relation and phone)."]
         has_pregnancy = bool(attrs.get("pregnancy"))
         has_labs = bool(attrs.get("first_visit_labs"))
         if strict and has_pregnancy and not has_labs:

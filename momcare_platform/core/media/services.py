@@ -256,7 +256,31 @@ def run_extraction(extraction: DocumentExtraction) -> DocumentExtraction:
     extraction.finished_at = timezone.now()
     extraction.total_ms = int((time.monotonic() - started) * 1000)
     extraction.save()
+    _tell_requester(extraction)
     return extraction
+
+
+def _tell_requester(extraction: DocumentExtraction) -> None:
+    """Phase 7: whoever asked for the reading hears that it finished (on a
+    worker it can take a while). A lab report is left out: its review sends
+    its own notifications, to the care team and then to her."""
+    if extraction.requested_by_id is None or extraction.purpose == DocumentExtraction.PURPOSE_LAB_REPORT:
+        return
+    from momcare_platform.core.notifications.channels import notify  # noqa: PLC0415
+    from momcare_platform.core.notifications.models import Notification  # noqa: PLC0415
+
+    ready = extraction.status == DocumentExtraction.STATUS_READY
+    notify(
+        [extraction.requested_by],
+        notification_type=Notification.TYPE_DOCUMENT_EXTRACTION_READY,
+        text=(
+            "Your document has been read. Check the suggested details before saving."
+            if ready
+            else "Your document could not be read. Please fill in the form by hand or try a clearer photo."
+        ),
+        target_kind=Notification.TARGET_DOCUMENT_EXTRACTION,
+        target_id=extraction.pk,
+    )
 
 
 class _JobError(Exception):

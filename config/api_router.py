@@ -39,19 +39,34 @@ from momcare_platform.core.monitoring.api.views import (
     StatusLabelDetailView,
     StatusLabelListCreateView,
 )
+from momcare_platform.core.notifications.api.views import (
+    MyNotificationListView,
+    MyNotificationMarkAllReadView,
+    MyNotificationMarkReadView,
+    MyNotificationUnreadCountView,
+    NotificationListView,
+    NotificationMarkAllReadView,
+    NotificationMarkReadView,
+    NotificationPreferenceView,
+    NotificationUnreadCountView,
+)
 from momcare_platform.core.organization.api.views import (
     MyOrganizationView,
-    NotificationMarkReadView,
     OrganizationAuditLogView,
     OrganizationConfidenceThresholdView,
     OrganizationDeactivationRequestView,
-    OrganizationNotificationsView,
 )
 from momcare_platform.core.patients.api.consent_views import (
     MyConsentDetailView,
     MyConsentListView,
     PatientConsentHistoryView,
     PatientConsentListView,
+)
+from momcare_platform.core.patients.api.emergency_contact_views import (
+    MyEmergencyContactDetailView,
+    MyEmergencyContactListView,
+    PatientEmergencyContactDetailView,
+    PatientEmergencyContactListView,
 )
 from momcare_platform.core.patients.api.views import (
     HospitalDirectoryView,
@@ -111,10 +126,12 @@ from momcare_platform.core.users.api.session_views import (
     MySessionRevokeView,
 )
 from momcare_platform.modules.pregnancy.alerts.api.views import (
+    AcknowledgePresenceView,
     AlertAcknowledgeView,
     AlertDetailView,
     AlertListView,
     AlertResolveView,
+    MyAlertListView,
 )
 
 # Config wiring is allowed to import modules.pregnancy directly: routes are
@@ -312,11 +329,25 @@ core_urlpatterns = [
         OrganizationAuditLogView.as_view(),
         name="organization-audit-log",
     ),
-    # The bell icon -- "something needs your attention." No email, see
-    # organization/signals.py for why and what currently produces one.
+    # The bell icon (Phase 7: per person). /notifications/ is the feed; the two
+    # organization/me/notifications routes are the pre-Phase-7 paths the live
+    # portal calls, kept as aliases of the same views.
+    re_path(r"^notifications/?$", NotificationListView.as_view(), name="notification-list"),
+    re_path(
+        r"^notifications/unread-count/?$", NotificationUnreadCountView.as_view(), name="notification-unread-count"
+    ),
+    re_path(
+        r"^notifications/mark-all-read/?$", NotificationMarkAllReadView.as_view(), name="notification-mark-all-read"
+    ),
+    re_path(r"^notifications/preferences/?$", NotificationPreferenceView.as_view(), name="notification-preferences"),
+    re_path(
+        r"^notifications/(?P<notification_id>[0-9a-f-]{36})/mark-read/?$",
+        NotificationMarkReadView.as_view(),
+        name="notification-mark-read",
+    ),
     re_path(
         r"^organization/me/notifications/?$",
-        OrganizationNotificationsView.as_view(),
+        NotificationListView.as_view(),
         name="organization-notifications",
     ),
     re_path(
@@ -415,6 +446,32 @@ core_urlpatterns = [
     # Her per-purpose consents (Phase 4, D22) -- before and after enrolment.
     re_path(r"^my-consents/?$", MyConsentListView.as_view(), name="my-consents"),
     re_path(r"^my-consents/(?P<purpose>[a-z_]+)/?$", MyConsentDetailView.as_view(), name="my-consent-detail"),
+    # Her notification feed, emergency contacts and alert history (Phase 7).
+    re_path(r"^my-notifications/?$", MyNotificationListView.as_view(), name="my-notifications"),
+    re_path(
+        r"^my-notifications/unread-count/?$",
+        MyNotificationUnreadCountView.as_view(),
+        name="my-notification-unread-count",
+    ),
+    re_path(
+        r"^my-notifications/mark-all-read/?$",
+        MyNotificationMarkAllReadView.as_view(),
+        name="my-notification-mark-all-read",
+    ),
+    re_path(
+        r"^my-notifications/(?P<notification_id>[0-9a-f-]{36})/mark-read/?$",
+        MyNotificationMarkReadView.as_view(),
+        name="my-notification-mark-read",
+    ),
+    re_path(r"^my-emergency-contacts/?$", MyEmergencyContactListView.as_view(), name="my-emergency-contacts"),
+    re_path(
+        r"^my-emergency-contacts/(?P<contact_id>[0-9a-f-]{36})/?$",
+        MyEmergencyContactDetailView.as_view(),
+        name="my-emergency-contact-detail",
+    ),
+    re_path(r"^my-alerts/?$", MyAlertListView.as_view(), name="my-alerts"),
+    # The family "I am with her" link from a High alert email: no sign-in.
+    re_path(r"^public/acknowledge-presence/?$", AcknowledgePresenceView.as_view(), name="acknowledge-presence"),
     re_path(r"^hospitals/?$", HospitalDirectoryView.as_view(), name="hospital-directory"),
     re_path(
         r"^my-requests/?$",
@@ -457,6 +514,16 @@ core_urlpatterns = [
         r"^patients/(?P<patient_id>[0-9a-f-]{36})/?$",
         PatientDetailView.as_view(),
         name="patient-detail",
+    ),
+    re_path(
+        r"^patients/(?P<patient_id>[0-9a-f-]{36})/emergency-contacts/?$",
+        PatientEmergencyContactListView.as_view(),
+        name="patient-emergency-contacts",
+    ),
+    re_path(
+        r"^patients/(?P<patient_id>[0-9a-f-]{36})/emergency-contacts/(?P<contact_id>[0-9a-f-]{36})/?$",
+        PatientEmergencyContactDetailView.as_view(),
+        name="patient-emergency-contact-detail",
     ),
     re_path(
         r"^patients/(?P<patient_id>[0-9a-f-]{36})/consents/?$",

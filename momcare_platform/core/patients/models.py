@@ -760,3 +760,89 @@ class PatientConsentEvent(UUIDPrimaryKeyModel):
 
     def __str__(self) -> str:
         return f"{self.purpose}: {self.previous_status or '-'} -> {self.status}"
+
+
+# ── Emergency contacts (Phase 7, MC-003) ─────────────────────────────────────
+
+
+class EmergencyContact(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
+    """One of the people to reach when she needs help -- several per woman.
+
+    Replaces the single ``emergency_contact_*`` columns on ``Patient`` and
+    ``PatientProfile``. Those columns stay (the live portal still sends and
+    reads them) but are now a **mirror of her primary contact**, written only
+    by ``patients.emergency_contacts.sync_legacy_fields()``; a legacy write is
+    turned into an edit of the primary row. They are deprecated and will be
+    dropped once the portal reads ``emergency_contacts``.
+
+    Keyed like ``PatientConsent``: on her clinical record (``patient``) once a
+    hospital has her, or on her app account (``user``) before that -- she can
+    keep her contacts in the app before any hospital has enrolled her. On
+    enrolment her account's rows move onto the new record
+    (``link_user_contacts_to_patient``). Exactly one of the two is set.
+
+    Removing a contact deactivates it (records are never physically deleted;
+    an alert email already sent to it still names it). The last active contact
+    cannot be removed.
+
+    Tenancy: ``organization`` is the patient's hospital, null before
+    enrolment. RLS on ``organization_id`` like every tenant table, so a
+    pre-enrolment row is visible to no hospital; her own views read it under
+    ``bypass_rls()`` filtered on her identity.
+    """
+
+    organization = models.ForeignKey(
+        "organization.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="emergency_contacts",
+    )
+    patient = models.ForeignKey(
+        Patient,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="emergency_contacts",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="emergency_contacts",
+    )
+    name = models.CharField(max_length=100)
+    relation = models.CharField(max_length=50)
+    phone = models.CharField(max_length=20)
+    # Optional: not every relative has one. Needed for family alert emails.
+    email = models.EmailField(blank=True, default="")
+    is_primary = models.BooleanField(default=False)
+    order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-is_primary", "order", "created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(patient__isnull=False) & models.Q(user__isnull=True))
+                | (models.Q(patient__isnull=True) & models.Q(user__isnull=False)),
+                name="emergency_contact_one_owner",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(patient__isnull=True) | models.Q(organization__isnull=False),
+                name="emergency_contact_patient_has_organization",
+            ),
+            models.UniqueConstraint(
+                fields=["patient"],
+                condition=models.Q(is_primary=True, is_active=True, patient__isnull=False),
+                name="one_primary_emergency_contact_per_patient",
+            ),
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(is_primary=True, is_active=True, user__isnull=False),
+                name="one_primary_emergency_contact_per_user",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.relation})"

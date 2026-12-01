@@ -249,6 +249,8 @@ def onboarding_body(**extra):
         "postal_code": "44000",
         "country": "Pakistan",
         "state": "Islamabad Capital Territory",
+        # Phase 7: strict onboarding needs one emergency contact.
+        "emergency_contacts": [{"name": "Bilal Ahmed", "relation": "Husband", "phone": "03007654321"}],
         **extra,
     }
 

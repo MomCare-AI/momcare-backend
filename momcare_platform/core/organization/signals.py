@@ -1,7 +1,7 @@
 """Notification producers -- each one turns a real event elsewhere in the
-system into a ``Notification`` row for the hospital it happened to, so
-staff see it the next time they check the bell icon. No email, no polling
-required of them: the row exists the instant the triggering event commits.
+system into notifications for the people at the hospital it happened to, so
+they see it the next time they check the bell icon (Phase 7: one row per
+person, through ``core.notifications.channels.notify``).
 """
 
 import logging
@@ -9,7 +9,9 @@ import logging
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-from momcare_platform.core.organization.models import Notification
+from momcare_platform.core.notifications import recipients
+from momcare_platform.core.notifications.channels import notify
+from momcare_platform.core.notifications.models import Notification
 from momcare_platform.core.patients.models import PatientJoinRequest
 
 logger = logging.getLogger(__name__)
@@ -17,15 +19,17 @@ logger = logging.getLogger(__name__)
 
 @receiver(post_save, sender=PatientJoinRequest, dispatch_uid="notify_hospital_of_join_request")
 def notify_hospital_of_join_request(sender, instance, created, **kwargs):
-    """A woman asked to join a hospital -- tell that hospital."""
+    """A woman asked to join a hospital -- tell its staff (every hospital-side
+    role, who can all open the request, as before Phase 7)."""
     if not created:
         return
 
-    Notification.objects.create(
-        organization=instance.organization,
+    notify(
+        recipients.hospital_staff(instance.organization_id),
         notification_type=Notification.TYPE_PATIENT_JOIN_REQUEST,
-        message=f"{instance.user.get_full_name() or instance.user.email} has requested to join your hospital.",
-        related_object_id=instance.id,
+        text=f"{instance.user.get_full_name() or instance.user.email} has requested to join your hospital.",
+        target_kind=Notification.TARGET_JOIN_REQUEST,
+        target_id=instance.id,
     )
     logger.info(
         "Notified organization %s of join request %s",

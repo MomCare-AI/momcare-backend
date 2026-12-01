@@ -214,6 +214,9 @@ class AlertEvent(UUIDPrimaryKeyModel):
     KIND_NOTIFIED = "notified"
     KIND_ACKNOWLEDGED = "acknowledged"
     KIND_RESOLVED = "resolved"
+    # Phase 7: a family member opened the "I am with her" link from a High
+    # alert email. No actor (they have no account); ``detail`` names the contact.
+    KIND_FAMILY_PRESENT = "family_present"
     KIND_CHOICES = [
         (KIND_RAISED, "Raised"),
         (KIND_WORSENED, "Worsened"),
@@ -221,6 +224,7 @@ class AlertEvent(UUIDPrimaryKeyModel):
         (KIND_NOTIFIED, "Notified"),
         (KIND_ACKNOWLEDGED, "Acknowledged"),
         (KIND_RESOLVED, "Resolved"),
+        (KIND_FAMILY_PRESENT, "Family member with her"),
     ]
 
     alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="events")

@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from momcare_platform.core.notifications.models import EmailOutbox
 from momcare_platform.modules.pregnancy.alerts import escalation
 from momcare_platform.modules.pregnancy.alerts.models import Alert, AlertEvent
 
@@ -104,14 +105,80 @@ class AlertSerializer(serializers.ModelSerializer):
         return ""
 
 
+class EmailDeliverySerializer(serializers.ModelSerializer):
+    """One outbox row for this alert (Phase 7, P1): who was (or was not)
+    emailed and why. Never the body or the link; the address only for staff
+    (a family contact's is on her record, for those who may see it)."""
+
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    family_confirmed_present_at = serializers.DateTimeField(source="presence_confirmed_at", read_only=True)
+
+    class Meta:
+        model = EmailOutbox
+        fields = [
+            "id",
+            "audience",
+            "recipient_label",
+            "reason",
+            "critical",
+            "status",
+            "status_display",
+            "detail",
+            "redirected_to_test_inbox",
+            "created_at",
+            "sent_at",
+            "family_confirmed_present_at",
+        ]
+        read_only_fields = fields
+
+    redirected_to_test_inbox = serializers.SerializerMethodField()
+
+    def get_redirected_to_test_inbox(self, obj) -> bool:
+        return bool(obj.delivered_to) and obj.delivered_to.lower() != (obj.to_email or "").lower()
+
+
 class AlertDetailSerializer(AlertSerializer):
-    """The alert plus its full history — who was told, when, and who answered."""
+    """The alert plus its full history — who was told, when, and who answered —
+    and every email decision about it (``email_deliveries``, Phase 7)."""
 
     events = AlertEventSerializer(many=True, read_only=True)
+    email_deliveries = serializers.SerializerMethodField()
 
     class Meta(AlertSerializer.Meta):
-        fields = [*AlertSerializer.Meta.fields, "events"]
+        fields = [*AlertSerializer.Meta.fields, "events", "email_deliveries"]
         read_only_fields = fields
+
+    def get_email_deliveries(self, obj) -> list[dict]:
+        # Same hospital as the alert, which the caller already reached through
+        # tenant scoping; the outbox's own RLS agrees.
+        rows = EmailOutbox.objects.filter(target_kind="alert", target_id=obj.id).order_by("created_at")
+        return EmailDeliverySerializer(rows, many=True).data
+
+
+class MyAlertSerializer(serializers.ModelSerializer):
+    """Her own alert history (MC-012): when, why in plain words, and where it
+    stands. Never the tier, who was told, staff names, the rule or the
+    model's numbers."""
+
+    reasons = serializers.SerializerMethodField()
+    status_text = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Alert
+        fields = ["id", "raised_at", "level", "status", "status_text", "reasons", "resolved_at"]
+        read_only_fields = fields
+
+    def get_reasons(self, obj) -> list[str]:
+        from momcare_platform.modules.pregnancy.alerts.notifications import plain_reasons_for_her  # noqa: PLC0415
+
+        return plain_reasons_for_her(obj)
+
+    def get_status_text(self, obj) -> str:
+        return {
+            Alert.STATUS_OPEN: "Your care team has been alerted.",
+            Alert.STATUS_ACKNOWLEDGED: "Your care team is looking into it.",
+            Alert.STATUS_RESOLVED: "Closed.",
+        }.get(obj.status, "")
 
 
 class ResolveSerializer(serializers.Serializer):

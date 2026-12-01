@@ -24,6 +24,12 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 # EMAIL
 # ------------------------------------------------------------------------------
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+# Phase 7: no redirect and no alert emails by default, so the many tests that
+# read mail.outbox (OTPs, invitations) see only their own messages. The Phase 7
+# tests switch both on; the real per-environment defaults are proven by the
+# settings probe in core/notifications/tests/test_phase7_settings.py.
+MOMCARE_TEST_INBOX = ""
+MOMCARE_ALERT_EMAILS_ENABLED = False
 
 # DEBUGGING FOR TEMPLATES
 # ------------------------------------------------------------------------------

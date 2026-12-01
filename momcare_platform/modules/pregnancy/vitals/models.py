@@ -214,8 +214,10 @@ class DeviceEvent(UUIDPrimaryKeyModel):
     unresolved ones): ``low_battery`` and ``offline``. A notice is resolved
     (``resolved_at``) when the condition clears, never deleted.
 
-    There is no patient notification model yet; Phase 7 moves these notices
-    onto it. ``organization`` is the band owner's and is the RLS path.
+    Phase 7: the open notice stays here (it is the *condition*, resolved when
+    it clears, and what ``my-device`` lists); opening one also sends her a
+    ``Notification`` (her feed), and "offline" one to her care team.
+    ``organization`` is the band owner's and is the RLS path.
     """
 
     TYPE_PAIRED = "paired"

@@ -5,7 +5,6 @@ from momcare_platform.core.common.validators import ValidatedFieldsMixin
 from momcare_platform.core.geo.addresses import StructuredAddressMixin
 from momcare_platform.core.organization.models import (
     AuditLog,
-    Notification,
     Organization,
     OrganizationDeactivationRequest,
 )
@@ -188,27 +187,5 @@ class AuditLogSerializer(serializers.ModelSerializer):
             "ip_address",
             "endpoint",
             "timestamp",
-        ]
-        read_only_fields = fields
-
-
-class NotificationSerializer(serializers.ModelSerializer):
-    """One "something needs your attention" row -- read-only everywhere;
-    the only write this API exposes is the dedicated mark-read action, not
-    a general PATCH."""
-
-    notification_type_display = serializers.CharField(source="get_notification_type_display", read_only=True)
-
-    class Meta:
-        model = Notification
-        fields = [
-            "id",
-            "notification_type",
-            "notification_type_display",
-            "message",
-            "related_object_id",
-            "is_read",
-            "read_at",
-            "created_at",
         ]
         read_only_fields = fields

@@ -109,7 +109,15 @@ def save_profile(user, data: dict) -> None:
     if user_changes:
         user.save(update_fields=[*user_changes, "updated_at"])
 
-    profile_changes = {k: v for k, v in data.items() if k in PROFILE_FIELDS}
+    # Phase 7: the emergency-contact fields are a mirror of her primary contact
+    # (patients.emergency_contacts); a write to them edits that contact.
+    from momcare_platform.core.patients import emergency_contacts  # noqa: PLC0415
+
+    legacy = {k: v for k, v in data.items() if k in emergency_contacts.LEGACY_FIELDS}
+    if legacy:
+        emergency_contacts.apply_legacy_fields(emergency_contacts.owner_for_user(user), legacy)
+
+    profile_changes = {k: v for k, v in data.items() if k in PROFILE_FIELDS and k not in legacy}
     if profile_changes:
         profile, _ = PatientProfile.objects.get_or_create(user=user)
         for field, value in profile_changes.items():

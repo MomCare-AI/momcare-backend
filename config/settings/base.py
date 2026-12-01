@@ -106,6 +106,10 @@ LOCAL_APPS = [
     # Phase 6: lab reviews (a clinician verifies what OCR read from a lab
     # report) and the verified lab results; verifying writes a VitalReading.
     "momcare_platform.modules.pregnancy.labs",
+    # Phase 7: one notification feed for everyone (staff, patients, later NGO
+    # users), the email outbox and per-user notification preferences. Core:
+    # producers in core and in modules both call its notify().
+    "momcare_platform.core.notifications",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -623,3 +627,25 @@ MOMCARE_AI_SUMMARY_REFRESH_HOURS = env.int("DJANGO_MOMCARE_AI_SUMMARY_REFRESH_HO
 # form sends those fields, so the live portal keeps working (missing inputs are then
 # recorded as completeness=partial, never assumed normal).
 MOMCARE_STRICT_ONBOARDING = env.bool("DJANGO_MOMCARE_STRICT_ONBOARDING", default=True)
+
+# NOTIFICATIONS AND ALERT EMAIL (Phase 7, decision D12, proposal P1)
+# ------------------------------------------------------------------------------
+# True only in config/settings/production.py. Decides whether the test-inbox
+# redirect below is compulsory (outside production) or opt-in (production).
+MOMCARE_IS_PRODUCTION = False
+# Where every email goes outside production (P1). Outside production, when this
+# is empty and the mail backend really delivers (SMTP/Resend), alert and family
+# emails are not sent at all (outbox row "skipped_disabled"); other emails keep
+# their recipient. In production it is opt-in: set it to try alert emails on the
+# live API without reaching real clinicians or families.
+MOMCARE_TEST_INBOX = env("DJANGO_MOMCARE_TEST_INBOX", default="")
+# Alert and family emails. On outside production (where the redirect above
+# applies); production.py defaults it to False, because one Resend quota is
+# shared by every hospital (commit da94b70). With it off the outbox still records
+# a "skipped_disabled" row per recipient, so the portal shows why no email went.
+# In-app notifications do not depend on it.
+MOMCARE_ALERT_EMAILS_ENABLED = env.bool("DJANGO_MOMCARE_ALERT_EMAILS_ENABLED", default=True)
+# How long the family "I am with her" link stays usable.
+MOMCARE_PRESENCE_LINK_HOURS = env.int("DJANGO_MOMCARE_PRESENCE_LINK_HOURS", default=24)
+# Most emergency contacts one patient may have (MC-003 asks for "several").
+MOMCARE_MAX_EMERGENCY_CONTACTS = 5

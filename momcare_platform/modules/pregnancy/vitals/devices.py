@@ -15,7 +15,9 @@ from django.db.models import Count
 from django.db.models.functions import Coalesce, TruncDate, TruncMonth
 from django.utils import timezone
 
-from momcare_platform.core.organization.models import Notification
+from momcare_platform.core.notifications import recipients
+from momcare_platform.core.notifications.channels import notify
+from momcare_platform.core.notifications.models import Notification
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.vitals.models import Device, DeviceEvent, VitalReading
 from momcare_platform.modules.pregnancy.vitals.services import MonitoringError, assign_device, unassign_device
@@ -174,6 +176,16 @@ def record_status(*, device: Device, battery_pct: int, firmware: str | None, con
             message=LOW_BATTERY_MESSAGE,
             detail={"battery_pct": battery_pct},
         )
+        # Phase 7: the open DeviceEvent is the condition (my-device's
+        # ``notices``); this is the one heads-up in her notification feed.
+        if device.assigned_pregnancy is not None:
+            notify(
+                recipients.patient_user(device.assigned_pregnancy.patient),
+                notification_type=Notification.TYPE_DEVICE_LOW_BATTERY,
+                text=LOW_BATTERY_MESSAGE,
+                target_kind=Notification.TARGET_DEVICE,
+                target_id=device.pk,
+            )
     elif battery_pct >= LOW_BATTERY_PCT and open_notice:
         _resolve_notices(device, DeviceEvent.TYPE_LOW_BATTERY)
     return device
@@ -224,8 +236,9 @@ def open_notices(device: Device | None, pregnancy: Pregnancy | None):
 def check_device_offline(*, now: datetime | None = None) -> int:
     """Open a "no data" notice for every paired band silent for over 4 hours.
 
-    One notice per silence, for her (``DeviceEvent``) and for the care team
-    (the hospital's ``Notification`` feed); data arriving resolves hers.
+    One notice per silence: the open ``DeviceEvent`` (her my-device
+    ``notices``; data arriving resolves it) plus one notification each for her
+    and her care team (Phase 7).
     Idempotent: a band with an open notice is skipped, so running this every
     few minutes, or from both the cron and beat, says it once. The caller
     provides the cross-tenant scope (``bypass_rls``), as for escalation.
@@ -257,11 +270,20 @@ def check_device_offline(*, now: datetime | None = None) -> int:
                 message=OFFLINE_MESSAGE,
                 detail={"last_data_at": (device.last_data_at or device.paired_at).isoformat()},
             )
-            Notification.objects.create(
-                organization_id=device.organization_id,
+            # Phase 7: per person -- her, and her care team (else the admins).
+            notify(
+                recipients.patient_user(patient),
                 notification_type=Notification.TYPE_DEVICE_OFFLINE,
-                message=f"No band data from {patient.full_name} for over 4 hours (band {device.serial_number}).",
-                related_object_id=patient.pk,
+                text=OFFLINE_MESSAGE,
+                target_kind=Notification.TARGET_DEVICE,
+                target_id=device.pk,
+            )
+            notify(
+                recipients.care_team(pregnancy),
+                notification_type=Notification.TYPE_DEVICE_OFFLINE,
+                text=f"No band data from {patient.full_name} for over 4 hours (band {device.serial_number}).",
+                target_kind=Notification.TARGET_PATIENT,
+                target_id=patient.pk,
             )
         opened += 1
     return opened
