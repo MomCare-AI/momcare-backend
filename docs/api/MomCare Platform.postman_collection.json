@@ -1567,7 +1567,7 @@
                 ""
               ]
             },
-            "description": "This hospital's patients only -- scoped through `location__organization`, so another hospital's patient is never in the list.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`search` matches first name, last name, full name, phone, national ID or MRN (case-insensitive, server-side).\n\n`assigned_to=me` narrows to the caller's own caseload: a provider sees pregnancies where they hold the `provider` slot, a nurse the `nurse` slot, a care_manager the `care_manager` slot. For a hospital_admin it returns an honest EMPTY list -- 'my patients' is not a concept that applies to them, and silently returning everyone under that label would be wrong.\n\n`location`/`is_active`/`care_manager`/`provider`/`nurse` are roster filters matching Neuro_RPM's own `_scoped_queryset()` filter set -- the three staff filters reach through the active pregnancy (that's where care team actually lives). Shared with Get Dashboard KPIs below so the two can never disagree about which patients are in scope.\n\n`workflow=risk_review` / `workflow=low_confidence` and `care_activity=monitoring_follow_up` / `unseen_readings` / `reading_reminder` narrow the roster the same way Neuro_RPM's own `?workflow=`/`?care_activity=` params do -- one endpoint, five filters, replacing what used to be five separate standing queue endpoints. `unseen_readings`/`reading_reminder` only return patients with an active pregnancy (a reading always requires one).\n\nEvery row carries the current risk level, `pending_risk_count`/`needs_risk_review`/`needs_low_confidence_review` (unconditionally, not just when filtered by `workflow=`), care-team names, language, gestational age (short and long display), and the Monitoring Follow-up / Unseen Readings / Reading Reminder signals (`last_monitoring_contact_at`, `last_reading_at`, `monitoring_seconds_this_month`) -- all embedded read-only, ownership stays on Pregnancy/User. `last_reading_display`/`last_monitoring_contact_display` give the humanized \"Today\"/\"Yesterday\"/\"N days ago\" form of the two timestamps above, in the patient's own Location timezone -- `null` when she's never had one, never a fabricated value. Risk columns: `risk_latest_level` is the latest assessment's level (`low`/`medium`/`high`) or `not_assessed`; `risk_this_month_level` is the most common level across this calendar month (ties go to the more severe level) or `not_assessed`, never a fabricated Low -- same rule as `risk_this_month` on Vitals Summary, which has the full percentages. The old `risk_level` field was removed -- use `risk_latest_level`. Standard pagination envelope: {count, page, page_size, total_pages, next, previous, results}.\n\n`workflow` also accepts `care_plan_review` (this week's plan exists, nobody has reviewed it, and it is for a medium- or high-risk patient -- low-risk weekly plans need no doctor) and `care_plan_missing` (active pregnancy, but no weekly plan covering today yet).\n\nBackground (Phase 2): `search` is served by a trigram index on first name, last name, \"first last\", phone, national id and MRN (case-insensitive substring match, unchanged)."
+            "description": "This hospital's patients only -- scoped through `location__organization`, so another hospital's patient is never in the list.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`search` matches first name, last name, full name, phone, national ID or MRN (case-insensitive, server-side).\n\n`assigned_to=me` narrows to the caller's own caseload: a provider sees pregnancies where they hold the `provider` slot, a nurse the `nurse` slot, a care_manager the `care_manager` slot. For a hospital_admin it returns an honest EMPTY list -- 'my patients' is not a concept that applies to them, and silently returning everyone under that label would be wrong.\n\n`location`/`is_active`/`care_manager`/`provider`/`nurse` are roster filters matching Neuro_RPM's own `_scoped_queryset()` filter set -- the three staff filters reach through the active pregnancy (that's where care team actually lives). Shared with Get Dashboard KPIs below so the two can never disagree about which patients are in scope.\n\n`workflow=risk_review` / `workflow=low_confidence` and `care_activity=monitoring_follow_up` / `unseen_readings` / `reading_reminder` narrow the roster the same way Neuro_RPM's own `?workflow=`/`?care_activity=` params do -- one endpoint, five filters, replacing what used to be five separate standing queue endpoints. `unseen_readings`/`reading_reminder` only return patients with an active pregnancy (a reading always requires one).\n\nEvery row carries the current risk level, `pending_risk_count`/`needs_risk_review`/`needs_low_confidence_review` (unconditionally, not just when filtered by `workflow=`), care-team names, language, gestational age (short and long display), and the Monitoring Follow-up / Unseen Readings / Reading Reminder signals (`last_monitoring_contact_at`, `last_reading_at`, `monitoring_seconds_this_month`) -- all embedded read-only, ownership stays on Pregnancy/User. `last_reading_display`/`last_monitoring_contact_display` give the humanized \"Today\"/\"Yesterday\"/\"N days ago\" form of the two timestamps above, in the patient's own Location timezone -- `null` when she's never had one, never a fabricated value. Risk columns: `risk_latest_level` is the latest assessment's level (`low`/`medium`/`high`) or `not_assessed`; `risk_this_month_level` is the most common level across this calendar month (ties go to the more severe level) or `not_assessed`, never a fabricated Low -- same rule as `risk_this_month` on Vitals Summary, which has the full percentages. The old `risk_level` field was removed -- use `risk_latest_level`. Standard pagination envelope: {count, page, page_size, total_pages, next, previous, results}.\n\n`workflow` also accepts `care_plan_review` (this week's plan exists, nobody has reviewed it, and it is for a medium- or high-risk patient -- low-risk weekly plans need no doctor) and `care_plan_missing` (active pregnancy, but no weekly plan covering today yet).\n\nBackground (Phase 2): `search` is served by a trigram index on first name, last name, \"first last\", phone, national id and MRN (case-insensitive substring match, unchanged).\n\nPhase 6: `?workflow=lab_review` -- patients with a pending lab review."
           },
           "response": []
         },
@@ -1588,7 +1588,7 @@
                 ""
               ]
             },
-            "description": "The single combined Dashboard KPIs endpoint, matching Neuro_RPM's own `dashboard-kpis` shape with MomCare's own three workflows/care-activities instead of theirs: `{total_patients, active_patients, inactive_patients, pending_join_requests, risk: {latest, this_month}, workflow: {risk_review, low_confidence, care_plan_review, care_plan_missing}, care_activities: {monitoring_follow_up, unseen_readings, reading_reminder}}`.\n\nNo `priority_list`/`manage_careplans` keys -- Neuro_RPM's Priority Patients is a billing-cycle compliance score with no MomCare equivalent (explicitly declined),. (MomCare's own monthly Care Plan is a different thing: see the Care Plans folder; `care_plan_review` / `care_plan_missing` count it here.)\n\n`total_patients`/`active_patients`/`inactive_patients` and both `workflow`/`care_activities` counts respect the same `location`/`is_active`/`care_manager`/`provider`/`nurse` filters as List / Search Patients above (`apply_roster_filters`, shared so the two can never disagree about scope), via the same underlying condition functions the `?workflow=`/`?care_activity=` filters on that same endpoint use -- a number here can never disagree with what that filter actually returns.\n\n`pending_join_requests` is a top-level sibling, not nested in `workflow`/`care_activities` -- a `PatientJoinRequest` isn't a `Patient` yet (no row exists until a hospital approves it). Scoped only by organization, not affected by the roster filters above (a join request has no location/care-team assignment for those to narrow). No Neuro_RPM equivalent."
+            "description": "The single combined Dashboard KPIs endpoint, matching Neuro_RPM's own `dashboard-kpis` shape with MomCare's own three workflows/care-activities instead of theirs: `{total_patients, active_patients, inactive_patients, pending_join_requests, risk: {latest, this_month}, workflow: {risk_review, low_confidence, care_plan_review, care_plan_missing}, care_activities: {monitoring_follow_up, unseen_readings, reading_reminder}}`.\n\nNo `priority_list`/`manage_careplans` keys -- Neuro_RPM's Priority Patients is a billing-cycle compliance score with no MomCare equivalent (explicitly declined),. (MomCare's own monthly Care Plan is a different thing: see the Care Plans folder; `care_plan_review` / `care_plan_missing` count it here.)\n\n`total_patients`/`active_patients`/`inactive_patients` and both `workflow`/`care_activities` counts respect the same `location`/`is_active`/`care_manager`/`provider`/`nurse` filters as List / Search Patients above (`apply_roster_filters`, shared so the two can never disagree about scope), via the same underlying condition functions the `?workflow=`/`?care_activity=` filters on that same endpoint use -- a number here can never disagree with what that filter actually returns.\n\n`pending_join_requests` is a top-level sibling, not nested in `workflow`/`care_activities` -- a `PatientJoinRequest` isn't a `Patient` yet (no row exists until a hospital approves it). Scoped only by organization, not affected by the roster filters above (a join request has no location/care-team assignment for those to narrow). No Neuro_RPM equivalent.\n\nPhase 6: `workflow.lab_review` = patients with a lab report waiting for a clinician (same condition as List / Search Patients `?workflow=lab_review`)."
           },
           "response": []
         },
@@ -1634,7 +1634,7 @@
                 ""
               ]
             },
-            "description": "Create a patient and, optionally, her current pregnancy — ONE atomic transaction (patients/services.py::onboard_patient). If any part fails, no patient row is created.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`location` and `organization` are NEVER accepted from the client -- both are resolved server-side from the caller's own hospital, so onboarding cannot place a patient in another tenant.\n\nRequired: `first_name`. Everything else optional.\n\n`national_id` is UNIQUE PER HOSPITAL (not globally -- the same woman may legitimately hold a record at two hospitals). A duplicate within one hospital returns 400 with 'A patient with this national ID is already registered at this hospital.' Blank national ID is stored as NULL, so any number of national ID-less patients coexist fine. `phone` is deliberately NOT unique -- rural households share one number.\n\n`pregnancy.provider` / `.nurse` / `.care_manager` are the care team, one of each at a time. Each is validated three ways: the staff member must belong to YOUR hospital (another hospital's clinician fails as 'does not exist', never confirming they exist elsewhere), their actual role must match the slot (a nurse cannot fill `provider`), and they must not already be at `max_patients` capacity. All three return 400 under `pregnancy`.\n\n`consent_date` is when she agreed to be monitored — a single optional date, not an event log. A hospital recording consent on paper leaves it blank rather than inventing one.\n\nThe seven obstetric-history answers (`previous_c_section`, `previous_preeclampsia`, `previous_gestational_diabetes`, `previous_preterm_birth`, `chronic_hypertension`, `diabetes`, `multiple_pregnancy`) are plain fields ON the pregnancy. Each is `yes`/`no`/`unknown` and defaults to `unknown` — deliberately three-state, because \"not asked\" is clinically different from \"no\", and a boolean would silently turn an unknown into a negative. Note the risk model does not currently read them.\n\n`pregnancy` requires at least one of `lmp` or `edd` -- without one, gestational age cannot be derived and no reading can be interpreted.\n\n`program_enrollments` is optional and explicit; today the only valid `program_code` is `rpm` (displayed as 'Maternal Monitoring'). Omitting it opens no enrollment.\n\n`mrn` is SUPPLIED BY YOU, never generated. Hospitals arrive with their own numbering (paper files, lab slips, an older system), and a number this platform invented would become a second competing identifier for the same woman. It is optional -- leave it out and the patient simply has none (stored as NULL, so any number of MRN-less patients coexist). Uniqueness is GLOBAL and case-insensitive (unlike national ID, which is per-hospital): a duplicate returns 400 on the `mrn` field with 'A patient with this MRN already exists.'\n\nReturns 201 with the full patient detail, including `current_pregnancy` and `consents`.\n\nThere is no separate 'program enrollment' step: MomCare runs one programme, so a patient's enrol-to-discharge episode IS her pregnancy. Open a new one through 'Open New Pregnancy'; close it by setting its `status` and `outcome_date`. Address: all six fields are required -- `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country` -- stored on the Patient row itself (not a linked User) so a walk-in with no app account still has one.\n\n**Fields changed 7 Oct 2026:** `cnic` is now `national_id` (optional: not every country issues one) and `gender` no longer exists on a patient (the platform is for women). An optional `join_request` id turns this into the approval of a woman's join request -- see the next item.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.\n\n**Phase 3 (safety net):** CONTRACT CHANGE for the frontend: `date_of_birth` is now **required** (the model's age comes from it), and `first_visit_labs` is **required whenever `pregnancy` is sent** (400 under `first_visit_labs` without it; also 400 if sent without a pregnancy): `{hemoglobin (g/dL, 2-25), blood_glucose (mg/dL, 20-800), glucose_context (fasting / random / post_meal_1h / post_meal_2h / unknown), measured_at (optional, not in the future; default now)}`. They are stored as the pregnancy's first reading and become the first carried-forward values. The pregnancy block also returns `watch_until` and `on_watch` (48-hour watch).",
+            "description": "Create a patient and, optionally, her current pregnancy — ONE atomic transaction (patients/services.py::onboard_patient). If any part fails, no patient row is created.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`location` and `organization` are NEVER accepted from the client -- both are resolved server-side from the caller's own hospital, so onboarding cannot place a patient in another tenant.\n\nRequired: `first_name`. Everything else optional.\n\n`national_id` is UNIQUE PER HOSPITAL (not globally -- the same woman may legitimately hold a record at two hospitals). A duplicate within one hospital returns 400 with 'A patient with this national ID is already registered at this hospital.' Blank national ID is stored as NULL, so any number of national ID-less patients coexist fine. `phone` is deliberately NOT unique -- rural households share one number.\n\n`pregnancy.provider` / `.nurse` / `.care_manager` are the care team, one of each at a time. Each is validated three ways: the staff member must belong to YOUR hospital (another hospital's clinician fails as 'does not exist', never confirming they exist elsewhere), their actual role must match the slot (a nurse cannot fill `provider`), and they must not already be at `max_patients` capacity. All three return 400 under `pregnancy`.\n\n`consent_date` is when she agreed to be monitored — a single optional date, not an event log. A hospital recording consent on paper leaves it blank rather than inventing one.\n\nThe seven obstetric-history answers (`previous_c_section`, `previous_preeclampsia`, `previous_gestational_diabetes`, `previous_preterm_birth`, `chronic_hypertension`, `diabetes`, `multiple_pregnancy`) are plain fields ON the pregnancy. Each is `yes`/`no`/`unknown` and defaults to `unknown` — deliberately three-state, because \"not asked\" is clinically different from \"no\", and a boolean would silently turn an unknown into a negative. Note the risk model does not currently read them.\n\n`pregnancy` requires at least one of `lmp` or `edd` -- without one, gestational age cannot be derived and no reading can be interpreted.\n\n`program_enrollments` is optional and explicit; today the only valid `program_code` is `rpm` (displayed as 'Maternal Monitoring'). Omitting it opens no enrollment.\n\n`mrn` is SUPPLIED BY YOU, never generated. Hospitals arrive with their own numbering (paper files, lab slips, an older system), and a number this platform invented would become a second competing identifier for the same woman. It is optional -- leave it out and the patient simply has none (stored as NULL, so any number of MRN-less patients coexist). Uniqueness is GLOBAL and case-insensitive (unlike national ID, which is per-hospital): a duplicate returns 400 on the `mrn` field with 'A patient with this MRN already exists.'\n\nReturns 201 with the full patient detail, including `current_pregnancy` and `consents`.\n\nThere is no separate 'program enrollment' step: MomCare runs one programme, so a patient's enrol-to-discharge episode IS her pregnancy. Open a new one through 'Open New Pregnancy'; close it by setting its `status` and `outcome_date`. Address: all six fields are required -- `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country` -- stored on the Patient row itself (not a linked User) so a walk-in with no app account still has one.\n\n**Fields changed 7 Oct 2026:** `cnic` is now `national_id` (optional: not every country issues one) and `gender` no longer exists on a patient (the platform is for women). An optional `join_request` id turns this into the approval of a woman's join request -- see the next item.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.\n\n**Phase 3 (safety net):** CONTRACT CHANGE for the frontend: `date_of_birth` is now **required** (the model's age comes from it), and `first_visit_labs` is **required whenever `pregnancy` is sent** (400 under `first_visit_labs` without it; also 400 if sent without a pregnancy): `{hemoglobin (g/dL, 2-25), blood_glucose (mg/dL, 20-800), glucose_context (fasting / random / post_meal_1h / post_meal_2h / unknown), measured_at (optional, not in the future; default now)}`. They are stored as the pregnancy's first reading and become the first carried-forward values. The pregnancy block also returns `watch_until` and `on_watch` (48-hour watch).\n\nPhase 6 (optional): `documents` -- up to 5 `document.id`s from Create Extraction — Onboarding/Pregnancy Pre-fill this form was filled from; `document_storage_consent` (bool) -- she agreed to her documents being stored (recorded as her consent). With consent (given here, or already in her app) the uploads are attached to her record; without it they are deleted at once. Response then adds `documents: {kept: [...], removed: [...]}`. 400 `documents` for an id that is not an unsaved upload of your hospital (or has expired).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"mrn\": \"AC-2026-0042\",\n  \"first_name\": \"Ayesha\",\n  \"last_name\": \"Bibi\",\n  \"date_of_birth\": \"1998-04-12\",\n  \"phone\": \"03001234567\",\n  \"national_id\": \"61101-1234567-8\",\n  \"blood_group\": \"O+\",\n  \"emergency_contact_name\": \"Imran Bibi\",\n  \"emergency_contact_phone\": \"03007654321\",\n  \"emergency_contact_relation\": \"husband\",\n  \"emergency_contact_email\": \"imran@example.test\",\n  \"pregnancy\": {\n    \"lmp\": \"2026-02-01\",\n    \"gravida\": 2,\n    \"para\": 1,\n    \"provider\": \"{{provider_staff_id}}\",\n    \"nurse\": \"{{nurse_staff_id}}\",\n    \"care_manager\": \"{{care_manager_staff_id}}\",\n    \"previous_c_section\": \"yes\",\n    \"previous_preeclampsia\": \"no\",\n    \"chronic_hypertension\": \"unknown\"\n  },\n  \"consent_date\": \"2026-02-10\",\n  \"address_line1\": \"House 12, Street 4\",\n  \"address_line2\": \"F-7\",\n  \"city\": \"Islamabad\",\n  \"state\": \"ICT\",\n  \"postal_code\": \"44000\",\n  \"country\": \"Pakistan\",\n  \"first_visit_labs\": {\n    \"hemoglobin\": 10.8,\n    \"blood_glucose\": 92,\n    \"glucose_context\": \"fasting\"\n  }\n}",
@@ -5989,6 +5989,622 @@
       "description": "Custom NORMAL ranges for the guideline safety net, per hospital, location (branch) or patient (decision D6). Resolution per metric: patient -> location -> organization -> platform. The platform level is the guideline table in code (Readings & Risk -> Get Safety Net Reference) and is read-only (P5). Medium and High are derived: Low inside the effective normal range, Medium outside it but inside the severe lines, High past them. Every change is kept in an append-only history."
     },
     {
+      "name": "Documents",
+      "item": [
+        {
+          "name": "Upload Patient Document",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/documents/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                ""
+              ]
+            },
+            "description": "Store a document on a patient's record (multipart/form-data).\n\nPermissions: IsAuthenticated + IsHospitalStaff (her hospital).\n\nRequired: `file`, `patient` (uuid), `category` (id_document / pregnancy_record / lab_report / other). Optional: `description` (≤ 200).\n\nFile checks (on the bytes, never the client's Content-Type): JPEG/PNG/WebP photos up to 10 MB and 40 megapixels, PDFs up to 10 pages (and 20 MB); anything else is 400 with `code` (`unsupported_type`, `file_too_large`, `too_many_pages`, `unreadable_image`, `unreadable_pdf`, `empty_file`). EXIF (GPS, camera, timestamps) is stripped from photos before storing.\n\nNeeds her `document_storage` consent (D22): without it 409 `{code: consent_required, consent_purpose}` -- record it with Record Patient Consent first. A lab report meant for review goes through Lab Reviews → Upload Lab Report for Patient instead (that one is read by OCR).\n\nResponse 201: `{id, patient_id, category (id_document/pregnancy_record/lab_report/other), category_display, purpose (prefill/record/lab_review), description, mime_type, size_bytes, page_count, sha256, original_filename, uploaded_by {id, name}, attached, attached_at, expires_at, created_at}`. No file URL: use the file-link request.\n\nErrors: 400 file/fields, 404 patient not in your hospital, 409 consent.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "JPEG, PNG, WebP or PDF. Path is relative to the repository root (newman); pick any file in Postman."
+                },
+                {
+                  "key": "patient",
+                  "value": "{{patient_id}}",
+                  "type": "text"
+                },
+                {
+                  "key": "category",
+                  "value": "other",
+                  "type": "text"
+                },
+                {
+                  "key": "description",
+                  "value": "Booking visit ultrasound",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_document_id = b.id;",
+                  "  if (v_document_id) {",
+                  "    pm.collectionVariables.set('document_id', v_document_id);",
+                  "    try { pm.environment.set('document_id', v_document_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Patient Documents",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/documents/?patient={{patient_id}}&category=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "patient",
+                  "value": "{{patient_id}}"
+                },
+                {
+                  "key": "category",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "A patient's stored documents, newest first (paginated). Unsaved pre-fill uploads and deleted documents are not listed.\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nOptional query: `patient`, `category`, `page`, `page_size`.\n\nResponse 200: `{count, page, page_size, total_pages, next, previous, results: [document]}` (see Upload Patient Document)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Document",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/documents/{{document_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{document_id}}",
+                ""
+              ]
+            },
+            "description": "One document's details.\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nResponse 200: `{id, patient_id, category (id_document/pregnancy_record/lab_report/other), category_display, purpose (prefill/record/lab_review), description, mime_type, size_bytes, page_count, sha256, original_filename, uploaded_by {id, name}, attached, attached_at, expires_at, created_at}`. No file URL: use the file-link request.\n\nErrors: 404 (unknown, deleted or another hospital's)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Document File Link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/documents/{{document_id}}/file-link/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{document_id}}",
+                "file-link",
+                ""
+              ]
+            },
+            "description": "A short-lived link to the file itself, minted after the scope check. Use it as an `<img src>` or open it; it needs no Authorization header and stops working after `expires_in` seconds (300) or as soon as the document is deleted. Minting and every download are written to the audit log.\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nResponse 200: `{url, expires_in, mime_type, filename}`. The download answers 401 without a token and 404 for an expired, forged or swapped one. Served with `Content-Security-Policy: sandbox` and `nosniff`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Document",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/documents/{{document_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{document_id}}",
+                ""
+              ]
+            },
+            "description": "Soft delete: hidden at once and its links stop working; the bytes are removed by `cleanup_media` after 30 days (`DJANGO_MOMCARE_MEDIA_DELETE_GRACE_DAYS`). The record of it stays.\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nResponse 204.\n\nErrors: 404; 409 when verified lab results came from it (it is their source) or a lab review is still waiting on it (reject the review instead)."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 6. A patient's stored documents (private storage; downloads only through 5-minute signed links). Any hospital staff role; another hospital's document is 404."
+    },
+    {
+      "name": "Document Extraction",
+      "item": [
+        {
+          "name": "Create Extraction — Onboarding Pre-fill",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/document-extractions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "document-extractions",
+                ""
+              ]
+            },
+            "description": "Upload an ID card to fill the onboarding form (multipart/form-data). The file is held **unattached**: the onboarding Save (Onboard Patient with `documents: [document.id]`) attaches it when she agreed to document storage, or removes it at once if not; an unsaved upload expires after 24 h.\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nRequired: `file`, `purpose` = `id_document`.\n\nFile checks (on the bytes, never the client's Content-Type): JPEG/PNG/WebP photos up to 10 MB and 40 megapixels, PDFs up to 10 pages (and 20 MB); anything else is 400 with `code` (`unsupported_type`, `file_too_large`, `too_many_pages`, `unreadable_image`, `unreadable_pdf`, `empty_file`). EXIF (GPS, camera, timestamps) is stripped from photos before storing.\n\nResponse **202**: `{extraction, document}`. `extraction`: `{id, document_id, purpose, status (queued/running/ready/failed), fields, lines, engine, languages, error_code, error, created_at, started_at, finished_at, ocr_ms, total_ms, poll_after_ms}`. `fields` are keyed by the target form's keys, each `{value, confidence, page, box [x0,y0,x1,y1], needs_attention, source_text, note?}`. Poll Get Extraction every `poll_after_ms` (1.5 s) until `ready` or `failed` (D10). Nothing is saved from it: the user edits the form and presses Save. `engine: fake` = the development stand-in (never a real reading).\n\nForm keys returned: `first_name`, `last_name`, `date_of_birth` (day-first dates), `national_id` (CNIC 5-7-1), `address_line1` (whole address, always needs_attention), `phone`.\n\nErrors: 400 (file, purpose).",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "JPEG, PNG, WebP or PDF. Path is relative to the repository root (newman); pick any file in Postman."
+                },
+                {
+                  "key": "purpose",
+                  "value": "id_document",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_extraction_id = b.extraction && b.extraction.id;",
+                  "  if (v_extraction_id) {",
+                  "    pm.collectionVariables.set('extraction_id', v_extraction_id);",
+                  "    try { pm.environment.set('extraction_id', v_extraction_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Extraction — Pregnancy Pre-fill",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/document-extractions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "document-extractions",
+                ""
+              ]
+            },
+            "description": "Upload an ANC card, ultrasound report or discharge slip to fill the onboarding form (multipart/form-data). The file is held **unattached**: the onboarding Save (Onboard Patient with `documents: [document.id]`) attaches it when she agreed to document storage, or removes it at once if not; an unsaved upload expires after 24 h.\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nRequired: `file`, `purpose` = `pregnancy_record`.\n\nFile checks (on the bytes, never the client's Content-Type): JPEG/PNG/WebP photos up to 10 MB and 40 megapixels, PDFs up to 10 pages (and 20 MB); anything else is 400 with `code` (`unsupported_type`, `file_too_large`, `too_many_pages`, `unreadable_image`, `unreadable_pdf`, `empty_file`). EXIF (GPS, camera, timestamps) is stripped from photos before storing.\n\nResponse **202**: `{extraction, document}`. `extraction`: `{id, document_id, purpose, status (queued/running/ready/failed), fields, lines, engine, languages, error_code, error, created_at, started_at, finished_at, ocr_ms, total_ms, poll_after_ms}`. `fields` are keyed by the target form's keys, each `{value, confidence, page, box [x0,y0,x1,y1], needs_attention, source_text, note?}`. Poll Get Extraction every `poll_after_ms` (1.5 s) until `ready` or `failed` (D10). Nothing is saved from it: the user edits the form and presses Save. `engine: fake` = the development stand-in (never a real reading).\n\nForm keys returned: `pregnancy.lmp`, `pregnancy.edd`, `pregnancy.edd_source` (only when the record says how it was dated: ultrasound / lmp), `pregnancy.gravida`, `pregnancy.para`, `blood_group`, `pregnancy.previous_c_section` … `pregnancy.multiple_pregnancy` (yes/no, only when written as `label: yes/no`), `first_visit_labs.hemoglobin`, `first_visit_labs.blood_glucose` + `first_visit_labs.glucose_context` (platform units: g/dL, mg/dL).\n\nErrors: 400 (file, purpose).",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "JPEG, PNG, WebP or PDF. Path is relative to the repository root (newman); pick any file in Postman."
+                },
+                {
+                  "key": "purpose",
+                  "value": "pregnancy_record",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_extraction_id = b.extraction && b.extraction.id;",
+                  "  if (v_extraction_id) {",
+                  "    pm.collectionVariables.set('extraction_id', v_extraction_id);",
+                  "    try { pm.environment.set('extraction_id', v_extraction_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Extraction",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/document-extractions/{{extraction_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "document-extractions",
+                "{{extraction_id}}",
+                ""
+              ]
+            },
+            "description": "Poll a pre-fill job until `status` is `ready` or `failed`.\n\nPermissions: IsAuthenticated + IsHospitalStaff (jobs of your hospital).\n\nResponse 200: the extraction (see Create Extraction). `failed` carries `error_code` (`ocr_unavailable` -- no OCR worker yet; `unreadable`; `document_deleted`; `ocr_error`) and a sentence to show; `ready` with `error_code: no_text` = nothing legible was found.\n\nErrors: 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 6. Upload to pre-fill the onboarding form (steps 1 and 2): 202 + a job, then poll. EasyOCR runs on the OCR worker (queue `ocr`)."
+    },
+    {
+      "name": "Lab Reviews",
+      "item": [
+        {
+          "name": "Upload Lab Report for Patient",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/lab-reviews/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "lab-reviews",
+                ""
+              ]
+            },
+            "description": "Staff upload a lab report for a patient (multipart/form-data); it is read by OCR and opens a review you may verify straight away.\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nRequired: `file`, `patient`.\n\nFile checks (on the bytes, never the client's Content-Type): JPEG/PNG/WebP photos up to 10 MB and 40 megapixels, PDFs up to 10 pages (and 20 MB); anything else is 400 with `code` (`unsupported_type`, `file_too_large`, `too_many_pages`, `unreadable_image`, `unreadable_pdf`, `empty_file`). EXIF (GPS, camera, timestamps) is stripped from photos before storing.\n\nNeeds her `document_storage` consent (409 `consent_required`).\n\nResponse **202**: the review detail (see Get Lab Review); `extraction_status` is `queued` while the OCR worker reads it.\n\nErrors: 400, 404 patient, 409 consent.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "JPEG, PNG, WebP or PDF. Path is relative to the repository root (newman); pick any file in Postman."
+                },
+                {
+                  "key": "patient",
+                  "value": "{{patient_id}}",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_lab_review_id = b.id;",
+                  "  if (v_lab_review_id) {",
+                  "    pm.collectionVariables.set('lab_review_id', v_lab_review_id);",
+                  "    try { pm.environment.set('lab_review_id', v_lab_review_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Lab Reviews",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/lab-reviews/?status=pending&patient=&assigned_to=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "lab-reviews",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending"
+                },
+                {
+                  "key": "patient",
+                  "value": ""
+                },
+                {
+                  "key": "assigned_to",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "The review queue, newest first (paginated).\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nOptional query: `status` (pending/verified/rejected), `patient`, `assigned_to=me` (reviews on pregnancies where you are the provider/nurse/care manager).\n\nResponse 200: paginated `{id, patient {id, full_name, date_of_birth, mrn}, pregnancy_id, document_id, extraction_id, extraction_status, source (patient_app/staff), status (pending/verified/rejected), status_display, uploaded_by, reviewed_by, reviewed_at, reject_reason, created_at}`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_lab_review_id = b.results && b.results[0] && b.results[0].id;",
+                  "  if (v_lab_review_id && !pm.variables.get('lab_review_id')) {",
+                  "    pm.collectionVariables.set('lab_review_id', v_lab_review_id);",
+                  "    try { pm.environment.set('lab_review_id', v_lab_review_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Lab Review",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/lab-reviews/{{lab_review_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "lab-reviews",
+                "{{lab_review_id}}",
+                ""
+              ]
+            },
+            "description": "The review screen: photo link beside the extracted fields.\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nResponse 200: `{id, patient {id, full_name, date_of_birth, mrn}, pregnancy_id, document_id, extraction_id, extraction_status, source (patient_app/staff), status (pending/verified/rejected), status_display, uploaded_by, reviewed_by, reviewed_at, reject_reason, created_at}` plus `fields` `{collected_on, results: [{analyte, label, value, unit, original_value, original_unit, reference_low, reference_high, reference_text, glucose_context?, confidence, page, box, needs_attention, note?}], patient_name}` (the clinician's saved copy, else what OCR read), `name_on_report` (compare with her name), `document`, `extraction {id, status, engine, error_code, error, finished_at, lines}`, `edited_by`, `edited_at`, `results` (LabResult rows once verified) and `file_link {url, expires_in, mime_type, filename}` -- the photo to show beside the fields (5-minute link).\n\nErrors: 404 (another hospital's too)."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Lab Review Fields",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/lab-reviews/{{lab_review_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "lab-reviews",
+                "{{lab_review_id}}",
+                ""
+              ]
+            },
+            "description": "Save the clinician's corrections (a draft; nothing reaches her record until Verify).\n\nPermissions: IsAuthenticated + (IsClinician | IsHospitalAdmin).\n\nRequired: `results` (list of `{analyte, value, unit?, reference_low?, reference_high?, reference_text?}`). Optional: `collected_on` (YYYY-MM-DD).\n\nAnalytes: hemoglobin, fasting_glucose, random_glucose, glucose (timing not stated), hba1c, ferritin, platelets, wbc, tsh, creatinine.\n\nResponse 200: the review detail.\n\nErrors: 400, 404, 409 when already verified/rejected.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"collected_on\": \"2026-11-20\",\n  \"results\": [\n    {\n      \"analyte\": \"hemoglobin\",\n      \"value\": \"10.2\",\n      \"unit\": \"g/dL\",\n      \"reference_low\": \"11.5\",\n      \"reference_high\": \"15.5\"\n    },\n    {\n      \"analyte\": \"fasting_glucose\",\n      \"value\": \"94\",\n      \"unit\": \"mg/dL\",\n      \"reference_low\": \"70\",\n      \"reference_high\": \"100\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify Lab Review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/lab-reviews/{{lab_review_id}}/verify/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "lab-reviews",
+                "{{lab_review_id}}",
+                "verify",
+                ""
+              ]
+            },
+            "description": "Verify: writes one LabResult per analyte (value in platform units, the printed value and unit kept, the report's reference range, collected date, source document, verified_by). Hemoglobin and glucose also create one `VitalReading(source=lab_report, recorded_at = collection date 09:00 clinic time)`, which is scored by the risk engine like any reading and carried forward to later readings. A report collected before this pregnancy, or with no active pregnancy, is stored as results only (`reading_note` says why).\n\nPermissions: IsAuthenticated + (IsClinician | IsHospitalAdmin).\n\nOptional: `results` and `collected_on` -- without them the review's current fields are used. Units: any the analyte converts (g/L, mmol/L, mmol/mol, µmol/L, x10^9/L, lakh/cmm …). Checks: known analyte, a unit for it, hemoglobin 2–25 g/dL and glucose 20–800 mg/dL (plausibility), collection date not in the future and not over a year ago.\n\nResponse 200: the review detail plus `reading {id, recorded_at, hemoglobin, blood_glucose, glucose_context, risk_assessment_id, final_risk_level}` or null, and `reading_note`.\n\nErrors: 400 `{\"results[0].value\": …, \"collected_on\": …}`, 404, 409 already decided.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject Lab Review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/lab-reviews/{{lab_review_id}}/reject/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "lab-reviews",
+                "{{lab_review_id}}",
+                "reject",
+                ""
+              ]
+            },
+            "description": "Reject a report (unreadable, not hers, incomplete). Nothing is stored from it; she sees `reject_reason` on the document in her app (Phase 7 adds a notification).\n\nPermissions: IsAuthenticated + (IsClinician | IsHospitalAdmin).\n\nRequired: `reason` (3–500).\n\nResponse 200: the review.\n\nErrors: 400, 404, 409 already decided (in the API check this runs after Verify, so it answers 409).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"The photo is cut off at the bottom; please send the whole report.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 6. Lab reports from home (or uploaded by staff) waiting for a clinician. Verify writes LabResult rows (and a lab_report reading for Hb/glucose that re-scores risk); Reject needs a reason she can read. Pending count: Get Dashboard KPIs → workflow.lab_review; patients: List / Search Patients ?workflow=lab_review."
+    },
+    {
+      "name": "Lab Results",
+      "item": [
+        {
+          "name": "List Lab Results",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/lab-results/?patient={{patient_id}}&analyte=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "lab-results",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "patient",
+                  "value": "{{patient_id}}"
+                },
+                {
+                  "key": "analyte",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Verified results, newest collection first (paginated).\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nOptional query: `patient`, `analyte`.\n\nResponse 200: paginated `{id, patient_id, pregnancy_id, lab_review_id, source_document_id, analyte, analyte_label, value, unit, original_value, original_unit, reference_low, reference_high, reference_text, out_of_reference (against the report's own range; null when none printed), collected_on, glucose_context, verified_by, verified_at, vital_reading_id}`."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Lab Trend",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/lab-results/trend/?patient={{patient_id}}&analyte=hemoglobin",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "lab-results",
+                "trend",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "patient",
+                  "value": "{{patient_id}}"
+                },
+                {
+                  "key": "analyte",
+                  "value": "hemoglobin"
+                }
+              ]
+            },
+            "description": "One analyte over time for the lab timeline tab.\n\nPermissions: IsAuthenticated + IsHospitalStaff.\n\nRequired query: `patient`, `analyte`.\n\nResponse 200: `{analyte, label, unit, count, points: [{collected_on, value, unit, out_of_reference, lab_result_id}]}` oldest first.\n\nErrors: 400 analyte missing/unknown, 404 patient."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 6. Verified lab results (never edited or deleted; a correction is a new verified report)."
+    },
+    {
       "name": "Sessions",
       "item": [
         {
@@ -6240,6 +6856,26 @@
     },
     {
       "key": "device_model_id",
+      "value": ""
+    },
+    {
+      "key": "document_id",
+      "value": ""
+    },
+    {
+      "key": "extraction_id",
+      "value": ""
+    },
+    {
+      "key": "lab_review_id",
+      "value": ""
+    },
+    {
+      "key": "my_document_id",
+      "value": ""
+    },
+    {
+      "key": "my_extraction_id",
       "value": ""
     }
   ]

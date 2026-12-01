@@ -49,6 +49,8 @@ DataBound, DataBoundChange → organization (always set; + location XOR patient 
 MonitoringSession, MonitoringNote, PatientStatus, PatientAnalytics → patient__organization
 ClinicalTag, StatusLabel, NoteTemplate → organization XOR location__organization (exactly one set)
 PatientConsent, PatientConsentEvent → organization (= patient's hospital; NULL before enrolment)
+MediaAsset, DocumentExtraction → organization (NULL = her own pre-hospital upload: owner=her, bypass + owner filter only)
+LabReview, LabResult → organization
 AuthSession → user only, NO RLS (not tenant data; every query filters user=request.user)
 ```
 Only exception: `platform_admin`'s views are cross-tenant by design and run in `bypass_rls()`
@@ -63,11 +65,13 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ```bash
 uv sync
 uv run python manage.py migrate | createsuperuser | runserver
-uv run pytest [--create-db]               # full suite, real Postgres (~2045 tests, 5 skipped)
+uv run pytest [--create-db]               # full suite, real Postgres (~2250 tests, 5 skipped)
 uv run pytest momcare_platform/core -q    # faster core subset (~1220)
 uv run ruff check . ; uv run ruff format .
 uv run mypy momcare_platform
 uv run lint-imports                       # import-linter contracts — run as standard verification
+uv run python manage.py cleanup_media     # Phase 6: expired uploads + deleted documents' bytes (beat runs it hourly)
+uv run python manage.py ocr_check [--download]  # Phase 6: run the configured OCR engine on a sample
 uv run pre-commit run --all-files
 ```
 URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also `/`).
@@ -82,7 +86,9 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
 - `momcare_platform/modules/pregnancy/` — `vitals` (Device, VitalReading, RiskAssessment;
   app_label **`monitoring`**, unchanged so table names/RLS didn't move) and `alerts`
   (Alert, AlertEvent; label `alerts`) and `care_plans` (weekly AI nutrition/exercise plan,
-  medications and notes; sweep via `run_ai_sweeps`).
+  medications and notes; sweep via `run_ai_sweeps`) and `labs` (Phase 6: LabReview, LabResult).
+- `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
+  links, the OCR engine interface and the field parsers (`ocr/parsers.py`).
 - `momcare_model/` — separate top-level, **framework-free** package (no django / momcare_platform
   imports): `predict.py::predict()` (XGBoost, Low/Medium/High, 88.4% test acc, returns `None`
   only if all 9 features missing), `clinical_categories.py` (display-only), `config.py`
@@ -201,6 +207,24 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   whose model is missing/retired/unvalidated still pairs, readings flagged `unverified_device`.
   Notices (`DeviceEvent`, low battery < 20%, no data > 4 h via `check_device_offline` beat/cron)
   move to Phase 7's notification model. Owner = `Device.organization` (NGO owner: Phase 10A).
+- **Documents and OCR (Phase 6, `docs/design/2026-12-01-phase-6-documents-ocr-design.md`)**:
+  uploads are checked on the bytes (`media/validation.py`: JPEG/PNG/WebP/PDF magic bytes, images
+  ≤10 MB, PDFs ≤10 pages, EXIF stripped) and stored under random keys (`MOMCARE_MEDIA_STORAGE`:
+  bucket / Postgres / `private_media/` — never `MEDIA_ROOT`). Files leave **only** through a
+  5-minute signed link (`media/links.py`, `/media/documents/<id>/?token=`) minted after a scope
+  check; mint and download are audited. Storing her document needs `document_storage` consent
+  (409 `consent_required`). OCR = `enqueue()` → task `ocr.run_extraction` on queue **`ocr`** (own
+  worker, easyocr in the optional `ocr` dependency group — never in the main deps); 202 + poll.
+  Engines: `EasyOCREngine` (lazy import) / `FakeOCREngine` (tests, dev; `engine: "fake"`).
+  **Nothing OCR-derived is saved without a human Save/Verify**: pre-fill uploads are unattached
+  until the onboarding Save (`documents`, `document_storage_consent`) or `PATCH my-profile`
+  (`id_document`) attaches them (consent) or deletes them (no consent); unsaved ones expire in 24 h
+  (`cleanup_media`, beat `media.cleanup`). Lab reports: her `POST /api/my-documents/` (enrolled +
+  consent) → `LabReview`; clinician `verify` → `LabResult` rows + one
+  `VitalReading(source=lab_report, recorded_at=collection date)` for Hb/glucose (scored by the
+  normal signal, carried forward); `reject` needs a reason she reads. The manual reading endpoint
+  never accepts `source=lab_report`. Real-document OCR accuracy is **unmeasured** (99% only on
+  synthetic printed documents).
 - **No email for alerts or low-confidence flags** — deliberately deleted (shared Resend quota).
   Do not re-add without reading commit `da94b70`. In-portal alerts + `AlertEvent` audit remain.
 - **Alert escalation** climbs only when the sweep runs: `manage.py escalate_alerts` (Railway cron,
@@ -239,11 +263,11 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   Readings also take `spo2`, `respiratory_rate`, `glucose_context` (temperature stays °F).
 - **Workflows/Care Activities are query params on `GET /api/patients/`**, not standing
   endpoints (consolidated 26–27 Sep 2026 — do not recreate the queue endpoints):
-  `?workflow=risk_review|low_confidence|care_plan_review|care_plan_missing`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder`,
+  `?workflow=risk_review|low_confidence|care_plan_review|care_plan_missing|lab_review`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder`,
   plus `?location=`/`?is_active=`/`?care_manager=`/`?provider=`/`?nurse=`/`?assigned_to=me`.
   Combined counts: `GET /api/patients/dashboard-kpis/`; org-wide totals (always org-scoped,
   never location-narrowed): `GET /api/patients/quick-lookup-kpis/`. Condition functions live in
-  `modules/pregnancy/vitals/services.py` (resolved via `importlib`) and `core/analytics/services.py`.
+  `modules/pregnancy/vitals/services.py` / `labs/services.py` (resolved via `importlib`) and `core/analytics/services.py`.
   Care Activities are live stateless snapshots (no status/review). `unseen_readings` keys off
   `Patient.last_risk_change_at` (a reading whose level CHANGED), not every reading. **Rejected on
   purpose**: Out of Range, Priority Patients (CMS billing-cycle score).
@@ -258,7 +282,8 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   BP & HR round to whole `int`; other vitals 1-decimal `float` (`round_metric_value()`).
   Audit report access reuses `can_manage_staff()`.
 - **Admin must never allow** delete of organizations, patients, pregnancies, readings,
-  assessments or alerts; readings/assessments are not editable (a correction is a new reading).
+  assessments, alerts, documents or lab results; readings/assessments/lab results are not editable
+  (a correction is a new reading / a new verified report).
 - **Clinical thresholds are unreviewed by an obstetrician** (model data, category cutoffs,
   safety-net table and its builder's calls, escalation/recovery/watch timings). Required before real clinical use — never imply otherwise.
 - **Not built yet** (see the roadmap): NGO portal, super-admin console beyond AI config,

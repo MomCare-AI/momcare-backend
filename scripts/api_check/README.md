@@ -38,5 +38,10 @@ judge. On a fresh database (1 Dec 2026: 149 ok) the 4xx that remain are correct 
 - **Devices (Phase 5):** Assign Device to Pregnancy answers 400: the seed's band (`API-BAND-0001`) is already on
   her pregnancy, and a pregnancy has one band. Unassign Device then frees it, so the mobile My Device folder can
   pair it again.
+- **Documents (Phase 6):** Reject Lab Review answers 409: it runs after Verify Lab Review on the same review,
+  and a decided review cannot be decided again. Multipart requests upload
+  `scripts/api_check/fixtures/sample_document.png` (a synthetic lab report; newman resolves the path from the
+  repository root, so run from there; in Postman pick any file). The seed records her document-storage consent.
+  Locally the OCR engine is the fake one (`engine: "fake"` in the responses).
 - **Example data tied to a generated plan:** Create Care Plan Adjustment names a food (`oats`) that
   the generated plan may not contain.

@@ -77,8 +77,8 @@ Facts that other sections of this file used to get wrong:
 - **No Redis, no Celery worker, no object-storage bucket.** Everything runs inline in `web` or in the
   crons: care plans are written inside the request, and uploaded files go to the container disk (and
   do not survive a redeploy). Phase 2's code works either way; the Railway steps that add Redis, a
-  `worker` and `beat` are in "Background jobs" below and are still to be done by the user. Phase 6
-  adds the bucket.
+  `worker` and `beat` are in "Background jobs" below and are still to be done by the user. Phase 6's
+  documents and the `ocr-worker` are in "Documents and OCR" below (also user steps).
 - **The OpenRouter key variable is `DJANGO_OPENROUTER_API_KEY`** (that is what `config/settings/base.py`
   reads). Earlier versions of this file said `OPENROUTER_API_KEY`, which the code never read. The key
   that was set on 1 Dec was rejected by OpenRouter (HTTP 401) and must be replaced.
@@ -291,6 +291,13 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_SIGNED_FILE_URL_MAX_AGE_SECONDS` | Signed private-file link lifetime, default 900. |
 | `DJANGO_ORG_STATUS_CACHE_SECONDS` | How long a hospital's status is cached for the per-request check, default 30. |
 | `DJANGO_STORAGE_*` | Object storage. **Not required to boot** — the app falls back to local disk and logs a warning. Uploaded staff photos will not survive a redeploy until this is set. |
+| `DJANGO_MOMCARE_MEDIA_STORAGE` | Where Phase 6 documents live: `default` (the bucket; production's choice when `DJANGO_STORAGE_*` is set), `database` (Postgres; production's choice without a bucket), `local` (container disk -- **lost on every redeploy and invisible to the OCR worker**; dev only). |
+| `DJANGO_MOMCARE_MEDIA_LINK_MAX_AGE_SECONDS` | Document download link lifetime, default 300. |
+| `DJANGO_MOMCARE_MEDIA_UNATTACHED_HOURS` / `DJANGO_MOMCARE_MEDIA_DELETE_GRACE_DAYS` | Unsaved pre-fill uploads expire after 24 h; deleted documents' bytes are purged after 30 days. |
+| `DJANGO_MOMCARE_OCR_ENGINE` | `easyocr` (default in production) or `fake` (development only; never set it in production). |
+| `DJANGO_MOMCARE_OCR_MODEL_DIR` / `DJANGO_MOMCARE_OCR_DOWNLOAD_MODELS` | The `ocr-worker`'s EasyOCR weights directory, and whether it may download missing weights at runtime (default `false`; the build step downloads them). |
+| `DJANGO_THROTTLE_DOCUMENT_UPLOAD` | Document/lab-report uploads per user (Phase 6), default `60/hour`; reading lists is not counted. |
+| `DJANGO_MOMCARE_OCR_ATTENTION_THRESHOLD` | Fields below this confidence are flagged for the person checking the form, default `0.75`. |
 
 ---
 
@@ -513,6 +520,69 @@ next one (db 1), so a cache clear can never flush queued jobs. Task results are 
 
 To go back to inline at any time: `DJANGO_BACKGROUND_JOBS=false` on `web` (keeps Redis for the
 cache and health), or remove `REDIS_URL`. Then restore the crons before stopping beat.
+
+---
+
+## Documents and OCR (Phase 6)
+
+**Nothing here is needed for the app to boot.** Without a bucket, documents are stored in Postgres
+(`DJANGO_MOMCARE_MEDIA_STORAGE` defaults to `database` in production when `DJANGO_STORAGE_*` is not set:
+they survive redeploys and the OCR worker can read them; fine at demo scale, not for thousands of scans).
+Without the OCR worker, every extraction job ends `failed` with `error_code: ocr_unavailable` and a
+sentence for the user -- the forms still work by hand, and no fake values are ever produced in production.
+
+### A private bucket (recommended before real uploads)
+
+Oracle Object Storage (S3-compatible, already supported) or any S3 bucket, **private** (no public read,
+no public listing): documents are streamed through Django after a signed-link check, never served from
+the bucket's own URL. On `web` **and** `ocr-worker` set:
+
+```
+DJANGO_STORAGE_ACCESS_KEY_ID=...
+DJANGO_STORAGE_SECRET_ACCESS_KEY=...
+DJANGO_STORAGE_BUCKET_NAME=momcare-documents
+DJANGO_STORAGE_ENDPOINT_URL=https://<namespace>.compat.objectstorage.<region>.oraclecloud.com
+DJANGO_STORAGE_REGION_NAME=<region>
+```
+
+Documents already stored in Postgres stay there and keep working only while
+`DJANGO_MOMCARE_MEDIA_STORAGE=database`; switching to the bucket applies to new uploads -- move old ones
+before switching (not scripted yet), or set the variable explicitly to keep `database`.
+
+### The `ocr-worker` service (needs Redis and the Phase 2 `worker` first)
+
+EasyOCR holds ~1.4 GB of RAM per process and takes 1-3 s per page warm (2-7 s for the first job after a
+start), so it runs as its own service on its own queue, `ocr`, with **one** process.
+
+1. **New** → **GitHub Repo** → `MomCare-AI/momcare-backend`, rename it `ocr-worker`.
+2. **Variables → Raw Editor**: the same references to `web` as the `worker` service (see "Background
+   jobs": `DJANGO_SETTINGS_MODULE`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_ADMIN_URL`,
+   `DATABASE_URL=${{web.DATABASE_URL}}` -- the restricted role -- and `REDIS_URL=${{Redis.REDIS_URL}}`),
+   the `DJANGO_STORAGE_*` references if a bucket is set, plus:
+   ```
+   DJANGO_MOMCARE_OCR_ENGINE=easyocr
+   DJANGO_MOMCARE_OCR_MODEL_DIR=/app/.easyocr
+   ```
+3. **Settings → Build → Custom Build Command** (installs the optional `ocr` group and bakes the model
+   weights into the image, so the worker never downloads from GitHub at runtime):
+   ```
+   uv sync --locked --no-dev --group ocr && uv run python manage.py ocr_check --download
+   ```
+   The `ocr` group installs torch from PyPI, which bundles CUDA libraries (~5.6 GB installed; it runs on
+   CPU). A CPU-only torch is much smaller (`uv pip install --reinstall --index-url
+   https://download.pytorch.org/whl/cpu torch torchvision` after the sync) -- **not verified**: that index was
+   unreachable from the build sandbox, so check that cp314 CPU wheels exist for the pinned torch first.
+4. **Settings → Deploy → Custom Start Command**:
+   `celery -A config.celery_app worker -Q ocr -l info --concurrency 1`
+   (never add `ocr` to the main `worker`'s `-Q`: that process does not have easyocr installed.)
+5. **Memory: at least 2 GB** (measured peak ~1.35 GB for the process with English weights). No public
+   domain, no cron.
+6. **Verify**: the deploy log of the build shows `engine=easyocr ... segments=4`; then in the portal (or
+   Postman → Document Extraction) upload an ID card: the job goes `queued` → `ready` within ~10 s, and
+   `engine` is `easyocr`. The `ocr-worker` log shows `Task ocr.run_extraction[...] received`.
+
+The hourly cleanup (`media.cleanup`: unsaved uploads past 24 h, deleted documents' bytes past 30 days)
+runs from `beat` on the default queue. Without beat, run `python manage.py cleanup_media` as a cron.
 
 ---
 

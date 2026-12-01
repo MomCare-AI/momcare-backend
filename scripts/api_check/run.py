@@ -52,6 +52,8 @@ FOLDER_ROLE = {
         "Readings & Risk": "provider",
         "Care Plans": "provider",
         "Monitoring": "provider",
+        # Phase 6: reviewing a lab report is clinical work.
+        "Lab Reviews": "provider",
     },
     "mobile": {},
 }

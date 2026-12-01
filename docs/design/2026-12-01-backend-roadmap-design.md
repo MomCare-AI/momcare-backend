@@ -18,7 +18,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 3 | Data bounds, clinical safety net and steady alerts (risk engine v2) | L | Done (merged 1 Dec, PR #28, live) | `2026-12-01-phase-3-safety-net-design.md` | in the design doc |
 | 4 | Mobile app foundations: authentication, sessions, consents | M | In review | `2026-12-01-phase-4-mobile-auth-design.md` | in the design doc |
 | 5 | Device data ingestion with 5-minute windows (simulator) | L | In review | `2026-12-01-phase-5-device-ingestion-design.md` | in the design doc |
-| 6 | Documents, media and EasyOCR (form pre-fill and lab review) | L | Not started | — | — |
+| 6 | Documents, media and EasyOCR (form pre-fill and lab review) | L | In review | `2026-12-01-phase-6-documents-ocr-design.md` | in the design doc |
 | 7 | Notifications and email alerts (incl. family) | M | Not started | — | — |
 | 8 | Clinical workflows: symptoms, medicines, appointments, instructions | L | Not started | — | — |
 | 9 | Super-admin console | L | Not started | — | — |

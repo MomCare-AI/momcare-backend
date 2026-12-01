@@ -47,6 +47,13 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     ],
     "Create Care Plan Note": [("care_plan_note_id", "b.notes && b.notes.length && b.notes[b.notes.length - 1].id")],
     "Send Request to Hospital": [("patient_request_id", "b.id")],
+    # Phase 6: documents, pre-fill jobs, lab reviews.
+    "Upload Patient Document": [("document_id", "b.id")],
+    "Create Extraction — Onboarding Pre-fill": [("extraction_id", "b.extraction && b.extraction.id")],
+    "Create Extraction — Pregnancy Pre-fill": [("extraction_id", "b.extraction && b.extraction.id")],
+    "Upload Lab Report for Patient": [("lab_review_id", "b.id")],
+    "Upload Lab Report": [("my_document_id", "b.id")],
+    "Create Extraction - ID Document": [("my_extraction_id", "b.extraction && b.extraction.id")],
     # Always overwritten (a session id from another account would only be a
     # 404), preferring a session other than the one running the collection.
     "List My Sessions": [
@@ -61,6 +68,8 @@ LISTS: dict[str, list[tuple[str, str]]] = {
     "List Notifications": [("notification_id", "b.results && b.results[0] && b.results[0].id")],
     "Requests From Patients": [("patient_request_id", "b.results && b.results[0] && b.results[0].id")],
     "List Care Plans": [("care_plan_id", "b.results && b.results[0] && b.results[0].id")],
+    "List Lab Reviews": [("lab_review_id", "b.results && b.results[0] && b.results[0].id")],
+    "List My Documents": [("my_document_id", "b.results && b.results[0] && b.results[0].id")],
     "List My Care Plans": [("care_plan_id", "b.results && b.results[0] && b.results[0].id")],
     "List Hospital Preferences": [("preference_id", "b.results && b.results[0] && b.results[0].id")],
     "List Platform Summary Templates": [

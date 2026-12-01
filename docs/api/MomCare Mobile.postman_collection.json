@@ -563,7 +563,7 @@
                 ""
               ]
             },
-            "description": "Save part or all of her profile. Send only the fields being changed -- the app can save one section at a time.\n\nPermissions: IsAuthenticated + **IsPatient**.\n\nReturns the whole profile with the new `is_complete` / `missing_fields`.\n\n**400** cases: a required field blanked (a given detail can be changed but not emptied), a phone number already used by another account, a date of birth in the future, an unknown `blood_group`, a malformed emergency-contact email. `national_id` may be blank. `email` cannot be changed here.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.",
+            "description": "Save part or all of her profile. Send only the fields being changed -- the app can save one section at a time.\n\nPermissions: IsAuthenticated + **IsPatient**.\n\nReturns the whole profile with the new `is_complete` / `missing_fields`.\n\n**400** cases: a required field blanked (a given detail can be changed but not emptied), a phone number already used by another account, a date of birth in the future, an unknown `blood_group`, a malformed emergency-contact email. `national_id` may be blank. `email` cannot be changed here.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\nPhase 6 (optional): `id_document` -- the `document.id` from Create Extraction - ID Document this form was filled from. Kept (attached to her account) when she has agreed to document storage, otherwise deleted now; the response adds `id_document: {kept: [...], removed: [...]}`. 400 for an id that is not her own unsaved upload.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"phone\": \"03001234567\",\n  \"date_of_birth\": \"1996-04-12\",\n  \"national_id\": \"61101-7654321-0\",\n  \"blood_group\": \"O+\",\n  \"emergency_contact_name\": \"Bilal Ahmed\",\n  \"emergency_contact_phone\": \"03007654321\",\n  \"emergency_contact_relation\": \"Husband\",\n  \"emergency_contact_email\": \"bilal@example.test\"\n}",
@@ -573,6 +573,90 @@
                 }
               }
             }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Extraction - ID Document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-profile/extractions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-profile",
+                "extractions",
+                ""
+              ]
+            },
+            "description": "Photograph her ID card to fill her profile (multipart/form-data). The upload is hers alone (no hospital sees it) and unattached: Update My Profile with `id_document: <document.id>` keeps it if she agreed to document storage, otherwise deletes it; unsaved, it expires after 24 h.\n\nPermissions: IsAuthenticated + IsPatient (also before joining a hospital).\n\nRequired: `file`.\n\nFile checks (on the bytes, never the client's Content-Type): JPEG/PNG/WebP photos up to 10 MB and 40 megapixels, PDFs up to 10 pages (and 20 MB); anything else is 400 with `code` (`unsupported_type`, `file_too_large`, `too_many_pages`, `unreadable_image`, `unreadable_pdf`, `empty_file`). EXIF (GPS, camera, timestamps) is stripped from photos before storing.\n\nResponse **202**: `{extraction, document}`. `extraction`: `{id, document_id, purpose, status (queued/running/ready/failed), fields, lines, engine, languages, error_code, error, created_at, started_at, finished_at, ocr_ms, total_ms, poll_after_ms}`. `fields` are keyed by the target form's keys, each `{value, confidence, page, box [x0,y0,x1,y1], needs_attention, source_text, note?}`. Poll Get Extraction every `poll_after_ms` (1.5 s) until `ready` or `failed` (D10). Nothing is saved from it: the user edits the form and presses Save. `engine: fake` = the development stand-in (never a real reading).\n\nForm keys: `first_name`, `last_name`, `date_of_birth`, `national_id`, `address_line1`, `phone`.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "JPEG, PNG, WebP or PDF. Path is relative to the repository root (newman); pick any file in Postman."
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_my_extraction_id = b.extraction && b.extraction.id;",
+                  "  if (v_my_extraction_id) {",
+                  "    pm.collectionVariables.set('my_extraction_id', v_my_extraction_id);",
+                  "    try { pm.environment.set('my_extraction_id', v_my_extraction_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Extraction",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-profile/extractions/{{my_extraction_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-profile",
+                "extractions",
+                "{{my_extraction_id}}",
+                ""
+              ]
+            },
+            "description": "Poll her ID extraction until `ready` or `failed`.\n\nPermissions: IsAuthenticated + IsPatient (her own jobs only).\n\nResponse 200: the extraction (see Create Extraction - ID Document).\n\nErrors: 404."
           },
           "response": []
         }
@@ -1558,6 +1642,241 @@
       "description": "Her per-purpose consents (decision D22): `family_alerts`, `ngo_band_programme`, `emergency_location`, `document_storage`. Each is asked separately, dated, and can be withdrawn; the matching feature stays off without it. Works before a hospital has enrolled her (the NGO band programme is open then); once a hospital onboards her, that hospital sees these too. The general enrolment consent is separate (the hospital's `consent_date`)."
     },
     {
+      "name": "My Documents",
+      "item": [
+        {
+          "name": "Upload Lab Report",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-documents/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-documents",
+                ""
+              ]
+            },
+            "description": "Send a lab report photo or PDF for her care team to check (multipart/form-data). Her care team gets a notice and a review; the values become her results only when a clinician verifies them -- she never sees the raw OCR values.\n\nPermissions: IsAuthenticated + IsPatient.\n\nRequired: `file`.\n\nFile checks (on the bytes, never the client's Content-Type): JPEG/PNG/WebP photos up to 10 MB and 40 megapixels, PDFs up to 10 pages (and 20 MB); anything else is 400 with `code` (`unsupported_type`, `file_too_large`, `too_many_pages`, `unreadable_image`, `unreadable_pdf`, `empty_file`). EXIF (GPS, camera, timestamps) is stripped from photos before storing.\n\nResponse **202**: `{id, patient_id, category (id_document/pregnancy_record/lab_report/other), category_display, purpose (prefill/record/lab_review), description, mime_type, size_bytes, page_count, sha256, original_filename, uploaded_by {id, name}, attached, attached_at, expires_at, created_at}`. No file URL: use the file-link request. plus `extraction {id, status}`.\n\nErrors: 400 file; 403 `code: enrolment_required` (no active hospital pregnancy); 409 `code: consent_required` (turn on document storage in My Consents).",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "JPEG, PNG, WebP or PDF. Path is relative to the repository root (newman); pick any file in Postman."
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_my_document_id = b.id;",
+                  "  if (v_my_document_id) {",
+                  "    pm.collectionVariables.set('my_document_id', v_my_document_id);",
+                  "    try { pm.environment.set('my_document_id', v_my_document_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List My Documents",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-documents/?category=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-documents",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "category",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Her stored documents, newest first (paginated).\n\nPermissions: IsAuthenticated + IsPatient.\n\nOptional query: `category`.\n\nResponse 200: paginated `{id, patient_id, category (id_document/pregnancy_record/lab_report/other), category_display, purpose (prefill/record/lab_review), description, mime_type, size_bytes, page_count, sha256, original_filename, uploaded_by {id, name}, attached, attached_at, expires_at, created_at}`. No file URL: use the file-link request."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_my_document_id = b.results && b.results[0] && b.results[0].id;",
+                  "  if (v_my_document_id && !pm.variables.get('my_document_id')) {",
+                  "    pm.collectionVariables.set('my_document_id', v_my_document_id);",
+                  "    try { pm.environment.set('my_document_id', v_my_document_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Document",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-documents/{{my_document_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-documents",
+                "{{my_document_id}}",
+                ""
+              ]
+            },
+            "description": "One of her documents; for a lab report, `lab_review.status` (pending / verified / rejected) and `reject_reason` (what to fix and send again).\n\nPermissions: IsAuthenticated + IsPatient (her own only).\n\nResponse 200: `{id, patient_id, category (id_document/pregnancy_record/lab_report/other), category_display, purpose (prefill/record/lab_review), description, mime_type, size_bytes, page_count, sha256, original_filename, uploaded_by {id, name}, attached, attached_at, expires_at, created_at}`. No file URL: use the file-link request.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Document File Link",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-documents/{{my_document_id}}/file-link/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-documents",
+                "{{my_document_id}}",
+                "file-link",
+                ""
+              ]
+            },
+            "description": "A 5-minute link to her file (no Authorization header needed to open it; audited).\n\nPermissions: IsAuthenticated + IsPatient.\n\nResponse 200: `{url, expires_in, mime_type, filename}`.\n\nErrors: 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 6. Her documents: lab reports she sends for her care team to check, and her ID if she kept it. Needs her enrolled pregnancy (D18) and her document-storage consent (D22) to send one."
+    },
+    {
+      "name": "My Lab Results",
+      "item": [
+        {
+          "name": "List My Lab Results",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-lab-results/?analyte=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-lab-results",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "analyte",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Her verified results, newest first (paginated).\n\nPermissions: IsAuthenticated + IsPatient.\n\nOptional query: `analyte`.\n\nResponse 200: paginated `{id, pregnancy_id, source_document_id, analyte, analyte_label, value, unit, original_value, original_unit, reference_low, reference_high, reference_text, out_of_reference, collected_on, glucose_context, verified_at}`."
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Lab Trend",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-lab-results/trend/?analyte=hemoglobin",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-lab-results",
+                "trend",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "analyte",
+                  "value": "hemoglobin"
+                }
+              ]
+            },
+            "description": "One analyte over time.\n\nPermissions: IsAuthenticated + IsPatient.\n\nRequired query: `analyte`.\n\nResponse 200: `{analyte, label, unit, count, points: [{collected_on, value, unit, out_of_reference, lab_result_id}]}`.\n\nErrors: 400."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 6. Her verified lab results (read-only; only a clinician's Verify creates them)."
+    },
+    {
       "name": "My Sessions",
       "item": [
         {
@@ -1797,6 +2116,26 @@
     },
     {
       "key": "bp_measured_at",
+      "value": ""
+    },
+    {
+      "key": "document_id",
+      "value": ""
+    },
+    {
+      "key": "extraction_id",
+      "value": ""
+    },
+    {
+      "key": "lab_review_id",
+      "value": ""
+    },
+    {
+      "key": "my_document_id",
+      "value": ""
+    },
+    {
+      "key": "my_extraction_id",
       "value": ""
     }
   ]
