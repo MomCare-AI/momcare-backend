@@ -15,7 +15,25 @@ from django.db import transaction
 
 from momcare_platform.core.patients.models import PatientProfile
 
-ADDRESS_FIELDS = ["address_line1", "address_line2", "city", "state", "postal_code", "country"]
+ADDRESS_FIELDS = [
+    "address_line1",
+    "address_line2",
+    "city",
+    "state",
+    "postal_code",
+    "country",
+    # Structured address (decision D23): ISO code, province/state and district ids.
+    "country_code",
+    "admin1",
+    "admin2",
+]
+
+# Optional parts of the structured address: not every country's districts are
+# loaded, and the free-text state/country already satisfy completeness.
+_OPTIONAL_ADDRESS_FIELDS = {"country_code", "admin1", "admin2"}
+
+# Foreign keys among the above, read and frozen as their ids.
+_FK_FIELDS = {"admin1", "admin2"}
 
 # Columns that live on User.
 USER_FIELDS = ["first_name", "last_name", "phone", "date_of_birth", *ADDRESS_FIELDS]
@@ -34,7 +52,7 @@ PROFILE_FIELDS = [
 # left out because not every country issues one; blood_group because many women
 # do not know theirs and would be stuck.
 REQUIRED_FIELDS = [
-    *USER_FIELDS,
+    *(field for field in USER_FIELDS if field not in _OPTIONAL_ADDRESS_FIELDS),
     "emergency_contact_name",
     "emergency_contact_phone",
     "emergency_contact_relation",
@@ -48,7 +66,7 @@ def profile_values(user) -> dict:
     Never creates a ``PatientProfile``: reading must not write.
     """
     profile = PatientProfile.objects.filter(user=user).first()
-    values = {field: getattr(user, field) for field in USER_FIELDS}
+    values = {field: getattr(user, f"{field}_id" if field in _FK_FIELDS else field) for field in USER_FIELDS}
     for field in PROFILE_FIELDS:
         values[field] = getattr(profile, field) if profile is not None else ("" if field != "national_id" else None)
     return values

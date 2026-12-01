@@ -203,7 +203,7 @@ class Organization(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStamped
         Returns None for a country the model has no training data for, and the
         caller falls back to the clinical rules rather than guessing.
         """
-        return regions.region_for_country(self.country)
+        return regions.region_for_country(self.country_code)
 
     @property
     def region_display(self) -> str:

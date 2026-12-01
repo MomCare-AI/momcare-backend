@@ -20,6 +20,7 @@ from momcare_platform.core.common.jwt_auth import issue_tokens_for
 from momcare_platform.core.common.mail import send_application_received, send_email_otp, send_password_reset
 from momcare_platform.core.common.permissions import user_role_code
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.throttling import AUTH_THROTTLES, LoginFailureLimiter
 from momcare_platform.core.patients import profile as patient_profile
 from momcare_platform.core.users.api.serializers import (
     ForgotPasswordSerializer,
@@ -57,37 +58,21 @@ def _cookie_attrs() -> dict:
 
 
 def _tenant_access_error(user) -> dict | None:
-    """Block sign-in while the user's hospital is not cleared for access.
+    """Block sign-in (and, since Phase 1, refresh) while the user's hospital is
+    not cleared for access.
 
     Returns an error payload, or None when the user may proceed. Platform
     admins have no organization and are never gated — they are created by
     ``createsuperuser``, not by self-registration, and they do the reviewing.
+    The messages live in ``organization/access.py``, shared with the
+    per-request check in ``TenantAwareJWTAuthentication``.
     """
-    from momcare_platform.core.organization.models import Organization  # noqa: PLC0415
+    from momcare_platform.core.organization.access import access_error_for_organization  # noqa: PLC0415
 
     org = user.organization
     if org is None:
         return None
-
-    messages = {
-        Organization.STATUS_PENDING: (
-            "Your hospital's application is still under review. "
-            "You'll be able to sign in once a platform admin approves it."
-        ),
-        Organization.STATUS_REJECTED: (
-            "Your hospital's application was not approved. "
-            f"Contact {settings.SUPPORT_EMAIL} if you believe this is a mistake."
-        ),
-        Organization.STATUS_SUSPENDED: (
-            f"Your hospital's access has been suspended. Please contact {settings.SUPPORT_EMAIL}."
-        ),
-    }
-
-    if org.status in messages:
-        return {"detail": messages[org.status], "org_status": org.status}
-    if not org.is_active:
-        return {"detail": "Your hospital's account is inactive.", "org_status": org.status}
-    return None
+    return access_error_for_organization(org)
 
 
 def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
@@ -115,6 +100,8 @@ class RegisterView(APIView):
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
+    throttle_classes = AUTH_THROTTLES
+    throttle_scope = "auth_sensitive"
 
     def post(self, request):
         # No organization exists yet for this request to belong to — the
@@ -157,15 +144,32 @@ class LoginView(APIView):
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
+    throttle_classes = AUTH_THROTTLES
+    throttle_scope = "auth_login"
 
     def post(self, request):
-        email = request.data.get("email", "").lower().strip()
+        email = str(request.data.get("email", "")).lower().strip()
         password = request.data.get("password", "")
 
         if not email or not password:
             return Response(
                 {"detail": "Email and password are required."},
                 status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Per-account limit on failed attempts, whatever IP they come from.
+        # Checked before authenticate() so a locked account costs no password
+        # hash; the answer is the same for an address with no account, so it
+        # says nothing about who is registered.
+        if LoginFailureLimiter.is_locked(email):
+            wait = LoginFailureLimiter.retry_after(email)
+            return Response(
+                {
+                    "detail": f"Too many failed sign-in attempts for this account. Try again in {wait} seconds.",
+                    "retry_after": wait,
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+                headers={"Retry-After": str(wait)},
             )
 
         # Nobody's hospital is known until a credential match says who they
@@ -180,10 +184,12 @@ class LoginView(APIView):
             user = authenticate(request, username=email, password=password)
 
         if user is None:
+            LoginFailureLimiter.record_failure(email)
             return Response(
                 {"detail": "Invalid credentials."},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
+        LoginFailureLimiter.reset(email)
 
         if not user.is_active:
             return Response(
@@ -254,6 +260,20 @@ class RefreshView(APIView):
             user = User.objects.filter(pk=user_id, is_active=True).first()
         if user is None:
             raise InvalidToken("User no longer exists or is inactive.")
+
+        # A hospital suspended (or rejected, or deactivated) since this token
+        # was issued gets no new access token. Before Phase 1 only login asked,
+        # so a suspension took up to the refresh token's 7-day life to bite.
+        with bypass_rls():
+            gate = _tenant_access_error(user)
+        if gate is not None:
+            try:
+                old_refresh.blacklist()
+            except AttributeError, TokenError:
+                pass
+            response = Response(gate, status=status.HTTP_403_FORBIDDEN)
+            response.delete_cookie(REFRESH_COOKIE, **_cookie_attrs())
+            return response
 
         # SIMPLE_JWT above hardcodes rotation on, with no env override — so
         # unlike the rest of this file, there is no reusing-the-same-refresh-
@@ -353,6 +373,7 @@ class PasswordChangeView(APIView):
     """Change your own password while signed in."""
 
     permission_classes = [IsAuthenticated]
+    throttle_classes = AUTH_THROTTLES
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
@@ -386,6 +407,7 @@ class ForgotPasswordView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
+    throttle_classes = AUTH_THROTTLES
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
@@ -422,6 +444,7 @@ class ResetPasswordView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
+    throttle_classes = AUTH_THROTTLES
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
@@ -468,6 +491,7 @@ class VerifyResetTokenView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
+    throttle_classes = AUTH_THROTTLES
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
@@ -498,6 +522,7 @@ class PatientRegisterView(APIView):
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
+    throttle_classes = AUTH_THROTTLES
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
@@ -528,6 +553,7 @@ class VerifyPatientEmailView(APIView):
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
+    throttle_classes = AUTH_THROTTLES
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
@@ -581,6 +607,7 @@ class ResendPatientVerificationView(APIView):
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
+    throttle_classes = AUTH_THROTTLES
     throttle_scope = "auth_sensitive"
 
     def post(self, request):

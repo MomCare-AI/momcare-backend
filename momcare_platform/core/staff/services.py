@@ -12,6 +12,7 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework import serializers
 
+from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.monitoring.models import MonitoringNote, MonitoringSession
 from momcare_platform.core.monitoring.services import monitoring_period_totals
 from momcare_platform.core.staff.models import Staff
@@ -43,9 +44,14 @@ def _next_employee_id(organization) -> str:
     seq = Staff.objects.filter(user__organization=organization).count() + 1
     prefix = "".join(ch for ch in organization.name.upper() if ch.isalnum())[:4] or "ORG"
     candidate = f"{prefix}-{seq:04d}"
-    while Staff.objects.filter(employee_id=candidate).exists():
-        seq += 1
-        candidate = f"{prefix}-{seq:04d}"
+    # The uniqueness probe must see every hospital's ids, because the unique
+    # constraint does. Under RLS it saw only this hospital's, so two hospitals
+    # sharing a four-letter prefix collided on INSERT and onboarding returned
+    # a 500 (fixed in Phase 1). The probe returns only "taken or not".
+    with bypass_rls():
+        while Staff.objects.filter(employee_id=candidate).exists():
+            seq += 1
+            candidate = f"{prefix}-{seq:04d}"
     return candidate
 
 

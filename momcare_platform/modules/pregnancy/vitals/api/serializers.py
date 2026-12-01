@@ -1,7 +1,11 @@
-from decimal import Decimal
-
 from rest_framework import serializers
 
+from momcare_platform.core.common.validators import (
+    VITAL_LIMITS,
+    ValidatedFieldsMixin,
+    validate_recorded_at,
+    vital_range_message,
+)
 from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment, VitalReading
 
 # The 9 vitals the risk model trains and predicts on — every reading-carrying
@@ -19,25 +23,33 @@ VITAL_FIELDS = [
     "phys_activity_score",
 ]
 
-# Physiologically-plausible bounds, not statistical bounds from any dataset —
-# wide enough that a genuine extreme emergency reading is never rejected, tight
-# enough to catch a data-entry mistake (a heart rate of "1000" is a typo, not
-# a patient). Age and the two vitals come from documented clinical extremes
-# (ICU/patient-monitor alarm-configuration ranges, glucometer measurement
-# specs, and the most extreme medically documented *survived* cases); stress
-# and activity score are this app's own 0-10 self-report scale, not a
-# clinical measurement, so their bound is just the scale's own definition.
-VITAL_BOUNDS = {
-    "age": (10, 60),
-    "systolic_bp": (Decimal("40"), Decimal("300")),
-    "diastolic_bp": (Decimal("20"), Decimal("200")),
-    "heart_rate": (Decimal("20"), Decimal("300")),
-    "body_temp_f": (Decimal("80"), Decimal("115")),
-    "hemoglobin": (Decimal("2"), Decimal("24")),
-    "blood_glucose": (Decimal("20"), Decimal("600")),
-    "stress_score": (Decimal("0"), Decimal("10")),
-    "phys_activity_score": (Decimal("0"), Decimal("10")),
-}
+# Physiologically-plausible bounds, not alarm levels -- one table for the whole
+# platform, in core/common/validators.py (VITAL_LIMITS), served to clients by
+# GET /api/meta/validation-rules/. See its comment for why that table and not
+# the older, slightly different one that used to live here.
+VITAL_BOUNDS = {field: (low, high) for field, (low, high, _unit, _label) in VITAL_LIMITS.items()}
+
+
+def _bounded(field: str, *, integer: bool = False):
+    low, high = VITAL_BOUNDS[field]
+    message = vital_range_message(field)
+    if integer:
+        return serializers.IntegerField(
+            required=False,
+            allow_null=True,
+            min_value=int(low),
+            max_value=int(high),
+            error_messages={"min_value": message, "max_value": message},
+        )
+    return serializers.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+        min_value=low,
+        max_value=high,
+        error_messages={"min_value": message, "max_value": message},
+    )
 
 
 class VitalReadingSerializer(serializers.ModelSerializer):
@@ -83,117 +95,20 @@ class VitalReadingCreateSerializer(serializers.Serializer):
     to rescore.
     """
 
-    age = serializers.IntegerField(
-        required=False,
-        allow_null=True,
-        min_value=VITAL_BOUNDS["age"][0],
-        max_value=VITAL_BOUNDS["age"][1],
-        error_messages={
-            "min_value": "Age must be between 10 and 60 years for a pregnancy record.",
-            "max_value": "Age must be between 10 and 60 years for a pregnancy record.",
-        },
-    )
-    systolic_bp = serializers.DecimalField(
-        max_digits=6,
-        decimal_places=2,
-        required=False,
-        allow_null=True,
-        min_value=VITAL_BOUNDS["systolic_bp"][0],
-        max_value=VITAL_BOUNDS["systolic_bp"][1],
-        error_messages={
-            "min_value": "Systolic BP must be between 40 and 300 mmHg. Please correct it.",
-            "max_value": "Systolic BP must be between 40 and 300 mmHg. Please correct it.",
-        },
-    )
-    diastolic_bp = serializers.DecimalField(
-        max_digits=6,
-        decimal_places=2,
-        required=False,
-        allow_null=True,
-        min_value=VITAL_BOUNDS["diastolic_bp"][0],
-        max_value=VITAL_BOUNDS["diastolic_bp"][1],
-        error_messages={
-            "min_value": "Diastolic BP must be between 20 and 200 mmHg. Please correct it.",
-            "max_value": "Diastolic BP must be between 20 and 200 mmHg. Please correct it.",
-        },
-    )
-    heart_rate = serializers.DecimalField(
-        max_digits=6,
-        decimal_places=2,
-        required=False,
-        allow_null=True,
-        min_value=VITAL_BOUNDS["heart_rate"][0],
-        max_value=VITAL_BOUNDS["heart_rate"][1],
-        error_messages={
-            "min_value": "Heart rate must be between 20 and 300 bpm. Please correct it.",
-            "max_value": "Heart rate must be between 20 and 300 bpm. Please correct it.",
-        },
-    )
-    body_temp_f = serializers.DecimalField(
-        max_digits=6,
-        decimal_places=2,
-        required=False,
-        allow_null=True,
-        min_value=VITAL_BOUNDS["body_temp_f"][0],
-        max_value=VITAL_BOUNDS["body_temp_f"][1],
-        error_messages={
-            "min_value": "Body temperature must be between 80 and 115 °F. Please correct it.",
-            "max_value": "Body temperature must be between 80 and 115 °F. Please correct it.",
-        },
-    )
-    hemoglobin = serializers.DecimalField(
-        max_digits=6,
-        decimal_places=2,
-        required=False,
-        allow_null=True,
-        min_value=VITAL_BOUNDS["hemoglobin"][0],
-        max_value=VITAL_BOUNDS["hemoglobin"][1],
-        error_messages={
-            "min_value": "Hemoglobin must be between 2 and 24 g/dL. Please correct it.",
-            "max_value": "Hemoglobin must be between 2 and 24 g/dL. Please correct it.",
-        },
-    )
-    blood_glucose = serializers.DecimalField(
-        max_digits=6,
-        decimal_places=2,
-        required=False,
-        allow_null=True,
-        min_value=VITAL_BOUNDS["blood_glucose"][0],
-        max_value=VITAL_BOUNDS["blood_glucose"][1],
-        error_messages={
-            "min_value": "Blood glucose must be between 20 and 600 mg/dL. Please correct it.",
-            "max_value": "Blood glucose must be between 20 and 600 mg/dL. Please correct it.",
-        },
-    )
-    stress_score = serializers.DecimalField(
-        max_digits=6,
-        decimal_places=2,
-        required=False,
-        allow_null=True,
-        min_value=VITAL_BOUNDS["stress_score"][0],
-        max_value=VITAL_BOUNDS["stress_score"][1],
-        error_messages={
-            "min_value": "Stress score must be between 0 and 10. Please correct it.",
-            "max_value": "Stress score must be between 0 and 10. Please correct it.",
-        },
-    )
-    phys_activity_score = serializers.DecimalField(
-        max_digits=6,
-        decimal_places=2,
-        required=False,
-        allow_null=True,
-        min_value=VITAL_BOUNDS["phys_activity_score"][0],
-        max_value=VITAL_BOUNDS["phys_activity_score"][1],
-        error_messages={
-            "min_value": "Physical activity score must be between 0 and 10. Please correct it.",
-            "max_value": "Physical activity score must be between 0 and 10. Please correct it.",
-        },
-    )
+    age = _bounded("age", integer=True)
+    systolic_bp = _bounded("systolic_bp")
+    diastolic_bp = _bounded("diastolic_bp")
+    heart_rate = _bounded("heart_rate")
+    body_temp_f = _bounded("body_temp_f")
+    hemoglobin = _bounded("hemoglobin")
+    blood_glucose = _bounded("blood_glucose")
+    stress_score = _bounded("stress_score")
+    phys_activity_score = _bounded("phys_activity_score")
     # Always required, never inferred — see VitalReading's own docstring on
     # why a device being assigned does not mean these particular numbers
     # came from it.
     source = serializers.ChoiceField(choices=VitalReading.SOURCE_CHOICES)
-    recorded_at = serializers.DateTimeField(required=False)
+    recorded_at = serializers.DateTimeField(required=False, validators=[validate_recorded_at])
 
     def validate(self, attrs):
         # Both halves or neither: a systolic with no diastolic is not a blood
@@ -215,7 +130,9 @@ class VitalReadingCreateSerializer(serializers.Serializer):
         return attrs
 
 
-class DeviceSerializer(serializers.ModelSerializer):
+class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
+    field_rules = {"serial_number": "registration_number"}
+
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     acquisition_display = serializers.CharField(source="get_acquisition_display", read_only=True)
     wearer_name = serializers.CharField(

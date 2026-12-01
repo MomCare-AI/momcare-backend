@@ -32,7 +32,29 @@ logger = logging.getLogger(__name__)
 # Path prefixes considered PHI-touching.
 # Alerts and readings carry patient names and clinical findings, so reading
 # them is access to PHI exactly as reading the record is.
-_PHI_PREFIXES = ("/api/patients", "/api/alerts", "/api/pregnancies")
+#
+# Phase 1 added every other route that returns or changes a patient's data:
+# care plans and their preferences, monitoring sessions/notes and statuses
+# reached by their own id, the hospital's join-request queue, bulk risk review,
+# devices (they name their wearer), and the patient's own my-* routes (her
+# profile and requests; her readings/risk/care plan under /api/pregnancies and
+# /api/my-care-plans).
+_PHI_PREFIXES = (
+    "/api/patients",
+    "/api/alerts",
+    "/api/pregnancies",
+    "/api/care-plans",
+    "/api/care-plan-preferences",
+    "/api/monitoring-sessions",
+    "/api/monitoring-notes",
+    "/api/patient-statuses",
+    "/api/patient-requests",
+    "/api/risk",
+    "/api/devices",
+    "/api/my-profile",
+    "/api/my-requests",
+    "/api/my-care-plans",
+)
 
 _METHOD_TO_ACTION = {
     "GET": "READ",
@@ -84,18 +106,41 @@ class AuditLogMiddleware:
         if action is None:
             return
 
-        from momcare_platform.core.organization.models import AuditLog
+        from django.db import transaction  # noqa: PLC0415
+
+        from momcare_platform.core.common.rls import bypass_rls, set_current_organization  # noqa: PLC0415
+        from momcare_platform.core.organization.models import AuditLog  # noqa: PLC0415
 
         resource, resource_id = self._parse_path(path)
         user = getattr(request, "user", None)
-        AuditLog.objects.create(
-            user=user if (user and user.is_authenticated) else None,
-            action=action,
-            resource=resource[:100],
-            resource_id=resource_id[:100],
-            ip_address=_client_ip(request),
-            endpoint=path[:255],
-        )
+        user = user if (user and user.is_authenticated) else None
+        row = {
+            "user": user,
+            "action": action,
+            "resource": resource[:100],
+            "resource_id": resource_id[:100],
+            "ip_address": _client_ip(request),
+            "endpoint": path[:255],
+        }
+
+        # This runs after the view, when the request's own transaction (and the
+        # tenant context SET LOCAL inside it) has already ended -- under the
+        # production role, RLS then refused the INSERT and the row was silently
+        # lost (logged as an exception, by design never raised). So the row is
+        # written in its own transaction, inside the caller's tenant context.
+        #
+        # A caller with no hospital (a patient before her hospital approves her,
+        # a platform admin, an unauthenticated attempt) has no context the
+        # policy could match -- it checks the row's user's hospital -- so that
+        # one INSERT runs under the bypass. Writing an audit row reads nothing.
+        organization_id = getattr(user, "organization_id", None)
+        if organization_id is not None:
+            with transaction.atomic():
+                set_current_organization(organization_id)
+                AuditLog.objects.create(**row)
+        else:
+            with bypass_rls():
+                AuditLog.objects.create(**row)
 
     @staticmethod
     def _parse_path(path: str) -> tuple[str, str]:
@@ -177,7 +222,11 @@ class RequestLoggingMiddleware:
     resolved view, client IP. Fires via ``try/finally`` so a request that
     raises still gets logged, with status defaulting to 500.
 
-    Never logs request/response bodies (PHI risk).
+    Never logs request/response bodies (PHI risk), and logs the **path only**,
+    never the query string: ``?search=Ayesha Bibi`` or ``?national_id=…`` is
+    patient data, and log lines leave the database's protections behind (they
+    are shipped to the platform's log viewer and kept for weeks). The gunicorn
+    access log in the Procfile uses the same path-only format (``%(U)s``).
 
     Must be listed after ``DisplayTimezoneMiddleware`` in ``MIDDLEWARE``: that
     middleware clears ``user_id_ctx`` in its own ``finally``, so this
@@ -203,12 +252,12 @@ class RequestLoggingMiddleware:
                 logger.info(
                     '"%s %s" %s %sms',
                     request.method,
-                    request.get_full_path(),
+                    request.path,
                     status,
                     duration_ms,
                     extra={
                         "method": request.method,
-                        "path": request.get_full_path(),
+                        "path": request.path,
                         "status": status,
                         "duration_ms": duration_ms,
                         "ip": _client_ip(request),

@@ -32,7 +32,35 @@ FORM = Path("../frontend/src/features/hospital-onboarding/components/HwOrgStep3L
     ],
 )
 def test_countries_map_to_their_region(country, expected):
-    assert regions.region_for_country(country) == expected
+    assert regions.region_for_country_name(country) == expected
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("PK", regions.REGION_ASIA),
+        ("pk", regions.REGION_ASIA),
+        (" NG ", regions.REGION_AFRICA),
+        ("TZ", regions.REGION_AFRICA),
+        ("US", regions.REGION_AMERICAS),
+        ("DE", None),
+        ("AU", None),
+        ("XX", None),
+        ("Pakistan", None),
+    ],
+)
+def test_country_codes_map_to_their_region(code, expected):
+    """Phase 1 (D23): the stored value is the ISO code, so the lookup is by
+    code. A name passed here is not a code and gets None, never a guess."""
+    assert regions.region_for_country(code) == expected
+
+
+def test_the_code_table_is_the_name_table_translated():
+    """Derived, not retyped: every named decision has exactly one code."""
+    assert len(regions._BY_CODE) == len(regions._BY_COUNTRY)
+    assert None not in regions._BY_CODE
+    assert len(regions._OUT_OF_SCOPE_CODES) == len(regions._OUT_OF_SCOPE)
+    assert not set(regions._BY_CODE) & regions._OUT_OF_SCOPE_CODES
 
 
 @pytest.mark.parametrize("country", ["Austria", "Australia", "Germany", "New Zealand", "Norway"])
@@ -43,7 +71,7 @@ def test_untrained_populations_return_none_rather_than_a_guess(country):
     it has never seen, and the output would look exactly like a confident
     answer. None means "fall back to the rules", which is the honest behaviour.
     """
-    assert regions.region_for_country(country) is None
+    assert regions.region_for_country_name(country) is None
 
 
 @pytest.mark.parametrize("value", ["", None, "   ", "Narnia", "PAKISTAN"])
@@ -53,12 +81,13 @@ def test_nothing_unrecognised_becomes_a_region(value):
     Guessing at "PAKISTAN" would invite guessing at "Pak" and "pakistan " next,
     and a fuzzy match that is wrong is worse here than no match at all.
     """
-    assert regions.region_for_country(value) is None
+    assert regions.region_for_country_name(value) is None
 
 
 def test_surrounding_whitespace_is_forgiven():
     """A trailing space from a paste should not cost a patient her region."""
-    assert regions.region_for_country("  Pakistan  ") == regions.REGION_ASIA
+    assert regions.region_for_country_name("  Pakistan  ") == regions.REGION_ASIA
+    assert regions.region_for_country("  PK ") == regions.REGION_ASIA
 
 
 def test_every_supported_region_is_reachable():
@@ -74,8 +103,8 @@ def test_labels_exist_for_every_region_and_for_none():
 
 
 def test_is_supported_agrees_with_the_lookup():
-    assert regions.is_supported("Pakistan") is True
-    assert regions.is_supported("Austria") is False
+    assert regions.is_supported("PK") is True
+    assert regions.is_supported("AT") is False
     assert regions.is_supported(None) is False
 
 
@@ -119,7 +148,7 @@ def test_a_country_is_never_both_mapped_and_out_of_scope():
 
 @pytest.mark.parametrize("country", sorted(regions._OUT_OF_SCOPE)[:6])
 def test_out_of_scope_countries_resolve_to_none(country):
-    assert regions.region_for_country(country) is None
+    assert regions.region_for_country_name(country) is None
 
 
 # ── The frontend copy ────────────────────────────────────────────────────────

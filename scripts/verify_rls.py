@@ -110,6 +110,7 @@ def main() -> int:
             ) as scratch_admin:
                 with scratch_admin.cursor() as cur:
                     cur.execute(f'GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{ROLE}"')
+                    cur.execute(f'GRANT INSERT ON organization_auditlog TO "{ROLE}"')
 
                 # Two tenants, one patient each - the minimum needed to tell
                 # isolation from coincidence. Built through Django's own ORM,
@@ -137,11 +138,20 @@ def main() -> int:
                         organization=org,
                         first_name="Test",
                         last_name=name,
+                        # The same MRN in both hospitals: since Phase 1 MRNs
+                        # are unique per hospital, so this must not raise.
+                        mrn="VERIFY-MRN-1",
                     )
                     return org.id
 
                 ours = make("Verify Hospital A")
                 theirs = make("Verify Hospital B")
+
+                from momcare_platform.core.users.models import User as _User  # noqa: PLC0415
+
+                our_user_id = _User.objects.create_user(
+                    email=f"verify-{uuid.uuid4().hex[:6]}@example.test", password=None, organization_id=ours
+                ).id
 
                 # AISummaryTemplate's platform tier (organization=None) has
                 # to be visible to EVERY hospital session, not just to
@@ -285,7 +295,10 @@ def main() -> int:
                     cur.execute("COMMIT")
                     check(
                         "scoped to hospital A -> sees its own template AND the platform-tier one, not hospital B's",
-                        template_names == {"Verify Org Template", "Verify Platform Template"},
+                        # Subset, not equality: the scratch clone also carries any
+                        # platform-tier template a migration seeded (e.g. the
+                        # "Default Summary Template"), which every hospital sees.
+                        {"Verify Org Template", "Verify Platform Template"} <= template_names,
                     )
 
                     # The bug this whole script exists to catch: a custom
@@ -318,6 +331,37 @@ def main() -> int:
                         raised = True
                     conn.rollback()
                     check("a malformed org id errors, not silently ignored", raised)
+
+                # Phase 1: reference data and the audit-log write path.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+                    cur.execute("SELECT count(*) FROM geo_country")
+                    countries = cur.fetchone()[0]
+                    cur.execute("SELECT count(*) FROM geo_adminarea WHERE country_id = 'PK'")
+                    areas = cur.fetchone()[0]
+                    check("geo reference tables are readable with no tenant context", countries > 200 and areas > 0)
+
+                audit_insert = (
+                    "INSERT INTO organization_auditlog (id, user_id, action, resource, resource_id, endpoint, timestamp) "
+                    "VALUES (gen_random_uuid(), %s, 'READ', 'patients', '', '/api/patients/', now())"
+                )
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(ours)])
+                    cur.execute(audit_insert, [str(our_user_id)])
+                    conn.rollback()
+                    check("an audit row for our own user is accepted inside our tenant context", True)
+
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+                    refused = False
+                    try:
+                        cur.execute("BEGIN")
+                        cur.execute(audit_insert, [str(our_user_id)])
+                    except psycopg.errors.InsufficientPrivilege:
+                        refused = True
+                    conn.rollback()
+                    check(
+                        "the same audit row with no tenant context is refused (why the middleware sets one)", refused
+                    )
 
         finally:
             connections["default"].settings_dict["NAME"] = src_db

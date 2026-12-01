@@ -23,6 +23,7 @@ Django admin is their surface, and it carries its own bypass already
 
 from __future__ import annotations
 
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -36,9 +37,22 @@ class TenantAwareJWTAuthentication(JWTAuthentication):
         org_id = validated_token.get(ORG_CLAIM)
         if org_id:
             set_current_organization(org_id)
-            return super().get_user(validated_token)
-        with bypass_rls():
-            return super().get_user(validated_token)
+            user = super().get_user(validated_token)
+        else:
+            with bypass_rls():
+                return super().get_user(validated_token)
+
+        # The hospital's status, on every request (Phase 1). A suspended,
+        # rejected or deactivated hospital is locked out on its next call, not
+        # when its staff's refresh tokens eventually expire. Cached briefly; see
+        # organization/access.py. 401, so a client's normal "refresh, else
+        # sign out" handling ends the session -- the refresh is refused too.
+        from momcare_platform.core.organization.access import access_error_for_organization_id  # noqa: PLC0415
+
+        error = access_error_for_organization_id(org_id)
+        if error is not None:
+            raise AuthenticationFailed({**error, "code": "organization_access_denied"})
+        return user
 
 
 def issue_tokens_for(user) -> RefreshToken:

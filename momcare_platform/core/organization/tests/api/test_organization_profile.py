@@ -38,7 +38,7 @@ def test_a_hospital_admin_can_update_ordinary_profile_fields(client, make_hospit
     response = patch(
         client,
         auth(hospital.admin.email),
-        name="Editable Hospital — Renamed",
+        name="Editable Hospital - Renamed",
         phone="0512223333",
         email="new-contact@editable.test",
         address_line1="99 New Road",
@@ -53,7 +53,7 @@ def test_a_hospital_admin_can_update_ordinary_profile_fields(client, make_hospit
 
     assert response.status_code == 200, response.content
     hospital.org.refresh_from_db()
-    assert hospital.org.name == "Editable Hospital — Renamed"
+    assert hospital.org.name == "Editable Hospital - Renamed"
     assert hospital.org.phone == "0512223333"
     assert hospital.org.email == "new-contact@editable.test"
     assert hospital.org.address_line1 == "99 New Road"

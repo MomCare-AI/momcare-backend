@@ -1,6 +1,8 @@
 from rest_framework import serializers
 from timezone_field.rest_framework import TimeZoneSerializerField
 
+from momcare_platform.core.common.validators import ValidatedFieldsMixin
+from momcare_platform.core.geo.addresses import StructuredAddressMixin
 from momcare_platform.core.organization.models import (
     AuditLog,
     Notification,
@@ -9,7 +11,7 @@ from momcare_platform.core.organization.models import (
 )
 
 
-class OrganizationSerializer(serializers.ModelSerializer):
+class OrganizationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, serializers.ModelSerializer):
     """The signed-in user's own hospital — identity, review state, live counts,
     and (for a hospital_admin) an editable profile.
 
@@ -21,6 +23,18 @@ class OrganizationSerializer(serializers.ModelSerializer):
     now — its upload path is deliberately deferred, not wired into this
     endpoint yet.
     """
+
+    field_rules = {
+        "name": "org_name",
+        "license_number": "registration_number",
+        "email": "email",
+        "phone": "phone",
+        "address_line1": "address_line",
+        "address_line2": "address_line",
+        "city": "place",
+        "state": "place",
+        "postal_code": "postal_code",
+    }
 
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     owner_name = serializers.CharField(source="owner.full_name", read_only=True, default="")
@@ -58,6 +72,9 @@ class OrganizationSerializer(serializers.ModelSerializer):
             "state",
             "postal_code",
             "country",
+            "country_code",
+            "admin1",
+            "admin2",
             # Derived from country, never stored — the model region this
             # hospital's patients belong to, or null when the model has no
             # training data for that population.

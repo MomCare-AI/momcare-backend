@@ -21,6 +21,8 @@ is readable in one place.
 
 from __future__ import annotations
 
+from momcare_platform.core.common.countries import country_code_for
+
 REGION_ASIA = "asia"
 REGION_AFRICA = "africa"
 REGION_AMERICAS = "americas"
@@ -184,13 +186,32 @@ _OUT_OF_SCOPE = frozenset(
 )
 
 
-def region_for_country(country: str | None) -> str | None:
-    """The model region for a country name, or None when there is no model for it.
+# The same decisions keyed on ISO 3166-1 alpha-2 codes (decision D23). Derived
+# from the name-keyed table above rather than typed a second time, so the two
+# cannot disagree; the name table stays because the frontend copy and the
+# form-agreement tests below it are written against names.
+_BY_CODE = {country_code_for(name): region for name, region in _BY_COUNTRY.items()}
+_OUT_OF_SCOPE_CODES = frozenset(country_code_for(name) for name in _OUT_OF_SCOPE)
+
+
+def region_for_country(country_code: str | None) -> str | None:
+    """The model region for an ISO alpha-2 country code, or None when there is
+    no model for it.
 
     None is a real answer, not a failure: it means "this population is outside
     what the model was trained on", and the caller is expected to fall back
-    rather than guess.
+    rather than guess. Codes are matched case-insensitively (a code has only one
+    spelling); a country *name* is not accepted here — see
+    ``region_for_country_name`` for the legacy name lookup.
     """
+    if not country_code:
+        return None
+    return _BY_CODE.get(country_code.strip().upper())
+
+
+def region_for_country_name(country: str | None) -> str | None:
+    """The old exact-name lookup, kept for the form-agreement checks and for
+    migrating free-text rows. New code reads ``country_code``."""
     if not country:
         return None
     return _BY_COUNTRY.get(country.strip())
@@ -201,5 +222,5 @@ def region_label(region: str | None) -> str:
     return REGION_LABELS.get(region or "", "Outside supported regions")
 
 
-def is_supported(country: str | None) -> bool:
-    return region_for_country(country) is not None
+def is_supported(country_code: str | None) -> bool:
+    return region_for_country(country_code) is not None

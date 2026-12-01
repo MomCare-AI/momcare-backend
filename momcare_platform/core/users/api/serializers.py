@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils.encoding import DjangoUnicodeDecodeError
 from django.utils.http import urlsafe_base64_decode
@@ -8,21 +9,40 @@ from rest_framework import serializers
 
 from momcare_platform.core.common.mail import send_email_otp
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.validators import ValidatedFieldsMixin, validate_password_shape
+from momcare_platform.core.geo.addresses import AddressInputSerializer, StructuredAddressMixin
 from momcare_platform.core.organization.models import Organization
 from momcare_platform.core.users.models import Role, User
 
 
-class RegisterSerializer(serializers.Serializer):
+class RegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, AddressInputSerializer):
+    address_country_required = True
+    field_rules = {
+        "first_name": "person_name",
+        "last_name": "person_name",
+        "email": "email",
+        "phone": "phone",
+        "org_name": "org_name",
+        "license_number": "registration_number",
+        "org_email": "email",
+        "org_phone": "phone",
+        "address_line1": "address_line",
+        "address_line2": "address_line",
+        "city": "place",
+        "state": "place",
+        "postal_code": "postal_code",
+    }
+
     # Step 1 — personal details
-    first_name = serializers.CharField(max_length=50)
-    last_name = serializers.CharField(max_length=50)
-    email = serializers.EmailField()
-    password = serializers.CharField(write_only=True, min_length=8)
+    first_name = serializers.CharField(max_length=60)
+    last_name = serializers.CharField(max_length=60)
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     gender = serializers.ChoiceField(choices=User.GENDER_CHOICES, required=False, allow_blank=True, default="")
 
     # Step 2 — org identity
-    org_name = serializers.CharField(max_length=255)
+    org_name = serializers.CharField(max_length=200)
     # Evidence a platform admin checks before approving the application —
     # see Organization.license_number's own field comment. Required: an
     # application with nothing to verify against isn't one a reviewer can
@@ -30,16 +50,17 @@ class RegisterSerializer(serializers.Serializer):
     license_number = serializers.CharField(max_length=100)
 
     # Step 3 — org contact
-    org_email = serializers.EmailField()
+    org_email = serializers.EmailField(max_length=254)
     org_phone = serializers.CharField(max_length=20)
 
     # Step 4 — org location
     address_line1 = serializers.CharField(max_length=200)
     address_line2 = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
-    city = serializers.CharField(max_length=100)
-    state = serializers.CharField(max_length=100)
+    city = serializers.CharField(max_length=80)
+    # Required, but a chosen province (admin1) fills it -- enforced by StructuredAddressMixin.
+    state = serializers.CharField(max_length=80, required=False, allow_blank=True)
     postal_code = serializers.CharField(max_length=20)
-    country = serializers.CharField(max_length=100)
+    # country / country_code / admin1 / admin2 come from AddressInputSerializer.
 
     def validate_email(self, value):
         if User.objects.filter(email__iexact=value).exists():
@@ -47,10 +68,12 @@ class RegisterSerializer(serializers.Serializer):
         return value.lower()
 
     def validate_password(self, value):
+        validate_password_shape(value)
         validate_password(value)
         return value
 
     def validate_phone(self, value):
+        value = value.strip()
         if value and User.objects.filter(phone=value).exists():
             raise serializers.ValidationError("This phone number is already registered.")
         return value
@@ -81,6 +104,9 @@ class RegisterSerializer(serializers.Serializer):
             state=validated_data["state"],
             postal_code=validated_data["postal_code"],
             country=validated_data["country"],
+            country_code=validated_data["country_code"],
+            admin1=validated_data.get("admin1"),
+            admin2=validated_data.get("admin2"),
         )
 
         user.organization = org
@@ -147,6 +173,7 @@ class PasswordChangeSerializer(serializers.Serializer):
         # Django's configured validators - length, commonness, similarity to the
         # user's own details. Run against the user so the similarity check has
         # something to compare with.
+        validate_password_shape(value)
         validate_password(value, user=self.context["request"].user)
         return value
 
@@ -172,7 +199,14 @@ def _resolve_reset_token_user(uid: str, token: str) -> User:
             {"detail": "This reset link is not valid. Request a new one."},
         ) from None
 
-    if not default_token_generator.check_token(user, token):
+    # An invitation link (72 h) is accepted only while the account has never
+    # had a password chosen -- once it has, only the 1-hour reset token works.
+    from momcare_platform.core.users.tokens import staff_invite_token_generator  # noqa: PLC0415
+
+    valid = default_token_generator.check_token(user, token) or (
+        user.requires_password_reset and staff_invite_token_generator.check_token(user, token)
+    )
+    if not valid:
         raise serializers.ValidationError(
             {"detail": "This reset link has expired or has already been used."},
         )
@@ -185,7 +219,7 @@ class ForgotPasswordSerializer(serializers.Serializer):
     Nothing here reveals whether the address is registered — see the view.
     """
 
-    email = serializers.EmailField()
+    email = serializers.EmailField(max_length=254)
 
 
 class VerifyResetTokenSerializer(serializers.Serializer):
@@ -221,12 +255,16 @@ class ResetPasswordSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         user = _resolve_reset_token_user(attrs["uid"], attrs["token"])
-        validate_password(attrs["new_password"], user=user)
+        try:
+            validate_password_shape(attrs["new_password"])
+            validate_password(attrs["new_password"], user=user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"new_password": list(exc.messages)}) from None
         attrs["user"] = user
         return attrs
 
 
-class PatientRegisterSerializer(serializers.Serializer):
+class PatientRegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, AddressInputSerializer):
     """A woman creating her own account from the mobile app.
 
     She picks her own password here — unlike staff, there is no hospital to
@@ -239,20 +277,34 @@ class PatientRegisterSerializer(serializers.Serializer):
     email OTP has to be confirmed before she can sign in at all.
     """
 
-    email = serializers.EmailField()
-    password = serializers.CharField(write_only=True, min_length=8)
-    first_name = serializers.CharField(max_length=50)
-    last_name = serializers.CharField(max_length=50)
+    address_country_required = True
+    field_rules = {
+        "email": "email",
+        "first_name": "person_name",
+        "last_name": "person_name",
+        "phone": "phone",
+        "address_line1": "address_line",
+        "address_line2": "address_line",
+        "city": "place",
+        "state": "place",
+        "postal_code": "postal_code",
+    }
+
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    first_name = serializers.CharField(max_length=60)
+    last_name = serializers.CharField(max_length=60)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     # Her address, given once here at registration and stored on her User. It
     # is copied onto her own Patient record when a hospital approves her.
     # Every address field is required.
-    address_line1 = serializers.CharField(max_length=255)
-    address_line2 = serializers.CharField(max_length=255)
-    city = serializers.CharField(max_length=120)
-    state = serializers.CharField(max_length=120)
+    address_line1 = serializers.CharField(max_length=200)
+    address_line2 = serializers.CharField(max_length=200)
+    city = serializers.CharField(max_length=80)
+    # Required, but a chosen province (admin1) fills it -- enforced by StructuredAddressMixin.
+    state = serializers.CharField(max_length=80, required=False, allow_blank=True)
     postal_code = serializers.CharField(max_length=20)
-    country = serializers.CharField(max_length=100)
+    # country / country_code / admin1 / admin2 come from AddressInputSerializer.
 
     def validate_email(self, value):
         value = value.lower().strip()
@@ -281,7 +333,26 @@ class PatientRegisterSerializer(serializers.Serializer):
         return value
 
     def validate_password(self, value):
+        validate_password_shape(value)
         validate_password(value)
+        return value
+
+    def validate_phone(self, value):
+        # User.phone is unique platform-wide; without this check a number
+        # already held by any account reached the INSERT and came back as a
+        # 500. An abandoned, unverified patient signup with the same email is
+        # excluded: create() below deletes that row before inserting.
+        value = value.strip()
+        if not value:
+            return value
+        with bypass_rls():
+            taken = User.objects.filter(phone=value).exclude(
+                email__iexact=(self.initial_data.get("email") or "").strip(),
+                role__code=settings.ROLE_PATIENT,
+                is_email_verified=False,
+            )
+            if taken.exists():
+                raise serializers.ValidationError("This phone number is already registered.")
         return value
 
     @transaction.atomic
@@ -308,6 +379,9 @@ class PatientRegisterSerializer(serializers.Serializer):
                 state=validated_data["state"],
                 postal_code=validated_data["postal_code"],
                 country=validated_data["country"],
+                country_code=validated_data["country_code"],
+                admin1=validated_data.get("admin1"),
+                admin2=validated_data.get("admin2"),
             )
 
         _, code = EmailVerificationCode.issue(user)

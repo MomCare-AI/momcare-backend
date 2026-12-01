@@ -63,6 +63,9 @@ LOCAL_APPS = [
     # Foundational core apps (core/ is a namespace folder, not a single app).
     # NOTE: core.common is NOT listed here — it has no models needing migrations,
     # it's a shared library other apps import from directly, same as Neuro_RPM.
+    # Reference data (countries, first/second-level admin areas) every address
+    # points at -- decision D23. Not tenant data, so no RLS.
+    "momcare_platform.core.geo",
     "momcare_platform.core.organization",
     "momcare_platform.core.users",
     "momcare_platform.core.locations",
@@ -325,7 +328,16 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "anon": "100/day",
         "user": "5000/hour",
-        "auth_sensitive": "5/min",
+        # Per client IP. Applied (since Phase 1, via ScopedRateThrottle in
+        # core/common/throttling.py) to register, OTP verify/resend and the
+        # forgot/verify/reset password endpoints.
+        "auth_sensitive": env("DJANGO_THROTTLE_AUTH_SENSITIVE", default="10/min"),
+        # Per client IP on login. Higher than auth_sensitive because a whole
+        # hospital can sign in from one NAT address; the per-email failure
+        # limit below is what stops guessing at one account.
+        "auth_login": env("DJANGO_THROTTLE_AUTH_LOGIN", default="30/min"),
+        # Public reference data (/api/meta/): pickers search as the user types.
+        "meta": env("DJANGO_THROTTLE_META", default="120/min"),
     },
     "EXCEPTION_HANDLER": "momcare_platform.core.common.exceptions.drf_exception_handler",
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
@@ -374,6 +386,26 @@ FRONTEND_URL = env("DJANGO_FRONTEND_URL", default="http://localhost:3000")
 # to walk to a computer and short enough that a forwarded or leaked email is
 # usually already useless.
 PASSWORD_RESET_TIMEOUT = 60 * 60
+
+# How long a staff invitation link stays valid. Separate from the reset link:
+# an invitation is often opened a day or two later (a weekend, a night shift),
+# and the email says "72 hours" because this says 72 hours.
+STAFF_INVITE_TIMEOUT = env.int("DJANGO_STAFF_INVITE_TIMEOUT_HOURS", default=72) * 60 * 60
+
+# Failed sign-ins allowed per email address within the window, whatever IP they
+# come from. Counts failures only -- see core/common/throttling.py.
+LOGIN_FAILURE_LIMIT = env.int("DJANGO_LOGIN_FAILURE_LIMIT", default=5)
+LOGIN_FAILURE_WINDOW_SECONDS = env.int("DJANGO_LOGIN_FAILURE_WINDOW_SECONDS", default=15 * 60)
+
+# How long a hospital's status is cached between the per-request checks that
+# lock a suspended hospital out. Suspending through the model clears it at once;
+# this bounds how stale another worker's copy can be.
+ORG_STATUS_CACHE_SECONDS = env.int("DJANGO_ORG_STATUS_CACHE_SECONDS", default=30)
+
+# How long a signed private-file link (staff photo, licence image) works.
+# Links are minted fresh in every API response that shows the file, so this
+# only needs to outlive the page load that uses it.
+SIGNED_FILE_URL_MAX_AGE = env.int("DJANGO_SIGNED_FILE_URL_MAX_AGE_SECONDS", default=15 * 60)
 
 # Printed in every transactional email as the address to contact for help, so
 # it has to be one somebody actually reads. Configurable because the right

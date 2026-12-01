@@ -120,6 +120,12 @@ def send_application_rejected(user, organization, note: str = "") -> bool:
     )
 
 
+def _invite_hours() -> int:
+    from momcare_platform.core.users.tokens import invite_lifetime_hours  # noqa: PLC0415
+
+    return invite_lifetime_hours()
+
+
 def send_staff_invitation(user, invite_url: str, organization) -> bool:
     """The invitation that activates a newly-created staff account.
 
@@ -145,7 +151,7 @@ def send_staff_invitation(user, invite_url: str, organization) -> bool:
             f"as {user.role.name}.\n\n"
             "To finish setting it up, choose your own password here:\n\n"
             f"{invite_url}\n\n"
-            "The link can only be used once, and expires after a few days. If it has "
+            f"The link can only be used once, and expires after {_invite_hours()} hours. If it has "
             'expired by the time you get to it, use "Forgot password" on the sign-in '
             f"screen with this address ({user.email}) and you will be sent a fresh one.\n\n"
             "Nobody at MomCare — including your hospital administrator — can see your "

@@ -18,6 +18,11 @@ from momcare_platform.core.users.models import Role, User
 
 pytestmark = pytest.mark.django_db
 
+# A last menstrual period that stays recent whenever the suite runs: since
+# Phase 1 an LMP more than 44 weeks old is refused, so a fixed calendar date
+# here would start failing on its own a few months after it was written.
+RECENT_LMP = date.today() - timedelta(weeks=20)
+
 PATIENTS = "/api/patients/"
 
 
@@ -127,15 +132,23 @@ def test_a_duplicate_mrn_is_rejected_case_insensitively(client, make_hospital, a
     assert "mrn" in response.json()
 
 
-def test_mrn_is_unique_across_hospitals(client, make_hospital, auth):
-    """MRN uniqueness is global, unlike national ID which is scoped per hospital."""
+def test_mrn_is_unique_within_a_hospital_not_across_hospitals(client, make_hospital, auth):
+    """Phase 1: MRN uniqueness is per hospital, like national ID. Hospitals
+    number their own records, so two of them both using "SHARED-001" is normal;
+    the old platform-wide rule could only be checked by looking past RLS into
+    another hospital's records, and under RLS the clash surfaced as a 500."""
     alpha = make_hospital("Alpha MRN")
     beta = make_hospital("Beta MRN")
-    post_patient(client, auth(alpha.admin.email), mrn="SHARED-001")
+    assert post_patient(client, auth(alpha.admin.email), mrn="SHARED-001").status_code == 201
 
-    response = post_patient(client, auth(beta.admin.email), mrn="SHARED-001")
+    other_hospital = post_patient(client, auth(beta.admin.email), mrn="SHARED-001")
+    same_hospital = post_patient(
+        client, auth(alpha.admin.email), first_name="Second", national_id="", mrn="shared-001"
+    )
 
-    assert response.status_code == 400
+    assert other_hospital.status_code == 201, other_hospital.content
+    assert same_hospital.status_code == 400
+    assert "mrn" in same_hospital.json()
 
 
 def test_two_hospitals_sharing_a_name_prefix_can_both_onboard(client, make_hospital, auth):
@@ -146,7 +159,12 @@ def test_two_hospitals_sharing_a_name_prefix_can_both_onboard(client, make_hospi
     second = make_hospital("APITEST Rival Hospital")
 
     for index in range(6):
-        post_patient(client, auth(first.admin.email), first_name=f"P{index}", national_id=f"61101-111111{index}-1")
+        post_patient(
+            client,
+            auth(first.admin.email),
+            first_name=f"Patient {chr(65 + index)}",
+            national_id=f"61101-111111{index}-1",
+        )
 
     response = post_patient(client, auth(second.admin.email), first_name="Rival", national_id="")
 
@@ -240,7 +258,7 @@ def test_existing_locations_are_not_displaced(make_hospital):
 
 def test_pregnancy_derives_edd_from_lmp(client, make_hospital, auth):
     hospital = make_hospital("EDD Hospital")
-    lmp = date(2026, 2, 5)
+    lmp = RECENT_LMP
 
     response = post_patient(
         client,
@@ -249,20 +267,20 @@ def test_pregnancy_derives_edd_from_lmp(client, make_hospital, auth):
     )
 
     pregnancy = Patient.objects.get(id=response.json()["id"]).current_pregnancy
-    assert pregnancy.edd == date(2026, 11, 12)
+    assert pregnancy.edd == lmp + timedelta(days=280)
     assert pregnancy.edd_source == Pregnancy.EDD_FROM_LMP
 
 
 def test_explicit_edd_overrides_the_lmp_estimate(client, make_hospital, auth):
     """Ultrasound dating supersedes LMP, and the source records which is authoritative."""
     hospital = make_hospital("Override Hospital")
-    scan_edd = date(2026, 11, 9)
+    scan_edd = RECENT_LMP + timedelta(days=277)
 
     response = post_patient(
         client,
         auth(hospital.admin.email),
         pregnancy={
-            "lmp": date(2026, 2, 5).isoformat(),
+            "lmp": RECENT_LMP.isoformat(),
             "edd": scan_edd.isoformat(),
             "edd_source": Pregnancy.EDD_FROM_ULTRASOUND,
         },
@@ -304,7 +322,7 @@ def test_risk_factors_default_to_unknown(client, make_hospital, auth):
     response = post_patient(
         client,
         auth(hospital.admin.email),
-        pregnancy={"lmp": date(2026, 2, 5).isoformat()},
+        pregnancy={"lmp": RECENT_LMP.isoformat()},
     )
 
     pregnancy = response.json()["current_pregnancy"]
@@ -321,7 +339,7 @@ def test_risk_factors_are_recorded_when_given(client, make_hospital, auth):
         client,
         auth(hospital.admin.email),
         pregnancy={
-            "lmp": date(2026, 2, 5).isoformat(),
+            "lmp": RECENT_LMP.isoformat(),
             "previous_c_section": "yes",
             "diabetes": "no",
         },
@@ -340,12 +358,12 @@ def test_only_one_active_pregnancy_at_a_time(client, make_hospital, auth):
     patient_id = post_patient(
         client,
         headers,
-        pregnancy={"lmp": date(2026, 2, 5).isoformat()},
+        pregnancy={"lmp": RECENT_LMP.isoformat()},
     ).json()["id"]
 
     second = client.post(
         f"{PATIENTS}{patient_id}/pregnancies/",
-        data=json.dumps({"lmp": date(2026, 6, 1).isoformat()}),
+        data=json.dumps({"lmp": (RECENT_LMP + timedelta(weeks=4)).isoformat()}),
         content_type="application/json",
         **headers,
     )
@@ -360,7 +378,7 @@ def test_pregnancy_history_is_kept_after_one_ends(client, make_hospital, auth):
     patient_id = post_patient(
         client,
         headers,
-        pregnancy={"lmp": date(2024, 1, 1).isoformat()},
+        pregnancy={"lmp": (RECENT_LMP - timedelta(weeks=20)).isoformat()},
     ).json()["id"]
     first = Patient.objects.get(id=patient_id).current_pregnancy
 
@@ -372,7 +390,7 @@ def test_pregnancy_history_is_kept_after_one_ends(client, make_hospital, auth):
     )
     client.post(
         f"{PATIENTS}{patient_id}/pregnancies/",
-        data=json.dumps({"lmp": date(2026, 2, 5).isoformat()}),
+        data=json.dumps({"lmp": RECENT_LMP.isoformat()}),
         content_type="application/json",
         **headers,
     )
@@ -391,7 +409,7 @@ def test_pregnancy_cannot_be_deleted(client, make_hospital, auth):
     patient_id = post_patient(
         client,
         headers,
-        pregnancy={"lmp": date(2026, 2, 5).isoformat()},
+        pregnancy={"lmp": RECENT_LMP.isoformat()},
     ).json()["id"]
     pregnancy = Patient.objects.get(id=patient_id).current_pregnancy
 
@@ -412,7 +430,7 @@ def test_a_clinician_can_be_assigned_at_enrolment(client, make_hospital, make_st
         client,
         auth(hospital.admin.email),
         pregnancy={
-            "lmp": date(2026, 2, 5).isoformat(),
+            "lmp": RECENT_LMP.isoformat(),
             "provider": str(doctor.staff.id),
         },
     )
@@ -437,7 +455,7 @@ def test_cannot_assign_a_clinician_from_another_hospital(client, make_hospital, 
         client,
         auth(alpha.admin.email),
         pregnancy={
-            "lmp": date(2026, 2, 5).isoformat(),
+            "lmp": RECENT_LMP.isoformat(),
             "provider": str(beta_doctor.staff.id),
         },
     )
@@ -460,7 +478,7 @@ def test_cannot_patch_in_another_hospitals_clinician(client, make_hospital, make
     patient_id = post_patient(
         client,
         headers,
-        pregnancy={"lmp": date(2026, 2, 5).isoformat()},
+        pregnancy={"lmp": RECENT_LMP.isoformat()},
     ).json()["id"]
     pregnancy = Patient.objects.get(id=patient_id).current_pregnancy
 
@@ -482,7 +500,7 @@ def test_an_unassigned_pregnancy_reports_no_responsible_clinician(client, make_h
     response = post_patient(
         client,
         auth(hospital.admin.email),
-        pregnancy={"lmp": date(2026, 2, 5).isoformat()},
+        pregnancy={"lmp": RECENT_LMP.isoformat()},
     )
 
     assert response.json()["current_pregnancy"]["has_responsible_clinician"] is False
@@ -500,7 +518,7 @@ def test_a_departed_clinician_no_longer_counts_as_responsible(client, make_hospi
         client,
         headers,
         pregnancy={
-            "lmp": date(2026, 2, 5).isoformat(),
+            "lmp": RECENT_LMP.isoformat(),
             "provider": str(doctor.staff.id),
         },
     ).json()["id"]
@@ -546,7 +564,7 @@ def test_list_is_paginated(client, make_hospital, auth):
     hospital = make_hospital("Paged Hospital")
     headers = auth(hospital.admin.email)
     for i in range(3):
-        post_patient(client, headers, first_name=f"Patient{i}", national_id="", phone="")
+        post_patient(client, headers, first_name=f"Patient {chr(65 + i)}", national_id="", phone="")
 
     body = client.get(PATIENTS, **headers).json()
 
@@ -588,7 +606,7 @@ def test_another_hospitals_pregnancy_is_unreachable(client, make_hospital, auth)
     beta_id = post_patient(
         client,
         auth(beta.admin.email),
-        pregnancy={"lmp": date(2026, 2, 5).isoformat()},
+        pregnancy={"lmp": RECENT_LMP.isoformat()},
     ).json()["id"]
 
     response = client.get(f"{PATIENTS}{beta_id}/pregnancies/", **auth(alpha.admin.email))
@@ -741,13 +759,18 @@ def test_listing_more_patients_does_not_cost_more_queries(
     ``_statuses_prefetch``, added alongside ``_active_pregnancy_prefetch``),
     and one more again for ``_monitoring_analytics_prefetch`` (this month's
     ``PatientAnalytics`` row per patient, for ``monitoring_seconds_this_month``).
+
+    Phase 1 added three more fixed costs, all in the audit-log write after the
+    view: its own transaction (a savepoint and its release, here inside the
+    test's transaction) and the tenant context SET for it, so RLS accepts the
+    row.
     """
     hospital = make_hospital("Volume Hospital")
     headers = auth(hospital.admin.email)
     for index in range(6):
-        post_patient(client, headers, first_name=f"Patient{index}", national_id=f"61101-000000{index}-1")
+        post_patient(client, headers, first_name=f"Patient {chr(65 + index)}", national_id=f"61101-000000{index}-1")
 
-    with django_assert_max_num_queries(15):
+    with django_assert_max_num_queries(18):
         response = client.get(PATIENTS, **headers)
 
     assert response.status_code == 200
@@ -824,7 +847,7 @@ def test_pregnancy_accepts_provider_nurse_and_care_manager_together(client, make
         client,
         auth(hospital.admin.email),
         pregnancy={
-            "lmp": "2026-01-01",
+            "lmp": RECENT_LMP.isoformat(),
             "provider": str(provider.staff.id),
             "nurse": str(nurse.staff.id),
             "care_manager": str(care_manager.staff.id),
@@ -856,14 +879,14 @@ def test_assigned_to_me_returns_patients_where_caller_is_the_nurse(
         auth(hospital.admin.email),
         first_name="Mine",
         national_id="61101-3333333-1",
-        pregnancy={"lmp": "2026-01-01", "nurse": str(nurse.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "nurse": str(nurse.staff.id)},
     )
     post_patient(
         client,
         auth(hospital.admin.email),
         first_name="NotMine",
         national_id="61101-3333333-2",
-        pregnancy={"lmp": "2026-01-01", "nurse": str(other_nurse.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "nurse": str(other_nurse.staff.id)},
     )
 
     response = client.get(f"{PATIENTS}?assigned_to=me", **auth("nurse@assignedtome.test"))
@@ -886,7 +909,7 @@ def test_assigned_to_me_returns_patients_where_caller_is_the_provider(
         auth(hospital.admin.email),
         first_name="Mine",
         national_id="61101-4444444-1",
-        pregnancy={"lmp": "2026-01-01", "provider": str(provider.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "provider": str(provider.staff.id)},
     )
     post_patient(client, auth(hospital.admin.email), first_name="NotMine", national_id="61101-4444444-2")
 
@@ -917,7 +940,7 @@ def test_assigning_a_nurse_to_the_provider_slot_is_rejected(client, make_hospita
     response = post_patient(
         client,
         auth(hospital.admin.email),
-        pregnancy={"lmp": "2026-01-01", "provider": str(nurse.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "provider": str(nurse.staff.id)},
     )
 
     assert response.status_code == 400
@@ -931,7 +954,7 @@ def test_assigning_a_provider_to_the_nurse_slot_is_rejected(client, make_hospita
     response = post_patient(
         client,
         auth(hospital.admin.email),
-        pregnancy={"lmp": "2026-01-01", "nurse": str(provider.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "nurse": str(provider.staff.id)},
     )
 
     assert response.status_code == 400
@@ -948,7 +971,7 @@ def test_assigning_a_staff_member_already_at_capacity_is_rejected(client, make_h
         auth(hospital.admin.email),
         first_name="First",
         national_id="61101-5555555-1",
-        pregnancy={"lmp": "2026-01-01", "nurse": str(nurse.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "nurse": str(nurse.staff.id)},
     )
 
     response = post_patient(
@@ -956,7 +979,7 @@ def test_assigning_a_staff_member_already_at_capacity_is_rejected(client, make_h
         auth(hospital.admin.email),
         first_name="Second",
         national_id="61101-5555555-2",
-        pregnancy={"lmp": "2026-01-01", "nurse": str(nurse.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "nurse": str(nurse.staff.id)},
     )
 
     assert response.status_code == 400
@@ -974,14 +997,14 @@ def test_a_staff_member_with_no_max_patients_is_never_at_capacity(client, make_h
         auth(hospital.admin.email),
         first_name="First",
         national_id="61101-6666666-1",
-        pregnancy={"lmp": "2026-01-01", "nurse": str(nurse.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "nurse": str(nurse.staff.id)},
     )
     second = post_patient(
         client,
         auth(hospital.admin.email),
         first_name="Second",
         national_id="61101-6666666-2",
-        pregnancy={"lmp": "2026-01-01", "nurse": str(nurse.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "nurse": str(nurse.staff.id)},
     )
 
     assert first.status_code == 201
@@ -1003,7 +1026,7 @@ def test_patching_a_pregnancy_without_changing_the_nurse_does_not_recheck_capaci
     created = post_patient(
         client,
         auth(hospital.admin.email),
-        pregnancy={"lmp": "2026-01-01", "nurse": str(nurse.staff.id)},
+        pregnancy={"lmp": RECENT_LMP.isoformat(), "nurse": str(nurse.staff.id)},
     ).json()
     patient_id = created["id"]
     pregnancy_id = created["current_pregnancy"]["id"]

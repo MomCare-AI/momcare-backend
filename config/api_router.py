@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter, SimpleRouter
 
 from momcare_platform.core.ai.api.views import PatientAISummaryView
 from momcare_platform.core.common.programs import iter_programs
+from momcare_platform.core.geo.api.views import AdminAreaListView, CountryListView, ValidationRulesView
 from momcare_platform.core.locations.api.views import (
     LocationAssignmentStatusView,
     LocationDeactivateView,
@@ -72,6 +73,7 @@ from momcare_platform.core.staff.api.views import (
     StaffListView,
     StaffProfileView,
     StaffReactivateView,
+    StaffResendInviteView,
 )
 from momcare_platform.core.users.api.auth import (
     ForgotPasswordView,
@@ -216,6 +218,10 @@ auth_urlpatterns = [
 ]
 
 core_urlpatterns = [
+    # Reference data for every client, before and after sign-in (Phase 1).
+    re_path(r"^meta/validation-rules/?$", ValidationRulesView.as_view(), name="meta-validation-rules"),
+    re_path(r"^meta/countries/?$", CountryListView.as_view(), name="meta-countries"),
+    re_path(r"^meta/admin-areas/?$", AdminAreaListView.as_view(), name="meta-admin-areas"),
     # Onboarding a hospital creates the tenant itself, not a session — a
     # different kind of action from everything in auth_urlpatterns above,
     # which all assume an organization already exists. Lives here, not under
@@ -321,6 +327,11 @@ core_urlpatterns = [
         r"^staff/(?P<staff_id>[0-9a-f-]{36})/reactivate/?$",
         StaffReactivateView.as_view(),
         name="staff-reactivate",
+    ),
+    re_path(
+        r"^staff/(?P<staff_id>[0-9a-f-]{36})/resend-invite/?$",
+        StaffResendInviteView.as_view(),
+        name="staff-resend-invite",
     ),
     # Patients — mounted under /api/patients/ so AuditLogMiddleware's PHI
     # prefix already covers every mutation here.

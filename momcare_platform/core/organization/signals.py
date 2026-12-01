@@ -32,3 +32,14 @@ def notify_hospital_of_join_request(sender, instance, created, **kwargs):
         instance.organization_id,
         instance.id,
     )
+
+
+@receiver(post_save, sender="organization.Organization", dispatch_uid="forget_cached_organization_access")
+def forget_cached_organization_access(sender, instance, **kwargs):
+    """A status or active change takes effect on the next request, not after the
+    access cache expires (see ``organization/access.py``). Cleared on every
+    save rather than only on a status change: a save is rare, a stale "allowed"
+    after a suspension is the failure that matters."""
+    from momcare_platform.core.organization.access import forget  # noqa: PLC0415
+
+    forget(instance.pk)

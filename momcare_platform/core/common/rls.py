@@ -56,5 +56,19 @@ def bypass_rls() -> Iterator[None]:
     """
     with transaction.atomic():
         with connection.cursor() as cursor:
+            cursor.execute("SELECT current_setting('app.rls_bypass', true)")
+            previous = cursor.fetchone()[0] or ""
             cursor.execute("SET LOCAL app.rls_bypass = 'on'")
         yield
+        # Reached only when the block succeeded. On an exception the savepoint
+        # (or the whole transaction) is rolled back, which undoes the SET LOCAL
+        # by itself -- and the connection may be unusable until it is.
+        #
+        # SET LOCAL lives until the end of the *outer* transaction: when
+        # this atomic() is only a savepoint inside a request's transaction,
+        # releasing the savepoint keeps the setting. Without this restore, a
+        # bypass opened for one uniqueness check stayed on for the rest of
+        # the request (found and fixed in Phase 1). Restored rather than
+        # forced off, so a nested bypass does not end its parent's.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('app.rls_bypass', %s, true)", [previous])

@@ -1,5 +1,4 @@
 from django.conf import settings
-from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
 from django.utils.encoding import force_bytes
@@ -12,6 +11,7 @@ from rest_framework.views import APIView
 
 from momcare_platform.core.common.mail import send_staff_invitation
 from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.common.permissions import IsHospitalStaff
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.staff.api.serializers import (
@@ -32,14 +32,17 @@ from momcare_platform.core.staff.services import (
     reactivate_staff,
     resolve_audit_period,
 )
+from momcare_platform.core.users.tokens import staff_invite_token_generator
 
 
 def _set_password_url(user) -> str:
     """The one-time link a newly-invited staff member follows to choose their
-    password. Same route the reset flow already uses — one screen, one token
-    scheme, one thing to keep working."""
+    password. Same screen and route as the reset flow, but its own token
+    generator (``users/tokens.py``) so it lasts ``STAFF_INVITE_TIMEOUT``
+    (72 h) -- the lifetime the invitation email states -- instead of the
+    reset link's one hour."""
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = default_token_generator.make_token(user)
+    token = staff_invite_token_generator.make_token(user)
     return f"{settings.FRONTEND_URL.rstrip('/')}/reset-password/{uid}/{token}"
 
 
@@ -61,9 +64,16 @@ class HospitalPortalView(OrganizationScopedQuerysetMixin, APIView):
     no_hospital_detail = "This account is not attached to a hospital."
 
     def hospital_or_error(self, request):
-        """Return (organization, None) or (None, 404 response)."""
+        """Return (organization, None) or (None, 404 response).
+
+        Hospital staff only. A patient account belongs to a hospital too, and
+        before Phase 1 she could read the whole staff list (names, emails,
+        phone numbers). She gets the same 404 as a caller with no hospital --
+        these routes are not part of her app, so there is nothing to forbid,
+        only nothing to find.
+        """
         org = request.user.organization
-        if org is None:
+        if org is None or not IsHospitalStaff().has_permission(request, self):
             return None, Response(
                 {"detail": self.no_hospital_detail},
                 status=status.HTTP_404_NOT_FOUND,
@@ -129,10 +139,13 @@ class StaffListView(HospitalPortalView):
         # rather than inventing a second one: it is already single-use (the
         # token is derived partly from the password hash, so setting a
         # password invalidates it) and already time-limited.
-        send_staff_invitation(staff.user, _set_password_url(staff.user), org)
+        email_sent = send_staff_invitation(staff.user, _set_password_url(staff.user), org)
 
+        # email_sent tells the portal whether to warn the admin and offer a
+        # resend, rather than showing a success for an invitation that never
+        # left. The account exists either way; the send is best-effort.
         return Response(
-            StaffMemberSerializer(staff, context={"request": request}).data,
+            {**StaffMemberSerializer(staff, context={"request": request}).data, "email_sent": email_sent},
             status=status.HTTP_201_CREATED,
         )
 
@@ -287,6 +300,52 @@ class StaffAssignmentStatusView(StaffScopedView):
                     else "This staff member has no assigned patients and can be safely deactivated."
                 ),
             },
+        )
+
+
+class StaffResendInviteView(StaffScopedView):
+    """Send a fresh invitation link to a staff member who has not activated
+    their account yet (the first email bounced, went to spam, or its 72-hour
+    link expired). Same permission as editing them: hospital_admin, or a
+    manager of one of their locations.
+
+    A new link does not cancel the old one (both are signed, not stored), but
+    either stops working the moment a password is chosen.
+    """
+
+    def post(self, request, staff_id):
+        org, error = self.hospital_or_error(request)
+        if error:
+            return error
+        member, missing = self.get_staff_or_404(staff_id)
+        if missing:
+            return missing
+        if not can_manage_staff(request.user, member):
+            return Response(
+                {
+                    "detail": "Only a hospital administrator or a manager of this staff member can resend an invitation."
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if not member.user.requires_password_reset:
+            return Response(
+                {"detail": "This person has already activated their account. They can use Forgot password instead."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not (member.is_active and member.user.is_active):
+            return Response(
+                {"detail": "This staff member is deactivated. Reactivate them before resending the invitation."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        email_sent = send_staff_invitation(member.user, _set_password_url(member.user), org)
+        return Response(
+            {
+                "detail": "Invitation sent." if email_sent else "The invitation email could not be sent. Try again.",
+                "email_sent": email_sent,
+                "expires_in_hours": settings.STAFF_INVITE_TIMEOUT // 3600,
+            },
+            status=status.HTTP_200_OK,
         )
 
 

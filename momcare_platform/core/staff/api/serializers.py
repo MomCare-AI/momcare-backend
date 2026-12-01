@@ -2,6 +2,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.validators import ValidatedFieldsMixin
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.staff.models import SecondaryProvider, Staff
 from momcare_platform.core.staff.services import STAFF_ROLE_CODES
@@ -62,12 +63,14 @@ class StaffMemberSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class StaffProfileUpdateSerializer(serializers.ModelSerializer):
+class StaffProfileUpdateSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     """The credentialing fields a person keeps current about themselves —
     self-reported, not verified against any registry, same honesty rule as
     everywhere else self-reported data appears in this codebase. Writable by
     the staff member themselves or by their hospital_admin; never touches
     employee_id, role, or anything tenant-membership-related."""
+
+    field_rules = {"registration_number": "registration_number"}
 
     class Meta:
         model = Staff
@@ -94,7 +97,7 @@ class OrgLocationsField(serializers.PrimaryKeyRelatedField):
         return Location.objects.filter(organization_id=organization_id)
 
 
-class StaffOnboardSerializer(serializers.Serializer):
+class StaffOnboardSerializer(ValidatedFieldsMixin, serializers.Serializer):
     """Create a hospital staff member's account and invite them to activate it.
 
     No password is accepted here, by design. The account is created with an
@@ -112,9 +115,11 @@ class StaffOnboardSerializer(serializers.Serializer):
     were actually submitted, not just who's asking.
     """
 
-    email = serializers.EmailField()
-    first_name = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
-    last_name = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
+    field_rules = {"email": "email", "first_name": "person_name", "last_name": "person_name", "phone": "phone"}
+
+    email = serializers.EmailField(max_length=254)
+    first_name = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
+    last_name = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
     # Contact information, not a credential — sign-in is by email only (see
     # LoginView). This is how a hospital reaches a clinician about an alert
     # off-portal, so it is worth holding even though nothing authenticates
@@ -184,7 +189,7 @@ class StaffOnboardSerializer(serializers.Serializer):
         return attrs
 
 
-class StaffUpdateSerializer(serializers.Serializer):
+class StaffUpdateSerializer(ValidatedFieldsMixin, serializers.Serializer):
     """Update an existing staff member — the admin-level counterpart to
     ``StaffProfileUpdateSerializer``'s self-service credentialing-only PATCH.
 
@@ -198,9 +203,17 @@ class StaffUpdateSerializer(serializers.Serializer):
     and may only assign locations they themselves manage.
     """
 
-    email = serializers.EmailField(required=False)
-    first_name = serializers.CharField(max_length=50, required=False, allow_blank=True)
-    last_name = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    field_rules = {
+        "email": "email",
+        "first_name": "person_name",
+        "last_name": "person_name",
+        "phone": "phone",
+        "registration_number": "registration_number",
+    }
+
+    email = serializers.EmailField(max_length=254, required=False)
+    first_name = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    last_name = serializers.CharField(max_length=60, required=False, allow_blank=True)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
     role_code = serializers.ChoiceField(choices=sorted(STAFF_ROLE_CODES), required=False)
     locations = OrgLocationsField(many=True, required=False)
@@ -302,10 +315,12 @@ class StaffUpdateSerializer(serializers.Serializer):
         return instance
 
 
-class SecondaryProviderSerializer(serializers.ModelSerializer):
+class SecondaryProviderSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     """An external clinician. ``organization`` is never accepted from the
     client — it comes from the authenticated user, so one hospital can't file
     a referral contact into another's list."""
+
+    field_rules = {"name": "person_name", "email": "email", "phone": "phone"}
 
     patient_count = serializers.SerializerMethodField()
 

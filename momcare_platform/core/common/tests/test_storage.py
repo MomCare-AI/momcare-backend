@@ -70,7 +70,7 @@ def test_url_points_at_the_download_endpoint():
     storage = DatabaseStorage()
     name = storage.save("licenses/2026/09/test.pdf", ContentFile(b"data"))
 
-    assert storage.url(name) == f"/media/db/{name}"
+    assert storage.url(name).startswith(f"/media/db/{name}?token=")
 
 
 def test_the_download_endpoint_serves_the_right_bytes_and_content_type():
@@ -78,7 +78,7 @@ def test_the_download_endpoint_serves_the_right_bytes_and_content_type():
     upload = SimpleUploadedFile("photo.jpg", b"jpeg-bytes", content_type="image/jpeg")
     name = storage.save("staff/2026/09/photo.jpg", upload)
 
-    response = Client().get(f"/media/db/{name}")
+    response = Client().get(storage.url(name))
 
     assert response.status_code == 200
     assert response["Content-Type"] == "image/jpeg"
@@ -86,5 +86,5 @@ def test_the_download_endpoint_serves_the_right_bytes_and_content_type():
 
 
 def test_the_download_endpoint_404s_for_a_name_that_was_never_saved():
-    response = Client().get("/media/db/staff/2026/09/never-existed.jpg")
+    response = Client().get(DatabaseStorage().url("staff/2026/09/never-existed.jpg"))
     assert response.status_code == 404

@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 
 from momcare_platform.core.common.models import AddressMixin, Deactivatable, TimeStampedModel, UUIDPrimaryKeyModel
@@ -75,8 +76,8 @@ class Patient(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStampedModel
     # ── Clinical identity ────────────────────────────────────────────────────
     # default="" satisfies the DB for a non-null column; the API requires a real
     # value, so an unnamed patient can never be created through it.
-    first_name = models.CharField(_("first name"), max_length=50, default="")
-    last_name = models.CharField(_("last name"), max_length=50, blank=True)
+    first_name = models.CharField(_("first name"), max_length=60, default="")
+    last_name = models.CharField(_("last name"), max_length=60, blank=True)
     date_of_birth = models.DateField(null=True, blank=True)
     # Indexed but NOT unique, unlike User.phone: households share a phone, and a
     # husband's or neighbour's number is often the only contact available.
@@ -109,8 +110,12 @@ class Patient(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStampedModel
     emergency_contact_email = models.EmailField(blank=True, default="")
 
     # Medical record number — an identifier, not clinical content. Supplied by
-    # the hospital from its own numbering, never generated here.
-    mrn = models.CharField(max_length=100, unique=True, null=True, blank=True)
+    # the hospital from its own numbering, never generated here. Unique within
+    # one hospital (constraint below), not across the platform: two hospitals
+    # each numbering from 0001 is normal, and a platform-wide check could only
+    # be made by looking past RLS into other hospitals' records (it used to be
+    # platform-wide, and a clash with another hospital surfaced as a 500).
+    mrn = models.CharField(max_length=100, null=True, blank=True)  # noqa: DJ001 - NULL keeps MRN-less patients from colliding
 
     # When she agreed to be monitored. A single date, matching the reference
     # platform's own shape — deliberately not an event history: this records
@@ -159,6 +164,14 @@ class Patient(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStampedModel
                 fields=["organization", "national_id"],
                 condition=models.Q(national_id__isnull=False),
                 name="unique_national_id_per_organization",
+            ),
+            # Case-insensitive, matching the iexact check the onboarding
+            # serializer runs first to turn a clash into a clean 400.
+            models.UniqueConstraint(
+                Lower("mrn"),
+                "organization",
+                condition=models.Q(mrn__isnull=False),
+                name="unique_mrn_per_organization",
             ),
         ]
 

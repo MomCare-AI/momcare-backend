@@ -90,3 +90,20 @@ class JsonFormatter(BaseJsonFormatter):
             log_data["exc_info"] = exc_info
         if stack_info:
             log_data["stack_info"] = stack_info
+
+
+def scrub_sentry_event(event, hint):  # noqa: ARG001 - Sentry's before_send signature
+    """Drop the query string (and request body) from error reports.
+
+    Same reason the access log prints the path only: ``?search=`` and friends
+    carry patient names and identifiers, and an error report leaves our
+    database for a third party. ``send_default_pii=False`` does not cover the
+    query string, so it is removed here.
+    """
+    request = event.get("request")
+    if isinstance(request, dict):
+        request.pop("query_string", None)
+        request.pop("data", None)
+        if isinstance(request.get("url"), str):
+            request["url"] = request["url"].split("?", 1)[0]
+    return event

@@ -1,11 +1,14 @@
 import importlib
 
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import serializers
 
 from momcare_platform.core.common.formatting import humanize_days_ago
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.validators import ValidatedFieldsMixin, check_gravida_para
+from momcare_platform.core.geo.addresses import AddressInputSerializer, StructuredAddressMixin
 from momcare_platform.core.monitoring.services import format_duration
 from momcare_platform.core.patients.models import BLOOD_GROUP_CHOICES, Patient, PatientJoinRequest, Pregnancy
 from momcare_platform.core.patients.profile import ADDRESS_FIELDS
@@ -14,7 +17,7 @@ from momcare_platform.core.staff.models import Staff
 from momcare_platform.core.users.models import User
 
 
-class PregnancySerializer(serializers.ModelSerializer):
+class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     """Gestational age is exposed but never accepted — it is derived from the
     EDD on every read, so the client and the risk engine cannot disagree."""
 
@@ -105,6 +108,18 @@ class PregnancySerializer(serializers.ModelSerializer):
         age = obj.gestational_age
         return age.days if age else None
 
+    def validate_lmp(self, value):
+        # Only a new or changed LMP is held to "at most 44 weeks ago": re-saving
+        # a delivered pregnancy's own, now-old LMP is not a new claim about it.
+        if value is not None and value != getattr(self.instance, "lmp", None):
+            from momcare_platform.core.common.validators import validate_lmp  # noqa: PLC0415
+
+            try:
+                validate_lmp(value)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(exc.messages) from None
+        return value
+
     def validate(self, attrs):
         lmp = attrs.get("lmp", getattr(self.instance, "lmp", None))
         edd = attrs.get("edd", getattr(self.instance, "edd", None))
@@ -114,6 +129,12 @@ class PregnancySerializer(serializers.ModelSerializer):
                 "without one, gestational age cannot be calculated and no reading can be "
                 "interpreted.",
             )
+        errors = check_gravida_para(
+            attrs.get("gravida", getattr(self.instance, "gravida", None)),
+            attrs.get("para", getattr(self.instance, "para", None)),
+        )
+        if errors:
+            raise serializers.ValidationError(errors)
         return attrs
 
 
@@ -428,7 +449,24 @@ class PatientListSerializer(serializers.ModelSerializer):
         return humanize_days_ago(obj.last_monitoring_contact_at, obj.location.timezone)
 
 
-class PatientDetailSerializer(serializers.ModelSerializer):
+class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, serializers.ModelSerializer):
+    field_rules = {
+        "first_name": "person_name",
+        "last_name": "person_name",
+        "phone": "phone",
+        "national_id": "national_id",
+        "emergency_contact_name": "person_name",
+        "emergency_contact_phone": "phone",
+        "emergency_contact_relation": "person_name",
+        "emergency_contact_email": "email",
+        "address_line1": "address_line",
+        "address_line2": "address_line",
+        "city": "place",
+        "state": "place",
+        "postal_code": "postal_code",
+        "date_of_birth": "date_of_birth",
+    }
+
     full_name = serializers.CharField(read_only=True)
     has_app_account = serializers.BooleanField(read_only=True)
     current_pregnancy = PregnancySerializer(read_only=True)
@@ -486,14 +524,52 @@ class PatientDetailSerializer(serializers.ModelSerializer):
         doc Decision 3)."""
         return [{"name": s.name, "description": s.description, "color": s.color} for s in obj.statuses.all()]
 
+    def validate_national_id(self, value):
+        # NULL, never "": two patients at one hospital without a national ID
+        # must not collide under unique_national_id_per_organization.
+        return value or None
 
-class PatientCreateSerializer(serializers.Serializer):
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        national_id = attrs.get("national_id")
+        if national_id and self.instance is not None:
+            clash = (
+                Patient.objects.filter(organization_id=self.instance.organization_id, national_id__iexact=national_id)
+                .exclude(pk=self.instance.pk)
+                .exists()
+            )
+            if clash:
+                raise serializers.ValidationError(
+                    {"national_id": "A patient with this national ID is already registered at this hospital."}
+                )
+        return attrs
+
+
+class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, AddressInputSerializer):
     """Onboarding: the person, and optionally her current pregnancy.
 
     Location is never accepted from the client — it is resolved from the
     caller's own hospital, so onboarding cannot place a patient in another
     tenant.
     """
+
+    address_country_required = True
+    field_rules = {
+        "first_name": "person_name",
+        "last_name": "person_name",
+        "phone": "phone",
+        "national_id": "national_id",
+        "emergency_contact_name": "person_name",
+        "emergency_contact_phone": "phone",
+        "emergency_contact_relation": "person_name",
+        "emergency_contact_email": "email",
+        "address_line1": "address_line",
+        "address_line2": "address_line",
+        "city": "place",
+        "state": "place",
+        "postal_code": "postal_code",
+        "date_of_birth": "date_of_birth",
+    }
 
     # Supplied by the hospital, never generated. Hospitals arrive with their
     # own existing numbering (on paper files, lab slips, an old system), and a
@@ -506,8 +582,8 @@ class PatientCreateSerializer(serializers.Serializer):
         allow_blank=True,
         default=None,
     )
-    first_name = serializers.CharField(max_length=50)
-    last_name = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
+    first_name = serializers.CharField(max_length=60)
+    last_name = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
     date_of_birth = serializers.DateField(required=False, allow_null=True)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     national_id = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True, default="")
@@ -518,22 +594,23 @@ class PatientCreateSerializer(serializers.Serializer):
     dietary_preference = serializers.ChoiceField(
         choices=["none", "vegetarian", "vegan", "other"], required=False, default="none"
     )
-    emergency_contact_name = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    emergency_contact_name = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
     emergency_contact_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     emergency_contact_relation = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
-    emergency_contact_email = serializers.EmailField(required=False, allow_blank=True, default="")
+    emergency_contact_email = serializers.EmailField(max_length=254, required=False, allow_blank=True, default="")
     # When she agreed to be monitored. Optional — a hospital that records
     # consent on paper leaves it blank rather than inventing a date.
     consent_date = serializers.DateField(required=False, allow_null=True, default=None)
     # Her postal address, stored on the Patient row itself (the six
     # AddressMixin columns) -- not on a linked User, since a walk-in patient
     # has no User at all. Every address field is required.
-    address_line1 = serializers.CharField(max_length=255)
-    address_line2 = serializers.CharField(max_length=255)
-    city = serializers.CharField(max_length=120)
-    state = serializers.CharField(max_length=120)
+    address_line1 = serializers.CharField(max_length=200)
+    address_line2 = serializers.CharField(max_length=200)
+    city = serializers.CharField(max_length=80)
+    # Required, but a chosen province (admin1) fills it -- enforced by StructuredAddressMixin.
+    state = serializers.CharField(max_length=80, required=False, allow_blank=True)
     postal_code = serializers.CharField(max_length=20)
-    country = serializers.CharField(max_length=100)
+    # country / country_code / admin1 / admin2 come from AddressInputSerializer.
 
     # Set when staff are saving the onboarding form for a woman who asked to join
     # (the form was pre-filled from her request). Saving it IS the approval; the
@@ -582,11 +659,19 @@ class PatientCreateSerializer(serializers.Serializer):
         errors = {}
 
         mrn = attrs.get("mrn")
-        if mrn and Patient.objects.filter(mrn__iexact=mrn).exists():
-            errors["mrn"] = ["A patient with this MRN already exists."]
+        organization_id = getattr(self.context["request"].user, "organization_id", None)
+        # MRNs are unique per hospital (unique_mrn_per_organization), so this
+        # looks only inside the caller's own hospital -- which is also all RLS
+        # lets it see. It used to ask platform-wide under RLS, missed another
+        # hospital's row, and the INSERT then failed with a 500.
+        if (
+            mrn
+            and organization_id is not None
+            and Patient.objects.filter(organization_id=organization_id, mrn__iexact=mrn).exists()
+        ):
+            errors["mrn"] = ["A patient with this MRN already exists at this hospital."]
 
         national_id = attrs.get("national_id")
-        organization_id = getattr(self.context["request"].user, "organization_id", None)
         # A caller with no hospital (platform_admin) is skipped rather than
         # filtered on organization_id=None: that lookup would ask for patients
         # whose hospital is NULL, which is a column Patient cannot hold, so it
@@ -661,7 +746,7 @@ class PatientJoinRequestSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class MyProfileSerializer(serializers.Serializer):
+class MyProfileSerializer(ValidatedFieldsMixin, StructuredAddressMixin, AddressInputSerializer):
     """What a woman may change in her own profile.
 
     Write-only in effect (the response is built by profile.payload), and always
@@ -674,26 +759,45 @@ class MyProfileSerializer(serializers.Serializer):
     that hospitals have already been sent.
     """
 
-    first_name = serializers.CharField(max_length=50)
-    last_name = serializers.CharField(max_length=50)
+    address_country_required = True
+    field_rules = {
+        "first_name": "person_name",
+        "last_name": "person_name",
+        "phone": "phone",
+        "national_id": "national_id",
+        "emergency_contact_name": "person_name",
+        "emergency_contact_phone": "phone",
+        "emergency_contact_relation": "person_name",
+        "emergency_contact_email": "email",
+        "address_line1": "address_line",
+        "address_line2": "address_line",
+        "city": "place",
+        "state": "place",
+        "postal_code": "postal_code",
+        "date_of_birth": "date_of_birth",
+    }
+
+    first_name = serializers.CharField(max_length=60)
+    last_name = serializers.CharField(max_length=60)
     phone = serializers.CharField(max_length=20)
     date_of_birth = serializers.DateField()
-    address_line1 = serializers.CharField(max_length=255)
-    address_line2 = serializers.CharField(max_length=255)
-    city = serializers.CharField(max_length=120)
-    state = serializers.CharField(max_length=120)
+    address_line1 = serializers.CharField(max_length=200)
+    address_line2 = serializers.CharField(max_length=200)
+    city = serializers.CharField(max_length=80)
+    # Required, but a chosen province (admin1) fills it -- enforced by StructuredAddressMixin.
+    state = serializers.CharField(max_length=80, required=False, allow_blank=True)
     postal_code = serializers.CharField(max_length=20)
-    country = serializers.CharField(max_length=100)
+    # country / country_code / admin1 / admin2 come from AddressInputSerializer.
 
     # Optional: not every country issues a national ID, and many women do not
     # know their blood group.
     national_id = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True)
     blood_group = serializers.ChoiceField(choices=BLOOD_GROUP_CHOICES, required=False, allow_blank=True)
 
-    emergency_contact_name = serializers.CharField(max_length=100)
+    emergency_contact_name = serializers.CharField(max_length=60)
     emergency_contact_phone = serializers.CharField(max_length=20)
     emergency_contact_relation = serializers.CharField(max_length=50)
-    emergency_contact_email = serializers.EmailField()
+    emergency_contact_email = serializers.EmailField(max_length=254)
 
     def validate_phone(self, value):
         # Her own row excluded, so re-saving the number she already has is not
@@ -704,13 +808,6 @@ class MyProfileSerializer(serializers.Serializer):
             taken = User.objects.filter(phone=value).exclude(pk=user.pk).exists()
         if taken:
             raise serializers.ValidationError("This phone number is already registered.")
-        return value
-
-    def validate_date_of_birth(self, value):
-        if value > timezone.localdate():
-            raise serializers.ValidationError("Date of birth cannot be in the future.")
-        if value.year < 1900:
-            raise serializers.ValidationError("Enter a valid date of birth.")
         return value
 
     def validate_national_id(self, value):

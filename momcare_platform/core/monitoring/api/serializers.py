@@ -2,6 +2,7 @@ from django.core.validators import RegexValidator
 from django.utils import timezone
 from rest_framework import serializers
 
+from momcare_platform.core.common.validators import ValidatedFieldsMixin
 from momcare_platform.core.monitoring.models import (
     MAX_SESSION_DURATION_SECONDS,
     ClinicalTag,
@@ -19,7 +20,9 @@ HEX_COLOR_VALIDATOR = RegexValidator(
 )
 
 
-class ClinicalTagSerializer(serializers.ModelSerializer):
+class ClinicalTagSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
+    field_rules = {"name": "label"}
+
     class Meta:
         model = ClinicalTag
         fields = ["id", "name", "color", "organization", "location", "created_at", "updated_at"]
@@ -53,7 +56,9 @@ class ClinicalTagSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class NoteTemplateSerializer(serializers.ModelSerializer):
+class NoteTemplateSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
+    field_rules = {"title": "label"}
+
     created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default="")
     updated_by_name = serializers.CharField(source="updated_by.get_full_name", read_only=True, default="")
 
@@ -99,7 +104,7 @@ class NoteTemplateSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class TagSpecSerializer(serializers.Serializer):
+class TagSpecSerializer(ValidatedFieldsMixin, serializers.Serializer):
     """A single entry in a ``tags`` list on note creation/update.
 
     Two mutually exclusive modes:
@@ -112,6 +117,8 @@ class TagSpecSerializer(serializers.Serializer):
         it's reused and the given ``color`` is ignored (see
         ``services.get_or_create_tags``).
     """
+
+    field_rules = {"name": "label"}
 
     id = serializers.UUIDField(required=False, allow_null=True, default=None)
     name = serializers.CharField(max_length=100, required=False, allow_blank=True, default="", trim_whitespace=True)
@@ -290,7 +297,9 @@ class CombinedMonitoringSerializer(serializers.Serializer):
         return attrs
 
 
-class StatusLabelSerializer(serializers.ModelSerializer):
+class StatusLabelSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
+    field_rules = {"name": "label"}
+
     class Meta:
         model = StatusLabel
         fields = ["id", "name", "description", "color", "organization", "location", "created_at", "updated_at"]
@@ -321,7 +330,9 @@ class StatusLabelSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class PatientStatusSerializer(serializers.ModelSerializer):
+class PatientStatusSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
+    field_rules = {"name": "label"}
+
     patient_name = serializers.CharField(source="patient.full_name", read_only=True)
     added_by_name = serializers.CharField(source="added_by.get_full_name", read_only=True, default="")
 

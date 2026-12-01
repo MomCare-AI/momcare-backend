@@ -775,12 +775,12 @@ def test_a_failed_save_leaves_the_request_pending(client, make_hospital, ready_p
         {
             "first_name": "Someone",
             "national_id": "61101-7654321-0",
-            "address_line1": "x",
-            "address_line2": "x",
-            "city": "x",
-            "state": "x",
-            "postal_code": "x",
-            "country": "x",
+            "address_line1": "House 1",
+            "address_line2": "Street 2",
+            "city": "Lahore",
+            "state": "Punjab",
+            "postal_code": "54000",
+            "country": "Pakistan",
         },
         staff,
     )

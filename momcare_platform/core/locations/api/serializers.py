@@ -2,6 +2,8 @@ from django.conf import settings
 from rest_framework import serializers
 from timezone_field.rest_framework import TimeZoneSerializerField
 
+from momcare_platform.core.common.validators import ValidatedFieldsMixin
+from momcare_platform.core.geo.addresses import StructuredAddressMixin
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.users.models import User
 
@@ -35,7 +37,7 @@ class LocationManagerField(serializers.PrimaryKeyRelatedField):
         return User.objects.filter(organization_id=organization_id, role__code__in=_MANAGER_ROLE_CODES)
 
 
-class LocationSerializer(serializers.ModelSerializer):
+class LocationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, serializers.ModelSerializer):
     """A hospital's own site — read by any hospital staff, written by
     hospital_admin only (enforced in the view).
 
@@ -43,6 +45,17 @@ class LocationSerializer(serializers.ModelSerializer):
     required on every location, no exceptions — but optional on update, so a
     partial edit that doesn't mention it leaves the existing manager alone.
     """
+
+    field_rules = {
+        "name": "org_name",
+        "email": "email",
+        "phone": "phone",
+        "address_line1": "address_line",
+        "address_line2": "address_line",
+        "city": "place",
+        "state": "place",
+        "postal_code": "postal_code",
+    }
 
     timezone = TimeZoneSerializerField(required=False)
     location_manager_name = serializers.CharField(
@@ -68,6 +81,9 @@ class LocationSerializer(serializers.ModelSerializer):
             "state",
             "postal_code",
             "country",
+            "country_code",
+            "admin1",
+            "admin2",
             "location_manager",
             "location_manager_name",
             "date_format",

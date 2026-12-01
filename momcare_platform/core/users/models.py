@@ -71,8 +71,9 @@ class User(UUIDPrimaryKeyModel, AbstractBaseUser, PermissionsMixin, AddressMixin
     )
 
     # Universal profile
-    first_name = models.CharField(_("first name"), max_length=50, blank=True)
-    last_name = models.CharField(_("last name"), max_length=50, blank=True)
+    # 60, matching the shared person-name rule (core/common/validators.py).
+    first_name = models.CharField(_("first name"), max_length=60, blank=True)
+    last_name = models.CharField(_("last name"), max_length=60, blank=True)
     phone = models.CharField(_("phone"), max_length=20, blank=True, null=True, unique=True)
     timezone = TimeZoneField(default="UTC")
     avatar = models.URLField(_("avatar"), max_length=500, blank=True)

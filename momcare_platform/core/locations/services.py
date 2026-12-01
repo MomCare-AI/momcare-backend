@@ -49,6 +49,9 @@ def ensure_default_location(organization) -> Location:
             "state": organization.state,
             "postal_code": organization.postal_code,
             "country": organization.country,
+            "country_code": organization.country_code,
+            "admin1": organization.admin1,
+            "admin2": organization.admin2,
             "location_manager": organization.owner,
         },
     )
