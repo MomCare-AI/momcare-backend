@@ -1599,10 +1599,10 @@
                 ""
               ]
             },
-            "description": "Create a patient and, optionally, her current pregnancy — ONE atomic transaction (patients/services.py::onboard_patient). If any part fails, no patient row is created.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`location` and `organization` are NEVER accepted from the client -- both are resolved server-side from the caller's own hospital, so onboarding cannot place a patient in another tenant.\n\nRequired: `first_name`. Everything else optional.\n\n`national_id` is UNIQUE PER HOSPITAL (not globally -- the same woman may legitimately hold a record at two hospitals). A duplicate within one hospital returns 400 with 'A patient with this national ID is already registered at this hospital.' Blank national ID is stored as NULL, so any number of national ID-less patients coexist fine. `phone` is deliberately NOT unique -- rural households share one number.\n\n`pregnancy.provider` / `.nurse` / `.care_manager` are the care team, one of each at a time. Each is validated three ways: the staff member must belong to YOUR hospital (another hospital's clinician fails as 'does not exist', never confirming they exist elsewhere), their actual role must match the slot (a nurse cannot fill `provider`), and they must not already be at `max_patients` capacity. All three return 400 under `pregnancy`.\n\n`consent_date` is when she agreed to be monitored — a single optional date, not an event log. A hospital recording consent on paper leaves it blank rather than inventing one.\n\nThe seven obstetric-history answers (`previous_c_section`, `previous_preeclampsia`, `previous_gestational_diabetes`, `previous_preterm_birth`, `chronic_hypertension`, `diabetes`, `multiple_pregnancy`) are plain fields ON the pregnancy. Each is `yes`/`no`/`unknown` and defaults to `unknown` — deliberately three-state, because \"not asked\" is clinically different from \"no\", and a boolean would silently turn an unknown into a negative. Note the risk model does not currently read them.\n\n`pregnancy` requires at least one of `lmp` or `edd` -- without one, gestational age cannot be derived and no reading can be interpreted.\n\n`program_enrollments` is optional and explicit; today the only valid `program_code` is `rpm` (displayed as 'Maternal Monitoring'). Omitting it opens no enrollment.\n\n`mrn` is SUPPLIED BY YOU, never generated. Hospitals arrive with their own numbering (paper files, lab slips, an older system), and a number this platform invented would become a second competing identifier for the same woman. It is optional -- leave it out and the patient simply has none (stored as NULL, so any number of MRN-less patients coexist). Uniqueness is GLOBAL and case-insensitive (unlike national ID, which is per-hospital): a duplicate returns 400 on the `mrn` field with 'A patient with this MRN already exists.'\n\nReturns 201 with the full patient detail, including `current_pregnancy` and `consents`.\n\nThere is no separate 'program enrollment' step: MomCare runs one programme, so a patient's enrol-to-discharge episode IS her pregnancy. Open a new one through 'Open New Pregnancy'; close it by setting its `status` and `outcome_date`. Address: all six fields are required -- `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country` -- stored on the Patient row itself (not a linked User) so a walk-in with no app account still has one.\n\n**Fields changed 7 Oct 2026:** `cnic` is now `national_id` (optional: not every country issues one) and `gender` no longer exists on a patient (the platform is for women). An optional `join_request` id turns this into the approval of a woman's join request -- see the next item.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.",
+            "description": "Create a patient and, optionally, her current pregnancy — ONE atomic transaction (patients/services.py::onboard_patient). If any part fails, no patient row is created.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`location` and `organization` are NEVER accepted from the client -- both are resolved server-side from the caller's own hospital, so onboarding cannot place a patient in another tenant.\n\nRequired: `first_name`. Everything else optional.\n\n`national_id` is UNIQUE PER HOSPITAL (not globally -- the same woman may legitimately hold a record at two hospitals). A duplicate within one hospital returns 400 with 'A patient with this national ID is already registered at this hospital.' Blank national ID is stored as NULL, so any number of national ID-less patients coexist fine. `phone` is deliberately NOT unique -- rural households share one number.\n\n`pregnancy.provider` / `.nurse` / `.care_manager` are the care team, one of each at a time. Each is validated three ways: the staff member must belong to YOUR hospital (another hospital's clinician fails as 'does not exist', never confirming they exist elsewhere), their actual role must match the slot (a nurse cannot fill `provider`), and they must not already be at `max_patients` capacity. All three return 400 under `pregnancy`.\n\n`consent_date` is when she agreed to be monitored — a single optional date, not an event log. A hospital recording consent on paper leaves it blank rather than inventing one.\n\nThe seven obstetric-history answers (`previous_c_section`, `previous_preeclampsia`, `previous_gestational_diabetes`, `previous_preterm_birth`, `chronic_hypertension`, `diabetes`, `multiple_pregnancy`) are plain fields ON the pregnancy. Each is `yes`/`no`/`unknown` and defaults to `unknown` — deliberately three-state, because \"not asked\" is clinically different from \"no\", and a boolean would silently turn an unknown into a negative. Note the risk model does not currently read them.\n\n`pregnancy` requires at least one of `lmp` or `edd` -- without one, gestational age cannot be derived and no reading can be interpreted.\n\n`program_enrollments` is optional and explicit; today the only valid `program_code` is `rpm` (displayed as 'Maternal Monitoring'). Omitting it opens no enrollment.\n\n`mrn` is SUPPLIED BY YOU, never generated. Hospitals arrive with their own numbering (paper files, lab slips, an older system), and a number this platform invented would become a second competing identifier for the same woman. It is optional -- leave it out and the patient simply has none (stored as NULL, so any number of MRN-less patients coexist). Uniqueness is GLOBAL and case-insensitive (unlike national ID, which is per-hospital): a duplicate returns 400 on the `mrn` field with 'A patient with this MRN already exists.'\n\nReturns 201 with the full patient detail, including `current_pregnancy` and `consents`.\n\nThere is no separate 'program enrollment' step: MomCare runs one programme, so a patient's enrol-to-discharge episode IS her pregnancy. Open a new one through 'Open New Pregnancy'; close it by setting its `status` and `outcome_date`. Address: all six fields are required -- `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country` -- stored on the Patient row itself (not a linked User) so a walk-in with no app account still has one.\n\n**Fields changed 7 Oct 2026:** `cnic` is now `national_id` (optional: not every country issues one) and `gender` no longer exists on a patient (the platform is for women). An optional `join_request` id turns this into the approval of a woman's join request -- see the next item.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.\n\n**Phase 3 (safety net):** CONTRACT CHANGE for the frontend: `date_of_birth` is now **required** (the model's age comes from it), and `first_visit_labs` is **required whenever `pregnancy` is sent** (400 under `first_visit_labs` without it; also 400 if sent without a pregnancy): `{hemoglobin (g/dL, 2-25), blood_glucose (mg/dL, 20-800), glucose_context (fasting / random / post_meal_1h / post_meal_2h / unknown), measured_at (optional, not in the future; default now)}`. They are stored as the pregnancy's first reading and become the first carried-forward values. The pregnancy block also returns `watch_until` and `on_watch` (48-hour watch).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"mrn\": \"AC-2026-0042\",\n  \"first_name\": \"Ayesha\",\n  \"last_name\": \"Bibi\",\n  \"date_of_birth\": \"1998-04-12\",\n  \"phone\": \"03001234567\",\n  \"national_id\": \"61101-1234567-8\",\n  \"blood_group\": \"O+\",\n  \"emergency_contact_name\": \"Imran Bibi\",\n  \"emergency_contact_phone\": \"03007654321\",\n  \"emergency_contact_relation\": \"husband\",\n  \"emergency_contact_email\": \"imran@example.test\",\n  \"pregnancy\": {\n    \"lmp\": \"2026-02-01\",\n    \"gravida\": 2,\n    \"para\": 1,\n    \"provider\": \"{{provider_staff_id}}\",\n    \"nurse\": \"{{nurse_staff_id}}\",\n    \"care_manager\": \"{{care_manager_staff_id}}\",\n    \"previous_c_section\": \"yes\",\n    \"previous_preeclampsia\": \"no\",\n    \"chronic_hypertension\": \"unknown\"\n  },\n  \"consent_date\": \"2026-02-10\",\n  \"address_line1\": \"House 12, Street 4\",\n  \"address_line2\": \"F-7\",\n  \"city\": \"Islamabad\",\n  \"state\": \"ICT\",\n  \"postal_code\": \"44000\",\n  \"country\": \"Pakistan\"\n}",
+              "raw": "{\n  \"mrn\": \"AC-2026-0042\",\n  \"first_name\": \"Ayesha\",\n  \"last_name\": \"Bibi\",\n  \"date_of_birth\": \"1998-04-12\",\n  \"phone\": \"03001234567\",\n  \"national_id\": \"61101-1234567-8\",\n  \"blood_group\": \"O+\",\n  \"emergency_contact_name\": \"Imran Bibi\",\n  \"emergency_contact_phone\": \"03007654321\",\n  \"emergency_contact_relation\": \"husband\",\n  \"emergency_contact_email\": \"imran@example.test\",\n  \"pregnancy\": {\n    \"lmp\": \"2026-02-01\",\n    \"gravida\": 2,\n    \"para\": 1,\n    \"provider\": \"{{provider_staff_id}}\",\n    \"nurse\": \"{{nurse_staff_id}}\",\n    \"care_manager\": \"{{care_manager_staff_id}}\",\n    \"previous_c_section\": \"yes\",\n    \"previous_preeclampsia\": \"no\",\n    \"chronic_hypertension\": \"unknown\"\n  },\n  \"consent_date\": \"2026-02-10\",\n  \"address_line1\": \"House 12, Street 4\",\n  \"address_line2\": \"F-7\",\n  \"city\": \"Islamabad\",\n  \"state\": \"ICT\",\n  \"postal_code\": \"44000\",\n  \"country\": \"Pakistan\",\n  \"first_visit_labs\": {\n    \"hemoglobin\": 10.8,\n    \"blood_glucose\": 92,\n    \"glucose_context\": \"fasting\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1633,10 +1633,10 @@
                 ""
               ]
             },
-            "description": "Save the onboarding form for a woman who asked to join -- **this save is the approval**.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nFlow: open the request (Patient Requests -> Get Patient Request), pre-fill this form from its `profile`, let staff complete the clinical fields (MRN, consent date, allergies, the optional pregnancy block...), then POST it here with `join_request` set. The request may stay pending for as long as it takes her to visit.\n\nIn one transaction: the Patient (and pregnancy, if given) is created in the branch she asked for (else the hospital's default location), her login is linked to the record and joins the hospital, the request becomes `approved`, and her other pending requests are withdrawn. Values staff send always win over her snapshot.\n\n**404** if the request is not this hospital's. **409** if it was already decided, or she has already been onboarded by another hospital. **400** for the usual form errors (for example a duplicate `national_id`), in which case nothing is created and the request stays pending.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.",
+            "description": "Save the onboarding form for a woman who asked to join -- **this save is the approval**.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nFlow: open the request (Patient Requests -> Get Patient Request), pre-fill this form from its `profile`, let staff complete the clinical fields (MRN, consent date, allergies, the optional pregnancy block...), then POST it here with `join_request` set. The request may stay pending for as long as it takes her to visit.\n\nIn one transaction: the Patient (and pregnancy, if given) is created in the branch she asked for (else the hospital's default location), her login is linked to the record and joins the hospital, the request becomes `approved`, and her other pending requests are withdrawn. Values staff send always win over her snapshot.\n\n**404** if the request is not this hospital's. **409** if it was already decided, or she has already been onboarded by another hospital. **400** for the usual form errors (for example a duplicate `national_id`), in which case nothing is created and the request stays pending.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Phase 3 (safety net):** CONTRACT CHANGE for the frontend: `date_of_birth` is now **required** (the model's age comes from it), and `first_visit_labs` is **required whenever `pregnancy` is sent** (400 under `first_visit_labs` without it; also 400 if sent without a pregnancy): `{hemoglobin (g/dL, 2-25), blood_glucose (mg/dL, 20-800), glucose_context (fasting / random / post_meal_1h / post_meal_2h / unknown), measured_at (optional, not in the future; default now)}`. They are stored as the pregnancy's first reading and become the first carried-forward values. The pregnancy block also returns `watch_until` and `on_watch` (48-hour watch).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"mrn\": \"AC-2026-0042\",\n  \"first_name\": \"Ayesha\",\n  \"last_name\": \"Bibi\",\n  \"date_of_birth\": \"1998-04-12\",\n  \"phone\": \"03001234567\",\n  \"national_id\": \"61101-1234567-8\",\n  \"blood_group\": \"O+\",\n  \"emergency_contact_name\": \"Imran Bibi\",\n  \"emergency_contact_phone\": \"03007654321\",\n  \"emergency_contact_relation\": \"husband\",\n  \"emergency_contact_email\": \"imran@example.test\",\n  \"pregnancy\": {\n    \"lmp\": \"2026-02-01\",\n    \"gravida\": 2,\n    \"para\": 1,\n    \"provider\": \"{{provider_staff_id}}\",\n    \"nurse\": \"{{nurse_staff_id}}\",\n    \"care_manager\": \"{{care_manager_staff_id}}\",\n    \"previous_c_section\": \"yes\",\n    \"previous_preeclampsia\": \"no\",\n    \"chronic_hypertension\": \"unknown\"\n  },\n  \"consent_date\": \"2026-02-10\",\n  \"address_line1\": \"House 12, Street 4\",\n  \"address_line2\": \"F-7\",\n  \"city\": \"Islamabad\",\n  \"state\": \"ICT\",\n  \"postal_code\": \"44000\",\n  \"country\": \"Pakistan\",\n  \"join_request\": \"{{patient_request_id}}\"\n}",
+              "raw": "{\n  \"mrn\": \"AC-2026-0042\",\n  \"first_name\": \"Ayesha\",\n  \"last_name\": \"Bibi\",\n  \"date_of_birth\": \"1998-04-12\",\n  \"phone\": \"03001234567\",\n  \"national_id\": \"61101-1234567-8\",\n  \"blood_group\": \"O+\",\n  \"emergency_contact_name\": \"Imran Bibi\",\n  \"emergency_contact_phone\": \"03007654321\",\n  \"emergency_contact_relation\": \"husband\",\n  \"emergency_contact_email\": \"imran@example.test\",\n  \"pregnancy\": {\n    \"lmp\": \"2026-02-01\",\n    \"gravida\": 2,\n    \"para\": 1,\n    \"provider\": \"{{provider_staff_id}}\",\n    \"nurse\": \"{{nurse_staff_id}}\",\n    \"care_manager\": \"{{care_manager_staff_id}}\",\n    \"previous_c_section\": \"yes\",\n    \"previous_preeclampsia\": \"no\",\n    \"chronic_hypertension\": \"unknown\"\n  },\n  \"consent_date\": \"2026-02-10\",\n  \"address_line1\": \"House 12, Street 4\",\n  \"address_line2\": \"F-7\",\n  \"city\": \"Islamabad\",\n  \"state\": \"ICT\",\n  \"postal_code\": \"44000\",\n  \"country\": \"Pakistan\",\n  \"join_request\": \"{{patient_request_id}}\",\n  \"first_visit_labs\": {\n    \"hemoglobin\": 10.8,\n    \"blood_glucose\": 92,\n    \"glucose_context\": \"fasting\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2141,7 +2141,7 @@
                 ""
               ]
             },
-            "description": "This hospital's alerts, newest first.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`assigned_to=me` follows CARE-TEAM ASSIGNMENT, not location: a nurse legitimately needs to see an alert for a patient outside her usual ward if she is on that patient's care team. A hospital_admin gets an honest empty list for that filter.\n\nAlerts are raised inside the request that recorded the triggering reading, not by a scheduler - a dangerous value escalates immediately.\n\nBackground (Phase 2): ordered (worst level first, then oldest) and paginated in the database; `unacknowledged` counts every open alert matching the filters, not just this page."
+            "description": "This hospital's alerts, newest first.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`assigned_to=me` follows CARE-TEAM ASSIGNMENT, not location: a nurse legitimately needs to see an alert for a patient outside her usual ward if she is on that patient's care team. A hospital_admin gets an honest empty list for that filter.\n\nAlerts are raised inside the request that recorded the triggering reading, not by a scheduler - a dangerous value escalates immediately.\n\nBackground (Phase 2): ordered (worst level first, then oldest) and paginated in the database; `unacknowledged` counts every open alert matching the filters, not just this page.\n\n**Phase 3 (safety net):** each alert has `source` (`vitals` / `symptom` / `lab` / `sos`; one live alert per pregnancy per source), `raised_during_watch` and `last_trigger_recorded_at`; new optional filter `source`. `reasons` now name the value and the guideline rule (e.g. \"Systolic blood pressure: 165 mmHg (Systolic blood pressure >= 160 mmHg)\"). A vitals alert closes as `recovered` only after the final level stays Low for 30 minutes AND 6+ consecutive readings after its newest abnormal reading; an older, late reading never closes it. Medium alerts climb on the 60/180-minute ladder, High on 5/15."
           },
           "response": []
         },
@@ -2162,7 +2162,7 @@
                 ""
               ]
             },
-            "description": "One alert with its full `events` trail - raised, notified, worsened, acknowledged, resolved, each with its tier and timestamp.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`AlertEvent` is append-only: escalation that isn't written down is escalation that never happened."
+            "description": "One alert with its full `events` trail - raised, notified, worsened, acknowledged, resolved, each with its tier and timestamp.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`AlertEvent` is append-only: escalation that isn't written down is escalation that never happened.\n\n**Phase 3 (safety net):** as List Alerts, and each event also carries `reading` (the reading behind a raise, worsen or recovery) and `rule` (the guideline rule that fired)."
           },
           "response": []
         },
@@ -2225,7 +2225,7 @@
                 ""
               ]
             },
-            "description": "Close the alert episode. Separate from acknowledging on purpose - seeing an alert and deciding it is over are two different clinical judgements.\n\nPermissions: IsAuthenticated + **IsClinician** (same reasoning as acknowledge).\n\nAn alert the patient recovered from is closed automatically by the system with `resolution=recovered` and no `resolved_by` - nobody is credited with a decision they didn't make.",
+            "description": "Close the alert episode. Separate from acknowledging on purpose - seeing an alert and deciding it is over are two different clinical judgements.\n\nPermissions: IsAuthenticated + **IsClinician** (same reasoning as acknowledge).\n\nAn alert the patient recovered from is closed automatically by the system with `resolution=recovered` and no `resolved_by` - nobody is credited with a decision they didn't make.\n\n**Phase 3 (safety net):** resolving starts a 48-hour watch on the pregnancy (`watch_until` on the pregnancy): during it any safety-net breach raises a High alert at once, telling the assigned clinician AND the clinical team together. The watch ends by itself.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"resolution\": \"handled\",\n  \"note\": \"Reviewed, BP settled after rest.\"\n}",
@@ -2255,7 +2255,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"source\": \"device\",\n  \"systolic_bp\": 118,\n  \"diastolic_bp\": 76,\n  \"heart_rate\": 82,\n  \"body_temp_f\": 98.2,\n  \"blood_glucose\": 92,\n  \"stress_score\": 3,\n  \"phys_activity_score\": 6\n}",
+              "raw": "{\n  \"source\": \"device\",\n  \"systolic_bp\": 118,\n  \"diastolic_bp\": 76,\n  \"heart_rate\": 82,\n  \"body_temp_f\": 98.2,\n  \"blood_glucose\": 92,\n  \"stress_score\": 3,\n  \"phys_activity_score\": 6,\n  \"respiratory_rate\": 16,\n  \"spo2\": 98\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2275,7 +2275,7 @@
                 ""
               ]
             },
-            "description": "Records one reading event and scores it immediately in the same request: momcare_model.predict() runs against the pregnancy's latest reading right after this save, so the response already reflects whether risk changed.\n\nEvery vital is optional -- at least one must be present, or there is nothing to record. `age` is separate from the 9 vitals used for scoring identity purposes. `hemoglobin` usually will not be present here: it comes from a monthly lab report, not a band.\n\n`source` is required: `\"device\"` if these numbers came from the wearable's own transmission, `\"manual\"` if a staff member typed them in by hand -- even if a band happens to be assigned to this pregnancy at the same time, since the two facts are independent.\n\nResponse adds `risk_changed` (bool) and `risk_level` (the new `final_risk_level`, or null if the risk level did not transition) on top of the saved reading.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Reading rules (Phase 1).** One plausibility table (see `Meta → Get Validation Rules`): systolic 50-300, diastolic 20-200, heart rate 20-250, temperature 80-115 °F, hemoglobin 2-25, glucose 20-800, scores 0-10; BP needs both halves and diastolic below systolic; `recorded_at` not in the future (5 minutes' clock-skew allowance).\n\nBackground (Phase 2): scoring, the risk assessment and any alert are written inside this request and are final when it returns. With a Redis broker configured, the AI work this reading triggers runs afterwards on a worker (`ai` queue): the week's care plan / reading advice (the care-plan screen shows \"being prepared\" / \"being updated\" meanwhile) and, only when the final risk level changed or the summary is over a day old, the AI summary (coalesced: a burst of readings for one patient costs one summary). Without a broker the same work runs inside the request, as before."
+            "description": "Records one reading event and scores it immediately in the same request: momcare_model.predict() runs against the pregnancy's latest reading right after this save, so the response already reflects whether risk changed.\n\nEvery vital is optional -- at least one must be present, or there is nothing to record. `age` is separate from the 9 vitals used for scoring identity purposes. `hemoglobin` usually will not be present here: it comes from a monthly lab report, not a band.\n\n`source` is required: `\"device\"` if these numbers came from the wearable's own transmission, `\"manual\"` if a staff member typed them in by hand -- even if a band happens to be assigned to this pregnancy at the same time, since the two facts are independent.\n\nResponse adds `risk_changed` (bool) and `risk_level` (the new `final_risk_level`, or null if the risk level did not transition) on top of the saved reading.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Reading rules (Phase 1).** One plausibility table (see `Meta → Get Validation Rules`): systolic 50-300, diastolic 20-200, heart rate 20-250, temperature 80-115 °F, hemoglobin 2-25, glucose 20-800, scores 0-10; BP needs both halves and diastolic below systolic; `recorded_at` not in the future (5 minutes' clock-skew allowance).\n\nBackground (Phase 2): scoring, the risk assessment and any alert are written inside this request and are final when it returns. With a Redis broker configured, the AI work this reading triggers runs afterwards on a worker (`ai` queue): the week's care plan / reading advice (the care-plan screen shows \"being prepared\" / \"being updated\" meanwhile) and, only when the final risk level changed or the summary is over a day old, the AI summary (coalesced: a burst of readings for one patient costs one summary). Without a broker the same work runs inside the request, as before.\n\n**Phase 3 (safety net):** New optional fields: `spo2` (50-100 %), `respiratory_rate` (4-60 /min) and `glucose_context` (`fasting` / `random` / `post_meal_1h` / `post_meal_2h` / `unknown`; only with `blood_glucose`, else 400; defaults to `unknown`, which is scored with the random bands, never the fasting ones). Temperature stays in °F. The reading just saved is scored (a backdated one gets its own row): the model with age from her date of birth and hemoglobin/glucose carried forward from the latest earlier test (hemoglobin until the next test, glucose 7 days, a glucose under 70 only 24 h), plus the guideline safety net against her effective data bounds; final level = the higher of the two. The response adds `level_changed`, `final_source` (`model` / `safety_net` / `both`) and `safety_net_level`."
           },
           "response": []
         },
@@ -2291,7 +2291,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"source\": \"manual\",\n  \"systolic_bp\": 168,\n  \"diastolic_bp\": 112,\n  \"heart_rate\": 130,\n  \"body_temp_f\": 103.0,\n  \"hemoglobin\": 6.0,\n  \"blood_glucose\": 250,\n  \"stress_score\": 9,\n  \"phys_activity_score\": 1\n}",
+              "raw": "{\n  \"source\": \"manual\",\n  \"systolic_bp\": 168,\n  \"diastolic_bp\": 112,\n  \"heart_rate\": 130,\n  \"body_temp_f\": 103.0,\n  \"hemoglobin\": 6.0,\n  \"blood_glucose\": 250,\n  \"stress_score\": 9,\n  \"phys_activity_score\": 1,\n  \"respiratory_rate\": 24,\n  \"spo2\": 94,\n  \"glucose_context\": \"random\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2311,7 +2311,7 @@
                 ""
               ]
             },
-            "description": "Same endpoint as the device example, with `source: \"manual\"` -- a nurse with a cuff and a thermometer entering numbers by hand. These particular vitals are deliberately dangerous (Hypertensive Crisis / Tachycardia / Severe Anemia / Diabetes) to demonstrate a High-risk transition and the alert it raises.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Reading rules (Phase 1).** One plausibility table (see `Meta → Get Validation Rules`): systolic 50-300, diastolic 20-200, heart rate 20-250, temperature 80-115 °F, hemoglobin 2-25, glucose 20-800, scores 0-10; BP needs both halves and diastolic below systolic; `recorded_at` not in the future (5 minutes' clock-skew allowance).\n\nBackground (Phase 2): scoring, the risk assessment and any alert are written inside this request and are final when it returns. With a Redis broker configured, the AI work this reading triggers runs afterwards on a worker (`ai` queue): the week's care plan / reading advice (the care-plan screen shows \"being prepared\" / \"being updated\" meanwhile) and, only when the final risk level changed or the summary is over a day old, the AI summary (coalesced: a burst of readings for one patient costs one summary). Without a broker the same work runs inside the request, as before."
+            "description": "Same endpoint as the device example, with `source: \"manual\"` -- a nurse with a cuff and a thermometer entering numbers by hand. These particular vitals are deliberately dangerous (Hypertensive Crisis / Tachycardia / Severe Anemia / Diabetes) to demonstrate a High-risk transition and the alert it raises.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Reading rules (Phase 1).** One plausibility table (see `Meta → Get Validation Rules`): systolic 50-300, diastolic 20-200, heart rate 20-250, temperature 80-115 °F, hemoglobin 2-25, glucose 20-800, scores 0-10; BP needs both halves and diastolic below systolic; `recorded_at` not in the future (5 minutes' clock-skew allowance).\n\nBackground (Phase 2): scoring, the risk assessment and any alert are written inside this request and are final when it returns. With a Redis broker configured, the AI work this reading triggers runs afterwards on a worker (`ai` queue): the week's care plan / reading advice (the care-plan screen shows \"being prepared\" / \"being updated\" meanwhile) and, only when the final risk level changed or the summary is over a day old, the AI summary (coalesced: a burst of readings for one patient costs one summary). Without a broker the same work runs inside the request, as before.\n\n**Phase 3 (safety net):** New optional fields: `spo2` (50-100 %), `respiratory_rate` (4-60 /min) and `glucose_context` (`fasting` / `random` / `post_meal_1h` / `post_meal_2h` / `unknown`; only with `blood_glucose`, else 400; defaults to `unknown`, which is scored with the random bands, never the fasting ones). Temperature stays in °F. The reading just saved is scored (a backdated one gets its own row): the model with age from her date of birth and hemoglobin/glucose carried forward from the latest earlier test (hemoglobin until the next test, glucose 7 days, a glucose under 70 only 24 h), plus the guideline safety net against her effective data bounds; final level = the higher of the two. The response adds `level_changed`, `final_source` (`model` / `safety_net` / `both`) and `safety_net_level`."
           },
           "response": []
         },
@@ -2340,7 +2340,7 @@
                 }
               ]
             },
-            "description": "Paginated, newest first."
+            "description": "Paginated, newest first.\n\n**Phase 3 (safety net):** each reading also carries `spo2`, `respiratory_rate` and `glucose_context` (blank when the row has no glucose)."
           },
           "response": []
         },
@@ -2595,7 +2595,7 @@
                 ""
               ]
             },
-            "description": "The single most recent reading event, or `{\"reading\": null, \"total_count\": 0}` when there isn't one yet -- deliberately never a fabricated normal-looking value."
+            "description": "The single most recent reading event, or `{\"reading\": null, \"total_count\": 0}` when there isn't one yet -- deliberately never a fabricated normal-looking value.\n\n**Phase 3 (safety net):** each reading also carries `spo2`, `respiratory_rate` and `glucose_context` (blank when the row has no glucose)."
           },
           "response": []
         },
@@ -2639,7 +2639,7 @@
                 ""
               ]
             },
-            "description": "`{ current, history }` -- a record of level *transitions*, not one row per reading. Each assessment carries: `risk_level` (the trained model's raw answer) and `final_risk_level` (what is actually acted on -- these differ only when the Africa+Medium->High rule fires); the 5 clinical categories (bp_category, heart_rate_category, temperature_category, glucose_category, hemoglobin_category); `confidence` (the model's own certainty, 0-1); `flagged_for_review` (true when confidence fell below this hospital's effective_confidence_threshold); the doctor-review fields (`review_status`, `confirmed_risk_level`, `verified_by_name`, `verified_at`); and the exact `reading` this judgement was computed from, nested inline.\n\nNote: the threshold value itself is not included here by design -- fetch it separately from Organization > Get My Organization if you need to show confidence and the threshold side by side."
+            "description": "`{ current, history }` -- a record of level *transitions*, not one row per reading. Each assessment carries: `risk_level` (the trained model's raw answer) and `final_risk_level` (what is actually acted on -- these differ only when the Africa+Medium->High rule fires); the 5 clinical categories (bp_category, heart_rate_category, temperature_category, glucose_category, hemoglobin_category); `confidence` (the model's own certainty, 0-1); `flagged_for_review` (true when confidence fell below this hospital's effective_confidence_threshold); the doctor-review fields (`review_status`, `confirmed_risk_level`, `verified_by_name`, `verified_at`); and the exact `reading` this judgement was computed from, nested inline.\n\nNote: the threshold value itself is not included here by design -- fetch it separately from Organization > Get My Organization if you need to show confidence and the threshold side by side.\n\n**Phase 3 (safety net):** one assessment per reading (every row kept). New fields on each: `model_level` (the model after the Africa+Medium rule; blank if the model could not score), `safety_net_level` (blank when nothing was checkable -- never Low), `final_source` (`model` / `safety_net` / `both`), `safety_net_reasons` (one per metric outside its normal range: `metric, label, value, unit, band, level, rule, source, bound_source, carried_forward, measured_at`), `safety_net_metrics` (per metric level, band and normal range used), `completeness` (`complete` / `partial` / `none`) and `missing_metrics`, `inputs_used` (age and where it came from; carried-forward hemoglobin/glucose with value, measured_at, reading_id), `bounds_snapshot` (the effective bounds when scored) and `level_changed`. `current` is the latest reading's assessment in clinical time (`recorded_at`). New optional filter `level_changed=true` -- the risk-review queue's own condition. The confidence flag never changes the final level."
           },
           "response": []
         },
@@ -2661,7 +2661,7 @@
                 ""
               ]
             },
-            "description": "Re-runs scoring against the latest reading without waiting for a new one -- useful after correcting a reading. Returns the new assessment (201) if the level changed, or `{\"detail\": \"No change in risk level.\", \"current\": ...}` (200) if it did not."
+            "description": "Re-runs scoring against the latest reading without waiting for a new one -- useful after correcting a reading. Returns the new assessment (201) if the level changed, or `{\"detail\": \"No change in risk level.\", \"current\": ...}` (200) if it did not.\n\n**Phase 3 (safety net):** re-scores the latest reading by `recorded_at` with the model and the safety net (see Get Risk Assessments for the new fields); a re-score of the same reading is not a new level change."
           },
           "response": []
         },
@@ -2699,7 +2699,7 @@
                 ""
               ]
             },
-            "description": "Clinicians only (provider, nurse, care_manager) -- a hospital_admin cannot review a clinical assessment. `confirmed_risk_level` is required and must be one of low/medium/high. Marks a pending assessment as reviewed -- no further action needed. Resolvable only if it needs attention: either the risk level itself is actionable (Medium/High), or the model's own confidence was below the hospital's threshold, whatever the level came out as (a flagged Low is still resolvable). Calling this on an assessment that needs neither, or one already reviewed/escalated, is a 400. The original `risk_level`/`final_risk_level` are never overwritten."
+            "description": "Clinicians only (provider, nurse, care_manager) -- a hospital_admin cannot review a clinical assessment. `confirmed_risk_level` is required and must be one of low/medium/high. Marks a pending assessment as reviewed -- no further action needed. Resolvable only if it needs attention: either the risk level itself is actionable (Medium/High), or the model's own confidence was below the hospital's threshold, whatever the level came out as (a flagged Low is still resolvable). Calling this on an assessment that needs neither, or one already reviewed/escalated, is a 400. The original `risk_level`/`final_risk_level` are never overwritten.\n\n**Phase 3 (safety net):** the risk-review queue (`GET /api/patients/?workflow=risk_review` / `low_confidence`) now lists only assessments whose final level CHANGED (`level_changed`); every row is still stored and may still be reviewed here."
           },
           "response": []
         },
@@ -2737,7 +2737,7 @@
                 ""
               ]
             },
-            "description": "Clinicians only. Marks a pending assessment as escalated -- a triage label only, no Alert side effect and no notification (MomCare's real escalation ladder is the separate Alert/AlertEvent system, which already runs independently). Same guards as Review: `confirmed_risk_level` required, only an assessment that needs attention (actionable, flagged, or both) and is still pending can be escalated."
+            "description": "Clinicians only. Marks a pending assessment as escalated -- a triage label only, no Alert side effect and no notification (MomCare's real escalation ladder is the separate Alert/AlertEvent system, which already runs independently). Same guards as Review: `confirmed_risk_level` required, only an assessment that needs attention (actionable, flagged, or both) and is still pending can be escalated.\n\n**Phase 3 (safety net):** the risk-review queue (`GET /api/patients/?workflow=risk_review` / `low_confidence`) now lists only assessments whose final level CHANGED (`level_changed`); every row is still stored and may still be reviewed here."
           },
           "response": []
         },
@@ -2772,7 +2772,31 @@
                 ""
               ]
             },
-            "description": "Review or escalate several pending assessments in one call. Each item picks its own target status, so one call can review some and escalate others. All-or-nothing: a bad `assessment_id` (not found, not accessible, already resolved, or not actionable) rolls back every write this call made."
+            "description": "Review or escalate several pending assessments in one call. Each item picks its own target status, so one call can review some and escalate others. All-or-nothing: a bad `assessment_id` (not found, not accessible, already resolved, or not actionable) rolls back every write this call made.\n\n**Phase 3 (safety net):** the risk-review queue (`GET /api/patients/?workflow=risk_review` / `low_confidence`) now lists only assessments whose final level CHANGED (`level_changed`); every row is still stored and may still be reviewed here."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Safety Net Reference",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/safety-thresholds/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "safety-thresholds",
+                ""
+              ]
+            },
+            "description": "The platform guideline table the safety net uses, with every source and how far it was verified. Public reference data like the rest of /api/meta/ (no login, no PHI).\n\nPermissions: none.\n\nRequired: nothing. Optional: nothing.\n\nResponse 200: `levels`, `overall_rule` (1 High or Medium on 2+ parameters = High; systolic and diastolic count as one blood-pressure parameter), `hemoglobin_by_trimester`, `glucose_context_metric`, `temperature_note`, `custom_bounds_rule`, `metrics` (per metric: `normal_min`, `normal_max`, `severe_low`, `severe_high`, `severe_high_operator`, `low_side_checked`, `high_side_checked`, `sources` by side, `notes`), `sources` (`key`, `citation`, `detail`, `status`: V-search / V-secondary / UNVERIFIED / builder's call) and `disclaimer` (not reviewed by an obstetrician).\n\nErrors: 429 when rate-limited (meta scope).",
+            "auth": {
+              "type": "noauth"
+            }
           },
           "response": []
         }
@@ -5289,6 +5313,206 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Data Bounds",
+      "item": [
+        {
+          "name": "List Effective Data Bounds",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/data-bounds/?patient={{patient_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "data-bounds",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "patient",
+                  "value": "{{patient_id}}"
+                }
+              ]
+            },
+            "description": "The effective normal range of every safety-net metric, with the level it came from.\n\nPermissions: any hospital staff role (hospital_admin, provider, nurse, care_manager). Patients: 403.\n\nRequired: nothing. Optional: `patient` (her bounds, applying her location's and the hospital's; hemoglobin's platform default follows her trimester) or `location`. Neither: the hospital's own level.\n\nResponse 200: `{organization, location, patient, results: [...]}`. Each item of `results`: `metric`, `label`, `unit`, `normal_min`, `normal_max` (the effective normal range; null = that side is not checked), `severe_low`, `severe_high`, `severe_high_operator` (`>=` or `>`; the platform's severe lines, which never change), `platform_normal_min`, `platform_normal_max`, `source_level` (`platform` / `organization` / `location` / `patient`), `is_custom`, `updated_at`, `updated_by_name`.\n\nErrors: 404 patient/location not in your hospital."
+          },
+          "response": []
+        },
+        {
+          "name": "List Effective Data Bounds — Location",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/data-bounds/?location={{location_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "data-bounds",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "location",
+                  "value": "{{location_id}}"
+                }
+              ]
+            },
+            "description": "Same as List Effective Data Bounds, for one location (its own bounds over the hospital's).\n\nPermissions: any hospital staff role.\n\nRequired: `location`. Optional: nothing.\n\nResponse 200: as List Effective Data Bounds.\n\nErrors: 404 location not in your hospital."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Organization Data Bounds",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/data-bounds/organization/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "data-bounds",
+                "organization",
+                ""
+              ]
+            },
+            "description": "Set or reset hospital-wide normal ranges.\n\nPermissions: hospital_admin only.\n\nRequired: `bounds` (1-11 items of `{metric, normal_min, normal_max}`) and `reason` (kept in the history, max 500).\n`metric` is one of `systolic_bp`, `diastolic_bp`, `heart_rate`, `respiratory_rate`, `body_temp_c`, `spo2`, `hemoglobin`, `glucose_fasting`, `glucose_post_meal_1h`, `glucose_post_meal_2h`, `glucose_random`.\nSend both `normal_min` and `normal_max` null to **reset** that metric to the inherited bound.\n\nA custom range must check the same sides as the platform (diastolic has no low side; hemoglobin and SpO2 have no high side -- send null there) and sit **inside the platform's severe lines** (e.g. systolic normal_min >= 90 and normal_max < 160). One refused item refuses the whole request; nothing is saved.\n\nResponse 200: the effective bounds for that level (same shape as List Effective Data Bounds) plus `changes` (the history rows this call wrote; saving identical values writes none).\n\nErrors: 400 `{bounds: {<metric>: [messages]}}` or `{reason: [...]}`; 403 wrong role; 404 not your hospital's location/patient (never 403).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bounds\": [\n    {\n      \"metric\": \"heart_rate\",\n      \"normal_min\": 50,\n      \"normal_max\": 105\n    },\n    {\n      \"metric\": \"glucose_random\",\n      \"normal_min\": 70,\n      \"normal_max\": 150\n    }\n  ],\n  \"reason\": \"Hospital protocol agreed by the obstetrics lead\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Location Data Bounds",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/data-bounds/locations/{{location_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "data-bounds",
+                "locations",
+                "{{location_id}}",
+                ""
+              ]
+            },
+            "description": "Set or reset one location's normal ranges (over the hospital's).\n\nPermissions: hospital_admin, or the manager of that very location (`location_manager`); anyone else 403.\n\nRequired: `bounds` (1-11 items of `{metric, normal_min, normal_max}`) and `reason` (kept in the history, max 500).\n`metric` is one of `systolic_bp`, `diastolic_bp`, `heart_rate`, `respiratory_rate`, `body_temp_c`, `spo2`, `hemoglobin`, `glucose_fasting`, `glucose_post_meal_1h`, `glucose_post_meal_2h`, `glucose_random`.\nSend both `normal_min` and `normal_max` null to **reset** that metric to the inherited bound.\n\nA custom range must check the same sides as the platform (diastolic has no low side; hemoglobin and SpO2 have no high side -- send null there) and sit **inside the platform's severe lines** (e.g. systolic normal_min >= 90 and normal_max < 160). One refused item refuses the whole request; nothing is saved.\n\nResponse 200: the effective bounds for that level (same shape as List Effective Data Bounds) plus `changes` (the history rows this call wrote; saving identical values writes none).\n\nErrors: 400 `{bounds: {<metric>: [messages]}}` or `{reason: [...]}`; 403 wrong role; 404 not your hospital's location/patient (never 403).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bounds\": [\n    {\n      \"metric\": \"spo2\",\n      \"normal_min\": 96,\n      \"normal_max\": null\n    }\n  ],\n  \"reason\": \"High-altitude branch: oximeters read on supplemental O2 are flagged separately\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Patient Data Bounds",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/data-bounds/patients/{{patient_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "data-bounds",
+                "patients",
+                "{{patient_id}}",
+                ""
+              ]
+            },
+            "description": "Set or reset one patient's normal ranges (over her location's and the hospital's). Takes effect on her next reading; earlier assessments keep the bounds they were scored with (`bounds_snapshot`).\n\nPermissions: provider, nurse, care_manager or hospital_admin.\n\nRequired: `bounds` (1-11 items of `{metric, normal_min, normal_max}`) and `reason` (kept in the history, max 500).\n`metric` is one of `systolic_bp`, `diastolic_bp`, `heart_rate`, `respiratory_rate`, `body_temp_c`, `spo2`, `hemoglobin`, `glucose_fasting`, `glucose_post_meal_1h`, `glucose_post_meal_2h`, `glucose_random`.\nSend both `normal_min` and `normal_max` null to **reset** that metric to the inherited bound.\n\nA custom range must check the same sides as the platform (diastolic has no low side; hemoglobin and SpO2 have no high side -- send null there) and sit **inside the platform's severe lines** (e.g. systolic normal_min >= 90 and normal_max < 160). One refused item refuses the whole request; nothing is saved.\n\nResponse 200: the effective bounds for that level (same shape as List Effective Data Bounds) plus `changes` (the history rows this call wrote; saving identical values writes none).\n\nErrors: 400 `{bounds: {<metric>: [messages]}}` or `{reason: [...]}`; 403 wrong role; 404 not your hospital's location/patient (never 403).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bounds\": [\n    {\n      \"metric\": \"systolic_bp\",\n      \"normal_min\": 95,\n      \"normal_max\": 150\n    }\n  ],\n  \"reason\": \"Known chronic hypertension, well controlled on labetalol\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Data Bound History",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/data-bounds/history/?patient={{patient_id}}&page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "data-bounds",
+                "history",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "patient",
+                  "value": "{{patient_id}}"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Append-only history of data-bound changes, newest first: who, when, old -> new, why.\n\nPermissions: any hospital staff role.\n\nRequired: nothing. Optional: `patient` or `location` (that level only), `metric`, `level` (`organization` / `location` / `patient`), `page`, `page_size`.\n\nResponse 200 (paginated envelope): each row `id, level, metric, location, location_name, patient, patient_name, old_min, old_max, new_min, new_max, reason, changed_by_name, changed_at`. A reset has `new_min`/`new_max` null.\n\nErrors: 404 patient/location not in your hospital."
+          },
+          "response": []
+        }
+      ],
+      "description": "Custom NORMAL ranges for the guideline safety net, per hospital, location (branch) or patient (decision D6). Resolution per metric: patient -> location -> organization -> platform. The platform level is the guideline table in code (Readings & Risk -> Get Safety Net Reference) and is read-only (P5). Medium and High are derived: Low inside the effective normal range, Medium outside it but inside the severe lines, High past them. Every change is kept in an append-only history."
     }
   ],
   "auth": {

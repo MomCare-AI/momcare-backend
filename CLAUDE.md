@@ -44,6 +44,7 @@ Pregnancy / Reading / Alert / RiskAssessment → pregnancy__patient__location__o
   (Pregnancy: patient__location__organization)
 Staff → user__organization
 SecondaryProvider, PatientJoinRequest, Device, OrganizationDeactivationRequest, Notification → organization
+DataBound, DataBoundChange → organization (always set; + location XOR patient for narrower levels)
 MonitoringSession, MonitoringNote, PatientStatus, PatientAnalytics → patient__organization
 ClinicalTag, StatusLabel, NoteTemplate → organization XOR location__organization (exactly one set)
 ```
@@ -59,8 +60,8 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ```bash
 uv sync
 uv run python manage.py migrate | createsuperuser | runserver
-uv run pytest [--create-db]               # full suite, real Postgres (~1800 tests, 4 skipped)
-uv run pytest momcare_platform/core -q    # faster core subset (~985)
+uv run pytest [--create-db]               # full suite, real Postgres (~2045 tests, 5 skipped)
+uv run pytest momcare_platform/core -q    # faster core subset (~1220)
 uv run ruff check . ; uv run ruff format .
 uv run mypy momcare_platform
 uv run lint-imports                       # import-linter contracts — run as standard verification
@@ -83,7 +84,9 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   imports): `predict.py::predict()` (XGBoost, Low/Medium/High, 88.4% test acc, returns `None`
   only if all 9 features missing), `clinical_categories.py` (display-only), `config.py`
   (`FEATURE_COLS` order matters, `ACTIVE_MODEL_VERSION="v1"`), artifacts in `models/artifacts/v1/`.
-  `train.py`/`evaluate.py` are dev-only (`ml-train` group). No rules-engine fallback exists.
+  `train.py`/`evaluate.py` are dev-only (`ml-train` group). `safety_net.py` (Phase 3) is the
+  guideline safety net beside the model — pure, cited table (`PLATFORM_RULES`/`SOURCES`), served by
+  `GET /api/meta/safety-thresholds/`; `flag_rate.py` + `manage.py safety_net_flag_rate --csv` measure it.
 - Dependency direction **`modules → core`** only (import-linter). `core` must not import
   `modules`: use `django.apps.apps.get_model("monitoring", "RiskAssessment")` / `importlib`
   for runtime lookups. Routes are mounted explicitly in `config/api_router.py`; the
@@ -147,19 +150,34 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   Her readings/risk are read-only too: `pregnancies/{id}/my-readings|my-readings/latest|my-vitals-summary|my-risk`
   (patient serializers hide the device id and every staff review field; staff review filters are
   ignored for her). **A patient can never record a reading** (manual entry is hospital-side), and
-  **the AI summary is staff-only**.
-- **Risk scoring**: one producer (the model). `reassess_risk()` writes **one `RiskAssessment`
-  per reading, unconditionally** (reversed 27 Sep 2026 — do not re-narrow to transitions-only),
-  fires via `post_save` signal on `VitalReading`, then calls `sync_alert_for()` in the same
-  transaction (idempotent). Postprocessing in Python: Africa+Medium → shown High
-  (`final_risk_level`; `risk_level` keeps the raw answer); confidence below
-  `Organization.effective_confidence_threshold` (default 0.800) → `flagged_for_review`.
+  **the AI summary is staff-only**. `my-risk` adds a plain `reason` sentence; rule data stays staff-side.
+- **Onboarding (Phase 3, D20)**: `POST /api/patients/` requires `date_of_birth`, and
+  `first_visit_labs` {hemoglobin, blood_glucose, glucose_context, measured_at?} whenever a pregnancy
+  is opened — stored as that pregnancy's first `VitalReading` (the first carried-forward values).
+- **Risk scoring = model plus safety net** (Phase 3, `docs/design/2026-12-01-phase-3-safety-net-design.md`).
+  `reassess_risk(pregnancy, reading)` scores **the reading just saved** (signal passes it; a backdated
+  reading gets its own row) and writes **one `RiskAssessment` per reading, unconditionally** (27 Sep
+  rule, kept by D17), then `sync_alert_for()` in the same transaction. Model: age from her **DOB**
+  (reading's `age` only if no DOB, recorded in `inputs_used`), Hb/glucose **carried forward** (Hb until
+  the next test; glucose 7 days, a value < 70 only 24 h). Africa+Medium → High gives `model_level`
+  (`risk_level` keeps the raw answer). Net: `momcare_model.safety_net.evaluate()` against effective
+  **data bounds** (patient → location → organization → platform table; custom normal ranges must sit
+  inside the platform severe lines; Medium/High derived). `final_risk_level` = max(model, net);
+  `final_source` model/safety_net/both; also `safety_net_reasons`, `bounds_snapshot`, `completeness`,
+  `missing_metrics`, `level_changed`. Confidence below the threshold → `flagged_for_review`, never
+  changes the final level. A missing value never reads as Low. `current_risk()` = latest by
+  `reading__recorded_at`. Thresholds/sources: never edit without the design doc's source table.
 - **No email for alerts or low-confidence flags** — deliberately deleted (shared Resend quota).
   Do not re-add without reading commit `da94b70`. In-portal alerts + `AlertEvent` audit remain.
 - **Alert escalation** climbs only when the sweep runs: `manage.py escalate_alerts` (Railway cron,
   every 5 min) or the beat task `alerts.escalate_due_alerts` (every minute, under `bypass_rls()`);
   both write the escalation heartbeat `/health/` reports. Idempotent, tier computed from the clock.
-  `AlertEvent` is append-only.
+  `AlertEvent` is append-only (Phase 3: events carry `reading` + `rule`). `Alert.source` =
+  vitals/symptom/lab/sos, one live alert per pregnancy **per source**; only vitals alerts follow
+  scoring. **Steady alerts (D17)**: a vitals alert closes "recovered" only after 30 min AND 6+ Low
+  readings after its newest abnormal reading (`last_trigger_recorded_at`); an older reading never
+  closes it. A carried value a clinician already handled does not re-raise. Resolving by a clinician
+  starts a **48-hour watch** (`Pregnancy.watch_until`): any measured net breach → High, tiers 1+2 told.
 - **Background jobs (Phase 2)**: start slow work only through `core/common/tasks.py::enqueue()`,
   never `task.delay()`. No broker (`REDIS_URL` unset or `memory://`, production today, local, CI,
   tests) = runs inline, as before; a real `redis://` = sent after commit to queue `default`
@@ -176,8 +194,15 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
 - **Risk review workflow**: `review_status` = pending/reviewed/escalated; `review`/`escalate`
   (label only, no Alert side effect)/`bulk-review` require `confirmed_risk_level`; gated
   `IsClinician | IsHospitalAdmin`. Needs `needs_attention` (actionable OR flagged) + pending.
+  The queues (`risk_review`/`low_confidence`, KPI counts) list only rows with `level_changed`.
   Alert acknowledge/resolve stays `IsClinician`-only. Patient deactivate/reactivate =
   `IsHospitalAdmin | IsCareManager`.
+- **Data bounds** (`modules/pregnancy/vitals/bounds.py`, `api/bound_views.py`): `GET /api/data-bounds/`
+  (`?patient=`/`?location=`; effective bounds + `source_level`/`is_custom`), `PUT /api/data-bounds/
+  organization/` (hospital_admin), `locations/{id}/` (hospital_admin or that location's manager),
+  `patients/{id}/` (clinician or hospital_admin), `GET /api/data-bounds/history/` (append-only
+  `DataBoundChange`). Both nulls = reset to inherited. Platform level is code only (P5).
+  Readings also take `spo2`, `respiratory_rate`, `glucose_context` (temperature stays °F).
 - **Workflows/Care Activities are query params on `GET /api/patients/`**, not standing
   endpoints (consolidated 26–27 Sep 2026 — do not recreate the queue endpoints):
   `?workflow=risk_review|low_confidence|care_plan_review|care_plan_missing`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder`,
@@ -185,8 +210,9 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   Combined counts: `GET /api/patients/dashboard-kpis/`; org-wide totals (always org-scoped,
   never location-narrowed): `GET /api/patients/quick-lookup-kpis/`. Condition functions live in
   `modules/pregnancy/vitals/services.py` (resolved via `importlib`) and `core/analytics/services.py`.
-  Care Activities are live stateless snapshots (no status/review). **Rejected on purpose**:
-  Out of Range (needs the deleted rules engine), Priority Patients (CMS billing-cycle score).
+  Care Activities are live stateless snapshots (no status/review). `unseen_readings` keys off
+  `Patient.last_risk_change_at` (a reading whose level CHANGED), not every reading. **Rejected on
+  purpose**: Out of Range, Priority Patients (CMS billing-cycle score).
 - **Analytics**: `PatientAnalytics(patient, period_month, monitoring_seconds)`;
   `Patient.last_monitoring_contact_at`/`last_reading_at` are plain columns. Always a full
   recompute from source, never an incremental delta; signals live in the consumer app.
@@ -200,7 +226,7 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
 - **Admin must never allow** delete of organizations, patients, pregnancies, readings,
   assessments or alerts; readings/assessments are not editable (a correction is a new reading).
 - **Clinical thresholds are unreviewed by an obstetrician** (model data, category cutoffs,
-  escalation timings). Required before real clinical use — never imply otherwise.
+  safety-net table and its builder's calls, escalation/recovery/watch timings). Required before real clinical use — never imply otherwise.
 - **Not built yet** (see the roadmap): NGO portal, super-admin console beyond AI config,
   `.claude/skills/momcare-*` content.
 
