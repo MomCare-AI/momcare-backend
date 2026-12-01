@@ -20,7 +20,7 @@ class AIProviderConfig(UUIDPrimaryKeyModel, TimeStampedModel):
     singleton_id = models.PositiveSmallIntegerField(default=1, unique=True, editable=False)
     current_model = models.CharField(
         max_length=200,
-        help_text="An OpenRouter model id, e.g. 'google/gemini-2.0-flash-001'.",
+        help_text="An OpenRouter model id, e.g. 'google/gemini-2.5-flash'.",
     )
     max_words = models.PositiveIntegerField(default=130)
 

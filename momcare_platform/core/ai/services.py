@@ -392,7 +392,7 @@ def enforce_word_limit(content: str, config: AIProviderConfig) -> str:
     return content
 
 
-def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypass: bool = False) -> None:
+def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypass: bool = False) -> bool:
     """The single entry point every trigger (patient creation, a risk-level
     change, deactivation, the periodic refresh command) calls. Best-effort:
     on any failure -- building the snapshot, the client call, or the write --
@@ -400,6 +400,9 @@ def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypa
     failure is logged, never raised, matching core.common.mail's convention.
     A clinical request (recording a reading, onboarding a patient) must
     never fail because its incidental AI summary refresh did.
+
+    Returns True only when a new summary was written, so callers that count
+    (the refresh command) report what really happened.
 
     ``use_rls_bypass`` is for refresh_ai_summaries only: a management command
     has no per-request Organization set, so it needs its own short-lived
@@ -421,7 +424,7 @@ def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypa
                     "Activate one under platform-admin AI config.",
                     patient.pk,
                 )
-                return
+                return False
             prompt = _build_prompt(
                 snapshot,
                 config,
@@ -441,7 +444,7 @@ def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypa
             max_tokens=_max_tokens_for(config.max_words),
         )
         if content is None:
-            return
+            return False
         content = enforce_word_limit(content, config)
 
         citations = _build_citations(snapshot, content)
@@ -463,6 +466,8 @@ def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypa
             )
     except Exception:
         logger.exception("generate_patient_summary() failed for patient %s", patient.pk)
+        return False
+    return True
 
 
 def regenerate_for_new_reading(risk_assessment) -> None:

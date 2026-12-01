@@ -47,14 +47,26 @@ class Command(BaseCommand):
                 .values_list("pk", flat=True),
             )
 
+        if not patient_ids:
+            self.stdout.write("No AI summary was due for a refresh.")
+            return
+
         refreshed = 0
+        failed = 0
         for patient_id in patient_ids:
             with bypass_rls():
                 patient = Patient.objects.get(pk=patient_id)
-            generate_patient_summary(patient, use_rls_bypass=True)
-            refreshed += 1
+            # generate_patient_summary() never raises; it reports whether a new
+            # summary was actually written. Counting every attempt as a success
+            # once hid a production outage (every call was rejected with 401
+            # while this command still printed "Refreshed N").
+            if generate_patient_summary(patient, use_rls_bypass=True):
+                refreshed += 1
+            else:
+                failed += 1
 
-        if refreshed:
-            self.stdout.write(self.style.SUCCESS(f"Refreshed {refreshed} AI summary(ies)."))
+        message = f"Refreshed {refreshed} AI summary(ies); {failed} failed."
+        if failed:
+            self.stderr.write(self.style.WARNING(message))
         else:
-            self.stdout.write("No AI summary was due for a refresh.")
+            self.stdout.write(self.style.SUCCESS(message))

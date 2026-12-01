@@ -14,12 +14,44 @@ from typing import NamedTuple
 import httpx
 from django.conf import settings
 from django.core.cache import cache
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
 _BASE_URL = "https://openrouter.ai/api/v1"
 _WEB_MAX_RESULTS = 5
 _CATALOG_CACHE_KEY = "ai.openrouter_client.last_known_catalog"
+# The outcome of the most recent real call, read by the health check. Kept in
+# the shared cache (the database cache in production), so a call made by the
+# ai-sweeps cron or a worker is visible to the web service too.
+LAST_CALL_CACHE_KEY = "ai.openrouter_client.last_call"
+
+
+def _record_outcome(*, ok: bool, model: str, status_code: int | None = None) -> None:
+    """Remember whether the latest call worked. Never raises: a cache hiccup
+    must not turn a good AI answer into a failure."""
+    try:
+        cache.set(
+            LAST_CALL_CACHE_KEY,
+            {"ok": ok, "model": model, "status_code": status_code, "at": timezone.now().isoformat()},
+            timeout=None,
+        )
+    except Exception:  # noqa: BLE001 - best-effort bookkeeping only
+        logger.warning("Could not record the OpenRouter call outcome in the cache", exc_info=True)
+
+
+def _status_code_of(exc: Exception) -> int | None:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code
+    return None
+
+
+def last_call_outcome() -> dict | None:
+    """The outcome of the most recent OpenRouter call, or None if none is on record."""
+    try:
+        return cache.get(LAST_CALL_CACHE_KEY)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def generate(prompt: str, *, model: str, max_tokens: int, timeout: float = 10.0) -> str | None:
@@ -48,10 +80,13 @@ def generate(prompt: str, *, model: str, max_tokens: int, timeout: float = 10.0)
             timeout=timeout,
         )
         response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"]
-    except Exception:
+        content = response.json()["choices"][0]["message"]["content"]
+    except Exception as exc:
         logger.exception("OpenRouter generate() call failed (model=%s)", model)
+        _record_outcome(ok=False, model=model, status_code=_status_code_of(exc))
         return None
+    _record_outcome(ok=True, model=model, status_code=200)
+    return content
 
 
 class Researched(NamedTuple):
@@ -91,10 +126,13 @@ def generate_researched(
             cite = annotation.get("url_citation") if isinstance(annotation, dict) else None
             if isinstance(cite, dict) and cite.get("url"):
                 citations.append({"title": str(cite.get("title") or ""), "url": str(cite["url"])})
-        return Researched(message["content"], citations)
-    except Exception:
+        result = Researched(message["content"], citations)
+    except Exception as exc:
         logger.exception("OpenRouter generate_researched() call failed (model=%s, web_search=%s)", model, web_search)
+        _record_outcome(ok=False, model=model, status_code=_status_code_of(exc))
         return None
+    _record_outcome(ok=True, model=model, status_code=200)
+    return result
 
 
 def list_available_models() -> list[dict] | None:
