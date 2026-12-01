@@ -1,6 +1,8 @@
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models
-from django.db.models.functions import Lower
+from django.db.models import Value
+from django.db.models.functions import Concat, Lower, Upper
 from django.utils.translation import gettext_lazy as _
 
 from momcare_platform.core.common.models import AddressMixin, Deactivatable, TimeStampedModel, UUIDPrimaryKeyModel
@@ -27,6 +29,12 @@ BLOOD_GROUP_CHOICES = [
     ("O+", "O+"),
     ("O-", "O−"),
 ]
+
+
+# "First Last", as patient search matches it. One definition shared by the
+# search view and the trigram index, because the index only helps a query whose
+# expression is identical to the indexed one.
+PATIENT_SEARCH_FULL_NAME = Concat("first_name", Value(" "), "last_name")
 
 
 class Patient(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStampedModel):
@@ -155,6 +163,22 @@ class Patient(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStampedModel
             models.Index(fields=["phone"]),
             models.Index(fields=["national_id"]),
             models.Index(fields=["last_name", "first_name"]),
+            # Patient search (GET /api/patients/?search=) is a set of
+            # icontains matches, which Postgres runs as
+            # UPPER(col::text) LIKE UPPER('%term%'). A B-tree cannot serve a
+            # leading wildcard; a trigram GIN index on exactly those UPPER(...)
+            # expressions can. The full-name expression must match the
+            # Concat() the view annotates, character for character, or the
+            # planner will not use it (see PATIENT_SEARCH_FULL_NAME).
+            GinIndex(
+                OpClass(Upper("first_name"), name="gin_trgm_ops"),
+                OpClass(Upper("last_name"), name="gin_trgm_ops"),
+                OpClass(Upper(PATIENT_SEARCH_FULL_NAME), name="gin_trgm_ops"),
+                OpClass(Upper("phone"), name="gin_trgm_ops"),
+                OpClass(Upper("national_id"), name="gin_trgm_ops"),
+                OpClass(Upper("mrn"), name="gin_trgm_ops"),
+                name="patient_search_trgm",
+            ),
         ]
         constraints = [
             # Scoped to the hospital, not the platform: the same woman may

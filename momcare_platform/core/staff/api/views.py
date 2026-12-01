@@ -9,7 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from momcare_platform.core.common.mail import send_staff_invitation
+from momcare_platform.core.common.mail import EmailOutcome, send_staff_invitation
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalStaff
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
@@ -139,13 +139,20 @@ class StaffListView(HospitalPortalView):
         # rather than inventing a second one: it is already single-use (the
         # token is derived partly from the password hash, so setting a
         # password invalidates it) and already time-limited.
-        email_sent = send_staff_invitation(staff.user, _set_password_url(staff.user), org)
+        outcome = send_staff_invitation(staff.user, _set_password_url(staff.user), org)
 
         # email_sent tells the portal whether to warn the admin and offer a
         # resend, rather than showing a success for an invitation that never
         # left. The account exists either way; the send is best-effort.
+        # email_status says whether it was delivered to the mail server here
+        # ("sent") or handed to the email queue ("queued", delivered by a
+        # worker seconds later) -- see core/common/mail.py.
         return Response(
-            {**StaffMemberSerializer(staff, context={"request": request}).data, "email_sent": email_sent},
+            {
+                **StaffMemberSerializer(staff, context={"request": request}).data,
+                "email_sent": bool(outcome),
+                "email_status": outcome.value,
+            },
             status=status.HTTP_201_CREATED,
         )
 
@@ -338,11 +345,17 @@ class StaffResendInviteView(StaffScopedView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        email_sent = send_staff_invitation(member.user, _set_password_url(member.user), org)
+        outcome = send_staff_invitation(member.user, _set_password_url(member.user), org)
+        detail = {
+            EmailOutcome.SENT: "Invitation sent.",
+            EmailOutcome.QUEUED: "Invitation is being sent.",
+            EmailOutcome.FAILED: "The invitation email could not be sent. Try again.",
+        }[outcome]
         return Response(
             {
-                "detail": "Invitation sent." if email_sent else "The invitation email could not be sent. Try again.",
-                "email_sent": email_sent,
+                "detail": detail,
+                "email_sent": bool(outcome),
+                "email_status": outcome.value,
                 "expires_in_hours": settings.STAFF_INVITE_TIMEOUT // 3600,
             },
             status=status.HTTP_200_OK,

@@ -6,6 +6,7 @@ and then refused.
 """
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Case, IntegerField, Value, When
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -93,17 +94,22 @@ class AlertListView(AlertScopedView):
         elif requested in dict(Alert.STATUS_CHOICES):
             queryset = queryset.filter(status=requested)
 
-        rows = sorted(
-            queryset,
-            key=lambda a: (-SEVERITY_ORDER.get(a.level, 0), a.raised_at),
+        # Ordered and paginated in the database (Phase 2): the list used to be
+        # sorted in Python, which loaded every alert the hospital ever raised
+        # to render one page of 25.
+        severity = Case(
+            *[When(level=level, then=Value(rank)) for level, rank in SEVERITY_ORDER.items()],
+            default=Value(0),
+            output_field=IntegerField(),
         )
+        ordered = queryset.annotate(_severity=severity).order_by("-_severity", "raised_at", "id")
 
         paginator = DefaultPagination()
-        page = paginator.paginate_queryset(rows, request, view=self)
+        page = paginator.paginate_queryset(ordered, request, view=self)
         body = paginator.get_paginated_response(AlertSerializer(page, many=True).data)
         # The unanswered count drives the notification badge. Derived here so
         # the portal never has to fetch the whole list to render a number.
-        body.data["unacknowledged"] = sum(1 for a in rows if a.status == Alert.STATUS_OPEN)
+        body.data["unacknowledged"] = queryset.filter(status=Alert.STATUS_OPEN).count()
         return body
 
 

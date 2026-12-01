@@ -26,7 +26,7 @@ pytestmark = pytest.mark.django_db
 
 @pytest.fixture
 def background(settings):
-    settings.CARE_PLAN_GENERATE_IN_BACKGROUND = True
+    settings.BACKGROUND_JOBS_ENABLED = True
 
 
 def current_url(patient):
@@ -166,11 +166,20 @@ def test_one_task_is_queued_per_reading_and_only_after_the_commit(
 ):
     patient = make_patient(make_hospital("Commit Hospital"))
 
-    with django_capture_on_commit_callbacks(execute=False) as callbacks:
-        add_reading(patient, MEDIUM)
+    from momcare_platform.modules.pregnancy.care_plans.tasks import process_assessment_task  # noqa: PLC0415
 
-    assert len(callbacks) == 1
-    assert fake_model.count == 0
+    with patch.object(process_assessment_task, "apply_async") as send:
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            add_reading(patient, MEDIUM)
+
+        # Nothing is sent while the reading's transaction is still open ...
+        assert send.call_count == 0
+        assert fake_model.count == 0
+        for callback in callbacks:
+            callback()
+    # ... and exactly one care plan job once it commits. (The other callback
+    # is the AI summary's, which goes to its own task.)
+    assert send.call_count == 1
 
 
 def test_if_the_queue_is_down_the_plan_is_written_straight_away_instead_of_being_lost(
@@ -179,7 +188,7 @@ def test_if_the_queue_is_down_the_plan_is_written_straight_away_instead_of_being
     patient = make_patient(make_hospital("Queue Down Hospital"))
 
     with patch(
-        "momcare_platform.modules.pregnancy.care_plans.tasks.process_assessment_task.delay",
+        "momcare_platform.modules.pregnancy.care_plans.tasks.process_assessment_task.apply_async",
         side_effect=ConnectionError("redis is down"),
     ):
         with django_capture_on_commit_callbacks(execute=True):
@@ -207,7 +216,7 @@ def test_a_failing_background_plan_never_breaks_the_reading(
 def test_with_the_setting_off_the_plan_is_written_inside_the_request(
     settings, make_hospital, make_patient, add_reading, fake_model
 ):
-    settings.CARE_PLAN_GENERATE_IN_BACKGROUND = False
+    settings.BACKGROUND_JOBS_ENABLED = False
     patient = make_patient(make_hospital("Inline Hospital"))
 
     add_reading(patient, MEDIUM)

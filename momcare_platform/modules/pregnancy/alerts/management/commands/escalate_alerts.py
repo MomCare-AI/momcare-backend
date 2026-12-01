@@ -15,7 +15,9 @@ than the shortest deadline turns a five-minute promise into a lie.
     schtasks /create /tn MomCareEscalate /sc minute /mo 1 ^
       /tr "cmd /c cd /d D:\\path\\to\\backend && uv run python manage.py escalate_alerts"
 
-Nothing schedules this automatically. If it is not scheduled, alerts are still
+With a Celery worker and beat running (Phase 2), beat runs the same sweep every
+minute as ``alerts.escalate_due_alerts`` and this cron can be removed. Without
+them nothing schedules this automatically. If it is not scheduled, alerts are still
 raised and still notify the assigned clinician - but they never climb, and an
 unanswered critical alert stays unanswered. That is a deployment step, not an
 optional extra.
@@ -28,6 +30,7 @@ ran late lands on the correct rung rather than stepping up once per missed run.
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from momcare_platform.core.common import heartbeat
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.modules.pregnancy.alerts.services import escalate_due_alerts
 
@@ -54,11 +57,13 @@ class Command(BaseCommand):
                 return
 
             moved = escalate_due_alerts(now=now)
+        # Read by /health/ ("escalation"), whether this cron or Celery beat ran it.
+        heartbeat.beat(heartbeat.ESCALATION)
 
-            if moved:
-                self.stdout.write(self.style.WARNING(f"Escalated {moved} alert(s)."))
-            else:
-                self.stdout.write("No alert was due to escalate.")
+        if moved:
+            self.stdout.write(self.style.WARNING(f"Escalated {moved} alert(s)."))
+        else:
+            self.stdout.write("No alert was due to escalate.")
 
     def _report(self, now):
         """Show the ladder without touching it - useful when tuning the policy."""

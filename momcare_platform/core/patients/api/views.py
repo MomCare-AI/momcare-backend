@@ -11,8 +11,7 @@ import uuid
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count, IntegerField, OuterRef, Prefetch, Q, Subquery, Value
-from django.db.models.functions import Concat
+from django.db.models import Case, Count, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -45,7 +44,7 @@ from momcare_platform.core.patients.api.serializers import (
     WorklistPatientSerializer,
     attach_risk_this_month,
 )
-from momcare_platform.core.patients.models import Patient, PatientJoinRequest, Pregnancy
+from momcare_platform.core.patients.models import PATIENT_SEARCH_FULL_NAME, Patient, PatientJoinRequest, Pregnancy
 from momcare_platform.core.patients.services import (
     AlreadyOnboardedError,
     OnboardingError,
@@ -299,9 +298,9 @@ class PatientListCreateView(PatientScopedView):
         if search:
             # Server-side: the client never receives rows it then filters away,
             # which would mean shipping the whole patient list to the browser.
-            queryset = queryset.annotate(
-                _full_name=Concat("first_name", Value(" "), "last_name"),
-            ).filter(
+            # PATIENT_SEARCH_FULL_NAME and these icontains lookups are what the
+            # patient_search_trgm index was built for (Phase 2).
+            queryset = queryset.annotate(_full_name=PATIENT_SEARCH_FULL_NAME).filter(
                 Q(first_name__icontains=search)
                 | Q(last_name__icontains=search)
                 | Q(_full_name__icontains=search)
@@ -551,29 +550,42 @@ class PatientWorklistView(PatientScopedView):
             latest_reading_at=Subquery(latest_reading.values("recorded_at")[:1]),
         )
 
+        # Which gaps each pregnancy has is decided in SQL, so only the gappy
+        # ones are counted and only one page of them is loaded (Phase 2: this
+        # used to build every active pregnancy's row in Python, then slice).
+        # The three conditions mirror _reasons_for() exactly; that method
+        # still writes the human-readable reasons for the page shown.
         now = timezone.now()
-        rows = []
-        for pregnancy in pregnancies:
-            reasons = self._reasons_for(pregnancy, now)
-            if not reasons:
-                continue
-            rows.append(
-                {
-                    "patient_id": pregnancy.patient_id,
-                    "pregnancy_id": pregnancy.id,
-                    "full_name": pregnancy.patient.full_name,
-                    "gestational_age": pregnancy.gestational_age_display,
-                    "reasons": reasons,
-                },
-            )
 
-        # Most gaps first - a case missing three things is more worth
-        # opening than one missing a single, possibly-explainable thing.
-        rows.sort(key=lambda r: -len(r["reasons"]))
+        def flag(condition):
+            return Case(When(condition, then=Value(1)), default=Value(0), output_field=IntegerField())
+
+        no_recent_reading = flag(
+            Q(latest_reading_at__isnull=True) | Q(latest_reading_at__lte=now - self.NO_READING_AFTER),
+        )
+        no_risk_history = flag(Q(**{field: Pregnancy.UNKNOWN for field in Pregnancy.FACTOR_FIELDS}))
+        no_lead_clinician = flag(Q(provider__isnull=True) | Q(provider__is_active=False))
+        gappy = (
+            pregnancies.annotate(_gap_count=no_recent_reading + no_risk_history + no_lead_clinician)
+            .filter(_gap_count__gt=0)
+            # Most gaps first - a case missing three things is more worth
+            # opening than one missing a single, possibly-explainable thing.
+            .order_by("-_gap_count", "created_at", "id")
+        )
 
         paginator = DefaultPagination()
-        page = paginator.paginate_queryset(rows, request, view=self)
-        return paginator.get_paginated_response(WorklistPatientSerializer(page, many=True).data)
+        page = paginator.paginate_queryset(gappy, request, view=self)
+        rows = [
+            {
+                "patient_id": pregnancy.patient_id,
+                "pregnancy_id": pregnancy.id,
+                "full_name": pregnancy.patient.full_name,
+                "gestational_age": pregnancy.gestational_age_display,
+                "reasons": self._reasons_for(pregnancy, now),
+            }
+            for pregnancy in page
+        ]
+        return paginator.get_paginated_response(WorklistPatientSerializer(rows, many=True).data)
 
     def _reasons_for(self, pregnancy, now) -> list[dict]:
         reasons = []

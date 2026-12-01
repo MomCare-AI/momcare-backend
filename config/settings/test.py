@@ -35,10 +35,13 @@ MEDIA_URL = "http://media.testserver/"
 
 # Celery
 # ------------------------------------------------------------------------------
+# Every job runs inline, whatever REDIS_URL says: the suite must never need a
+# Redis server. Tests of the queued path switch BACKGROUND_JOBS_ENABLED on and
+# capture the on-commit callbacks themselves (see core/common/tests/test_tasks.py).
+BACKGROUND_JOBS_ENABLED = False
 CELERY_TASK_ALWAYS_EAGER = True
-# Care plans are written inside the request here (a test or a dev server wants the result at once).
-CARE_PLAN_GENERATE_IN_BACKGROUND = False
 CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_BROKER_URL = "memory://"
 CELERY_RESULT_BACKEND = "cache+memory://"
 
 # NOTE: DATABASES is intentionally NOT overridden here — it stays whatever

@@ -134,7 +134,7 @@ def test_mail_helper_still_reports_failure_through_this_backend(settings):
     settings.EMAIL_BACKEND = "momcare_platform.core.common.email_backends.ResendHTTPEmailBackend"
     settings.RESEND_API_KEY = "re_test_key"
     with patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
-        assert mail._send("Subject", "Body", "doctor@example.com") is False
+        assert mail._send("Subject", "Body", "doctor@example.com") == mail.EmailOutcome.FAILED
 
 
 def test_identifies_itself_so_the_edge_does_not_block_it(backend):

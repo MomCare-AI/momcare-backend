@@ -6,11 +6,25 @@ registration or roll back an approval. Failures are logged, not raised.
 Plain text by design — these are short operational notices, they must survive
 any client, and a hospital admin on a slow connection should not be waiting on
 an HTML template.
+
+**Where it is sent from (Phase 2).** With a broker configured, each message is
+rendered here, in the request, and handed to the ``email`` queue after the
+request's transaction commits; a worker delivers it (retrying a few times with
+back-off). Without one it is sent inline, as before. Every ``send_*`` function
+returns an :class:`EmailOutcome`: ``sent`` (the mail server accepted it),
+``queued`` (handed to the email queue, not yet delivered) or ``failed``. It is
+truthy for sent *and* queued, so ``email_sent`` in an API response means "it
+left the request successfully", and ``email_status`` says which of the two.
+
+The rendered body -- which can hold a one-time code or a reset link -- sits in
+Redis only until a worker takes it; task results are not stored
+(``CELERY_TASK_IGNORE_RESULT``), so it is not kept there afterwards.
 """
 
 from __future__ import annotations
 
 import logging
+from enum import StrEnum
 
 from django.conf import settings
 from django.core.mail import send_mail
@@ -22,25 +36,53 @@ logger = logging.getLogger(__name__)
 SUPPORT_EMAIL = settings.SUPPORT_EMAIL
 
 
-def _send(subject: str, body: str, to: str) -> bool:
-    """Send one message. Returns whether it went out; never raises."""
-    if not to:
-        return False
+class EmailOutcome(StrEnum):
+    SENT = "sent"
+    QUEUED = "queued"
+    FAILED = "failed"
+
+    def __bool__(self) -> bool:
+        # Callers that only ask "did it go?" keep working: sent and queued
+        # both mean the request did its part.
+        return self is not EmailOutcome.FAILED
+
+
+def deliver_now(subject: str, body: str, to: str) -> None:
+    """Hand one message to the mail backend. Raises on failure (the worker
+    retries on that); request code goes through :func:`_send` instead."""
+    send_mail(
+        subject=subject,
+        message=body,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[to],
+        fail_silently=False,
+    )
+
+
+def _send_inline(subject: str, body: str, to: str) -> EmailOutcome:
     try:
-        send_mail(
-            subject=subject,
-            message=body,
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[to],
-            fail_silently=False,
-        )
+        deliver_now(subject, body, to)
     except Exception:  # noqa: BLE001 - mail must never break the caller
-        logger.exception("Failed to send %r to %s", subject, to)
-        return False
-    return True
+        # The subject only: the address is personal data and logs are not the
+        # place for it.
+        logger.exception("Failed to send %r", subject)
+        return EmailOutcome.FAILED
+    return EmailOutcome.SENT
 
 
-def send_application_received(user, organization) -> bool:
+def _send(subject: str, body: str, to: str) -> EmailOutcome:
+    """Send (or queue) one message. Never raises."""
+    if not to:
+        return EmailOutcome.FAILED
+    from momcare_platform.core.common.tasks import background_jobs_enabled, enqueue, send_email_task  # noqa: PLC0415
+
+    if not background_jobs_enabled():
+        return _send_inline(subject, body, to)
+    enqueue(send_email_task, subject, body, to)
+    return EmailOutcome.QUEUED
+
+
+def send_application_received(user, organization) -> EmailOutcome:
     """Confirms the application landed, and sets expectations about the wait.
 
     Also serves as a reachability check: if this never arrives, the applicant
@@ -87,7 +129,7 @@ def send_application_received(user, organization) -> bool:
     )
 
 
-def send_application_approved(user, organization) -> bool:
+def send_application_approved(user, organization) -> EmailOutcome:
     return _send(
         subject=f"MomCare: {organization.name} has been approved",
         body=(
@@ -103,7 +145,7 @@ def send_application_approved(user, organization) -> bool:
     )
 
 
-def send_application_rejected(user, organization, note: str = "") -> bool:
+def send_application_rejected(user, organization, note: str = "") -> EmailOutcome:
     reason = f"\nReviewer's note:\n{note}\n" if note else ""
     return _send(
         subject=f"MomCare: application for {organization.name} was not approved",
@@ -126,7 +168,7 @@ def _invite_hours() -> int:
     return invite_lifetime_hours()
 
 
-def send_staff_invitation(user, invite_url: str, organization) -> bool:
+def send_staff_invitation(user, invite_url: str, organization) -> EmailOutcome:
     """The invitation that activates a newly-created staff account.
 
     Carries a one-time LINK, never a password. The account already exists —
@@ -163,7 +205,7 @@ def send_staff_invitation(user, invite_url: str, organization) -> bool:
     )
 
 
-def send_password_reset(user, reset_url: str) -> bool:
+def send_password_reset(user, reset_url: str) -> EmailOutcome:
     """The link that lets somebody back into their own account.
 
     Sent to an address that may not belong to the person who asked — anyone can
@@ -189,7 +231,7 @@ def send_password_reset(user, reset_url: str) -> bool:
     )
 
 
-def send_email_otp(user, code: str) -> bool:
+def send_email_otp(user, code: str) -> EmailOutcome:
     """The six-digit code that proves a self-registered patient controls the
     address she signed up with. See ``core.users.models.EmailVerificationCode``
     for how the code itself is generated, hashed and expired."""

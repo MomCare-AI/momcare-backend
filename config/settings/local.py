@@ -1,7 +1,7 @@
 import importlib.util
 
 from .base import *  # noqa: F403
-from .base import BASE_DIR, INSTALLED_APPS, MIDDLEWARE, env
+from .base import BACKGROUND_JOBS_ENABLED, BASE_DIR, INSTALLED_APPS, MIDDLEWARE, env
 
 # Read .env file for local development (no Docker)
 # ------------------------------------------------------------------------------
@@ -70,10 +70,8 @@ if importlib.util.find_spec("django_extensions"):
 
 # Celery
 # ------------------------------------------------------------------------------
-# Run tasks synchronously in local dev (no Redis/broker required)
-CELERY_TASK_ALWAYS_EAGER = True
-# Care plans are written inside the request here (a test or a dev server wants the result at once).
-CARE_PLAN_GENERATE_IN_BACKGROUND = False
+# Without a real Redis (the .env default is memory://) every job runs inline, as
+# in production today. With REDIS_URL=redis://localhost:6379/0 jobs really queue
+# and need `celery -A config.celery_app worker -Q default,ai,email`.
+CELERY_TASK_ALWAYS_EAGER = not BACKGROUND_JOBS_ENABLED
 CELERY_TASK_EAGER_PROPAGATES = True
-# Use in-memory cache as result backend (no Redis needed locally)
-CELERY_RESULT_BACKEND = "cache+memory://"

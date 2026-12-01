@@ -3,7 +3,7 @@ import logging
 import sys
 
 from .base import *  # noqa: F403
-from .base import DATABASES, env
+from .base import DATABASES, REDIS_CONFIGURED, REDIS_SSL, REDIS_URL, REST_FRAMEWORK, _redis_db_url, env
 
 # GENERAL
 # ------------------------------------------------------------------------------
@@ -29,22 +29,65 @@ if len(sys.argv) > 1 and sys.argv[1] in {"migrate", "createcachetable"}:
     if migration_url:
         DATABASES["default"] = env.db_url_config(migration_url)
 
-DATABASES["default"]["CONN_MAX_AGE"] = env.int("CONN_MAX_AGE", default=60)
+# Connections: either Django's built-in psycopg pool (opt-in) or persistent
+# per-thread connections (CONN_MAX_AGE, the long-standing default). The two are
+# mutually exclusive -- Django refuses a pool with CONN_MAX_AGE > 0 -- so turning
+# the pool on forces CONN_MAX_AGE to 0. Each process (every Gunicorn worker,
+# every Celery child) gets its own pool, so the database must allow
+# processes x DJANGO_DB_POOL_MAX_SIZE connections. RLS is unaffected: the tenant
+# is set with SET LOCAL, which dies with the transaction, before the connection
+# goes back to the pool.
+if env.bool("DJANGO_DB_POOL", default=False):
+    DATABASES["default"]["CONN_MAX_AGE"] = 0
+    DATABASES["default"].setdefault("OPTIONS", {})["pool"] = {
+        "min_size": env.int("DJANGO_DB_POOL_MIN_SIZE", default=1),
+        "max_size": env.int("DJANGO_DB_POOL_MAX_SIZE", default=4),
+        # Seconds a request waits for a free connection before failing.
+        "timeout": env.int("DJANGO_DB_POOL_TIMEOUT", default=10),
+    }
+else:
+    DATABASES["default"]["CONN_MAX_AGE"] = env.int("CONN_MAX_AGE", default=60)
+# A persistent connection the database dropped (a Postgres restart, an idle
+# timeout on the proxy) is checked before reuse instead of failing one request.
+DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 
 # CACHES
 # ------------------------------------------------------------------------------
-# The database, not Redis. Throttle counters live in the cache, and a
-# per-process backend gives every Gunicorn worker its own copy — silently
-# multiplying every rate limit by the worker count. A shared backend keeps
-# them correct, and the database is one we already run.
+# Shared across processes either way. Throttle counters live in the cache, and a
+# per-process backend gives every Gunicorn worker its own copy -- silently
+# multiplying every rate limit by the worker count. The worker and escalation
+# heartbeats that /health/ reads live here too, so web must see what a worker
+# wrote.
 #
-# Requires `manage.py createcachetable` in the release step.
-CACHES = {
-    "default": {
-        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
-        "LOCATION": env("DJANGO_CACHE_TABLE", default="django_cache_table"),
-    },
-}
+# Redis when it is configured (no database round trip per throttled request),
+# on its own logical database (the broker's + 1) so clearing the cache can never flush the
+# broker's queue on db 0. Otherwise the database, which needs
+# `manage.py createcachetable` in the release step (still run, harmlessly, when
+# Redis is in use).
+if REDIS_CONFIGURED:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": _redis_db_url(REDIS_URL, 1),
+            "OPTIONS": {"ssl_cert_reqs": None} if REDIS_SSL else {},
+        },
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": env("DJANGO_CACHE_TABLE", default="django_cache_table"),
+        },
+    }
+
+# PROXIES
+# ------------------------------------------------------------------------------
+# Railway puts exactly one proxy in front of `web`. Without NUM_PROXIES DRF keys
+# the per-IP throttles on the whole X-Forwarded-For string, which a client can
+# forge to get a fresh bucket on every request (defeating the login limit). So
+# production defaults to 1 even when the variable was never set; base/local keep
+# None (no proxy in front of runserver or the test client).
+REST_FRAMEWORK = {**REST_FRAMEWORK, "NUM_PROXIES": env.int("DJANGO_NUM_PROXIES", default=1)}
 
 # SECURITY
 # ------------------------------------------------------------------------------

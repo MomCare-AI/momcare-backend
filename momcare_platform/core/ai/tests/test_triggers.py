@@ -104,32 +104,66 @@ def test_a_risk_level_change_triggers_a_regeneration(make_hospital):
     assert AISummary.objects.get(patient=patient).content == "Risk just went High."
 
 
-def test_a_reading_that_does_not_change_the_risk_level_still_triggers_a_regeneration(make_hospital):
-    """Reversed from the original "level unchanged -> skip" design: real
-    usage showed a patient can have several consecutive readings at the
-    same level, and every one is still new information (a new reading
-    date, new latest_readings values) that a stale, un-regenerated
-    summary would hide from the patient overview screen."""
-    hospital = make_hospital("Risk Unchanged Hospital")
+def _onboard_with_summary(hospital, first_name, *, risk_level, generated_hours_ago=0):
     with patch("momcare_platform.core.ai.openrouter_client.generate", return_value="Enrollment summary."):
         patient = onboard_patient(
             organization=hospital.org,
-            patient_data={"first_name": "Nida", "last_name": "Chaudhry"},
+            patient_data={"first_name": first_name, "last_name": "Chaudhry"},
             pregnancy_data={"lmp": timezone.now().date() - timedelta(weeks=20)},
         )
-    pregnancy = patient.current_pregnancy
-    AISummary.objects.filter(patient=patient).update(risk_level_at_generation=RiskAssessment.LEVEL_LOW)
+    AISummary.objects.filter(patient=patient).update(
+        risk_level_at_generation=risk_level,
+        generated_at=timezone.now() - timedelta(hours=generated_hours_ago),
+    )
+    return patient
 
-    with patch(
-        "momcare_platform.core.ai.openrouter_client.generate",
-        return_value="Still low, but freshly regenerated.",
-    ) as mock_generate:
-        VitalReading.objects.create(
-            pregnancy=pregnancy,
-            recorded_at=timezone.now(),
-            source=VitalReading.SOURCE_MANUAL,
-            **LOW_VITALS,
-        )
+
+def _low_reading(pregnancy):
+    return VitalReading.objects.create(
+        pregnancy=pregnancy,
+        recorded_at=timezone.now(),
+        source=VitalReading.SOURCE_MANUAL,
+        **LOW_VITALS,
+    )
+
+
+def test_a_reading_at_the_same_risk_level_does_not_regenerate_a_fresh_summary(make_hospital):
+    """Phase 2 debounce: re-narrowed from "every reading" (one paid AI call per
+    reading inside the request). Same final level + a summary under a day old =
+    no call; the 4-hourly refresh sweep still keeps it current."""
+    patient = _onboard_with_summary(make_hospital("Risk Unchanged Hospital"), "Nida", risk_level="low")
+
+    with patch("momcare_platform.core.ai.openrouter_client.generate", return_value="Should not run.") as mock_generate:
+        _low_reading(patient.current_pregnancy)
+
+    assert not mock_generate.called
+    assert AISummary.objects.get(patient=patient).content == "Enrollment summary."
+
+
+def test_a_reading_at_the_same_level_regenerates_a_summary_older_than_a_day(make_hospital):
+    patient = _onboard_with_summary(
+        make_hospital("Risk Unchanged Stale Hospital"), "Sana", risk_level="low", generated_hours_ago=25
+    )
+
+    with patch("momcare_platform.core.ai.openrouter_client.generate", return_value="Daily refresh.") as mock_generate:
+        _low_reading(patient.current_pregnancy)
 
     assert mock_generate.called
-    assert AISummary.objects.get(patient=patient).content == "Still low, but freshly regenerated."
+    assert AISummary.objects.get(patient=patient).content == "Daily refresh."
+
+
+def test_reviewing_an_assessment_does_not_regenerate_the_summary(make_hospital):
+    """Signals fire on create only: a review saves the same RiskAssessment row
+    again (review_status, confirmed level) and used to re-run the AI each time."""
+    patient = _onboard_with_summary(make_hospital("Review Save Hospital"), "Amna", risk_level="high")
+    reading = _low_reading(patient.current_pregnancy)  # low != high: regenerates once
+    assessment = RiskAssessment.objects.get(reading=reading)
+    AISummary.objects.filter(patient=patient).update(risk_level_at_generation="", content="Before review.")
+
+    with patch("momcare_platform.core.ai.openrouter_client.generate", return_value="Should not run.") as mock_generate:
+        assessment.review_status = RiskAssessment.REVIEW_REVIEWED
+        assessment.confirmed_risk_level = RiskAssessment.LEVEL_LOW
+        assessment.save()
+
+    assert not mock_generate.called
+    assert AISummary.objects.get(patient=patient).content == "Before review."

@@ -69,3 +69,18 @@ class StableOrderingFilter(OrderingFilter):
         if not any(field.lstrip("-") == "id" for field in ordering):
             ordering.append("id")
         return ordering
+
+
+class CataloguePagination(DefaultPagination):
+    """For a hospital's curated catalogues (clinical tags, status labels, note
+    templates), which the portal loads whole to fill a picker.
+
+    They used to return every row unpaginated. They now page like everything
+    else -- same envelope, so ``count`` and ``results`` are where they were --
+    but with a page large enough that a picker reading only ``results`` still
+    gets the whole catalogue in practice, and a hard cap so one request can
+    never be a full-table read.
+    """
+
+    page_size = 200
+    max_page_size = 500

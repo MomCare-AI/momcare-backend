@@ -17,7 +17,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.common.pagination import CataloguePagination, DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalStaff, user_role_code
 from momcare_platform.core.common.scoping import (
     OrganizationScopedQuerysetMixin,
@@ -411,7 +411,17 @@ class MonitoringNoteEnhanceView(APIView):
         return Response({"enhanced_text": enhanced})
 
 
-class ClinicalTagListCreateView(APIView):
+class CatalogueListMixin:
+    """The three catalogue lists page through ``CataloguePagination`` (Phase 2:
+    they returned every row). Same ``count``/``results`` keys as before."""
+
+    def catalogue_page(self, queryset, serializer_class, request):
+        paginator = CataloguePagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        return paginator.get_paginated_response(serializer_class(page, many=True).data)
+
+
+class ClinicalTagListCreateView(CatalogueListMixin, APIView):
     """List: any hospital-side role (powers the tag picker). Create: hospital
     admins only -- a tag, even a location-scoped one, is shared configuration
     used across every note that references it, so adding one is a
@@ -437,8 +447,7 @@ class ClinicalTagListCreateView(APIView):
         location_id = request.query_params.get("location_id")
         if location_id:
             tags = tags.filter(location_id=location_id)
-        serializer = ClinicalTagSerializer(tags, many=True)
-        return Response({"count": len(serializer.data), "results": serializer.data})
+        return self.catalogue_page(tags.order_by("name", "id"), ClinicalTagSerializer, request)
 
     def post(self, request):
         org, error = self.hospital_or_error(request)
@@ -557,7 +566,7 @@ def visible_note_templates(request, org):
     return qs.distinct()
 
 
-class NoteTemplateListCreateView(APIView):
+class NoteTemplateListCreateView(CatalogueListMixin, APIView):
     """List: any hospital-side role (powers the template picker -- content is
     copied client-side into a new note, MomCare never records which template
     a note came from, same as the reference implementation). Create: hospital
@@ -581,8 +590,7 @@ class NoteTemplateListCreateView(APIView):
         location_id = request.query_params.get("location_id")
         if location_id:
             templates = templates.filter(location_id=location_id)
-        serializer = NoteTemplateSerializer(templates, many=True)
-        return Response({"count": len(serializer.data), "results": serializer.data})
+        return self.catalogue_page(templates.order_by("title", "id"), NoteTemplateSerializer, request)
 
     def post(self, request):
         org, error = self.hospital_or_error(request)
@@ -700,7 +708,7 @@ def visible_status_labels(request, org):
     return qs.distinct()
 
 
-class StatusLabelListCreateView(APIView):
+class StatusLabelListCreateView(CatalogueListMixin, APIView):
     """List: any hospital-side role (powers the status picker). Create:
     hospital admins only -- same reasoning as ``ClinicalTagListCreateView``:
     the catalogue is shared configuration, curating it is a deliberate admin
@@ -725,8 +733,7 @@ class StatusLabelListCreateView(APIView):
         location_id = request.query_params.get("location_id")
         if location_id:
             labels = labels.filter(location_id=location_id)
-        serializer = StatusLabelSerializer(labels, many=True)
-        return Response({"count": len(serializer.data), "results": serializer.data})
+        return self.catalogue_page(labels.order_by("name", "id"), StatusLabelSerializer, request)
 
     def post(self, request):
         org, error = self.hospital_or_error(request)

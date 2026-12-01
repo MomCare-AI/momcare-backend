@@ -48,6 +48,7 @@ DJANGO_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django.contrib.admin",
+    "django.contrib.postgres",
     "django.forms",
 ]
 THIRD_PARTY_APPS = [
@@ -273,38 +274,103 @@ LOGGING = {
     },
 }
 
-REDIS_URL = env("REDIS_URL", default="redis://redis:6379/0")
+# Redis and background jobs
+# ------------------------------------------------------------------------------
+# Only a real redis:// or rediss:// URL counts as "configured". Production has no
+# Redis yet (REDIS_URL unset) and local/CI use "memory://"; in both cases every
+# job runs inline in the process that asked for it, exactly as before Phase 2.
+# The old default ("redis://redis:6379/0", a docker-compose host this project
+# never runs) made a missing variable look like a configured broker.
+REDIS_URL = env("REDIS_URL", default="")
+REDIS_CONFIGURED = REDIS_URL.startswith(("redis://", "rediss://"))
 REDIS_SSL = REDIS_URL.startswith("rediss://")
+# The single switch read by core/common/tasks.py::enqueue(). On whenever a real
+# Redis is configured; DJANGO_BACKGROUND_JOBS=false is a kill switch that puts
+# every job back inline (a broken worker, an incident) without removing Redis.
+# It can never be on without Redis: a job queued to nowhere is a job lost.
+BACKGROUND_JOBS_ENABLED = REDIS_CONFIGURED and env.bool("DJANGO_BACKGROUND_JOBS", default=True)
+
+
+def _redis_db_url(url: str, offset: int) -> str:
+    """The same server, on the URL's own logical database plus ``offset``.
+    The broker uses the URL as given (offset 0; Railway's URL names no
+    database, so db 0) and the cache the next one up, so a cache clear (Django's
+    RedisCache.clear() is FLUSHDB) can never wipe the broker's queued jobs."""
+    from urllib.parse import urlsplit, urlunsplit  # noqa: PLC0415
+
+    parts = urlsplit(url)
+    base = int(parts.path.strip("/") or 0)
+    return urlunsplit((parts.scheme, parts.netloc, f"/{base + offset}", parts.query, parts.fragment))
+
 
 # Celery
 # ------------------------------------------------------------------------------
 if USE_TZ:
     CELERY_TIMEZONE = TIME_ZONE
-CELERY_BROKER_URL = REDIS_URL
-# A reading that needs a care plan saves at once and the plan is written by a Celery worker
-# (the live web search takes 10-20 s). On by default ONLY when REDIS_URL is set (a queue exists);
-# otherwise, or when set to "false", the plan is written inside the request. A worker must be
-# running whenever it is on.
-CARE_PLAN_GENERATE_IN_BACKGROUND = env.bool(
-    "CARE_PLAN_GENERATE_IN_BACKGROUND", default=bool(env("REDIS_URL", default=""))
-)
+CELERY_BROKER_URL = _redis_db_url(REDIS_URL, 0) if REDIS_CONFIGURED else "memory://"
 CELERY_BROKER_USE_SSL = {"ssl_cert_reqs": ssl.CERT_NONE} if REDIS_SSL else None
-CELERY_RESULT_BACKEND = REDIS_URL
+CELERY_RESULT_BACKEND = CELERY_BROKER_URL if REDIS_CONFIGURED else "cache+memory://"
 CELERY_REDIS_BACKEND_USE_SSL = CELERY_BROKER_USE_SSL
-CELERY_RESULT_EXTENDED = True
+# Nothing reads a task's return value, and a stored result (with RESULT_EXTENDED,
+# its arguments too) would keep email bodies -- one-time codes, reset links -- in
+# Redis for a day. Every task's outcome is in the worker log instead.
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_RESULT_EXTENDED = False
 CELERY_RESULT_BACKEND_ALWAYS_RETRY = True
 CELERY_RESULT_BACKEND_MAX_RETRIES = 10
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
-# TODO: set to whatever value is adequate in your circumstances
+# The care plan (two live web searches, 10-20 s) is the longest per-item job;
+# the sweeps set their own, longer limits on the task itself.
 CELERY_TASK_TIME_LIMIT = 5 * 60
-# TODO: set to whatever value is adequate in your circumstances
-CELERY_TASK_SOFT_TIME_LIMIT = 60
-CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+CELERY_TASK_SOFT_TIME_LIMIT = 2 * 60
+# A job is acknowledged only after it finished, so a worker killed by a redeploy
+# hands its job back instead of losing it. Every task here is idempotent.
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+# Three queues so a slow AI backlog never delays a sign-in code:
+#   default -- escalation, heartbeats, token cleanup (fast, clinical-clock work)
+#   ai      -- AI summaries, care plans and reading advice, the AI sweeps
+#   email   -- every transactional email
+CELERY_TASK_DEFAULT_QUEUE = "default"
+CELERY_TASK_ROUTES = {
+    "ai.*": {"queue": "ai"},
+    "care_plans.*": {"queue": "ai"},
+    "email.*": {"queue": "email"},
+}
+# The schedule lives in code (one reviewed source), and beat keeps its own
+# bookkeeping in a local file: no database tables, no grants for the restricted
+# role, nothing to edit by hand in Django admin. A lost file only means beat
+# starts its intervals afresh after a redeploy.
+CELERY_BEAT_SCHEDULER = env("CELERY_BEAT_SCHEDULER", default="celery.beat:PersistentScheduler")
+CELERY_BEAT_SCHEDULE = {
+    # The tightest escalation deadline is five minutes, so the clock must tick
+    # every minute (Railway's cron could only manage every five).
+    "escalate-alerts": {"task": "alerts.escalate_due_alerts", "schedule": 60.0},
+    # Proves a worker on the default queue is consuming; read by /health/.
+    "worker-heartbeat": {"task": "common.heartbeat", "schedule": 60.0},
+    # The run_ai_sweeps logic: care plan sweep, then the AI summary refresh.
+    "ai-sweeps": {"task": "care_plans.run_ai_sweeps", "schedule": 15 * 60.0},
+    # simplejwt's blacklist grows with every rotation; daily is plenty.
+    "flush-expired-tokens": {"task": "common.flush_expired_tokens", "schedule": 24 * 60 * 60.0},
+}
 CELERY_WORKER_SEND_TASK_EVENTS = True
 CELERY_TASK_SEND_SENT_EVENT = True
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+# Kept for the window between this deploy and the worker: a broker connection
+# failure while queuing falls back to running the job inline (see enqueue()),
+# so it should fail fast rather than hang a request for Celery's default retries.
+CELERY_BROKER_CONNECTION_TIMEOUT = 2
+CELERY_BROKER_TRANSPORT_OPTIONS = {"max_retries": 1, "interval_start": 0, "interval_step": 0.5}
+
+# How often a new reading may regenerate a patient's AI summary when her final
+# risk level did not change (see core.ai.services.summary_due_after_reading).
+MOMCARE_AI_SUMMARY_READING_REFRESH_HOURS = env.int("DJANGO_MOMCARE_AI_SUMMARY_READING_REFRESH_HOURS", default=24)
+# How long a queued summary job collects further readings for the same patient
+# before it runs, so a burst of readings costs one AI call, not one per reading.
+MOMCARE_AI_SUMMARY_COALESCE_SECONDS = env.int("DJANGO_MOMCARE_AI_SUMMARY_COALESCE_SECONDS", default=60)
 
 # django-rest-framework
 # -------------------------------------------------------------------------------

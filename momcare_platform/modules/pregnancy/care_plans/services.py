@@ -18,7 +18,6 @@ from copy import deepcopy
 from datetime import datetime, time, timedelta
 from typing import NamedTuple
 
-from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -34,6 +33,7 @@ from momcare_platform.core.common.obstetrics import (
     trimester_for,
 )
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.patients.models import Patient, Pregnancy
 
 from .guardrails import (
@@ -669,28 +669,19 @@ def process_assessment_by_id(assessment_id) -> None:
 
 
 def schedule_for_assessment(assessment) -> None:
-    """The post-save hook. With ``CARE_PLAN_GENERATE_IN_BACKGROUND`` the reading is saved
-    first and a Celery worker writes the plan after the commit (so it never waits on the
-    model); otherwise the plan is written right here. Never raises."""
-    if not settings.CARE_PLAN_GENERATE_IN_BACKGROUND:
-        generate_for_assessment(assessment)
-        return
-    assessment_id = str(assessment.pk)
+    """The post-save hook (new assessments only -- see signals.py). Writing or
+    updating the week's plan and the reading advice means live AI calls, so
+    with a broker the reading is saved first and the ``care_plans.process_assessment``
+    job (``ai`` queue) does it after the commit; without one it is done right
+    here, as before Phase 2. Never raises. The dispatch is
+    ``core.common.tasks.enqueue``, which also runs the job inline if the broker
+    is down at that moment -- better a slow reading than a patient with no plan."""
+    from momcare_platform.modules.pregnancy.care_plans.tasks import process_assessment_task  # noqa: PLC0415
 
-    def enqueue() -> None:
-        from momcare_platform.modules.pregnancy.care_plans.tasks import process_assessment_task  # noqa: PLC0415
-
-        try:
-            process_assessment_task.delay(assessment_id)
-        except Exception:
-            # No broker: better a slow reading than a patient with no plan.
-            logger.exception("could not queue the care plan for assessment %s; writing it now", assessment_id)
-            try:
-                process_assessment_by_id(assessment_id)
-            except Exception:
-                logger.exception("care plan generation failed for assessment %s", assessment_id)
-
-    transaction.on_commit(enqueue)
+    try:
+        enqueue(process_assessment_task, str(assessment.pk), inline=lambda: generate_for_assessment(assessment))
+    except Exception:
+        logger.exception("care plan generation failed for assessment %s", assessment.pk)
 
 
 def _latest_assessment(pregnancy: Pregnancy):

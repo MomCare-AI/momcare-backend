@@ -3,10 +3,12 @@ import json
 import logging
 import re
 from contextlib import nullcontext
+from datetime import timedelta
 from decimal import Decimal
 
 from django.apps import apps as django_apps
 from django.conf import settings
+from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
@@ -15,6 +17,7 @@ from momcare_platform.core.ai.models import AIProviderConfig, AISummary, AISumma
 from momcare_platform.core.analytics.models import PatientAnalytics
 from momcare_platform.core.common.formatting import humanize_days_ago
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.tasks import background_jobs_enabled, enqueue
 from momcare_platform.core.monitoring.services import format_duration
 from momcare_platform.core.patients.models import Patient
 
@@ -470,20 +473,107 @@ def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypa
     return True
 
 
+def summary_due_after_reading(patient_id, final_risk_level: str | None) -> bool:
+    """The reading-trigger debounce (Phase 2): a new reading regenerates the
+    summary only when it would say something materially different --
+
+    - there is no summary yet, or
+    - her **final** risk level (the level acted on, after the Africa+Medium
+      rule) differs from the level the summary was written at, or
+    - the summary is older than ``MOMCARE_AI_SUMMARY_READING_REFRESH_HOURS``
+      (default 24: "once a day").
+
+    This re-narrows the September "every reading" rule on purpose. Every reading
+    meant one paid AI call inside the request; a band sending readings every few
+    minutes would mean hundreds a day per patient. The staleness that rule fixed
+    (new values not shown) is still bounded: the 4-hourly refresh sweep rewrites
+    any summary older than ``MOMCARE_AI_SUMMARY_REFRESH_HOURS``, and the latest
+    readings themselves are shown live beside the summary.
+    """
+    summary = (
+        AISummary.objects.filter(patient_id=patient_id).values("risk_level_at_generation", "generated_at").first()
+    )
+    if summary is None:
+        return True
+    if (summary["risk_level_at_generation"] or "") != (final_risk_level or ""):
+        return True
+    cutoff = timezone.now() - timedelta(hours=settings.MOMCARE_AI_SUMMARY_READING_REFRESH_HOURS)
+    return summary["generated_at"] is None or summary["generated_at"] < cutoff
+
+
+def _pending_key(patient_id) -> str:
+    return f"ai-summary-pending:{patient_id}"
+
+
+def schedule_patient_summary(patient, *, deactivated: bool = False) -> None:
+    """Every trigger's way in. Never raises.
+
+    No broker: written right here, inline, as before Phase 2.
+
+    Broker: one ``ai.generate_summary`` job, sent after the commit. A reading's
+    job waits ``MOMCARE_AI_SUMMARY_COALESCE_SECONDS`` and is **coalesced per
+    patient**: while one is pending (a cache key), further readings queue
+    nothing -- the pending job reads her latest data when it runs, so it covers
+    them all. The deactivation summary is never coalesced: it is the one that
+    freezes her record, and must not be swallowed by a pending reading job
+    (which, running later, sees she is inactive and skips).
+    """
+    from momcare_platform.core.ai.tasks import generate_summary_task  # noqa: PLC0415
+
+    if not background_jobs_enabled():
+        generate_patient_summary(patient, deactivated=deactivated)
+        return
+
+    patient_id = str(patient.pk)
+    if deactivated:
+        enqueue(generate_summary_task, patient_id, True)
+        return
+
+    def queue_once() -> None:
+        try:
+            first = cache.add(_pending_key(patient_id), 1, settings.MOMCARE_AI_SUMMARY_COALESCE_SECONDS + 300)
+        except Exception:  # noqa: BLE001 - a cache outage must not cost her the summary
+            first = True
+        if first:
+            enqueue(
+                generate_summary_task,
+                patient_id,
+                False,
+                countdown=settings.MOMCARE_AI_SUMMARY_COALESCE_SECONDS,
+                on_commit=False,
+            )
+
+    # The coalescing key is taken only once the reading is committed: a
+    # rolled-back request must not leave a key that blocks the next reading.
+    transaction.on_commit(queue_once)
+
+
+def run_queued_summary(patient_id, deactivated: bool = False) -> bool:
+    """The worker side of :func:`schedule_patient_summary`. A worker has no
+    request and no hospital, so -- like the refresh sweep -- it reads and writes
+    under its own short ``bypass_rls()`` scopes, for this one patient only."""
+    try:
+        cache.delete(_pending_key(patient_id))  # a reading arriving from now on queues a fresh job
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not clear the pending-summary key for patient %s", patient_id)
+    with bypass_rls():
+        patient = Patient.objects.filter(pk=patient_id).first()
+    if patient is None:
+        return False
+    if not deactivated and not patient.is_active:
+        # Deactivated after this job was queued: her summary was frozen by the
+        # deactivation job and must not be unfrozen by a late reading job.
+        return False
+    return generate_patient_summary(patient, deactivated=deactivated, use_rls_bypass=True)
+
+
 def regenerate_for_new_reading(risk_assessment) -> None:
     """Connected to RiskAssessment's post_save in AiConfig.ready() (see
-    apps.py) -- fires on every reading (reassess_risk() writes one row per
-    reading, unconditionally), and regenerates the summary every time,
-    regardless of whether the risk level actually moved.
+    apps.py), for **new** assessments only -- a review save (review_status,
+    confirmed_risk_level) is not a new reading and triggers nothing.
 
-    Reversed from the original "only regenerate if the level changed"
-    design -- real usage showed a patient can have several consecutive
-    readings at the same level (e.g. stays "high" across many readings),
-    and every one of those is still new information (a new reading date,
-    a new latest_readings value, a new monitoring-time total) that
-    deserves to be reflected in what's shown. "only on level change" left
-    the summary visibly stale on the patient overview screen even though
-    real, newer readings had already come in.
+    Debounced by :func:`summary_due_after_reading` and, with a broker,
+    coalesced per patient by :func:`schedule_patient_summary`.
 
     Skips a deactivated patient entirely: her summary was frozen on purpose
     by the deactivation trigger's own closing-line fork, and a late-arriving
@@ -493,7 +583,9 @@ def regenerate_for_new_reading(risk_assessment) -> None:
     patient_id = risk_assessment.pregnancy.patient_id
     if not Patient.objects.filter(pk=patient_id, is_active=True).exists():
         return
-    generate_patient_summary(risk_assessment.pregnancy.patient)
+    if not summary_due_after_reading(patient_id, risk_assessment.final_risk_level):
+        return
+    schedule_patient_summary(risk_assessment.pregnancy.patient)
 
 
 def _lock_scope(resource_kind: str, organization_id) -> None:

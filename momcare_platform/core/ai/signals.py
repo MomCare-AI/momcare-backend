@@ -28,4 +28,8 @@ def on_risk_assessment_saved(sender, instance, created, **kwargs):
     resolution this depends on."""
     from momcare_platform.core.ai.services import regenerate_for_new_reading  # noqa: PLC0415
 
+    # New readings only. A review (review_status, confirmed_risk_level) saves
+    # the same row again; before Phase 2 that re-ran the AI on every review.
+    if not created:
+        return
     regenerate_for_new_reading(instance)
