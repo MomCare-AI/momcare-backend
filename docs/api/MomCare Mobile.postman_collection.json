@@ -11,40 +11,18 @@
       "item": [
         {
           "name": "Login",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "if (pm.response.code === 200) {",
-                  "  const data = pm.response.json();",
-                  "  if (data.access) { pm.collectionVariables.set('access_token', data.access); }",
-                  "}"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
           "request": {
-            "auth": {
-              "type": "noauth"
-            },
             "method": "POST",
             "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              },
               {
                 "key": "Content-Type",
                 "value": "application/json"
               }
             ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"patient@example.test\",\n  \"password\": \"ChangeMe!2026\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
             "url": {
               "raw": "{{base_url}}/api/auth/login/",
               "host": [
@@ -57,29 +35,51 @@
                 ""
               ]
             },
-            "description": "Sign in with **email + password**. No auth required.\n\nEmail is deliberately the only accepted identifier. Phone sign-in was built and then removed: a phone number has no single global format, so the same number reaches the API as `+923001234567`, `0300 1234567` or `03001234567` depending on who typed it, and an exact-match lookup authenticates only the one spelling stored at signup. Matching them properly means normalising every number to E.164, which needs a country to interpret a bare national number against — a guess the platform cannot safely make. Email has one worldwide format and no such ambiguity.\n\n`User.phone` is still collected for staff and patients — it is contact information, not a credential.\n\n**Responses**\n- **200** — `access` token in the body, refresh token in an HttpOnly cookie.\n- **400** — email or password missing.\n- **401** — wrong password, unknown address, or a deactivated account. Byte-for-byte the same response in every case, so it cannot be used to discover who has an account here.\n- **403** — credentials were right, but the hospital is pending/rejected/suspended (`org_status` says which); or, for a self-registered patient specifically, her email is not yet confirmed (`requires_email_verification: true` — see Patient Signup > Verify Email).\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header — even for the right password — until the window passes. A successful sign-in clears the count."
+            "description": "Sign in with **email + password** and receive both tokens in the body. No auth required.\n\n**Headers:** `X-Client-Type: mobile` (without it the refresh token goes into a browser cookie instead).\n\n**Required:** `email`, `password`.\n**Optional (shown in My Sessions):** `device_name` (≤100 chars, e.g. \"Ayesha's Pixel 7\"), `platform` (`android`/`ios`/`other`), `app_version` (e.g. `1.0.0`).\n\n**Response 200:** `{access, refresh, user}`; no cookie is set. `access` lives 1 hour, `refresh` 30 days.\n\n**Errors:** 400 email or password missing; 401 wrong credentials (same answer for an unknown address); 403 hospital not cleared (`org_status`) or, for a self-registered patient, email not yet confirmed (`requires_email_verification: true`); 429 too many failed attempts.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"patient@example.test\",\n  \"password\": \"ChangeMe!2026\",\n  \"device_name\": \"Ayesha's Pixel 7\",\n  \"platform\": \"android\",\n  \"app_version\": \"1.0.0\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
           },
-          "response": []
-        },
-        {
-          "name": "Refresh",
+          "response": [],
           "event": [
             {
               "listen": "test",
               "script": {
+                "type": "text/javascript",
                 "exec": [
                   "if (pm.response.code === 200) {",
                   "  const data = pm.response.json();",
                   "  if (data.access) { pm.collectionVariables.set('access_token', data.access); }",
+                  "  if (data.refresh) { pm.collectionVariables.set('refresh_token', data.refresh); }",
                   "}"
-                ],
-                "type": "text/javascript"
+                ]
               }
             }
-          ],
+          ]
+        },
+        {
+          "name": "Refresh",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
               "raw": "{{base_url}}/api/auth/refresh/",
               "host": [
@@ -92,15 +92,51 @@
                 ""
               ]
             },
-            "description": "Reads the HttpOnly refresh cookie set by Login and issues a new access token. Re-reads the user's current role/hospital fresh each time, so a staff member moved to a different hospital does not keep acting as the old one until the refresh token itself expires.\n\n**Phase 1.** The hospital's status is checked here too: a suspended, rejected or deactivated hospital gets **403** `{detail, org_status}` and the refresh cookie is cleared. Every authenticated request also checks it (cached up to 30 s), answering **401** `{detail, org_status, code: \"organization_access_denied\"}`."
+            "description": "Exchange the refresh token for a **new pair** (rotation). No access token needed.\n\n**Headers:** `X-Client-Type: mobile`.\n\n**Required:** `refresh` — the newest refresh token you hold.\n**Optional:** `app_version` — updates the session's app version after an app update.\n\n**Response 200:** `{access, refresh}`. Replace both stored tokens; the old refresh token is now spent.\n\n**Errors:** 400 no `refresh` in the body; 401/403 `{detail, code: \"token_not_valid\"}` for an expired, revoked or already-used token. **An already-used token signs the whole session out** (replay detection), so the newest token stops working too — sign in again. A web (cookie) token cannot be refreshed here. 403 `{detail, org_status}` if her hospital was suspended since sign-in.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh\": \"{{refresh_token}}\",\n  \"app_version\": \"1.0.0\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
           },
-          "response": []
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.access) { pm.collectionVariables.set('access_token', data.access); }",
+                  "  if (data.refresh) { pm.collectionVariables.set('refresh_token', data.refresh); }",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Logout",
           "request": {
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
               "raw": "{{base_url}}/api/auth/logout/",
               "host": [
@@ -113,7 +149,16 @@
                 ""
               ]
             },
-            "description": "Blacklists the current refresh token and clears the cookie."
+            "description": "Sign this device out: blacklists the refresh token and ends its session (its access tokens stop working too).\n\n**Headers:** `X-Client-Type: mobile`, `Authorization: Bearer {{access_token}}`.\n\n**Permissions:** any signed-in user.\n\n**Required:** none. **Optional:** `refresh` — the stored refresh token (send it when you have it).\n\n**Response 200:** `{detail: \"Logged out.\"}`. Delete both stored tokens.\n\n**Errors:** 401 access token missing or expired (refresh first, or just delete the tokens).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh\": \"{{refresh_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           },
           "response": []
         },
@@ -134,7 +179,7 @@
                 ""
               ]
             },
-            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Patient accounts also get:** `patient_id` and `pregnancy_id` (null until a hospital onboards her / a pregnancy is opened) and `profile_complete` -- false means show the profile form (My Profile). Staff accounts get none of these three keys."
+            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Patient accounts also get:** `patient_id` and `pregnancy_id` (null until a hospital onboards her / a pregnancy is opened) and `profile_complete` -- false means show the profile form (My Profile). Staff accounts get none of these three keys.\n\n**Phase 4:** the response also carries `language` (`en`/`ur`), changed with Update My Language."
           },
           "response": []
         },
@@ -221,7 +266,7 @@
                 ""
               ]
             },
-            "description": "Step 1 of the password-reset flow. Names match Neuro_RPM's own auth endpoints exactly (forgot-password -> verify-reset-token -> reset-password), not an arbitrary MomCare scheme.\n\nPermissions: AllowAny.\n\nRequired: `email`.\n\nAlways answers 200 with the same generic message whether or not the address belongs to an account -- anything else turns this into a way to discover who works at which hospital, and for a clinical system that list is worth protecting. A deactivated account gets no email at all (deactivation is how access is withdrawn; a reset link would hand it back), but the response still looks identical from the outside.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header — even for the right password — until the window passes. A successful sign-in clears the count.\n\nBackground (Phase 2): with a Redis broker configured the email is handed to the `email` queue after the request commits and delivered by a worker seconds later (retried up to 4 times); without one it is sent inside the request, as before. The response is the same either way."
+            "description": "Step 1 of the password-reset flow. Names match Neuro_RPM's own auth endpoints exactly (forgot-password -> verify-reset-token -> reset-password), not an arbitrary MomCare scheme.\n\nPermissions: AllowAny.\n\nRequired: `email`.\n\nAlways answers 200 with the same generic message whether or not the address belongs to an account -- anything else turns this into a way to discover who works at which hospital, and for a clinical system that list is worth protecting. A deactivated account gets no email at all (deactivation is how access is withdrawn; a reset link would hand it back), but the response still looks identical from the outside.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header — even for the right password — until the window passes. A successful sign-in clears the count.\n\nBackground (Phase 2): with a Redis broker configured the email is handed to the `email` queue after the request commits and delivered by a worker seconds later (retried up to 4 times); without one it is sent inside the request, as before. The response is the same either way.\n\n**Phase 4:** for a patient account the email's link opens the app (`<MOMCARE_MOBILE_APP_LINK_BASE>reset-password?uid=…&token=…`, default `momcare://`), with the web link kept underneath as a fallback. The app passes `uid` and `token` to Verify Reset Token / Reset Password. Staff emails keep the web link only."
           },
           "response": []
         },
@@ -300,8 +345,44 @@
             "description": "Step 2 -- sets a new password using the emailed link.\n\nPermissions: AllowAny.\n\nRequired: `uid`, `token` (from the emailed link), `new_password` (Django's validators). The token is Django's own reset token: signed rather than stored, derived from the user's current password hash, so it stops working the moment it's used or the password changes any other way -- single-use without a table of live tokens sitting in the database waiting to be stolen.\n\nRevokes every outstanding refresh token for the account on success, same as Change Password.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header — even for the right password — until the window passes. A successful sign-in clears the count."
           },
           "response": []
+        },
+        {
+          "name": "Update My Language",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/me/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me",
+                ""
+              ]
+            },
+            "description": "Set the signed-in user's language preference. Only `language` can be changed here; any other key answers 400 (names, phone and address have their own endpoints).\n\n**Permissions:** any signed-in user.\n\n**Required:** `language` — `en` or `ur`.\n\n**Response 200:** the same body as Me, with the new `language`.\n\n**Errors:** 400 unsupported language or a field that cannot be changed here; 401 not signed in.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"ur\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
         }
-      ]
+      ],
+      "description": "Mobile token mode (Phase 4, proposal P6). Every request in this folder sends `X-Client-Type: mobile`: tokens travel in the JSON body instead of the web portal's HttpOnly cookie. The header changes only how tokens are delivered, never what the account may do. Store both tokens in secure storage (`flutter_secure_storage`); on a 401, call Refresh once, then retry; if Refresh fails, sign in again.\n\nThe refresh token lives 30 days (`DJANGO_MOBILE_REFRESH_TOKEN_DAYS`) and is **rotated on every refresh**: always keep the newest one. Sending an older one again is treated as theft and signs the whole session out (RFC 9700 §4.14.2)."
     },
     {
       "name": "Patient Signup",
@@ -344,23 +425,13 @@
         },
         {
           "name": "Verify Email",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "if (pm.response.code === 200) {",
-                  "  const data = pm.response.json();",
-                  "  if (data.access) { pm.collectionVariables.set('access_token', data.access); }",
-                  "}"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
           "request": {
             "method": "POST",
             "header": [
+              {
+                "key": "X-Client-Type",
+                "value": "mobile"
+              },
               {
                 "key": "Content-Type",
                 "value": "application/json"
@@ -379,18 +450,36 @@
                 ""
               ]
             },
-            "description": "The second half of signup. **No auth required** — she has no token yet; this is what produces her first one.\n\nSubmit the six-digit code emailed to her along with `Sign Up`. On success, sets `is_email_verified=True` and returns real tokens — she's finally signed in.\n\n**400 for every failure case** — wrong code, expired (15 minutes), already used, or exhausted (5 wrong attempts invalidates the code entirely, even to the right one afterward) — all the same generic message. Which one it was is not information worth handing to whoever is submitting codes, same reasoning as `Login`'s wrong-password-vs-unknown-email answer.\n\nIf the code expired or never arrived, use **Resend Verification Code** for a fresh one.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header — even for the right password — until the window passes. A successful sign-in clears the count.",
+            "description": "The second half of signup: confirm the six-digit code emailed at Sign Up, and receive her first tokens. No auth required.\n\n**Headers:** `X-Client-Type: mobile` (tokens in the body, no cookie).\n\n**Required:** `email`, `code`. **Optional:** `device_name`, `platform`, `app_version` (as in Login).\n\n**Response 200:** `{detail, access, refresh, user}`.\n\n**Errors:** 400 for every failure (wrong, expired, used or exhausted code; no such pending account) with the same generic message; 400 email or code missing.\n\n**Phase 4:** the verification email also carries an app link (`<MOMCARE_MOBILE_APP_LINK_BASE>verify-email?email=…&code=…`) that opens the app with the code filled in.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"ayesha@example.test\",\n  \"code\": \"123456\"\n}",
+              "raw": "{\n  \"email\": \"ayesha@example.test\",\n  \"code\": \"123456\",\n  \"device_name\": \"Ayesha's Pixel 7\",\n  \"platform\": \"android\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
+            },
+            "auth": {
+              "type": "noauth"
             }
           },
-          "response": []
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const data = pm.response.json();",
+                  "  if (data.access) { pm.collectionVariables.set('access_token', data.access); }",
+                  "  if (data.refresh) { pm.collectionVariables.set('refresh_token', data.refresh); }",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Resend Verification Code",
@@ -1182,6 +1271,208 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "App",
+      "item": [
+        {
+          "name": "Get App Config",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-App-Version",
+                "value": "1.0.0"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/app/config/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "app",
+                "config",
+                ""
+              ]
+            },
+            "description": "Versions and feature switches for the patient app. **Public** (no auth).\n\n**Optional header:** `X-App-Version: 1.0.0` — the app's own version; fills `update_required` / `update_available`.\n\n**Response 200:** `minimum_supported_version`, `latest_version`, `update_required` (true = block and ask for an update; null when no/unreadable `X-App-Version`), `update_available`, `features` (every switch listed, true/false: `band_pairing`, `sos`, `ngo_band_application`, `documents`, `family_alerts`, `symptom_reports`), `languages` (`[{code, name}]`), `consent_text_versions` (current wording version per consent purpose — send it back in Update My Consent), `mobile_refresh_token_days`.\n\nValues come from server settings (`DJANGO_MOMCARE_APP_MIN_SUPPORTED_VERSION`, `DJANGO_MOMCARE_APP_LATEST_VERSION`, `DJANGO_MOMCARE_APP_FEATURES_ENABLED`).",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "What the app reads on launch, before or after sign-in."
+    },
+    {
+      "name": "My Consents",
+      "item": [
+        {
+          "name": "List My Consents",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-consents/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-consents",
+                ""
+              ]
+            },
+            "description": "Her current answer for every purpose.\n\n**Permissions:** patient accounts only.\n\n**Response 200:** `{count, results}` — always all four purposes. Each item: `purpose`, `label`, `status` (`granted` / `withdrawn` / `not_recorded`), `granted` (boolean — a feature runs only when true), `text_version` (wording she agreed to), `current_text_version`, `changed_at`, `recorded_via` (`patient_app` / `staff`), `recorded_by` (`{id, name, role_code}`).\n\n**Errors:** 401 not signed in; 403 not a patient account."
+          },
+          "response": []
+        },
+        {
+          "name": "Update My Consent",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-consents/family_alerts/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-consents",
+                "family_alerts",
+                ""
+              ]
+            },
+            "description": "Grant or withdraw one purpose. The purpose is the last path segment (`family_alerts`, `ngo_band_programme`, `emergency_location`, `document_storage`). `PATCH` works the same.\n\n**Permissions:** patient accounts only, for herself.\n\n**Required:** `status` — `granted` or `withdrawn`.\n**Optional:** `text_version` — the wording version the app showed (from Get App Config's `consent_text_versions`); defaults to the current one.\n\n**Response 200:** the purpose's new state (as in List My Consents) plus `changed` (false when the same answer and wording were already recorded — no history row is added then).\n\n**Errors:** 400 bad `status` or unknown `text_version`; 404 unknown purpose; 401; 403 not a patient.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"granted\",\n  \"text_version\": \"2026-12-01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Her per-purpose consents (decision D22): `family_alerts`, `ngo_band_programme`, `emergency_location`, `document_storage`. Each is asked separately, dated, and can be withdrawn; the matching feature stays off without it. Works before a hospital has enrolled her (the NGO band programme is open then); once a hospital onboards her, that hospital sees these too. The general enrolment consent is separate (the hospital's `consent_date`)."
+    },
+    {
+      "name": "My Sessions",
+      "item": [
+        {
+          "name": "List My Sessions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/auth/sessions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "sessions",
+                ""
+              ]
+            },
+            "description": "The devices signed in to this account, most recently used first (paginated envelope).\n\n**Permissions:** any signed-in user (staff, hospital admin, patient, platform admin).\n\n**Optional query:** `include_revoked=true` also lists ended sessions (with when and why); `page`, `page_size`.\n\n**Response 200:** `{count, page, page_size, total_pages, next, previous, results}`. Each session: `id`, `client_type` (web/mobile), `device_name`, `platform` (android/ios/web/other), `app_version`, `user_agent`, `created_at`, `last_used_at`, `expires_at`, `is_active`, `is_current` (the session of the access token making this call), `revoked_at`, `revoked_reason` (`logout`, `revoked_by_user`, `signed_out_everywhere`, `password_changed`, `refresh_token_replayed`, `organization_access_denied`).\n\n**Errors:** 401 not signed in, or this session was signed out."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_auth_session_id = ((b.results || []).filter(r => !r.is_current)[0] || (b.results || [])[0] || {}).id;",
+                  "  if (v_auth_session_id) {",
+                  "    pm.collectionVariables.set('auth_session_id', v_auth_session_id);",
+                  "    try { pm.environment.set('auth_session_id', v_auth_session_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Revoke Session",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/auth/sessions/{{auth_session_id}}/revoke/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "sessions",
+                "{{auth_session_id}}",
+                "revoke",
+                ""
+              ]
+            },
+            "description": "Sign one device out: its refresh token is blacklisted at once and its access tokens stop working on their next request.\n\n**Permissions:** any signed-in user, for their **own** sessions only.\n\n**Required:** the session `id` in the path (from List My Sessions). No body.\n\n**Response 200:** `{detail, session}` (`session` as in List My Sessions, now with `revoked_at` and `revoked_reason: revoked_by_user`). Revoking an already-ended session answers 200 with \"This session was already signed out.\"\n\n**Errors:** 404 no such session for this account (another user's session is 404, never 403); 401 not signed in."
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke All Sessions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/sessions/revoke-all/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "sessions",
+                "revoke-all",
+                ""
+              ]
+            },
+            "description": "Sign out everywhere. By default this device is signed out too; send `keep_current: true` for \"sign out of all other devices\".\n\n**Permissions:** any signed-in user, own sessions only.\n\n**Optional:** `keep_current` (boolean, default false).\n\n**Response 200:** `{detail, revoked, kept_current}` (`revoked` = how many sessions ended).\n\n**Errors:** 400 `keep_current` not a boolean; 401 not signed in.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"keep_current\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "A **session** is one signed-in device: one refresh-token family, started by Login (or Verify Email) and kept through every Refresh. Always the caller's own sessions only; any other id answers **404**.\n\nA refresh token that was already used (rotated) and is presented again ends its whole session (replay detection, RFC 9700 §4.14.2); a password change or reset ends every session."
     }
   ],
   "auth": {
@@ -1293,6 +1584,14 @@
     },
     {
       "key": "preference_id",
+      "value": ""
+    },
+    {
+      "key": "refresh_token",
+      "value": ""
+    },
+    {
+      "key": "auth_session_id",
       "value": ""
     }
   ]

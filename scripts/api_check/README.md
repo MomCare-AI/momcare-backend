@@ -33,5 +33,7 @@ judge. On a fresh database (1 Dec 2026: 149 ok) the 4xx that remain are correct 
   refer to.
 - **AI calls without an OpenRouter key locally:** Enhance Note Wording, Create/Review Summary
   Template answer 503; Update AI Config answers 400 (the model list cannot be fetched).
+- **Sessions (Phase 4):** Revoke All Sessions answers 401 in both collections — the run signs in once
+  per role, and Revoke Session just before it ended that only session.
 - **Example data tied to a generated plan:** Create Care Plan Adjustment names a food (`oats`) that
   the generated plan may not contain.

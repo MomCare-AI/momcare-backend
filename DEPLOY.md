@@ -273,6 +273,10 @@ browsers before others, which makes it look intermittent rather than broken.
 | Variable | Value |
 |---|---|
 | `DJANGO_MOMCARE_STRICT_ONBOARDING` | `true` once the portal's onboarding form sends `date_of_birth` and `first_visit_labs` (Phase 3). Default in production: off, so the live form keeps working. |
+| `DJANGO_MOBILE_REFRESH_TOKEN_DAYS` | Life of a patient-app refresh token, sliding on every refresh (Phase 4). Default `30`. |
+| `DJANGO_MOMCARE_MOBILE_APP_LINK_BASE` | Where links in **patient** emails (password reset, email confirmation) open: `momcare://` (default) or a universal link such as `https://momcare.solutions/app/`. Empty = web link only. Staff emails always use `DJANGO_FRONTEND_URL`. |
+| `DJANGO_MOMCARE_APP_MIN_SUPPORTED_VERSION` / `DJANGO_MOMCARE_APP_LATEST_VERSION` | Served by `GET /api/app/config/`; below the minimum the app must update. Default `1.0.0` / `1.0.0`. |
+| `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`). Default: none. Switch one on only after its backend phase ships. |
 | `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. |
 | `DJANGO_THROTTLE_AUTH_SENSITIVE` / `DJANGO_THROTTLE_AUTH_LOGIN` / `DJANGO_THROTTLE_META` | Per-IP rates, default `10/min` / `30/min` / `120/min` (Phase 1). Keyed on the client address DRF trusts after `DJANGO_NUM_PROXIES` proxies. |
 | `DJANGO_NUM_PROXIES` | Proxies in front of `web`. **Production defaults to `1`** (Railway's one edge proxy) since Phase 2, so the per-IP throttles cannot be dodged with a forged `X-Forwarded-For` even if this was never set. Raise it only if a CDN is added in front. |

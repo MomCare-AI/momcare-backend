@@ -47,6 +47,8 @@ SecondaryProvider, PatientJoinRequest, Device, OrganizationDeactivationRequest, 
 DataBound, DataBoundChange → organization (always set; + location XOR patient for narrower levels)
 MonitoringSession, MonitoringNote, PatientStatus, PatientAnalytics → patient__organization
 ClinicalTag, StatusLabel, NoteTemplate → organization XOR location__organization (exactly one set)
+PatientConsent, PatientConsentEvent → organization (= patient's hospital; NULL before enrolment)
+AuthSession → user only, NO RLS (not tenant data; every query filters user=request.user)
 ```
 Only exception: `platform_admin`'s views are cross-tenant by design and run in `bypass_rls()`
 (same sanctioned path as `escalate_alerts` and Django admin).
@@ -101,6 +103,22 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
 - **Login is email + password only.** Never re-add phone/username/identifier login (built,
   proven broken — 1 of 8 phone formats worked — reverted 15 Sep 2026). Phone is still collected
   as contact info: **convert blank → `NULL`** (`User.phone` is unique; `""` twice = IntegrityError).
+- **Sessions & mobile tokens** (Phase 4, `docs/design/2026-12-01-phase-4-mobile-auth-design.md`):
+  `X-Client-Type: mobile` puts the refresh token in the body (login, verify-email, refresh,
+  logout) instead of the cookie, 30-day life; it never changes permissions. **The web cookie
+  flow must stay exactly as it is** (live portal). Every login is an `AuthSession` (= refresh-token
+  family, `sid` claim in every token; `core/users/sessions.py`); a refresh token that is not the
+  family's `current_jti` is a **replay and revokes the session** (RFC 9700 §4.14.2). Access tokens
+  of a revoked session are refused per request (`TenantAwareJWTAuthentication`). Password
+  change/reset revokes every session. Mint tokens only through `sessions.start_session/rotate`.
+- **Consents (D22)**: `PatientConsent` (current answer per purpose) + append-only
+  `PatientConsentEvent`; keyed on her `user` and/or `patient`; pre-enrolment rows (org NULL) are
+  linked to her hospital by `onboard_from_join_request`. Any feature that shares her data
+  (family alerts, NGO band programme, emergency location, documents) must check
+  `core/patients/consents.py::has_consent(user_or_patient, purpose)` first — never-asked = no.
+  `Patient.consent_date` stays the general enrolment consent.
+- **Patient emails open the app**: reset and email-verification links use
+  `MOMCARE_MOBILE_APP_LINK_BASE` (`core/common/links.py`); staff emails/invites keep `FRONTEND_URL`.
 - **Staff are invited, never given a password by an admin** (passwordless account,
   `requires_password_reset=True`, emailed one-time link). Keeps alert acknowledgement provable.
 - **Region is derived, never asked**: `core/common/regions.py::region_for_country(country_code)` —

@@ -46,6 +46,14 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     ],
     "Create Care Plan Note": [("care_plan_note_id", "b.notes && b.notes.length && b.notes[b.notes.length - 1].id")],
     "Send Request to Hospital": [("patient_request_id", "b.id")],
+    # Always overwritten (a session id from another account would only be a
+    # 404), preferring a session other than the one running the collection.
+    "List My Sessions": [
+        (
+            "auth_session_id",
+            "((b.results || []).filter(r => !r.is_current)[0] || (b.results || [])[0] || {}).id",
+        )
+    ],
 }
 # List requests that fill an id only when it is still empty (first row).
 LISTS: dict[str, list[tuple[str, str]]] = {
