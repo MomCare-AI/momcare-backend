@@ -13,7 +13,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | Phase | Name | Size | Status | Design doc | Plan |
 |---|---|---|---|---|---|
 | 0 | Baseline repair: AI back online, Railway check, docs | S | In review | `2026-12-01-phase-0-baseline-repair-design.md` | in the design doc |
-| 1 | Validation and security hardening | M | Not started | — | — |
+| 1 | Validation and security hardening | M | In review | `2026-12-01-phase-1-validation-security-design.md` | in the design doc |
 | 2 | Background jobs and request-path cleanup | M | Not started | — | — |
 | 3 | Data bounds, clinical safety net and steady alerts (risk engine v2) | L | Not started | — | — |
 | 4 | Mobile app foundations: authentication, sessions, consents | M | Not started | — | — |

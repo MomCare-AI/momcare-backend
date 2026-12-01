@@ -263,9 +263,25 @@ browsers before others, which makes it look intermittent rather than broken.
 | Variable | Value |
 |---|---|
 | `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. |
+| `DJANGO_THROTTLE_AUTH_SENSITIVE` / `DJANGO_THROTTLE_AUTH_LOGIN` / `DJANGO_THROTTLE_META` | Per-IP rates, default `10/min` / `30/min` / `120/min` (Phase 1). Need `DJANGO_NUM_PROXIES` set correctly or every client shares (or forges) one bucket. |
+| `DJANGO_LOGIN_FAILURE_LIMIT` / `DJANGO_LOGIN_FAILURE_WINDOW_SECONDS` | Failed logins per email per window, default 5 / 900. |
+| `DJANGO_STAFF_INVITE_TIMEOUT_HOURS` | Staff invitation link lifetime, default 72 (the email quotes it). |
+| `DJANGO_SIGNED_FILE_URL_MAX_AGE_SECONDS` | Signed private-file link lifetime, default 900. |
+| `DJANGO_ORG_STATUS_CACHE_SECONDS` | How long a hospital's status is cached for the per-request check, default 30. |
 | `DJANGO_STORAGE_*` | Object storage. **Not required to boot** — the app falls back to local disk and logs a warning. Uploaded staff photos will not survive a redeploy until this is set. |
 
 ---
+
+## Phase 1 deploy notes
+
+- The release step's `migrate` loads ISO countries/subdivisions and backfills `country_code`; any
+  country text with no ISO match is printed in the release log. Re-list later with
+  `python manage.py load_admin_areas --report-unmatched`.
+- Districts for every country (optional, one-off, needs outbound access to geonames.org):
+  `python manage.py load_admin_areas --geonames-admin1 https://download.geonames.org/export/dump/admin1CodesASCII.txt --geonames-admin2 https://download.geonames.org/export/dump/admin2Codes.txt`
+  (GeoNames data is CC BY 4.0: keep the attribution the admin-areas endpoint returns).
+- The Procfile's gunicorn access log now prints the path only (`%(U)s`). If Railway's start command
+  is set in the dashboard rather than taken from the Procfile, copy the `--access-logformat` there.
 
 ## First deploy, in order
 

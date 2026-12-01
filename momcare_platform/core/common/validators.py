@@ -37,6 +37,7 @@ from decimal import Decimal
 from typing import Any, ClassVar
 
 from django.core.exceptions import ValidationError
+from django.core.validators import EmailValidator
 from django.utils import timezone
 
 # ── Characters ───────────────────────────────────────────────────────────────
@@ -330,7 +331,12 @@ class ValidatedFieldsMixin:
             if field is None or field.read_only:
                 continue
             target = getattr(field, "child", None) or field
-            target.validators = [*target.validators, RULE_VALIDATORS[rule]]
+            existing = target.validators
+            if rule == "email":
+                # P4 is stricter than Django's EmailValidator; keeping both
+                # gave two messages for one mistake.
+                existing = [val for val in existing if not isinstance(val, EmailValidator)]
+            target.validators = [*existing, RULE_VALIDATORS[rule]]
         return fields
 
     def to_internal_value(self, data):

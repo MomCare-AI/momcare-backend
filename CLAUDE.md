@@ -27,8 +27,12 @@ Every tenant-owned model carries an `organization` column (directly or via `Loca
   role (NOBYPASSRLS, no DDL); `MIGRATION_DATABASE_URL` for `migrate`/`createcachetable`
   (switched by command-name detection in `config/settings/production.py`, not the Procfile).
   Local/test use one `BYPASSRLS` role, so RLS isn't exercised by normal runs — use
-  `scripts/verify_rls.py`. `TenantAwareJWTAuthentication` (`core/users/api/auth.py`) resolves
-  identity under RLS.
+  `scripts/verify_rls.py`. `TenantAwareJWTAuthentication` (`core/common/jwt_auth.py`) resolves
+  identity under RLS, and (Phase 1) refuses a suspended/rejected/inactive hospital on every request
+  (401, cached `ORG_STATUS_CACHE_SECONDS`, cleared on `Organization.save()`); refresh refuses it too (403).
+- `bypass_rls()` restores the previous `app.rls_bypass` on exit — `SET LOCAL` survives a released
+  savepoint, so without the restore a bypass inside a request leaked to the rest of it (fixed Phase 1).
+  Uniqueness probes that must see every hospital (email, phone, employee id) run in it and return a bool only.
 - `Patient` has **both** `location__organization` (the scoping path) and a direct `organization`
   FK (for per-hospital national-ID uniqueness across branches). Do not "simplify" it away.
 - Scope **before** lookup; cross-tenant reads return **404, never 403**.
@@ -55,7 +59,7 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ```bash
 uv sync
 uv run python manage.py migrate | createsuperuser | runserver
-uv run pytest [--create-db]               # full suite, real Postgres (~1617 tests, 4 skipped)
+uv run pytest [--create-db]               # full suite, real Postgres (~1800 tests, 4 skipped)
 uv run pytest momcare_platform/core -q    # faster core subset (~985)
 uv run ruff check . ; uv run ruff format .
 uv run mypy momcare_platform
@@ -66,7 +70,7 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
 
 ## Architecture
 - `momcare_platform/core/` — `common` (no models: base classes, permissions, scoping, gating,
-  middleware), `users`, `organization`, `locations`, `staff`, `patients`, `monitoring`
+  middleware, validators), `geo` (countries/admin areas reference data, Phase 1), `users`, `organization`, `locations`, `staff`, `patients`, `monitoring`
   (app_label **`clinical_notes`**), `analytics`, `ai` (OpenRouter client, patient AI summary,
   summary templates, provider config; default model `google/gemini-2.5-flash`), `platform_admin`
   (no models; its API is the AI-config endpoints under `/api/platform-admin/ai-config/…`; the
@@ -96,9 +100,29 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   as contact info: **convert blank → `NULL`** (`User.phone` is unique; `""` twice = IntegrityError).
 - **Staff are invited, never given a password by an admin** (passwordless account,
   `requires_password_reset=True`, emailed one-time link). Keeps alert acknowledgement provable.
-- **Region is derived, never asked**: `core/common/regions.py::region_for_country()`; do not add
-  a region field. Unsupported country → `None`. Mapping is duplicated in the frontend
-  (`hospital-onboarding/regions.ts`) — edit both; a test checks they agree.
+- **Region is derived, never asked**: `core/common/regions.py::region_for_country(country_code)` —
+  an ISO alpha-2 lookup since Phase 1 (`_BY_CODE` is derived from the name table `_BY_COUNTRY`;
+  `region_for_country_name()` keeps the name lookup); do not add a region field. Unsupported
+  country → `None`. Mapping is duplicated in the frontend (`hospital-onboarding/regions.ts`) — edit
+  both; a test checks they agree (skipped when the frontend checkout is not beside this repo).
+- **Input validation has one home** (Phase 1): `core/common/validators.py` mirrors the frontend's
+  rules; serializers attach them with `ValidatedFieldsMixin.field_rules`, never hand-written copies;
+  `GET /api/meta/validation-rules/` serves them. Vitals plausibility = `VITAL_LIMITS` (the frontend's
+  table). Emails stored lowercase (P4). IntegrityError → 409 via the exception handler.
+- **Addresses are structured** (D23, Phase 1): `AddressMixin` has `country_code` (ISO alpha-2, the
+  truth) + `admin1`/`admin2` (FK `geo.AdminArea`); `country` is the display name kept in step by
+  `AddressMixin.save()`. Write serializers compose `geo/addresses.py::StructuredAddressMixin`
+  (accepts a code or an exact name). Reference data in `core/geo` (no RLS); pickers at
+  `/api/meta/countries/`, `/api/meta/admin-areas/`; GeoNames via `manage.py load_admin_areas`.
+- **MRN is unique per hospital** (`unique_mrn_per_organization`), not platform-wide (Phase 1).
+- **Private files** (`DatabaseStorage`) are served only with a 15-minute signed link minted by
+  `storage.url()` in a scoped response; no token → 401, bad/expired → 404.
+- **Auth throttles apply** (Phase 1): views list `throttle_classes = AUTH_THROTTLES`
+  (`core/common/throttling.py`) — `throttle_scope` alone does nothing. Login also has a per-email
+  failed-attempt limit. Staff/secondary-provider routes are hospital-staff only (patient → 404).
+  Staff invitations use their own 72 h token (`core/users/tokens.py`); `email_sent` in responses.
+- **No PHI in logs**: request logs print the path only (middleware, gunicorn `%(U)s`, Sentry
+  `before_send`). Audit rows are written in their own transaction inside the tenant context.
 - **Gestational age has one home**: `core/common/obstetrics.py::calculate_gestational_age()`,
   derived from EDD on read, never stored, never recomputed elsewhere. `gestational_age_long_display`
   (4-week "months") is additive, display-only.

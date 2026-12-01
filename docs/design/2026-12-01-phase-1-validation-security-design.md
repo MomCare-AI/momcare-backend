@@ -164,8 +164,10 @@ frontend team's published table; LMP ≤ 44 weeks and gravida/para ranges are th
 reviewed by an obstetrician.
 
 ## Verification
-- Full suite, `ruff check`, `ruff format`, `mypy`, `lint-imports`, `makemigrations --check`: see the final commit
-  message / orchestrator report for the exact lines (all green).
+- `uv run pytest -q -p no:cacheprovider --create-db` → `1804 passed, 4 skipped` (1617 before this phase; the 4
+  skips are the frontend-agreement tests, skipped as before because the frontend checkout is not beside the repo).
+- `ruff check .` → all checks passed; `ruff format --check` → formatted; `mypy momcare_platform` → no issues in
+  439 files; `lint-imports` → 2 kept, 0 broken; `makemigrations --check --dry-run` → no changes.
 - `scripts/verify_rls.py`: all checks pass, including the three new ones.
 - **Fault injection** (protection removed → named test fails → restored → passes): field rule on patient
   `first_name`; `throttle_classes` on Forgot Password; per-request org check in `TenantAwareJWTAuthentication`;
@@ -173,3 +175,37 @@ reviewed by an obstetrician.
   the restore in `bypass_rls()`; path-only request logging; the IntegrityError → 409 mapping; the per-email login
   limiter. Results are listed in "Fault-injection log" below.
 - Exercised against `runserver`: see "Manual run" below.
+
+### Fault-injection log
+Each protection was removed, the named test run (it failed), the file restored with `git checkout`, the test run
+again (it passed):
+
+| Protection removed | Test that failed |
+|---|---|
+| `person_name` rule on `PatientCreateSerializer.first_name` | `test_a_patient_named_123_is_refused` |
+| `throttle_classes = AUTH_THROTTLES` on Forgot Password | `test_auth_sensitive_endpoints_are_rate_limited_per_ip` |
+| per-request org check in `TenantAwareJWTAuthentication` | `test_a_suspended_hospital_is_refused_on_its_very_next_request` |
+| org gate in `RefreshView` | `test_a_suspended_hospital_cannot_refresh` |
+| `IsHospitalStaff` check in `HospitalPortalView` | `test_a_patient_gets_404_on_staff_routes` |
+| token check in `file_blob_download` | `test_a_forged_or_borrowed_token_is_404` |
+| the restore at the end of `bypass_rls()` | `test_bypass_does_not_outlive_its_block_inside_a_transaction` |
+| path-only request logging | `test_request_logs_print_the_path_without_the_query_string` |
+| IntegrityError → 409 mapping | `test_an_integrity_error_that_slips_through_is_a_409_not_a_500` |
+| per-email login limiter | `test_login_locks_one_account_after_repeated_failures_from_anywhere` |
+| phone check at patient self-registration | `test_duplicate_phone_at_patient_self_registration_is_a_400` |
+| `/api/care-plans` audit prefix | `test_phase1_phi_routes_are_audited` |
+| the vitals table (HR max back to 300) | `test_the_vitals_table_is_the_frontends` |
+| district-in-province check | `test_a_district_must_belong_to_the_province_and_country` |
+
+Not fault-injectable under pytest (the local role bypasses RLS): the employee-id probe's bypass and the audit
+write's tenant context — covered by `verify_rls.py` instead.
+
+### Manual run (`runserver`, 1 Dec)
+- `GET /api/meta/validation-rules/` → 200, the rules object; `GET /api/meta/countries/?search=pak` → `PK Pakistan`,
+  `has_admin_areas: true`; `GET /api/meta/admin-areas/?country=PK&level=1` → 7 ISO areas.
+- `POST /api/organization/onboard/` with `first_name "123"`, a weak password, `org_name "!!"`, licence `"P"` and
+  phone `1111111` → 400 with one message under each of those fields (a double email message seen here was then
+  fixed: P4 replaces Django's own email validator instead of running beside it).
+- `GET /media/db/staff/x.jpg` → 401; `?token=forged` → 404.
+- Note: the *development* server's own `django.server` access line still prints the query string; production
+  serves through gunicorn with the path-only format in the `Procfile`.
