@@ -4,7 +4,8 @@ Guidance for Claude Code / any AI agent on this repo. **This is the condensed ve
 The full original (all history, reasoning, reversals, Neuro_RPM comparisons) is preserved
 unchanged in [`docs/CLAUDE-reference.md`](docs/CLAUDE-reference.md) — read the relevant
 section there *before* changing anything listed under "Read the reference before…" below.
-Method/workflow rules are in `AGENTS.md`. Plan/status: `../docs/PLAN.md`. Deploy: `DEPLOY.md`.
+Method/workflow rules are in `AGENTS.md`. Plan/status: `docs/design/2026-12-01-backend-roadmap-design.md`
+(the phased roadmap and its progress tracker). Deploy: `DEPLOY.md`.
 
 ## Overview
 
@@ -54,8 +55,8 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ```bash
 uv sync
 uv run python manage.py migrate | createsuperuser | runserver
-uv run pytest [--create-db]               # full suite, real Postgres (~878 tests, 4 skipped)
-uv run pytest momcare_platform/core -q    # faster core subset (~715)
+uv run pytest [--create-db]               # full suite, real Postgres (~1617 tests, 4 skipped)
+uv run pytest momcare_platform/core -q    # faster core subset (~985)
 uv run ruff check . ; uv run ruff format .
 uv run mypy momcare_platform
 uv run lint-imports                       # import-linter contracts — run as standard verification
@@ -66,11 +67,14 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
 ## Architecture
 - `momcare_platform/core/` — `common` (no models: base classes, permissions, scoping, gating,
   middleware), `users`, `organization`, `locations`, `staff`, `patients`, `monitoring`
-  (app_label **`clinical_notes`**), `analytics`, `platform_admin` (**empty placeholder on
-  purpose — do not build its API unless asked**; org/deactivation review is via Django admin).
+  (app_label **`clinical_notes`**), `analytics`, `ai` (OpenRouter client, patient AI summary,
+  summary templates, provider config; default model `google/gemini-2.5-flash`), `platform_admin`
+  (no models; its API is the AI-config endpoints under `/api/platform-admin/ai-config/…`; the
+  hospital review console is roadmap Phase 9 — until then org/deactivation review is Django admin).
 - `momcare_platform/modules/pregnancy/` — `vitals` (Device, VitalReading, RiskAssessment;
   app_label **`monitoring`**, unchanged so table names/RLS didn't move) and `alerts`
-  (Alert, AlertEvent; label `alerts`).
+  (Alert, AlertEvent; label `alerts`) and `care_plans` (weekly AI nutrition/exercise plan,
+  medications and notes; sweep via `run_ai_sweeps`).
 - `momcare_model/` — separate top-level, **framework-free** package (no django / momcare_platform
   imports): `predict.py::predict()` (XGBoost, Low/Medium/High, 88.4% test acc, returns `None`
   only if all 9 features missing), `clinical_categories.py` (display-only), `config.py`
@@ -137,7 +141,7 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   `IsHospitalAdmin | IsCareManager`.
 - **Workflows/Care Activities are query params on `GET /api/patients/`**, not standing
   endpoints (consolidated 26–27 Sep 2026 — do not recreate the queue endpoints):
-  `?workflow=risk_review|low_confidence`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder`,
+  `?workflow=risk_review|low_confidence|care_plan_review|care_plan_missing`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder`,
   plus `?location=`/`?is_active=`/`?care_manager=`/`?provider=`/`?nurse=`/`?assigned_to=me`.
   Combined counts: `GET /api/patients/dashboard-kpis/`; org-wide totals (always org-scoped,
   never location-narrowed): `GET /api/patients/quick-lookup-kpis/`. Condition functions live in
@@ -158,8 +162,8 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   assessments or alerts; readings/assessments are not editable (a correction is a new reading).
 - **Clinical thresholds are unreviewed by an obstetrician** (model data, category cutoffs,
   escalation timings). Required before real clinical use — never imply otherwise.
-- **Not built**: NGO emergency-response portal, `.claude/skills/momcare-*` content,
-  `platform_admin` API.
+- **Not built yet** (see the roadmap): NGO portal, super-admin console beyond AI config,
+  `.claude/skills/momcare-*` content.
 
 ## Conventions & testing
 - Pagination envelope `{count, page, page_size, total_pages, next, previous, results}`

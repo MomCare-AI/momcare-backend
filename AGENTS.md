@@ -14,12 +14,13 @@ Both files are binding. Where they disagree, the more specific one wins.
 |---|---|
 | `CLAUDE.md` | Architecture, tenancy, clinical rules, scoping paths |
 | `DEPLOY.md` | Every environment variable, and which failures are silent |
-| `../docs/PLAN.md` | Status, the ordered to-do list, decisions not to revisit |
+| `docs/design/2026-12-01-backend-roadmap-design.md` | Status (progress tracker), the phases in order, decisions not to revisit |
 | `../backups/` | Database dumps and how to restore one |
 
-**`../docs/` and `../backups/` are outside this repository and are not in git.**
-They sit beside it on the author's machine and in Google Drive. If you cannot
-see them, ask before assuming a task is undone — the plan may already cover it.
+**`../backups/` is outside this repository and is not in git.** It sits beside it
+on the author's machine and in Google Drive. The plan used to live in
+`../docs/PLAN.md` (also outside git); since 1 Dec 2026 the roadmap above, inside
+the repository, is the plan.
 
 ---
 
@@ -109,7 +110,7 @@ it until it has tests and something calls it.
 
 ```bash
 uv run ruff check .                    # must be clean on files you touched
-uv run pytest momcare_platform/core -q # 347 tests, ~30s on a local database
+uv run pytest -q                        # the full suite on a local database
 ```
 
 `DATABASE_URL` in `.env` must point at **local** Postgres. If it points at the
@@ -124,29 +125,19 @@ Commit messages: a short imperative subject, then prose explaining why. Look at
 
 ## Current state, in one paragraph
 
-The platform is **live at https://momcare.solutions** — Vercel for the portal,
-Railway for the API at `api.momcare.solutions` **and now for PostgreSQL too**
-(moved off Neon — see `DEPLOY.md` for the migration and whether the restricted,
-non-bypassing `momcare_app`-style role was carried over to the new database,
-which needs re-verifying, not assumed), Resend for email over its HTTPS
-interface because the host blocks outbound SMTP. Alert escalation is meant to
-run as a second Railway service on a five-minute cron — **confirm this is
-still the case**: the second Railway service was reported as the database
-during this session, which leaves the escalation cron's current home unclear.
-Seven
-capabilities are complete and tested: hospital registration with a review gate,
-six roles, staff invitations, patients and pregnancy, vitals and devices, risk
-assessment, and alerts with a three-tier escalation ladder. Passwords can now be
-changed and reset. Postgres Row-Level Security is written, tested, **and (1 Sep)
-actually active in production** — `DATABASE_URL` connects as a restricted,
-non-bypassing role; see `CLAUDE.md`'s Tenancy section. Care-team assignment
-(`CareTeamMembership`, additive to `Pregnancy.assigned_staff`) is fully
-built end to end: API, all four dashboard workspaces' read side, and a
-`CareTeamPanel` write UI on the patient's Pregnancy tab (hospital_admin
-org-wide, a care_manager scoped to pregnancies they're already on) — the
-dashboard master plan's care-team work is now complete. **347 backend
-tests, 30 frontend.**
-
-What remains is listed in order in `../docs/PLAN.md`. The short version: an
-obstetrician's review of the clinical thresholds, and the written report. The
-NGO portal is cut.
+The platform is **live at https://momcare.solutions** (Vercel for the portal) with
+the API at `api.momcare.solutions` on Railway, Postgres on Railway too. What is
+actually deployed was checked on 1 Dec 2026 and is written at the top of
+`DEPLOY.md` ("What is actually deployed"): `web`, `Postgres`, an `ai-sweeps` cron
+and an `escalate-alerts` cron; no Redis, no worker, no storage bucket; RLS
+enforced through the restricted `momcare_app` role. Hospital registration with a
+review gate, six roles, staff invitations, patients and pregnancies (care team on
+the pregnancy), vitals and devices, risk assessment, alerts with a three-tier
+escalation ladder, clinical monitoring, AI summaries, weekly AI care plans and the
+patient's own profile/join request/read-only views are built and tested. The
+remaining work (validation, background jobs, the clinical safety net, the mobile
+app's auth, device ingestion, documents/OCR, notifications, clinical workflows, the
+super-admin console, the NGO portal, transfers, reports, scale) is phased in
+`docs/design/2026-12-01-backend-roadmap-design.md`, whose tracker is the status.
+An obstetrician's review of the clinical thresholds is still required before real
+clinical use.

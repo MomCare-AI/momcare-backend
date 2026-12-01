@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "670df6e3-ed24-4883-8d15-19acfb51f114",
     "name": "MomCare Platform",
-    "description": "MomCare backend API: Auth (JWT), Organization (onboarding a hospital, hospital settings, confidence threshold, AI Summary instruction presets), Locations (a hospital's own sites -- create/update/deactivate/reactivate/move-patients, no platform-admin approval), Staff (onboarding a hospital's own team directly, no invite link), Monitoring (readings, risk assessments, devices), Platform Admin (the platform-wide AI Summary model/word-cap config and its own instruction presets -- ROLE_PLATFORM_ADMIN only).\n\nSetup:\n1. Set `base_url` (default http://localhost:8000).\n2. Call Auth -> Login -- it auto-saves `access_token` (collection variable) used by every protected request below.\n3. The refresh token is an HttpOnly cookie set by Login; Refresh/Logout read it automatically (Postman keeps cookies per domain).\n4. Set `pregnancy_id` to a real pregnancy UUID (from the patients API) before running the Monitoring folder.\n5. Set `preset_id` to a real AI instruction preset UUID before running Activate/Deactivate Organization or Platform Instruction Preset.\n\nConventions:\n- Every endpoint works WITH or WITHOUT a trailing slash.\n- All endpoints below require `Authorization: Bearer {{access_token}}` except Login and Organization -> Onboard Organization.\n- IDs are UUID strings throughout -- never integers.\n- `source` on a reading is required on every POST: `\"device\"` or `\"manual\"`. It is never inferred -- a band can be assigned to a pregnancy while a nurse still enters a separate manual measurement by hand, so the two are independent facts the caller must declare.\n- Roles: platform_admin, hospital_admin, provider, nurse, care_manager, patient. Access is hospital-scoped via `request.user.organization`; a request against another hospital's pregnancy resolves to 404, never 403 (a 403 would confirm the record exists elsewhere).\n- Pagination envelope on list endpoints: `{count, page, page_size, total_pages, next, previous, results}`.\n- There is no self-registration for anyone except a hospital itself. Staff (hospital_admin, provider, nurse, care_manager) are onboarded directly by their hospital_admin or their own location's manager (see Staff -> Onboard Staff) -- there is no invite link or acceptance step; the new account's sign-in credentials are emailed to them and work immediately. Patients are enrolled by staff, or sign themselves up from the mobile app and are approved by a hospital (Patient Requests). The patient-side endpoints (sign-up, profile, join requests) live in the separate `MomCare Mobile` collection. A join request is approved by saving the onboarding form with `join_request` (Patients -> Onboard Patient From Join Request); there is no approve endpoint.",
+    "description": "MomCare backend API: Auth (JWT), Organization (onboarding a hospital, hospital settings, confidence threshold, AI Summary instruction presets), Locations (a hospital's own sites -- create/update/deactivate/reactivate/move-patients, no platform-admin approval), Staff (inviting a hospital's own team: a passwordless account plus an emailed one-time link to set a password), Readings & Risk (readings, risk assessments, review), Devices, Monitoring (clinical tags, sessions and notes), Care Plans, Platform Admin (the platform-wide AI model/word-cap config and its summary templates -- ROLE_PLATFORM_ADMIN only).\n\nSetup:\n1. Set `base_url` (default http://localhost:8000).\n2. Call Auth -> Login -- it auto-saves `access_token` (collection variable) used by every protected request below.\n3. The refresh token is an HttpOnly cookie set by Login; Refresh/Logout read it automatically (Postman keeps cookies per domain).\n4. Set `pregnancy_id` to a real pregnancy UUID (from the patients API) before running the Readings & Risk folder.\n5. Set `template_id` to a real AI summary template UUID (from List Platform Summary Templates) before running Activate/Deactivate Platform Summary Template.\n\nConventions:\n- Every endpoint works WITH or WITHOUT a trailing slash.\n- All endpoints below require `Authorization: Bearer {{access_token}}` except Login and Organization -> Onboard Organization.\n- IDs are UUID strings throughout -- never integers.\n- `source` on a reading is required on every POST: `\"device\"` or `\"manual\"`. It is never inferred -- a band can be assigned to a pregnancy while a nurse still enters a separate manual measurement by hand, so the two are independent facts the caller must declare.\n- Roles: platform_admin, hospital_admin, provider, nurse, care_manager, patient. Access is hospital-scoped via `request.user.organization`; a request against another hospital's pregnancy resolves to 404, never 403 (a 403 would confirm the record exists elsewhere).\n- Pagination envelope on list endpoints: `{count, page, page_size, total_pages, next, previous, results}`.\n- There is no self-registration for anyone except a hospital itself. Staff (hospital_admin, provider, nurse, care_manager) are invited by their hospital_admin or their own location's manager (see Staff -> Invite Staff): the account is created without a password and a one-time link to set one is emailed to them. An admin never sets or sees a staff member's password. Patients are enrolled by staff, or sign themselves up from the mobile app and are approved by a hospital (Patient Requests). The patient-side endpoints (sign-up, profile, join requests) live in the separate `MomCare Mobile` collection. A join request is approved by saving the onboarding form with `join_request` (Patients -> Onboard Patient From Join Request); there is no approve endpoint.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -4077,6 +4077,52 @@
               ]
             },
             "description": "The plan holding the pregnancy week she is in (a week belongs to the month containing its first day), or the latest plan, or `{\"care_plan\": null}` if no reading has generated one yet. GET never creates a plan.\n\nPermissions: IsAuthenticated + any hospital-side role, OR the patient herself -- a patient only ever reaches her own pregnancy and gets the same payload read-only, without staff bookkeeping (reviewer names, clinical_review, evaluation time). A patient who asks for someone else's pregnancy gets 404.\n\nWEEKLY STRUCTURE (docs/design/2026-10-06-weekly-care-plan-design.md): nutrition and exercise are written once per PREGNANCY WEEK (week 17 = 17w0d-17w6d, counted from day 1), by the first reading of the week or by the sweep job. The response adds: `week` ({week_number, week_start, week_end, replans, last_replan_reason}); `progress` ({facts, text}: last week's readings as percentages by risk level, the main concerns, the trend against earlier readings this month, and the areas to work on -- computed by code from her readings, never by the AI); `reading_advice` (short quick advice for the latest medium/high or worse-than-plan reading, with `tips`, `contact_care_team`/`contact_message` -- always set for high risk -- and the weekly plan's `basis`, `sources`, `source_links`, `generated_by_ai_notice`, `sources_verified: false`; it disappears once the week has been re-planned, and it never replaces the weekly plan); and `weeks` (this monthly plan's weeks with their trend).\n\nWHEN THE WEEKLY PLAN CHANGES: at the start of each pregnancy week; at once if her allergies, diet, conditions or stage of pregnancy change; and mid-week only if a worse-than-plan condition PERSISTS (3 consecutive worse readings, counted in readings only -- there is no time rule). A single worse reading only produces the quick advice. A new pregnancy week's plan is written at 12 am local time (where she lives) by a scheduled job, not at her first reading."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Current Notes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/current-care-plan/notes/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "current-care-plan",
+                "notes",
+                ""
+              ]
+            },
+            "description": "The notes the care team has written for her on her current plan, on their own.\n\nPermissions: IsAuthenticated + **IsPatient**, her own pregnancy only.\n\n`care_plan.items` is a list of `{id, text, added_by, created_at}`, oldest first; removed notes are not shown. These are the notes written for the patient to read -- staff's private monitoring notes are a different thing and are never shown here. She cannot reply to a note: if something is wrong she uses the contact-your-care-team message and her readings.\n\n**Read-only.** A patient never creates or changes anything in a care plan: the plan is generated from her readings and the doctor adds medications and notes. She only reads it."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Current Medications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/current-care-plan/medications/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "current-care-plan",
+                "medications",
+                ""
+              ]
+            },
+            "description": "The medications the doctor has added to her current plan, on their own.\n\nPermissions: IsAuthenticated; hospital staff of the pregnancy's hospital, or the patient herself (her own pregnancy only). Another hospital's pregnancy is 404.\n\n`care_plan.items` is a list of `{id, text, added_by, created_at}`, oldest first; medications the doctor has removed are not shown. An empty list means the doctor has added none. `care_plan` is `null` until a plan exists. The same items are also inside Get Current Care Plan under `medications`.\n\n**Read-only.** A patient never creates or changes anything in a care plan: the plan is generated from her readings and the doctor adds medications and notes. She only reads it."
           },
           "response": []
         },

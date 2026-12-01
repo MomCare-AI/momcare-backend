@@ -6,6 +6,27 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The suite runs on Postgres like production (config/settings/test.py never
+    # overrides DATABASES), so the job needs a real server. Without this service
+    # every database test errored on connect.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: momcare
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/momcare
+      DJANGO_SECRET_KEY: ci-only-secret-key-not-used-anywhere-else
+      REDIS_URL: memory://localhost/
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
@@ -18,4 +39,4 @@ jobs:
           uv run mypy momcare_platform
           uv run lint-imports
       - name: Run pytest
-        run: uv run pytest
+        run: uv run pytest -p no:cacheprovider

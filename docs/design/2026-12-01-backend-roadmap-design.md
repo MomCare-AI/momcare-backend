@@ -1,7 +1,7 @@
 # MomCare Backend Roadmap: Phase 0 to the End
 
 **Date:** 2026-12-01
-**Status:** Draft. The user reviews it; nothing is built before they approve it.
+**Status:** Approved for building on 1 Dec 2026 ("complete the entire backend by following all phases"). Each phase is one stacked branch and one PR into `main`; the user merges.
 **Scope:** the Django backend for every client: the hospital clinical portal (web), the NGO portal (web), the super-admin console (web) and the patient app (Flutter). The frontends are not built here, but each phase lists what they need from the API.
 
 This file is the **single place that tracks progress**. Update the tracker whenever a phase starts, changes or finishes. Each phase also gets its own design doc (`docs/design/`) and implementation plan (`docs/superpowers/plans/`) when it starts, following the repo's existing convention.
@@ -12,7 +12,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 
 | Phase | Name | Size | Status | Design doc | Plan |
 |---|---|---|---|---|---|
-| 0 | Baseline repair: AI back online, Railway check, docs | S | Not started | — | — |
+| 0 | Baseline repair: AI back online, Railway check, docs | S | In review | `2026-12-01-phase-0-baseline-repair-design.md` | in the design doc |
 | 1 | Validation and security hardening | M | Not started | — | — |
 | 2 | Background jobs and request-path cleanup | M | Not started | — | — |
 | 3 | Data bounds, clinical safety net and steady alerts (risk engine v2) | L | Not started | — | — |
@@ -116,9 +116,9 @@ D9, the three OCR uses:
 2. **Previous pregnancy records** (ANC cards, ultrasound reports, discharge slips): pre-fill pregnancy fields in onboarding.
 3. **Lab reports uploaded from home:** a doctor-review form with the photo beside it.
 
-### Proposed, waiting for the user's confirmation
+### Proposed, then adopted as the builder's call (1 Dec)
 
-The user skipped these questions in round 5, so each is my recommendation until confirmed.
+The user skipped these questions in round 5 and on 1 Dec delegated them: each is adopted as recommended.
 
 | # | Proposal | Alternative |
 |---|---|---|

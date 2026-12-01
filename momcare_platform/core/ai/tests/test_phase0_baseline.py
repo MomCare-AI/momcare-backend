@@ -63,6 +63,7 @@ def test_a_rejected_call_is_recorded_with_its_status_code(settings):
         assert generate("prompt", model="google/gemini-2.5-flash", max_tokens=50) is None
 
     outcome = last_call_outcome()
+    assert outcome is not None
     assert outcome["ok"] is False
     assert outcome["status_code"] == 401
 
@@ -73,7 +74,9 @@ def test_a_successful_call_is_recorded_as_ok(settings):
     with patch("httpx.post", return_value=_response(200, payload)):
         assert generate("prompt", model="google/gemini-2.5-flash", max_tokens=50) == "Fine."
 
-    assert last_call_outcome()["ok"] is True
+    outcome = last_call_outcome()
+    assert outcome is not None
+    assert outcome["ok"] is True
 
 
 def test_health_shows_the_ai_provider_failing_without_failing_readiness(client, settings):

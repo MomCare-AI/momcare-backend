@@ -45,6 +45,40 @@ to stdout so the platform captures them.
 
 ---
 
+## What is actually deployed (verified 1 Dec 2026)
+
+Checked in the Railway dashboard, project `momcare`, environment `production`.
+Everything else in this file is how to build it; this table is what is there.
+
+| Service | Start command | Schedule | Notes |
+|---|---|---|---|
+| `web` | `Procfile` (`release` + `web`) | always on | Deploys `main`. The live demo API. |
+| `Postgres` | — | always on | With a volume. The only database. |
+| `ai-sweeps` | `python manage.py run_ai_sweeps` | `*/15 * * * *` | Care-plan sweep + AI summary refresh. |
+| `escalate-alerts` | `python manage.py escalate_alerts` | `*/5 * * * *` | **Created 1 Dec 2026.** Before that, escalation never ran in production. |
+
+Facts that other sections of this file used to get wrong:
+
+- **Railway's shortest cron interval is 5 minutes**, so `escalate_alerts` runs every 5 minutes, not
+  every minute. The command computes the tier from the clock, so a late run lands on the correct rung;
+  the cost is that a tier change can be noticed up to 5 minutes late. Roadmap Phase 2 moves it to
+  Celery beat (every minute) once a worker exists.
+- **Every cron service's variables are references to `web`** (`${{web.X}}` in the Raw Editor), so a
+  value is changed in one place. In particular `DATABASE_URL=${{web.DATABASE_URL}}` (the restricted
+  role), never `${{Postgres.DATABASE_URL}}`.
+- **No Redis, no Celery worker, no object-storage bucket.** Everything runs inline in `web` or in the
+  crons: care plans are written inside the request, and uploaded files go to the container disk (and
+  do not survive a redeploy). Roadmap Phase 2 adds Redis + worker; Phase 6 adds the bucket.
+- **The OpenRouter key variable is `DJANGO_OPENROUTER_API_KEY`** (that is what `config/settings/base.py`
+  reads). Earlier versions of this file said `OPENROUTER_API_KEY`, which the code never read. The key
+  that was set on 1 Dec was rejected by OpenRouter (HTTP 401) and must be replaced.
+- **Database roles are correct:** `DATABASE_URL` connects as `momcare_app` (`NOBYPASSRLS`, no DDL);
+  `MIGRATION_DATABASE_URL` connects as `postgres` and is used only by `migrate`/`createcachetable`.
+- The stored AI model (`AIProviderConfig.current_model`) was `google/gemini-2.5-flash-lite`. Migration
+  `ai/0015` only replaces the retired `google/gemini-2.0-flash-001`, so this stored choice is kept.
+
+---
+
 ## Environment variables
 
 Set every one of these before the first deploy. Several have no default and the
@@ -260,8 +294,10 @@ needs nothing scheduled. They only *climb* when this runs:
 python manage.py escalate_alerts
 ```
 
-**Every minute.** On Railway, add a second service from the same repository with
-a cron schedule of `* * * * *` and that as its start command.
+**As often as the scheduler allows.** On Railway that is every 5 minutes (its minimum): the
+`escalate-alerts` service, same repository, start command `python manage.py escalate_alerts`,
+cron schedule `*/5 * * * *`, variables referencing `web` (see "What is actually deployed").
+Once Celery beat runs (roadmap Phase 2) it runs every minute there instead.
 
 Without it, alerts reach the assigned clinician and stop. An unanswered critical
 alert never reaches anyone more senior — which is the feature working exactly
@@ -316,10 +352,10 @@ long-running process.) Set up, in the Railway dashboard, same project:
 1. **Redis.** Project → **New** → **Database** → **Add Redis**.
 2. **`web` service → Variables**: `REDIS_URL=${{Redis.REDIS_URL}}`. This is what makes `web` queue
    the plan instead of writing it inside the request (background writing is on by default only when
-   `REDIS_URL` is set). Also confirm `OPENROUTER_API_KEY` is set on `web`.
+   `REDIS_URL` is set). Also confirm `DJANGO_OPENROUTER_API_KEY` is set on `web`.
 3. **New service `care-plan-worker`**: **New** → **GitHub Repo** → this repository.
    - **Variables → Raw Editor**: the same names as `web`, one line each pointing at `web`'s value
-     (`DATABASE_URL=${{web.DATABASE_URL}}`, every `DJANGO_*`, `OPENROUTER_API_KEY`,
+     (`DATABASE_URL=${{web.DATABASE_URL}}`, every `DJANGO_*`, `DJANGO_OPENROUTER_API_KEY`,
      `CORS_ALLOWED_ORIGINS`, ...) plus `REDIS_URL=${{Redis.REDIS_URL}}`. Use `web`'s restricted
      `DATABASE_URL`, **not** `${{Postgres.DATABASE_URL}}` (the owner role bypasses row-level
      security), and do **not** add `MIGRATION_DATABASE_URL`.
@@ -382,8 +418,8 @@ dashboard, same repo as `web`:
    `railway ssh -- python manage.py refresh_ai_summaries`.
 
 Check a run under the service's **Cron Runs** tab: the log ends with
-`Refreshed N AI summary(ies).` (N counts attempts, including any whose AI call
-failed -- a failed one keeps its previous summary).
+`Refreshed N AI summary(ies); M failed.` N counts only summaries whose AI call
+succeeded; a failed one keeps its previous summary and is counted in M.
 
 The service lives only in the Railway dashboard, not in the repo. If the project is
 ever rebuilt, recreate it from these steps.
