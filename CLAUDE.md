@@ -156,8 +156,23 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   `Organization.effective_confidence_threshold` (default 0.800) → `flagged_for_review`.
 - **No email for alerts or low-confidence flags** — deliberately deleted (shared Resend quota).
   Do not re-add without reading commit `da94b70`. In-portal alerts + `AlertEvent` audit remain.
-- **Alert escalation** climbs only when `manage.py escalate_alerts` runs (cron, every minute);
-  idempotent, tier computed from the clock. `AlertEvent` is append-only.
+- **Alert escalation** climbs only when the sweep runs: `manage.py escalate_alerts` (Railway cron,
+  every 5 min) or the beat task `alerts.escalate_due_alerts` (every minute, under `bypass_rls()`);
+  both write the escalation heartbeat `/health/` reports. Idempotent, tier computed from the clock.
+  `AlertEvent` is append-only.
+- **Background jobs (Phase 2)**: start slow work only through `core/common/tasks.py::enqueue()`,
+  never `task.delay()`. No broker (`REDIS_URL` unset or `memory://`, production today, local, CI,
+  tests) = runs inline, as before; a real `redis://` = sent after commit to queue `default`
+  (escalation, heartbeat, token flush), `ai` (summaries, care plans + reading advice, AI sweeps) or
+  `email` (every email). A worker has no tenant: tasks load by id under `bypass_rls()`. Emails
+  return `EmailOutcome` sent/queued/failed (truthy unless failed); staff invite/resend responses
+  add `email_status`. **AI summary on a reading is debounced** (only if the final risk level changed
+  or the summary is >24 h old) and coalesced per patient with a broker — this re-narrows the 27 Sep
+  "every reading" rule on purpose (roadmap Phase 2). RiskAssessment `post_save` hooks (AI, care plan)
+  fire on **create only**; a review save triggers nothing. Beat schedule is in `CELERY_BEAT_SCHEDULE`
+  (code, file scheduler). Gunicorn options live in `gunicorn.conf.py` (path-only access log).
+  Production `NUM_PROXIES` defaults to 1. Patient search uses the `patient_search_trgm` trigram
+  index (`PATIENT_SEARCH_FULL_NAME` must match it).
 - **Risk review workflow**: `review_status` = pending/reviewed/escalated; `review`/`escalate`
   (label only, no Alert side effect)/`bulk-review` require `confirmed_risk_level`; gated
   `IsClinician | IsHospitalAdmin`. Needs `needs_attention` (actionable OR flagged) + pending.
@@ -191,7 +206,10 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
 
 ## Conventions & testing
 - Pagination envelope `{count, page, page_size, total_pages, next, previous, results}`
-  (`DefaultPagination`); viewsets with `ordering_fields` use `StableOrderingFilter`.
+  (`DefaultPagination`; catalogues use `CataloguePagination`, 200/page); viewsets with
+  `ordering_fields` use `StableOrderingFilter`. Paginate in the database, never sort a whole
+  queryset in Python (alerts and worklist were fixed in Phase 2); list endpoints have query-count
+  tests (`core/common/tests/test_phase2_query_counts.py`).
 - `test.py` never overrides `DATABASES` — tests run on Postgres like production. Mostly
   API-level integration tests, nothing mocked; `momcare_model`/`escalation.py`/`regions.py`
   are pure-function tests. `conftest.py` clears the throttle cache between tests.

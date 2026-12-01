@@ -25,8 +25,16 @@ deploy is fine.
 
 ```
 python manage.py collectstatic --noinput
-gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 60
+gunicorn config.wsgi:application
 ```
+
+Every gunicorn option lives in **`gunicorn.conf.py`** at the repository root, which gunicorn
+loads automatically from its working directory (since Phase 2): `bind 0.0.0.0:$PORT`,
+`workers 2` (`WEB_CONCURRENCY`), `timeout 60` (`GUNICORN_TIMEOUT`), access and error logs to
+stdout, and the access-log format that prints the **path only** (`%(U)s`, never the query string
+-- patient searches travel in `?search=`). So a dashboard start command of plain
+`gunicorn config.wsgi:application` gets exactly the same, PHI-safe settings as the Procfile.
+Check what gunicorn will use with `gunicorn config.wsgi:application --print-config`.
 
 `collectstatic` runs here, not in `release`, on purpose. Static files use
 `whitenoise.storage.CompressedManifestStaticFilesStorage`, which needs a
@@ -68,7 +76,9 @@ Facts that other sections of this file used to get wrong:
   role), never `${{Postgres.DATABASE_URL}}`.
 - **No Redis, no Celery worker, no object-storage bucket.** Everything runs inline in `web` or in the
   crons: care plans are written inside the request, and uploaded files go to the container disk (and
-  do not survive a redeploy). Roadmap Phase 2 adds Redis + worker; Phase 6 adds the bucket.
+  do not survive a redeploy). Phase 2's code works either way; the Railway steps that add Redis, a
+  `worker` and `beat` are in "Background jobs" below and are still to be done by the user. Phase 6
+  adds the bucket.
 - **The OpenRouter key variable is `DJANGO_OPENROUTER_API_KEY`** (that is what `config/settings/base.py`
   reads). Earlier versions of this file said `OPENROUTER_API_KEY`, which the code never read. The key
   that was set on 1 Dec was rejected by OpenRouter (HTTP 401) and must be replaced.
@@ -263,7 +273,13 @@ browsers before others, which makes it look intermittent rather than broken.
 | Variable | Value |
 |---|---|
 | `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. |
-| `DJANGO_THROTTLE_AUTH_SENSITIVE` / `DJANGO_THROTTLE_AUTH_LOGIN` / `DJANGO_THROTTLE_META` | Per-IP rates, default `10/min` / `30/min` / `120/min` (Phase 1). Need `DJANGO_NUM_PROXIES` set correctly or every client shares (or forges) one bucket. |
+| `DJANGO_THROTTLE_AUTH_SENSITIVE` / `DJANGO_THROTTLE_AUTH_LOGIN` / `DJANGO_THROTTLE_META` | Per-IP rates, default `10/min` / `30/min` / `120/min` (Phase 1). Keyed on the client address DRF trusts after `DJANGO_NUM_PROXIES` proxies. |
+| `DJANGO_NUM_PROXIES` | Proxies in front of `web`. **Production defaults to `1`** (Railway's one edge proxy) since Phase 2, so the per-IP throttles cannot be dodged with a forged `X-Forwarded-For` even if this was never set. Raise it only if a CDN is added in front. |
+| `REDIS_URL` | `${{Redis.REDIS_URL}}` once Redis exists (see "Background jobs" below). Unset = every job runs inline in `web`, exactly as before Phase 2. Only `redis://`/`rediss://` count; `memory://` means "no broker". |
+| `DJANGO_BACKGROUND_JOBS` | Kill switch, default `true`. `false` runs every job inline again while keeping Redis (cache, health). Has no effect without Redis. |
+| `DJANGO_DB_POOL` | `true` turns on Django's built-in psycopg connection pool (and forces `CONN_MAX_AGE=0`; the two cannot be combined). Off by default. `DJANGO_DB_POOL_MIN_SIZE` / `_MAX_SIZE` / `_TIMEOUT` default 1 / 4 / 10 s, **per process**: 2 gunicorn workers + 2 Celery children at max 4 = up to 16 connections. `CONN_HEALTH_CHECKS` is always on. |
+| `DJANGO_MOMCARE_AI_SUMMARY_READING_REFRESH_HOURS` | A reading regenerates the AI summary only if the final risk level changed or the summary is older than this, default 24. |
+| `DJANGO_MOMCARE_AI_SUMMARY_COALESCE_SECONDS` | With a broker, how long a summary job waits to collect a burst of readings for one patient, default 60. |
 | `DJANGO_LOGIN_FAILURE_LIMIT` / `DJANGO_LOGIN_FAILURE_WINDOW_SECONDS` | Failed logins per email per window, default 5 / 900. |
 | `DJANGO_STAFF_INVITE_TIMEOUT_HOURS` | Staff invitation link lifetime, default 72 (the email quotes it). |
 | `DJANGO_SIGNED_FILE_URL_MAX_AGE_SECONDS` | Signed private-file link lifetime, default 900. |
@@ -280,8 +296,9 @@ browsers before others, which makes it look intermittent rather than broken.
 - Districts for every country (optional, one-off, needs outbound access to geonames.org):
   `python manage.py load_admin_areas --geonames-admin1 https://download.geonames.org/export/dump/admin1CodesASCII.txt --geonames-admin2 https://download.geonames.org/export/dump/admin2Codes.txt`
   (GeoNames data is CC BY 4.0: keep the attribution the admin-areas endpoint returns).
-- The Procfile's gunicorn access log now prints the path only (`%(U)s`). If Railway's start command
-  is set in the dashboard rather than taken from the Procfile, copy the `--access-logformat` there.
+- The Procfile's gunicorn access log now prints the path only (`%(U)s`). Since Phase 2 that format
+  lives in `gunicorn.conf.py`, which gunicorn loads on its own, so a dashboard start command needs
+  nothing copied into it.
 
 ## First deploy, in order
 
@@ -294,7 +311,7 @@ browsers before others, which makes it look intermittent rather than broken.
    release command fails and the logs are harder to read than they need to be.
 4. **Deploy.** Watch the release phase: migrations, cache table, static files.
 5. **Check health:** `GET https://<host>/` should return
-   `{"status": "ok", "database": "ok"}`. It returns 503 if the database is
+   `{"status": "ok", "database": "ok", ...}` (plus the Redis/worker/escalation/AI report). It returns 503 if the database is
    unreachable, so it tests readiness rather than just that the process is up.
 6. **Create a superuser** — the admin site is unreachable without one:
    `python manage.py createsuperuser`
@@ -313,7 +330,9 @@ python manage.py escalate_alerts
 **As often as the scheduler allows.** On Railway that is every 5 minutes (its minimum): the
 `escalate-alerts` service, same repository, start command `python manage.py escalate_alerts`,
 cron schedule `*/5 * * * *`, variables referencing `web` (see "What is actually deployed").
-Once Celery beat runs (roadmap Phase 2) it runs every minute there instead.
+Once the `beat` service runs (Phase 2, "Background jobs" below) beat runs the same sweep every
+minute and the cron is deleted -- **only after** `/health/` shows `escalation.age_seconds` under
+~90 with the cron paused. Both write the escalation heartbeat that `/health/` reports.
 
 Without it, alerts reach the assigned clinician and stop. An unanswered critical
 alert never reaches anyone more senior — which is the feature working exactly
@@ -357,43 +376,12 @@ separate commands remain available.
 
 ### Plans are written by a Celery worker (`care_plans.process_assessment`)
 
-Writing a plan means two live web searches and takes 10-20 seconds, so a reading never waits for
-it: the reading is saved, then a Celery task writes (or updates) the plan after the commit, and
-the app shows "your plan is being prepared" until it is there.
-
-**This needs two things that Railway does not have yet: a Redis queue and a Celery worker.**
-(The other jobs in this file are cron services that run a management command; this one is a
-long-running process.) Set up, in the Railway dashboard, same project:
-
-1. **Redis.** Project → **New** → **Database** → **Add Redis**.
-2. **`web` service → Variables**: `REDIS_URL=${{Redis.REDIS_URL}}`. This is what makes `web` queue
-   the plan instead of writing it inside the request (background writing is on by default only when
-   `REDIS_URL` is set). Also confirm `DJANGO_OPENROUTER_API_KEY` is set on `web`.
-3. **New service `care-plan-worker`**: **New** → **GitHub Repo** → this repository.
-   - **Variables → Raw Editor**: the same names as `web`, one line each pointing at `web`'s value
-     (`DATABASE_URL=${{web.DATABASE_URL}}`, every `DJANGO_*`, `DJANGO_OPENROUTER_API_KEY`,
-     `CORS_ALLOWED_ORIGINS`, ...) plus `REDIS_URL=${{Redis.REDIS_URL}}`. Use `web`'s restricted
-     `DATABASE_URL`, **not** `${{Postgres.DATABASE_URL}}` (the owner role bypasses row-level
-     security), and do **not** add `MIGRATION_DATABASE_URL`.
-   - **Settings → Deploy → Custom Start Command**:
-     `celery -A config.celery_app worker -l info --concurrency 2`
-   - No cron schedule (it runs all the time).
-4. **No new service for the sweep.** Change the existing `ai-summary-sweep` service instead: **Custom Start
-   Command** `python manage.py run_ai_sweeps`, **Cron Schedule** `*/15 * * * *` (see "One service for both AI
-   sweeps"). The sweep needs no Celery beat.
-5. Deploy `web` last (it runs the migrations, including the new row-level-security ones, through
-   `MIGRATION_DATABASE_URL`).
-6. Check: save a reading for a test patient with an account, then watch `care-plan-worker`'s logs for
-   `Task care_plans.process_assessment[...] succeeded`, and `GET .../current-care-plan/` going from
-   `"preparing": true` to the plan.
-
-- `CARE_PLAN_GENERATE_IN_BACKGROUND` (default: on when `REDIS_URL` is set, off otherwise). Set it to
-  `false` to write plans inside the request (a reading that starts a plan then takes 10-20 s). If the
-  queue is unreachable at that moment the plan is also written inside the request, so a patient is
-  never left without one. **With it on and no worker running**, queued plans are never written; only
-  each week's first plan is rescued by the 15-minute sweep.
-- Nutrition and exercise are requested at the same time (about half the waiting of one after the
-  other). `CELERY_TASK_SOFT_TIME_LIMIT` (60 s) must stay above one plan's time.
+Writing a plan means two live web searches and takes 10-20 seconds. With a broker the reading is
+saved, the request returns, and the `care_plans.process_assessment` job (`ai` queue) writes the plan
+and any reading advice afterwards; the app shows "your plan is being prepared" until it is there.
+Without a broker it is written inside the request, as today. The old
+`CARE_PLAN_GENERATE_IN_BACKGROUND` variable is gone: Phase 2 put every job behind one switch
+(`REDIS_URL` + `DJANGO_BACKGROUND_JOBS`). Setup is in "Background jobs" below.
 
 ---
 
@@ -439,6 +427,79 @@ succeeded; a failed one keeps its previous summary and is counted in M.
 
 The service lives only in the Railway dashboard, not in the repo. If the project is
 ever rebuilt, recreate it from these steps.
+
+---
+
+## Background jobs: Redis, worker and beat (Phase 2)
+
+**Nothing here is needed for the app to work.** Without `REDIS_URL` every job runs inline in `web`
+(exactly as before Phase 2) and the crons keep running the schedules. With it:
+
+| Queue | Jobs |
+|---|---|
+| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily) |
+| `ai` | `ai.generate_summary` (debounced, coalesced per patient), `care_plans.process_assessment` (plan + reading advice per reading), `care_plans.run_ai_sweeps` (beat, every 15 min = the `run_ai_sweeps` command) |
+| `email` | `email.send` (OTP, password reset, staff invite/resend, hospital application emails), retried 4x with back-off |
+
+Jobs are sent only after the request's transaction commits; if Redis refuses one at that moment
+the job runs inline instead (logged), so a Redis outage slows requests but loses nothing. The
+broker uses the URL's database (db 0 for Railway's URL) and the cache (throttles, heartbeats) the
+next one (db 1), so a cache clear can never flush queued jobs. Task results are not stored.
+
+### Railway steps (dashboard, project `momcare`, environment `production`)
+
+1. **Add Redis.** **New** → **Database** → **Add Redis**. Leave its name `Redis` (the references
+   below use it).
+2. **New service `worker`**: **New** → **GitHub Repo** → `MomCare-AI/momcare-backend`, rename it
+   `worker`.
+   - **Variables → Raw Editor**: one line per variable `web` has, each a reference to `web`, plus
+     Redis:
+     ```
+     DJANGO_SETTINGS_MODULE=${{web.DJANGO_SETTINGS_MODULE}}
+     DJANGO_SECRET_KEY=${{web.DJANGO_SECRET_KEY}}
+     DJANGO_ALLOWED_HOSTS=${{web.DJANGO_ALLOWED_HOSTS}}
+     DJANGO_ADMIN_URL=${{web.DJANGO_ADMIN_URL}}
+     DATABASE_URL=${{web.DATABASE_URL}}
+     DJANGO_OPENROUTER_API_KEY=${{web.DJANGO_OPENROUTER_API_KEY}}
+     DJANGO_EMAIL_BACKEND=${{web.DJANGO_EMAIL_BACKEND}}
+     DJANGO_EMAIL_HOST_USER=${{web.DJANGO_EMAIL_HOST_USER}}
+     DJANGO_EMAIL_HOST_PASSWORD=${{web.DJANGO_EMAIL_HOST_PASSWORD}}
+     DJANGO_DEFAULT_FROM_EMAIL=${{web.DJANGO_DEFAULT_FROM_EMAIL}}
+     DJANGO_FRONTEND_URL=${{web.DJANGO_FRONTEND_URL}}
+     DJANGO_SUPPORT_EMAIL=${{web.DJANGO_SUPPORT_EMAIL}}
+     REDIS_URL=${{Redis.REDIS_URL}}
+     ```
+     (and any other `DJANGO_*` `web` has -- every email-related one matters, the worker sends the
+     mail now). `DATABASE_URL` must be `web`'s restricted `momcare_app` role, **never**
+     `${{Postgres.DATABASE_URL}}`; do **not** add `MIGRATION_DATABASE_URL`.
+   - **Settings → Deploy → Custom Start Command**:
+     `celery -A config.celery_app worker -Q default,ai,email -l info --concurrency 2`
+   - No cron schedule, no public domain.
+3. **New service `beat`**: same repository, rename it `beat`, the **same variables** as `worker`.
+   - **Custom Start Command**: `celery -A config.celery_app beat -l info`
+   - Exactly **one** beat instance, ever (two would send every schedule twice; escalation would stay
+     correct -- it is idempotent -- but AI sweeps would double).
+4. **`web` → Variables**: add `REDIS_URL=${{Redis.REDIS_URL}}`. Redeploy `web` last; it starts
+   queueing from this deploy. (Deploying `web` with `REDIS_URL` before the worker runs is safe but
+   pointless: jobs wait in Redis until a worker takes them.)
+5. **Verify** (`GET https://api.momcare.solutions/health/`, a few minutes later):
+   `"redis": "ok"`, `"background_jobs": "queued"`, `worker.state` `"ok"` with `age_seconds` < 90,
+   `escalation.state` `"ok"`. Then invite a staff member to a real address: the response says
+   `"email_status": "queued"` and the email arrives; the `worker` log shows
+   `Task email.send[...] received`.
+6. **Retire the crons, one at a time, only after step 5 passes:**
+   - `escalate-alerts`: pause it (Settings → Cron Schedule removed, or delete the service), wait
+     five minutes, and confirm `/health/` still shows `escalation.age_seconds` under ~90 (beat is
+     now the only clock). Then delete the service. If the age climbs past 120, beat is not running:
+     restore the cron first, then debug.
+   - `ai-sweeps` (`run_ai_sweeps`): beat runs the same command as `care_plans.run_ai_sweeps` every
+     15 minutes; delete the cron once the worker log shows that task received. Running both at once
+     is harmless (each sweep skips finished work) but doubles the checks.
+7. **Optional: the connection pool.** On `web` (and `worker`), `DJANGO_DB_POOL=true`. Check
+   Postgres' `max_connections` against processes x `DJANGO_DB_POOL_MAX_SIZE` first.
+
+To go back to inline at any time: `DJANGO_BACKGROUND_JOBS=false` on `web` (keeps Redis for the
+cache and health), or remove `REDIS_URL`. Then restore the crons before stopping beat.
 
 ---
 
