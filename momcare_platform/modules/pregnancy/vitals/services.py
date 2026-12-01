@@ -60,8 +60,10 @@ def unassign_device(*, device: Device, status: str = Device.STATUS_RETURNED) -> 
     are observations of things that happened."""
     device.assigned_pregnancy = None
     device.assigned_at = None
+    # Her app's claim ends with the assignment (Phase 5): the next wearer pairs afresh.
+    device.paired_at = None
     device.status = status
-    device.save(update_fields=["assigned_pregnancy", "assigned_at", "status", "updated_at"])
+    device.save(update_fields=["assigned_pregnancy", "assigned_at", "paired_at", "status", "updated_at"])
     return device
 
 

@@ -355,6 +355,9 @@ CELERY_BEAT_SCHEDULE = {
     "ai-sweeps": {"task": "care_plans.run_ai_sweeps", "schedule": 15 * 60.0},
     # simplejwt's blacklist grows with every rotation; daily is plenty.
     "flush-expired-tokens": {"task": "common.flush_expired_tokens", "schedule": 24 * 60 * 60.0},
+    # Phase 5: a paired band silent for 4 hours tells her and the care team.
+    # Every 15 minutes is ample for a 4-hour threshold.
+    "check-device-offline": {"task": "monitoring.check_device_offline", "schedule": 15 * 60.0},
 }
 CELERY_WORKER_SEND_TASK_EVENTS = True
 CELERY_TASK_SEND_SENT_EVENT = True
@@ -404,6 +407,11 @@ REST_FRAMEWORK = {
         "auth_login": env("DJANGO_THROTTLE_AUTH_LOGIN", default="30/min"),
         # Public reference data (/api/meta/): pickers search as the user types.
         "meta": env("DJANGO_THROTTLE_META", default="120/min"),
+        # Per paired band (Phase 5). A phone sends a window every 5 minutes or
+        # a batch of 12 an hour; 120 requests an hour drains a day's offline
+        # backlog (288 windows = 24 requests) many times over.
+        "device_upload": env("DJANGO_THROTTLE_DEVICE_UPLOAD", default="120/hour"),
+        "device_status": env("DJANGO_THROTTLE_DEVICE_STATUS", default="60/hour"),
     },
     "EXCEPTION_HANDLER": "momcare_platform.core.common.exceptions.drf_exception_handler",
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",

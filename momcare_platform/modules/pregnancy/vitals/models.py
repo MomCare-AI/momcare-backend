@@ -10,10 +10,74 @@ from __future__ import annotations
 
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 
 from momcare_platform.core.common.models import Deactivatable, TimeStampedModel, UUIDPrimaryKeyModel
 from momcare_platform.core.common.validators import GLUCOSE_CONTEXT_CHOICES
+
+
+class DeviceModel(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
+    """A band make and model in the platform's catalogue (Phase 5, MC-005).
+
+    Maintained by the platform admin, read by every hospital: it is reference
+    data about hardware, not anyone's patients, so it has no organization and
+    no row-level security (like the geo tables).
+
+    ``clinically_validated`` is the platform admin's statement that this model
+    has published validation for the vitals it reports. A band whose model is
+    missing, inactive or not validated can still pair -- withholding data from
+    the women least able to buy a validated band would be worse -- but every
+    reading it produces carries ``unverified_device=True`` and the app shows a
+    warning.
+    """
+
+    VITAL_HEART_RATE = "heart_rate"
+    VITAL_SPO2 = "spo2"
+    VITAL_TEMPERATURE = "temperature"
+    VITAL_RESPIRATORY_RATE = "respiratory_rate"
+    VITAL_BLOOD_PRESSURE = "blood_pressure"
+    VITAL_STRESS = "stress"
+    VITAL_ACTIVITY = "activity"
+    VITAL_STEPS = "steps"
+    VITAL_SLEEP = "sleep"
+    VITAL_CHOICES = [
+        (VITAL_HEART_RATE, "Heart rate"),
+        (VITAL_SPO2, "SpO2"),
+        (VITAL_TEMPERATURE, "Temperature"),
+        (VITAL_RESPIRATORY_RATE, "Respiratory rate"),
+        (VITAL_BLOOD_PRESSURE, "Blood pressure"),
+        (VITAL_STRESS, "Stress score"),
+        (VITAL_ACTIVITY, "Activity score"),
+        (VITAL_STEPS, "Steps"),
+        (VITAL_SLEEP, "Sleep"),
+    ]
+
+    manufacturer = models.CharField(max_length=100)
+    model_name = models.CharField(max_length=100)
+    # A list of VITAL_CHOICES codes. JSON rather than a join table: it is a
+    # short, fixed vocabulary read as a whole, never queried by member.
+    vitals_supported = models.JSONField(default=list, blank=True)
+    clinically_validated = models.BooleanField(default=False)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["manufacturer", "model_name"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("manufacturer"),
+                Lower("model_name"),
+                name="unique_device_model_name",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.manufacturer} {self.model_name}"
+
+    @property
+    def is_approved(self) -> bool:
+        """Readings from this model count as verified."""
+        return self.is_active and self.clinically_validated
 
 
 class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
@@ -71,6 +135,44 @@ class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
     acquisition = models.CharField(max_length=20, choices=ACQUISITION_CHOICES, blank=True)
     notes = models.TextField(blank=True)
 
+    # ── Phase 5: the band itself ──────────────────────────────────────────
+    # Ownership: ``organization`` is the owner (the hospital that registered
+    # the band). Phase 10A adds NGO-owned bands; see the Phase 5 design doc
+    # for how that slots in without touching this table's hospital RLS.
+    CONNECTION_CONNECTED = "connected"
+    CONNECTION_DISCONNECTED = "disconnected"
+    CONNECTION_UNKNOWN = "unknown"
+    CONNECTION_CHOICES = [
+        (CONNECTION_CONNECTED, "Connected"),
+        (CONNECTION_DISCONNECTED, "Disconnected"),
+        (CONNECTION_UNKNOWN, "Unknown"),
+    ]
+
+    model = models.ForeignKey(
+        DeviceModel,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="devices",
+    )
+    # When her app claimed the band (POST /api/my-device/pair/). Uploads are
+    # refused until it is set: the hospital handing a band over is not proof
+    # that her phone is the one talking to it.
+    paired_at = models.DateTimeField(null=True, blank=True)
+    # Anything at all from the band (a status ping or a window).
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+    # The end of the newest window that carried a measurement -- what the
+    # "no data for 4 hours" check reads. A ping proves the band is on, not
+    # that it is measuring her.
+    last_data_at = models.DateTimeField(null=True, blank=True)
+    battery_pct = models.PositiveSmallIntegerField(null=True, blank=True)
+    firmware = models.CharField(max_length=64, blank=True)
+    connection_status = models.CharField(
+        max_length=20,
+        choices=CONNECTION_CHOICES,
+        default=CONNECTION_UNKNOWN,
+    )
+
     class Meta:
         ordering = ["serial_number"]
         indexes = [models.Index(fields=["organization", "status"])]
@@ -92,6 +194,77 @@ class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
     @property
     def is_assigned(self) -> bool:
         return self.status == self.STATUS_ASSIGNED and self.assigned_pregnancy_id is not None
+
+    @property
+    def is_verified(self) -> bool:
+        """False when the model is unknown, retired or not clinically validated."""
+        return self.model is not None and self.model.is_approved
+
+    @property
+    def is_paired(self) -> bool:
+        return self.is_assigned and self.paired_at is not None
+
+
+class DeviceEvent(UUIDPrimaryKeyModel):
+    """Append-only history of a band's life, and the notices her app shows.
+
+    Every pairing, unpairing and staff status change is one row, so "who had
+    this band, and when did it go missing" is answerable afterwards. Two event
+    types are also **notices** for her app (``GET /api/my-device/`` lists the
+    unresolved ones): ``low_battery`` and ``offline``. A notice is resolved
+    (``resolved_at``) when the condition clears, never deleted.
+
+    There is no patient notification model yet; Phase 7 moves these notices
+    onto it. ``organization`` is the band owner's and is the RLS path.
+    """
+
+    TYPE_PAIRED = "paired"
+    TYPE_UNPAIRED = "unpaired"
+    TYPE_STATUS_CHANGED = "status_changed"
+    TYPE_LOW_BATTERY = "low_battery"
+    TYPE_OFFLINE = "offline"
+    TYPE_CHOICES = [
+        (TYPE_PAIRED, "Paired"),
+        (TYPE_UNPAIRED, "Unpaired"),
+        (TYPE_STATUS_CHANGED, "Status changed"),
+        (TYPE_LOW_BATTERY, "Low battery"),
+        (TYPE_OFFLINE, "No data"),
+    ]
+    NOTICE_TYPES = (TYPE_LOW_BATTERY, TYPE_OFFLINE)
+
+    organization = models.ForeignKey(
+        "organization.Organization",
+        on_delete=models.PROTECT,
+        related_name="device_events",
+    )
+    device = models.ForeignKey(Device, on_delete=models.PROTECT, related_name="events")
+    pregnancy = models.ForeignKey(
+        "patients.Pregnancy",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="device_events",
+    )
+    event_type = models.CharField(max_length=20, choices=TYPE_CHOICES, db_index=True)
+    # Worded for whoever reads it (her, for a notice); no clinical values.
+    message = models.CharField(max_length=255, blank=True)
+    detail = models.JSONField(default=dict, blank=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["device", "event_type", "resolved_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.device_id} {self.event_type} at {self.created_at:%Y-%m-%d %H:%M}"
 
 
 class VitalReading(UUIDPrimaryKeyModel):
@@ -180,11 +353,45 @@ class VitalReading(UUIDPrimaryKeyModel):
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
+    # ── Phase 5: band windows (source=device) ──────────────────────────────
+    # One row summarises one 300-second window; ``recorded_at`` is its end.
+    # Null on manual readings.
+    QUALITY_COMPLETE = "complete"
+    QUALITY_PARTIAL = "partial"
+    QUALITY_INSUFFICIENT = "insufficient"
+    QUALITY_EMPTY = "empty"
+    QUALITY_CHOICES = [
+        (QUALITY_COMPLETE, "Every streamed vital had enough samples"),
+        (QUALITY_PARTIAL, "Some streamed vitals had too few samples"),
+        (QUALITY_INSUFFICIENT, "No streamed vital had enough samples"),
+        (QUALITY_EMPTY, "Nothing usable in the window"),
+    ]
+    window_start = models.DateTimeField(null=True, blank=True)
+    window_end = models.DateTimeField(null=True, blank=True)
+    # {vital: {received, usable, implausible, used}} plus bp/score counts.
+    sample_counts = models.JSONField(default=dict, blank=True)
+    window_quality = models.CharField(max_length=20, choices=QUALITY_CHOICES, blank=True)
+    # The band's model is unknown, retired or not clinically validated (MC-005).
+    unverified_device = models.BooleanField(default=False)
+    # Shown to her and the care team; not risk inputs (MC-006).
+    steps = models.PositiveIntegerField(null=True, blank=True)
+    sleep_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
+
     class Meta:
         ordering = ["-recorded_at"]
         indexes = [
             # Every clinical query is "this pregnancy, most recent first".
             models.Index(fields=["pregnancy", "-recorded_at"]),
+        ]
+        constraints = [
+            # Idempotent uploads: a phone that retries after a dropped
+            # connection, or re-sends its offline buffer, can never store the
+            # same window twice -- even when two requests race.
+            models.UniqueConstraint(
+                fields=["device", "window_start"],
+                condition=models.Q(window_start__isnull=False),
+                name="one_reading_per_device_window",
+            ),
         ]
 
     def __str__(self) -> str:

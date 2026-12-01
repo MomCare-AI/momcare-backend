@@ -34,6 +34,12 @@ from momcare_platform.modules.pregnancy.vitals.services import reassess_risk
 def score_reading_on_save(sender, instance, created, **kwargs):
     if not created:
         return
+    if instance.window_quality == VitalReading.QUALITY_EMPTY:
+        # A band window with nothing usable in it (Phase 5) is kept so the
+        # upload stays idempotent and the gap is visible, but it is not
+        # scored: the only inputs left would be her age and carried-forward
+        # labs, a judgement about a moment nobody measured.
+        return
     # The reading just saved, not "the latest": a backdated reading gets its
     # own row (Phase 3).
     reassess_risk(instance.pregnancy, instance)
@@ -48,7 +54,8 @@ def update_last_reading_at(sender, instance, created, **kwargs):
     reading's ``recorded_at`` can only move the cached value forward, never
     require reconciling an edit or a delete.
     """
-    if not created:
+    if not created or instance.window_quality == VitalReading.QUALITY_EMPTY:
+        # An empty band window is not a reading anybody could look at.
         return
     patient_id = instance.pregnancy.patient_id
     Patient.objects.filter(pk=patient_id).filter(

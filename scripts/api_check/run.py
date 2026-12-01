@@ -47,6 +47,7 @@ COLLECTIONS = {
 FOLDER_ROLE = {
     "web": {
         "Platform Admin": "platform_admin",
+        "Platform Admin — Device Models": "platform_admin",
         "Alerts": "provider",
         "Readings & Risk": "provider",
         "Care Plans": "provider",

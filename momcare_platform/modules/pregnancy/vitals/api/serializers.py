@@ -7,7 +7,13 @@ from momcare_platform.core.common.validators import (
     validate_recorded_at,
     vital_range_message,
 )
-from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment, VitalReading
+from momcare_platform.modules.pregnancy.vitals.models import (
+    Device,
+    DeviceEvent,
+    DeviceModel,
+    RiskAssessment,
+    VitalReading,
+)
 
 # Every value-carrying field on VitalReading: the 9 the risk model trains on,
 # plus SpO2 and respiratory rate (Phase 3), which only the safety net reads.
@@ -68,6 +74,14 @@ class VitalReadingSerializer(serializers.ModelSerializer):
             "source_display",
             "recorded_at",
             "device",
+            # Phase 5: band windows (null/blank on manual readings).
+            "window_start",
+            "window_end",
+            "window_quality",
+            "sample_counts",
+            "unverified_device",
+            "steps",
+            "sleep_minutes",
         ]
         read_only_fields = fields
 
@@ -149,6 +163,62 @@ class VitalReadingCreateSerializer(serializers.Serializer):
         return attrs
 
 
+class DeviceModelSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
+    """A band make/model in the platform catalogue (Phase 5)."""
+
+    field_rules = {"manufacturer": "org_name", "model_name": "label"}
+
+    vitals_supported = serializers.ListField(
+        child=serializers.ChoiceField(choices=DeviceModel.VITAL_CHOICES),
+        required=False,
+        allow_empty=True,
+    )
+    is_approved = serializers.BooleanField(read_only=True)
+    device_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DeviceModel
+        fields = [
+            "id",
+            "manufacturer",
+            "model_name",
+            "vitals_supported",
+            "clinically_validated",
+            "is_approved",
+            "notes",
+            "is_active",
+            "device_count",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "is_approved", "device_count", "created_at", "updated_at"]
+
+    def get_device_count(self, obj) -> int | None:
+        # Only the platform view annotates it; a hospital never learns how
+        # many bands other hospitals hold.
+        return getattr(obj, "device_count", None)
+
+    def validate_vitals_supported(self, value):
+        return sorted(set(value))
+
+    def validate(self, attrs):
+        manufacturer = attrs.get("manufacturer", getattr(self.instance, "manufacturer", ""))
+        model_name = attrs.get("model_name", getattr(self.instance, "model_name", ""))
+        clash = DeviceModel.objects.filter(manufacturer__iexact=manufacturer, model_name__iexact=model_name)
+        if self.instance is not None:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise serializers.ValidationError({"model_name": "This manufacturer and model are already listed."})
+        return attrs
+
+
+class DeviceModelBriefSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DeviceModel
+        fields = ["id", "manufacturer", "model_name", "vitals_supported", "clinically_validated", "is_active"]
+        read_only_fields = fields
+
+
 class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     field_rules = {"serial_number": "registration_number"}
 
@@ -160,6 +230,17 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
         default="",
     )
     is_assigned = serializers.BooleanField(read_only=True)
+    # Phase 5. ``model`` is writable on register/update (an active catalogue
+    # entry); ``model_detail`` is what it points at.
+    model = serializers.PrimaryKeyRelatedField(
+        queryset=DeviceModel.objects.filter(is_active=True),
+        required=False,
+        allow_null=True,
+    )
+    model_detail = DeviceModelBriefSerializer(source="model", read_only=True)
+    is_verified = serializers.BooleanField(read_only=True)
+    is_paired = serializers.BooleanField(read_only=True)
+    connection_status_display = serializers.CharField(source="get_connection_status_display", read_only=True)
 
     class Meta:
         model = Device
@@ -176,6 +257,17 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "assigned_at",
             "notes",
             "created_at",
+            "model",
+            "model_detail",
+            "is_verified",
+            "is_paired",
+            "paired_at",
+            "last_seen_at",
+            "last_data_at",
+            "battery_pct",
+            "firmware",
+            "connection_status",
+            "connection_status_display",
         ]
         read_only_fields = [
             "id",
@@ -186,7 +278,114 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "is_assigned",
             "assigned_at",
             "created_at",
+            "model_detail",
+            "is_verified",
+            "is_paired",
+            "paired_at",
+            "last_seen_at",
+            "last_data_at",
+            "battery_pct",
+            "firmware",
+            "connection_status",
+            "connection_status_display",
         ]
+
+
+class DeviceUpdateSerializer(serializers.ModelSerializer):
+    """What staff may edit on a registered band. Not the serial (the band's
+    identity, which readings and pairing key on) and not the status (its own
+    endpoint, which also takes the band off a wrist when needed)."""
+
+    model = serializers.PrimaryKeyRelatedField(
+        queryset=DeviceModel.objects.filter(is_active=True),
+        required=False,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = Device
+        fields = ["model", "acquisition", "notes"]
+
+
+class DeviceStatusSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=[
+            (Device.STATUS_IN_STOCK, "In stock"),
+            (Device.STATUS_RETURNED, "Returned"),
+            (Device.STATUS_FAULTY, "Faulty"),
+            (Device.STATUS_LOST, "Lost"),
+        ],
+    )
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=500, default="")
+
+
+class DeviceEventSerializer(serializers.ModelSerializer):
+    event_type_display = serializers.CharField(source="get_event_type_display", read_only=True)
+    actor_name = serializers.CharField(source="actor.get_full_name", read_only=True, default="")
+
+    class Meta:
+        model = DeviceEvent
+        fields = [
+            "id",
+            "event_type",
+            "event_type_display",
+            "message",
+            "detail",
+            "actor_name",
+            "created_at",
+            "resolved_at",
+        ]
+        read_only_fields = fields
+
+
+class DeviceNoticeSerializer(serializers.ModelSerializer):
+    """A notice as her app shows it."""
+
+    type = serializers.CharField(source="event_type", read_only=True)
+
+    class Meta:
+        model = DeviceEvent
+        fields = ["id", "type", "message", "created_at"]
+        read_only_fields = fields
+
+
+class MyDeviceSerializer(serializers.ModelSerializer):
+    """Her band as her app sees it: no hospital notes, no acquisition terms."""
+
+    model_detail = DeviceModelBriefSerializer(source="model", read_only=True)
+    unverified_device = serializers.SerializerMethodField()
+    is_paired = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = Device
+        fields = [
+            "id",
+            "serial_number",
+            "model_detail",
+            "unverified_device",
+            "is_paired",
+            "paired_at",
+            "assigned_at",
+            "last_seen_at",
+            "last_data_at",
+            "battery_pct",
+            "firmware",
+            "connection_status",
+        ]
+        read_only_fields = fields
+
+    def get_unverified_device(self, obj) -> bool:
+        return not obj.is_verified
+
+
+class PairDeviceSerializer(serializers.Serializer):
+    serial_number = serializers.CharField(max_length=64, trim_whitespace=True)
+
+
+class DeviceStatusPingSerializer(serializers.Serializer):
+    battery_pct = serializers.IntegerField(min_value=0, max_value=100)
+    firmware = serializers.CharField(max_length=64, required=False, allow_blank=True)
+    connected = serializers.BooleanField(required=False)
 
 
 class RiskAssessmentSerializer(serializers.ModelSerializer):

@@ -35,5 +35,8 @@ judge. On a fresh database (1 Dec 2026: 149 ok) the 4xx that remain are correct 
   Template answer 503; Update AI Config answers 400 (the model list cannot be fetched).
 - **Sessions (Phase 4):** Revoke All Sessions answers 401 in both collections — the run signs in once
   per role, and Revoke Session just before it ended that only session.
+- **Devices (Phase 5):** Assign Device to Pregnancy answers 400: the seed's band (`API-BAND-0001`) is already on
+  her pregnancy, and a pregnancy has one band. Unassign Device then frees it, so the mobile My Device folder can
+  pair it again.
 - **Example data tied to a generated plan:** Create Care Plan Adjustment names a food (`oats`) that
   the generated plan may not contain.

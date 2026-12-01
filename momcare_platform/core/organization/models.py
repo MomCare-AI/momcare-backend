@@ -386,8 +386,12 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     """
 
     TYPE_PATIENT_JOIN_REQUEST = "patient_join_request"
+    # Phase 5: a paired band sent no measurement for 4 hours. related_object_id
+    # is the patient. Phase 7 replaces this org-wide feed with per-person ones.
+    TYPE_DEVICE_OFFLINE = "device_offline"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
+        (TYPE_DEVICE_OFFLINE, "Band sent no data"),
     ]
 
     organization = models.ForeignKey(

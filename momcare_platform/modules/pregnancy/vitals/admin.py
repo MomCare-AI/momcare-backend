@@ -4,17 +4,66 @@ from momcare_platform.modules.pregnancy.vitals.models import (
     DataBound,
     DataBoundChange,
     Device,
+    DeviceEvent,
+    DeviceModel,
     RiskAssessment,
     VitalReading,
 )
 
 
+@admin.register(DeviceModel)
+class DeviceModelAdmin(admin.ModelAdmin):
+    list_display = ["manufacturer", "model_name", "clinically_validated", "is_active"]
+    list_filter = ["clinically_validated", "is_active"]
+    search_fields = ["manufacturer", "model_name"]
+
+
+@admin.register(DeviceEvent)
+class DeviceEventAdmin(admin.ModelAdmin):
+    """Append-only history: readable, never typed in, edited or deleted."""
+
+    list_display = ["created_at", "device", "event_type", "organization", "resolved_at"]
+    list_filter = ["event_type", "organization"]
+    search_fields = ["device__serial_number"]
+    readonly_fields = [f.name for f in DeviceEvent._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(Device)
 class DeviceAdmin(admin.ModelAdmin):
-    list_display = ["serial_number", "organization", "status", "wearer", "acquisition", "assigned_at"]
-    list_filter = ["status", "acquisition", "organization"]
+    list_display = [
+        "serial_number",
+        "organization",
+        "model",
+        "status",
+        "wearer",
+        "acquisition",
+        "assigned_at",
+        "paired_at",
+        "last_data_at",
+        "battery_pct",
+    ]
+    list_filter = ["status", "acquisition", "organization", "connection_status"]
     search_fields = ["serial_number", "assigned_pregnancy__patient__mrn"]
-    readonly_fields = ["assigned_at", "created_at", "updated_at"]
+    readonly_fields = [
+        "assigned_at",
+        "paired_at",
+        "last_seen_at",
+        "last_data_at",
+        "battery_pct",
+        "firmware",
+        "connection_status",
+        "created_at",
+        "updated_at",
+    ]
 
     @admin.display(description="Worn by")
     def wearer(self, obj: Device):

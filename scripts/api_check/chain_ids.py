@@ -27,6 +27,7 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Create Secondary Provider": [("secondary_provider_id", "b.id")],
     "Create Patient Status": [("status_id", "b.id")],
     "Register a Device": [("device_id", "b.id")],
+    "Create Device Model": [("device_model_id", "b.id")],
     "Create Clinical Tag — Org-Level": [("tag_id", "b.id")],
     "Create Monitoring Session": [("session_id", "b.id || (b.session && b.session.id)")],
     "Create Monitoring Note": [("note_id", "b.id || (b.note && b.note.id)")],

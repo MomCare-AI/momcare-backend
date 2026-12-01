@@ -148,6 +148,19 @@ from momcare_platform.modules.pregnancy.vitals.api.bound_views import (
     PatientBoundsUpdateView,
     SafetyThresholdsView,
 )
+from momcare_platform.modules.pregnancy.vitals.api.device_views import (
+    DeviceCoverageView,
+    DeviceDetailView,
+    DeviceModelCatalogueView,
+    DeviceStatusView,
+    MyDevicePairView,
+    MyDeviceStatusView,
+    MyDeviceUnpairView,
+    MyDeviceView,
+    MyDeviceWindowsView,
+    PlatformDeviceModelDetailView,
+    PlatformDeviceModelListView,
+)
 from momcare_platform.modules.pregnancy.vitals.api.patient_views import (
     MyLatestReadingView,
     MyReadingsView,
@@ -508,6 +521,22 @@ core_urlpatterns = [
         name="pregnancy-device",
     ),
     re_path(r"^devices/?$", DeviceListCreateView.as_view(), name="device-list"),
+    # Phase 5: one band, its status and its data coverage (hospital staff).
+    re_path(r"^devices/(?P<device_id>[0-9a-f-]{36})/?$", DeviceDetailView.as_view(), name="device-detail"),
+    re_path(r"^devices/(?P<device_id>[0-9a-f-]{36})/status/?$", DeviceStatusView.as_view(), name="device-status"),
+    re_path(
+        r"^devices/(?P<device_id>[0-9a-f-]{36})/coverage/?$",
+        DeviceCoverageView.as_view(),
+        name="device-coverage",
+    ),
+    re_path(r"^device-models/?$", DeviceModelCatalogueView.as_view(), name="device-model-catalogue"),
+    # Her band (patient app). No ids in these URLs: everything resolves
+    # through her own active pregnancy, so there is nothing to probe with.
+    re_path(r"^my-device/?$", MyDeviceView.as_view(), name="my-device"),
+    re_path(r"^my-device/pair/?$", MyDevicePairView.as_view(), name="my-device-pair"),
+    re_path(r"^my-device/unpair/?$", MyDeviceUnpairView.as_view(), name="my-device-unpair"),
+    re_path(r"^my-device/status/?$", MyDeviceStatusView.as_view(), name="my-device-status"),
+    re_path(r"^my-device/windows/?$", MyDeviceWindowsView.as_view(), name="my-device-windows"),
     # Risk — assessments record transitions, not every reading.
     re_path(
         r"^pregnancies/(?P<pregnancy_id>[0-9a-f-]{36})/risk/?$",
@@ -650,6 +679,17 @@ core_urlpatterns = [
     # docs/design/2026-09-27-ai-summary-design.md). Reviewing organizations/
     # deactivation requests still goes through Django admin
     # (OrganizationAdmin, OrganizationDeactivationRequestAdmin) — unaffected.
+    # Phase 5: the band-model catalogue (MC-005).
+    re_path(
+        r"^platform-admin/device-models/?$",
+        PlatformDeviceModelListView.as_view(),
+        name="platform-admin-device-models",
+    ),
+    re_path(
+        r"^platform-admin/device-models/(?P<model_id>[0-9a-f-]{36})/?$",
+        PlatformDeviceModelDetailView.as_view(),
+        name="platform-admin-device-model-detail",
+    ),
     re_path(
         r"^platform-admin/ai-config/?$",
         AIProviderConfigView.as_view(),

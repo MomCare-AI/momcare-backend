@@ -1,0 +1,311 @@
+"""Band lifecycle: pairing from her app, status pings, staff status changes,
+the "no data" check and coverage (Phase 5).
+
+Ownership (D18): a band has exactly one owner. Today that is always the
+hospital that registered it (``Device.organization``), which is also the RLS
+path. Phase 10A adds NGO-owned bands; the design doc records how.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from django.db import transaction
+from django.db.models import Count
+from django.db.models.functions import Coalesce, TruncDate, TruncMonth
+from django.utils import timezone
+
+from momcare_platform.core.organization.models import Notification
+from momcare_platform.core.patients.models import Pregnancy
+from momcare_platform.modules.pregnancy.vitals.models import Device, DeviceEvent, VitalReading
+from momcare_platform.modules.pregnancy.vitals.services import MonitoringError, assign_device, unassign_device
+
+# Product thresholds from the roadmap (MC-007), not clinical lines.
+LOW_BATTERY_PCT = 20
+OFFLINE_AFTER = timedelta(hours=4)
+
+# A band she can claim: on the shelf, or handed back. Faulty and lost bands
+# are not offered, and an assigned one only to the pregnancy wearing it.
+PAIRABLE_STATUSES = (Device.STATUS_IN_STOCK, Device.STATUS_RETURNED)
+
+# What staff may set through POST /api/devices/<id>/status/. "assigned" is
+# not here: that goes through the assign endpoint, which checks the pregnancy.
+STAFF_SETTABLE_STATUSES = (
+    Device.STATUS_IN_STOCK,
+    Device.STATUS_RETURNED,
+    Device.STATUS_FAULTY,
+    Device.STATUS_LOST,
+)
+
+LOW_BATTERY_MESSAGE = "Your band's battery is low. Please charge it so your readings keep reaching your care team."
+OFFLINE_MESSAGE = (
+    "We have not received readings from your band for over 4 hours. "
+    "Please check it is on your wrist, charged and near your phone."
+)
+UNVERIFIED_WARNING = (
+    "This band model has not been clinically validated. Its readings still reach your care team, "
+    "marked as from an unverified device."
+)
+
+
+def active_pregnancy_for(user, *, queryset) -> Pregnancy | None:
+    """Her active pregnancy at her hospital (D18: enrolment required).
+
+    ``queryset`` arrives already scoped to her hospital (the view's scoping
+    mixin); this narrows it to her own record, so nothing here can reach
+    another woman's pregnancy.
+    """
+    return (
+        queryset.filter(
+            patient__user=user,
+            patient__is_active=True,
+            status=Pregnancy.STATUS_ACTIVE,
+        )
+        .select_related("patient", "patient__location")
+        .first()
+    )
+
+
+def device_for_pregnancy(pregnancy: Pregnancy) -> Device | None:
+    return (
+        Device.objects.filter(assigned_pregnancy=pregnancy, status=Device.STATUS_ASSIGNED)
+        .select_related("model")
+        .first()
+    )
+
+
+def _event(device: Device, event_type: str, *, pregnancy=None, message="", detail=None, actor=None) -> DeviceEvent:
+    return DeviceEvent.objects.create(
+        organization_id=device.organization_id,
+        device=device,
+        pregnancy=pregnancy,
+        event_type=event_type,
+        message=message,
+        detail=detail or {},
+        actor=actor,
+    )
+
+
+@transaction.atomic
+def pair_device(*, pregnancy: Pregnancy, serial_number: str, actor) -> Device:
+    """Her app claims a band by its serial number.
+
+    The band must be registered by her own hospital and either already
+    assigned to this pregnancy (the hospital handed it over) or on the shelf.
+    One active band per pregnancy: a different band already on her pregnancy
+    must be unpaired first. Every failure that could reveal another woman's
+    band is the same "not available" answer.
+    """
+    serial = (serial_number or "").strip()
+    organization_id = pregnancy.patient.location.organization_id
+    device = (
+        Device.objects.select_for_update()
+        .filter(organization_id=organization_id, serial_number__iexact=serial, is_active=True)
+        .first()
+    )
+    if device is None or not (
+        device.assigned_pregnancy_id == pregnancy.id
+        if device.status == Device.STATUS_ASSIGNED
+        else device.status in PAIRABLE_STATUSES
+    ):
+        raise LookupError("No band with this serial number is available at your hospital.")
+
+    current = device_for_pregnancy(pregnancy)
+    if current is not None and current.pk != device.pk:
+        raise MonitoringError(
+            f"Band {current.serial_number} is already paired with your pregnancy. Unpair it first.",
+        )
+    if device.status != Device.STATUS_ASSIGNED:
+        assign_device(device=device, pregnancy=pregnancy)
+    if device.paired_at is None:
+        device.paired_at = timezone.now()
+        device.save(update_fields=["paired_at", "updated_at"])
+        _event(device, DeviceEvent.TYPE_PAIRED, pregnancy=pregnancy, actor=actor)
+    return device
+
+
+@transaction.atomic
+def unpair_device(*, device: Device, actor) -> Device:
+    """She releases the band from her app (lost phone, swapping bands).
+
+    The band leaves her pregnancy as "returned" -- with the hospital to check
+    in -- and can be paired again. Readings already stored are untouched.
+    """
+    pregnancy = device.assigned_pregnancy
+    unassign_device(device=device, status=Device.STATUS_RETURNED)
+    _event(device, DeviceEvent.TYPE_UNPAIRED, pregnancy=pregnancy, actor=actor)
+    _resolve_notices(device)
+    return device
+
+
+def _resolve_notices(device: Device, event_type: str | None = None) -> None:
+    notices = DeviceEvent.objects.filter(device=device, event_type__in=DeviceEvent.NOTICE_TYPES, resolved_at=None)
+    if event_type:
+        notices = notices.filter(event_type=event_type)
+    notices.update(resolved_at=timezone.now())
+
+
+@transaction.atomic
+def record_status(*, device: Device, battery_pct: int, firmware: str | None, connected: bool | None) -> Device:
+    """A status ping from her phone. Battery below 20% opens one low-battery
+    notice for her (not one per ping); charging past it resolves the notice."""
+    now = timezone.now()
+    device.battery_pct = battery_pct
+    device.last_seen_at = now
+    fields = ["battery_pct", "last_seen_at", "updated_at"]
+    if firmware is not None:
+        device.firmware = firmware
+        fields.append("firmware")
+    if connected is not None:
+        device.connection_status = Device.CONNECTION_CONNECTED if connected else Device.CONNECTION_DISCONNECTED
+        fields.append("connection_status")
+    device.save(update_fields=fields)
+
+    open_notice = DeviceEvent.objects.filter(
+        device=device,
+        event_type=DeviceEvent.TYPE_LOW_BATTERY,
+        resolved_at=None,
+    ).exists()
+    if battery_pct < LOW_BATTERY_PCT and not open_notice:
+        _event(
+            device,
+            DeviceEvent.TYPE_LOW_BATTERY,
+            pregnancy=device.assigned_pregnancy,
+            message=LOW_BATTERY_MESSAGE,
+            detail={"battery_pct": battery_pct},
+        )
+    elif battery_pct >= LOW_BATTERY_PCT and open_notice:
+        _resolve_notices(device, DeviceEvent.TYPE_LOW_BATTERY)
+    return device
+
+
+@transaction.atomic
+def set_device_status(*, device: Device, status: str, actor, reason: str = "") -> Device:
+    """Staff mark a band faulty, lost, returned or back in stock.
+
+    A worn band marked faulty/lost/returned comes off the pregnancy at once
+    (its pairing ends with it); readings already stored are untouched.
+    """
+    if status not in STAFF_SETTABLE_STATUSES:
+        raise MonitoringError(
+            f"status must be one of {list(STAFF_SETTABLE_STATUSES)}. Assign a band through the pregnancy.",
+        )
+    previous = device.status
+    pregnancy = device.assigned_pregnancy
+    if status == Device.STATUS_IN_STOCK and previous == Device.STATUS_ASSIGNED:
+        raise MonitoringError("This band is being worn. Unassign it, or mark it returned, faulty or lost.")
+    if previous == Device.STATUS_ASSIGNED:
+        unassign_device(device=device, status=status)
+        _resolve_notices(device)
+    else:
+        device.status = status
+        device.save(update_fields=["status", "updated_at"])
+    _event(
+        device,
+        DeviceEvent.TYPE_STATUS_CHANGED,
+        pregnancy=pregnancy,
+        detail={"from": previous, "to": status, "reason": reason},
+        actor=actor,
+    )
+    return device
+
+
+def open_notices(device: Device | None, pregnancy: Pregnancy | None):
+    if device is None or pregnancy is None:
+        return DeviceEvent.objects.none()
+    return DeviceEvent.objects.filter(
+        device=device,
+        pregnancy=pregnancy,
+        event_type__in=DeviceEvent.NOTICE_TYPES,
+        resolved_at=None,
+    ).order_by("-created_at")
+
+
+def check_device_offline(*, now: datetime | None = None) -> int:
+    """Open a "no data" notice for every paired band silent for over 4 hours.
+
+    One notice per silence, for her (``DeviceEvent``) and for the care team
+    (the hospital's ``Notification`` feed); data arriving resolves hers.
+    Idempotent: a band with an open notice is skipped, so running this every
+    few minutes, or from both the cron and beat, says it once. The caller
+    provides the cross-tenant scope (``bypass_rls``), as for escalation.
+    """
+    now = now or timezone.now()
+    cutoff = now - OFFLINE_AFTER
+    silent = (
+        Device.objects.filter(
+            status=Device.STATUS_ASSIGNED,
+            paired_at__isnull=False,
+            assigned_pregnancy__status=Pregnancy.STATUS_ACTIVE,
+        )
+        .annotate(last=Coalesce("last_data_at", "paired_at"))
+        .filter(last__lt=cutoff)
+        .exclude(events__event_type=DeviceEvent.TYPE_OFFLINE, events__resolved_at__isnull=True)
+        .select_related("assigned_pregnancy__patient")
+    )
+    opened = 0
+    for device in silent:
+        with transaction.atomic():
+            pregnancy = device.assigned_pregnancy
+            assert pregnancy is not None  # filtered on assigned_pregnancy__status above
+            assert device.paired_at is not None
+            patient = pregnancy.patient
+            _event(
+                device,
+                DeviceEvent.TYPE_OFFLINE,
+                pregnancy=pregnancy,
+                message=OFFLINE_MESSAGE,
+                detail={"last_data_at": (device.last_data_at or device.paired_at).isoformat()},
+            )
+            Notification.objects.create(
+                organization_id=device.organization_id,
+                notification_type=Notification.TYPE_DEVICE_OFFLINE,
+                message=f"No band data from {patient.full_name} for over 4 hours (band {device.serial_number}).",
+                related_object_id=patient.pk,
+            )
+        opened += 1
+    return opened
+
+
+def coverage_by_month(device: Device, *, months: int, tzinfo) -> list[dict]:
+    """Days per month on which this band delivered at least one measured
+    window, newest month first, for the last ``months`` calendar months."""
+    now_local = timezone.localtime(timezone.now(), timezone=tzinfo)
+    first = now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    for _ in range(months - 1):
+        first = (first - timedelta(days=1)).replace(day=1)
+    rows = (
+        VitalReading.objects.filter(device=device, source=VitalReading.SOURCE_DEVICE, recorded_at__gte=first)
+        .exclude(window_quality=VitalReading.QUALITY_EMPTY)
+        .annotate(month=TruncMonth("recorded_at", tzinfo=tzinfo), day=TruncDate("recorded_at", tzinfo=tzinfo))
+        .values("month")
+        .annotate(reading_days=Count("day", distinct=True), windows=Count("id"))
+    )
+    by_month = {row["month"].strftime("%Y-%m"): row for row in rows}
+    out = []
+    cursor = now_local.replace(day=1)
+    for _ in range(months):
+        key = cursor.strftime("%Y-%m")
+        row = by_month.get(key)
+        out.append(
+            {
+                "month": key,
+                "reading_days": row["reading_days"] if row else 0,
+                "windows": row["windows"] if row else 0,
+            },
+        )
+        cursor = (cursor - timedelta(days=1)).replace(day=1)
+    return out
+
+
+def device_timezone(device: Device):
+    """Where "a day" is counted: the wearer's clinic, else the hospital's
+    first location, else the project default."""
+    from momcare_platform.core.locations.models import Location  # noqa: PLC0415
+
+    if device.assigned_pregnancy is not None:
+        return device.assigned_pregnancy.patient.location.timezone
+    location = Location.objects.filter(organization_id=device.organization_id).order_by("created_at").first()
+    if location is not None:
+        return location.timezone
+    return timezone.get_default_timezone()

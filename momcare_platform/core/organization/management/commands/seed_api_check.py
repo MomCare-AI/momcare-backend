@@ -133,6 +133,17 @@ class Command(BaseCommand):
         assessment = RiskAssessment.objects.filter(pregnancy=pregnancy).order_by("-assessed_at").first()
         alert = Alert.objects.filter(pregnancy=pregnancy).order_by("-pk").first()
         location = patient.location
+        # Phase 5: a band handed to her a day ago and not yet paired, so the
+        # mobile My Device folder can pair it and upload a window.
+        Device = apps.get_model("monitoring", "Device")
+        band = Device.objects.filter(serial_number="API-BAND-0001").first()
+        if band is None:
+            band = Device.objects.create(organization=org, serial_number="API-BAND-0001", notes="API check band")
+        if not Device.objects.filter(assigned_pregnancy=pregnancy, status="assigned").exists():
+            band.assigned_pregnancy = pregnancy
+            band.status = "assigned"
+            band.assigned_at = timezone.now() - timedelta(days=1)
+            band.save()
         ClinicalTag = apps.get_model("clinical_notes", "ClinicalTag")
         tag = ClinicalTag.objects.filter(organization=org, name="API Check").first()
         if tag is None:
@@ -162,5 +173,6 @@ class Command(BaseCommand):
                 "assessment_id": str(assessment.id) if assessment else "",
                 "alert_id": str(alert.id) if alert else "",
                 "tag_id": str(tag.id),
+                "band_serial": band.serial_number,
             },
         }

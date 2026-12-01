@@ -289,6 +289,20 @@ def main() -> int:
                     text_version="2026-12-01",
                     recorded_via="patient_app",
                 )
+                # Phase 5: one band and one band event per hospital, plus a
+                # catalogue entry (platform reference data, no policy).
+                from momcare_platform.modules.pregnancy.vitals.models import (  # noqa: PLC0415
+                    Device,
+                    DeviceEvent,
+                    DeviceModel,
+                )
+
+                band_model = DeviceModel.objects.create(manufacturer="Verify", model_name=f"Band {SCRATCH_DB}")
+                for org_id in (ours, theirs):
+                    band = Device.objects.create(
+                        organization_id=org_id, serial_number=f"VERIFY-{str(org_id)[:8]}", model=band_model
+                    )
+                    DeviceEvent.objects.create(organization_id=org_id, device=band, event_type="status_changed")
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -323,6 +337,8 @@ def main() -> int:
                         "patients_patientconsentevent",
                         "monitoring_databound",
                         "monitoring_databoundchange",
+                        "monitoring_device",
+                        "monitoring_deviceevent",
                         "care_plans_careplan",
                         "care_plans_careplansectionversion",
                         "care_plans_careplanadjustment",
@@ -420,6 +436,8 @@ def main() -> int:
                     cur.execute("SELECT count(*) FROM geo_adminarea WHERE country_id = 'PK'")
                     areas = cur.fetchone()[0]
                     check("geo reference tables are readable with no tenant context", countries > 200 and areas > 0)
+                    cur.execute("SELECT count(*) FROM monitoring_devicemodel")
+                    check("the band-model catalogue is readable with no tenant context", cur.fetchone()[0] >= 1)
 
                 audit_insert = (
                     "INSERT INTO organization_auditlog (id, user_id, action, resource, resource_id, endpoint, timestamp) "
