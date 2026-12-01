@@ -55,6 +55,25 @@ FOLDER_ROLE = {
     "mobile": {},
 }
 SKIP_FOLDERS = {"Auth", "Patient Signup"}
+# Single requests that need a different role from their folder's.
+REQUEST_ROLE = {
+    "Create Clinical Tag — Org-Level": "hospital_admin",
+    "Create Clinical Tag — Location-Level": "hospital_admin",
+    "Update Clinical Tag": "hospital_admin",
+    "Delete Clinical Tag": "hospital_admin",
+}
+
+
+def chunks(folder: dict, role: str) -> list[tuple[str, dict]]:
+    """Split a folder into runs of consecutive requests that share a role, keeping their order."""
+    out: list[tuple[str, dict]] = []
+    for item in folder.get("item", []):
+        item_role = REQUEST_ROLE.get(item.get("name", ""), role)
+        if out and out[-1][0] == item_role:
+            out[-1][1]["item"].append(item)
+        else:
+            out.append((item_role, {**folder, "item": [item]}))
+    return out
 
 
 def login(base_url: str, email: str, password: str) -> str:
@@ -80,19 +99,35 @@ def only_gets(items: list) -> list:
 
 
 def run_folder(collection: dict, folder: dict, env: dict[str, str]) -> list[dict]:
+    """Run one folder; ids its test scripts save are written back into ``env``."""
     single = copy.deepcopy(collection)
     single["item"] = [folder]
     with tempfile.TemporaryDirectory() as tmp:
         coll_path = Path(tmp) / "c.json"
         report = Path(tmp) / "r.json"
+        exported = Path(tmp) / "env.json"
         coll_path.write_text(json.dumps(single))
-        cmd = ["newman", "run", str(coll_path), "--reporters", "json", "--reporter-json-export", str(report)]
+        cmd = [
+            "newman",
+            "run",
+            str(coll_path),
+            "--reporters",
+            "json",
+            "--reporter-json-export",
+            str(report),
+            "--export-environment",
+            str(exported),
+        ]
         for key, value in env.items():
             cmd += ["--env-var", f"{key}={value}"]
         subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
         if not report.exists():
             return [{"name": folder["name"], "method": "?", "status": "newman failed", "code": 0}]
         data = json.loads(report.read_text())
+        if exported.exists():
+            for value in json.loads(exported.read_text()).get("values", []):
+                if value.get("key") not in ("access_token", "base_url") and value.get("value"):
+                    env[value["key"]] = value["value"]
     rows = []
     for execution in data["run"]["executions"]:
         response = execution.get("response") or {}
@@ -163,9 +198,15 @@ def main() -> int:
                 if not kept:
                     continue
                 folder = {**folder, "item": kept}
-            env = {"base_url": base_url, "access_token": tokens[role], **variables}
             print(f"--- {folder['name']} (as {role})")
-            for row in run_folder(collection, folder, env):
+            rows = []
+            for chunk_role, chunk in chunks(folder, role):
+                if chunk_role not in tokens:
+                    continue
+                env = {"base_url": base_url, "access_token": tokens[chunk_role], **variables}
+                rows += run_folder(collection, chunk, env)
+                variables.update({k: v for k, v in env.items() if k not in ("access_token", "base_url")})
+            for row in rows:
                 code = row["code"]
                 mark = "ok " if 200 <= code < 300 else ("ERR" if code >= 500 or code == 0 else "4xx")
                 failures += mark == "ERR"

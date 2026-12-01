@@ -234,3 +234,16 @@ def test_duration_over_24_hours_is_rejected_on_update(client, make_hospital, pat
     )
 
     assert response.status_code == 400
+
+
+def test_empty_year_and_month_params_mean_the_current_month(client, make_hospital, patient_for, auth):
+    # Postman and many form libraries send ``?year=&month=`` for an unset filter;
+    # that is "not given", not a bad value (it used to be a 400).
+    hospital = make_hospital("Session Empty Params Hospital")
+    patient = patient_for(hospital)
+    make_session(patient, hospital.admin, duration=300)
+
+    response = client.get(f"{sessions_url(patient.id)}?year=&month=", **auth(hospital.admin.email))
+
+    assert response.status_code == 200
+    assert response.json()["totals"]["total_seconds"] == 300

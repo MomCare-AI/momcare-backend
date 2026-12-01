@@ -133,6 +133,10 @@ class Command(BaseCommand):
         assessment = RiskAssessment.objects.filter(pregnancy=pregnancy).order_by("-assessed_at").first()
         alert = Alert.objects.filter(pregnancy=pregnancy).order_by("-pk").first()
         location = patient.location
+        ClinicalTag = apps.get_model("clinical_notes", "ClinicalTag")
+        tag = ClinicalTag.objects.filter(organization=org, name="API Check").first()
+        if tag is None:
+            tag = ClinicalTag.objects.create(organization=org, name="API Check", color="#00a86b")
 
         return {
             "password": PASSWORD,
@@ -148,7 +152,7 @@ class Command(BaseCommand):
                 "organization_id": str(org.id),
                 "location_id": str(location.id),
                 "target_location_id": str(location.id),
-                "location_manager_id": str(staff["care_manager"].id),
+                "location_manager_id": str(staff["care_manager"].user_id),
                 "staff_id": str(staff["nurse"].id),
                 "provider_staff_id": str(staff["provider"].id),
                 "nurse_staff_id": str(staff["nurse"].id),
@@ -157,5 +161,6 @@ class Command(BaseCommand):
                 "pregnancy_id": str(pregnancy.id),
                 "assessment_id": str(assessment.id) if assessment else "",
                 "alert_id": str(alert.id) if alert else "",
+                "tag_id": str(tag.id),
             },
         }

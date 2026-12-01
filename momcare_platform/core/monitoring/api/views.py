@@ -99,8 +99,10 @@ class MonitoringView(OrganizationScopedQuerysetMixin, APIView):
         """
         now_local = timezone.localtime(timezone.now(), timezone=patient.location.timezone)
         try:
-            year = int(request.query_params.get("year", now_local.year))
-            month = int(request.query_params.get("month", now_local.month))
+            # An empty value (``?year=&month=``, which Postman and many form
+            # libraries send for an unset filter) means "not given", not a bad value.
+            year = int(request.query_params.get("year") or now_local.year)
+            month = int(request.query_params.get("month") or now_local.month)
         except ValueError:
             error = Response({"detail": "year and month must be integers."}, status=status.HTTP_400_BAD_REQUEST)
             return None, None, None, None, error

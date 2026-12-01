@@ -1,0 +1,37 @@
+# API check: run the Postman collections for real
+
+The two collections in `docs/api/` are the frontend's contract. These scripts run them, so a
+request whose example body the server refuses, or one pointing at an id nobody sets, is found here
+instead of by the frontend engineer.
+
+| Script | What it does |
+|---|---|
+| `full_local.sh` | Fresh local database → `migrate` → `runserver` → seed (`manage.py seed_api_check`) → every request in both collections, each folder as the right role. Creates and changes data, so **local only**. |
+| `run.py --mode read-only` | GET requests only, against any server including the live API, signed in as one account whose password is read from an environment variable (never typed on the command line). |
+| `chain_ids.py` | Adds test scripts to the collections that save the id a Create (or the first row of a List) returns into the matching variable. Re-run it after adding requests. |
+
+```bash
+npm i -g newman                      # once
+scripts/api_check/full_local.sh --show-errors
+
+API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \
+    --base-url https://api.momcare.solutions --email test-admin@example.com --role hospital_admin \
+    --var pregnancy_id=<uuid> --var patient_id=<uuid>
+```
+
+## Reading the result
+
+`ok` is a 2xx, `ERR` a 5xx or no response (the run exits non-zero), `4xx` is printed for a human to
+judge. On a fresh database (1 Dec 2026: 149 ok) the 4xx that remain are correct answers, not bugs:
+
+- **Business rules the folder order runs into on purpose:** Delete Location/Staff before they are
+  deactivated, Open New Pregnancy while one is active, Escalate/Bulk Review of an already-reviewed
+  assessment, Activate/Deactivate the active summary template.
+- **Records the seed does not create:** join requests (Get/Reject Request, Onboard From Join
+  Request, Withdraw My Request), hospital care-plan preferences, notifications, an AI summary.
+- **Deleted earlier in the same run:** the clinical tag and secondary provider that later requests
+  refer to.
+- **AI calls without an OpenRouter key locally:** Enhance Note Wording, Create/Review Summary
+  Template answer 503; Update AI Config answers 400 (the model list cannot be fetched).
+- **Example data tied to a generated plan:** Create Care Plan Adjustment names a food (`oats`) that
+  the generated plan may not contain.
