@@ -7,11 +7,11 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Avg, Count, Max, Min
+from django.db.models import Avg, Count, F, Max, Min, Q
 from django.utils import timezone
 from rest_framework import serializers
 
-from momcare_model import clinical_categories
+from momcare_model import clinical_categories, safety_net
 from momcare_model.statistics import allocate_percentages, round_metric_value
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.monitoring.services import month_bounds
@@ -65,82 +65,245 @@ def unassign_device(*, device: Device, status: str = Device.STATUS_RETURNED) -> 
     return device
 
 
+# ── Carry-forward windows (Phase 3, decisions D7/D20) ────────────────────────
+# Hemoglobin changes over weeks and is tested roughly monthly: the latest test
+# counts until the next one (D7), within the same pregnancy.
+# Glucose moves within hours. Builder's call (no source defines a validity):
+# the latest value counts for 7 days, except a low one (< 70 mg/dL, ADA level 1
+# hypoglycaemia), which is acute and is never carried past 24 hours. When the
+# latest test is out of its window nothing is carried -- an older test it
+# superseded is never dug up instead.
+GLUCOSE_CARRY_WINDOW = timedelta(days=7)
+GLUCOSE_LOW_CARRY_WINDOW = timedelta(hours=24)
+GLUCOSE_LOW_LINE = Decimal("70")
+CARRIED_FIELDS = ("hemoglobin", "blood_glucose")
+
+
+def carried_value(pregnancy, reading: VitalReading, field: str) -> dict | None:
+    """The value of ``field`` to use for ``reading`` when the reading itself
+    has none: the latest earlier test inside its validity window, or None."""
+    if getattr(reading, field) is not None:
+        return None
+    earlier = (
+        VitalReading.objects.filter(pregnancy=pregnancy, recorded_at__lte=reading.recorded_at)
+        .exclude(pk=reading.pk)
+        .filter(**{f"{field}__isnull": False})
+    )
+    if field == "blood_glucose":
+        earlier = earlier.filter(recorded_at__gte=reading.recorded_at - GLUCOSE_CARRY_WINDOW)
+    prior = earlier.order_by("-recorded_at", "-created_at").first()
+    if prior is None:
+        return None
+    value = getattr(prior, field)
+    if (
+        field == "blood_glucose"
+        and value < GLUCOSE_LOW_LINE
+        and prior.recorded_at < reading.recorded_at - GLUCOSE_LOW_CARRY_WINDOW
+    ):
+        return None
+    carried = {
+        "value": float(value),
+        "measured_at": prior.recorded_at.isoformat(),
+        "reading_id": str(prior.pk),
+    }
+    if field == "blood_glucose":
+        carried["glucose_context"] = prior.glucose_context or "unknown"
+    return carried
+
+
+def age_on(date_of_birth, on_date) -> int:
+    years = on_date.year - date_of_birth.year
+    if (on_date.month, on_date.day) < (date_of_birth.month, date_of_birth.day):
+        years -= 1
+    return years
+
+
+def _age_input(patient, reading: VitalReading, on_date) -> dict:
+    """Age for the model: from her date of birth (D20). The age typed into a
+    reading is used only when no date of birth is on file, and that is
+    recorded so the assessment says so."""
+    if patient.date_of_birth:
+        return {"value": age_on(patient.date_of_birth, on_date), "source": "date_of_birth"}
+    if reading.age is not None:
+        return {"value": int(reading.age), "source": "reading"}
+    return {"value": None, "source": "missing"}
+
+
+def standing_before(pregnancy, reading: VitalReading) -> RiskAssessment | None:
+    """The assessment that stood just before ``reading`` in clinical time --
+    the latest one whose reading was recorded at or before it. A late,
+    backdated reading is compared with what stood at ITS moment, not with
+    whatever happens to be newest."""
+    return (
+        pregnancy.risk_assessments.filter(reading__recorded_at__lte=reading.recorded_at)
+        .order_by(F("reading__recorded_at").desc(), "-assessed_at")
+        .first()
+    )
+
+
+def _final_source(model_level: str, net_level: str | None) -> str:
+    if not net_level:
+        return RiskAssessment.SOURCE_MODEL
+    if not model_level:
+        return RiskAssessment.SOURCE_SAFETY_NET
+    if model_level == net_level:
+        return RiskAssessment.SOURCE_BOTH
+    return (
+        RiskAssessment.SOURCE_MODEL
+        if safety_net.SEVERITY[model_level] > safety_net.SEVERITY[net_level]
+        else RiskAssessment.SOURCE_SAFETY_NET
+    )
+
+
 @transaction.atomic
-def reassess_risk(pregnancy) -> RiskAssessment | None:
-    """Score a pregnancy from its latest reading via the trained model.
+def reassess_risk(pregnancy, reading: VitalReading | None = None) -> RiskAssessment | None:
+    """Score one reading with the model and the guideline safety net.
 
-    ``momcare_model.predict()`` is the only thing that may ever produce a
-    risk_level here — see MEMORY.md's "no rules engine" decision. Returns
-    None, writing nothing, in two cases that are not errors: there is no
-    reading yet, or ``predict()`` itself refused (every vital on the latest
-    reading is missing — see its own docstring).
+    ``reading`` is the reading just saved (the post_save signal passes it), so
+    a backdated or out-of-order reading gets its own row instead of the
+    newest reading being scored twice. Called without one (re-score on
+    demand), it scores the latest reading by ``recorded_at``.
 
-    A row is written for every reading, unconditionally — one
-    ``RiskAssessment`` per ``VitalReading``, never re-running the model to
-    reconstruct history later. This reverses an earlier "transitions only"
-    design (a row only when ``final_risk_level`` changed) — kept the
-    pregnancy's full risk history one call away without a second inference,
-    but the user explicitly decided the complete per-reading record matters
-    more than the smaller table: see MEMORY.md's per-reading risk history
-    decision. ``previous_risk_level`` still records what the level was
-    immediately before this row, so a transition is always recoverable by
-    comparing consecutive rows even though every row is now stored.
+    One ``RiskAssessment`` per reading, unconditionally (27 Sep 2026, kept by
+    D17). Returns None, writing nothing, only when there is no reading, or
+    neither the model nor the net had anything to judge.
 
-    Two postprocessing steps run on the model's raw answer, per the decisions
-    in MEMORY.md's ML design doc:
+    The fusion (Phase 3):
 
-    - Africa + Medium is shown as High. The model was trained region-blind,
-      and this hospital's population needs the more cautious reading — see
-      ``core.common.regions``.
-    - A confidence below this hospital's threshold (``Organization.
-      effective_confidence_threshold``, 80% platform default) flags the row
-      for review — no email fires for this, by design (see MEMORY.md §"no
-      email leg"). The patient still sees the result; a flag means a doctor
-      should look again via the Risk Review Queue, not that anything is being
-      withheld.
+    - **Model**: ``momcare_model.predict()`` on the reading, with age from her
+      date of birth and hemoglobin/glucose carried forward from the latest
+      earlier test when this reading has none. Africa + Medium is shown as
+      High, as before (``model_level``; ``risk_level`` keeps the raw answer).
+    - **Safety net**: ``momcare_model.safety_net.evaluate()`` on the same
+      values, against the effective data bounds (patient -> location ->
+      organisation -> platform) and the trimester for hemoglobin.
+    - **Final** = the higher of the two; ``final_source`` says which.
+    - The confidence gate is unchanged: below the hospital's threshold sets
+      ``flagged_for_review`` and never changes the final level.
+    - A missing value never makes a reading look Low: the net reports it in
+      ``missing_metrics`` and ``completeness`` instead of guessing.
 
     Scoring and alerting are one transaction: an assessment saying "high"
     with no alert to match is a state this system must not be able to reach.
     """
     from momcare_model.config import FEATURE_COLS  # noqa: PLC0415
     from momcare_model.predict import predict  # noqa: PLC0415
+    from momcare_platform.core.common.obstetrics import calculate_gestational_age  # noqa: PLC0415
     from momcare_platform.core.common.regions import REGION_AFRICA  # noqa: PLC0415
+    from momcare_platform.core.patients.models import Patient  # noqa: PLC0415
     from momcare_platform.modules.pregnancy.alerts import services as alert_services  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.vitals import bounds as bound_services  # noqa: PLC0415
 
-    reading = latest_readings(pregnancy)
+    if reading is None:
+        reading = latest_readings(pregnancy)
     if reading is None:
         return None
 
+    patient = pregnancy.patient
+    location = patient.location
+    reading_date = timezone.localtime(reading.recorded_at, timezone=location.timezone).date()
+    gestational_age = calculate_gestational_age(pregnancy.edd, reading_date)
+    weeks = gestational_age.weeks if gestational_age else None
+
+    carried = {field: c for field in CARRIED_FIELDS if (c := carried_value(pregnancy, reading, field))}
+    age = _age_input(patient, reading, reading_date)
+
     vitals = {col: getattr(reading, col) for col in FEATURE_COLS}
+    vitals["age"] = age["value"]
+    for field, entry in carried.items():
+        vitals[field] = Decimal(str(entry["value"]))
+
+    net_values = {field: getattr(reading, field) for field in safety_net.EXPECTED_INPUTS}
+    net_values["glucose_context"] = reading.glucose_context or None
+    for field, entry in carried.items():
+        net_values[field] = entry["value"]
+        if field == "blood_glucose":
+            net_values["glucose_context"] = entry["glucose_context"]
+
+    effective = bound_services.effective_bounds(
+        organization_id=location.organization_id,
+        location_id=location.id,
+        patient_id=patient.id,
+        gestational_weeks=weeks,
+    )
+    snapshot = bound_services.bounds_for_scoring(effective)
+    net = safety_net.evaluate(net_values, gestational_weeks=weeks, bounds=snapshot, carried_forward=carried)
+
     result = predict(vitals)
-    if result is None:
+    if result is None and net["level"] is None:
         return None
 
-    final_risk_level = result["risk_level"]
-    if pregnancy.region == REGION_AFRICA and result["risk_level"] == RiskAssessment.LEVEL_MEDIUM:
-        final_risk_level = RiskAssessment.LEVEL_HIGH
+    raw_level = result["risk_level"] if result else ""
+    model_level = raw_level
+    if pregnancy.region == REGION_AFRICA and raw_level == RiskAssessment.LEVEL_MEDIUM:
+        model_level = RiskAssessment.LEVEL_HIGH
 
-    previous = current_risk(pregnancy)
+    final_risk_level = safety_net.max_level(model_level or None, net["level"])
+    if final_risk_level is None:  # neither side could judge; never default to Low
+        return None
+    final_source = _final_source(model_level, net["level"])
+
+    previous = standing_before(pregnancy, reading)
     previous_final_level = previous.final_risk_level if previous else ""
+    level_changed = previous_final_level != final_risk_level
 
-    threshold = pregnancy.patient.location.organization.effective_confidence_threshold
-    confidence = Decimal(str(round(result["confidence"], 3)))
-    flagged_for_review = confidence < threshold
+    confidence = None
+    flagged_for_review = False
+    if result is not None:
+        threshold = location.organization.effective_confidence_threshold
+        confidence = Decimal(str(round(result["confidence"], 3)))
+        flagged_for_review = confidence < threshold
+
+    categories = (
+        {key: result[key] for key in clinical_categories.categorize({})}
+        if result
+        else clinical_categories.categorize(vitals)
+    )
+
+    inputs_used = {
+        "age": age,
+        "gestational_weeks": weeks,
+        **{
+            field: (
+                {**carried[field], "carried_forward": True}
+                if field in carried
+                else {
+                    "value": None if getattr(reading, field) is None else float(getattr(reading, field)),
+                    "measured_at": reading.recorded_at.isoformat(),
+                    "reading_id": str(reading.pk),
+                    "carried_forward": False,
+                }
+            )
+            for field in CARRIED_FIELDS
+            if field in carried or getattr(reading, field) is not None
+        },
+    }
 
     assessment = RiskAssessment.objects.create(
         pregnancy=pregnancy,
         reading=reading,
-        risk_level=result["risk_level"],
+        risk_level=raw_level,
+        model_level=model_level,
+        safety_net_level=net["level"] or "",
+        safety_net_reasons=net["reasons"],
+        safety_net_metrics=net["metrics"],
         final_risk_level=final_risk_level,
+        final_source=final_source,
+        bounds_snapshot=snapshot,
+        completeness=net["completeness"],
+        missing_metrics=net["missing"],
+        inputs_used=inputs_used,
         previous_risk_level=previous_final_level,
+        level_changed=level_changed,
         confidence=confidence,
         flagged_for_review=flagged_for_review,
-        bp_category=result["bp_category"],
-        heart_rate_category=result["heart_rate_category"],
-        temperature_category=result["temperature_category"],
-        glucose_category=result["glucose_category"],
-        hemoglobin_category=result["hemoglobin_category"],
+        **categories,
     )
+
+    if level_changed:
+        Patient.objects.filter(pk=patient.pk).filter(
+            Q(last_risk_change_at__isnull=True) | Q(last_risk_change_at__lt=reading.recorded_at),
+        ).update(last_risk_change_at=reading.recorded_at)
 
     alert_services.sync_alert_for(assessment)
 
@@ -148,8 +311,13 @@ def reassess_risk(pregnancy) -> RiskAssessment | None:
 
 
 def current_risk(pregnancy) -> RiskAssessment | None:
-    """The standing judgement — the most recent assessment, whatever its level."""
-    return pregnancy.risk_assessments.order_by("-assessed_at").first()
+    """The standing judgement: the assessment of the latest reading in
+    clinical time (``recorded_at``), newest score first -- not simply the
+    newest row, which for a late, backdated reading would be an old moment."""
+    return pregnancy.risk_assessments.order_by(
+        F("reading__recorded_at").desc(nulls_last=True),
+        "-assessed_at",
+    ).first()
 
 
 # ── Patient-list roster filters ──────────────────────────────────────────────
@@ -162,21 +330,25 @@ def current_risk(pregnancy) -> RiskAssessment | None:
 
 def patients_needing_risk_review(patients):
     """Patients with a pending, actionable (Medium/High) assessment on their
-    active pregnancy -- same condition ``RiskReviewQueueView`` used before
-    the endpoints were consolidated into query params."""
+    active pregnancy whose final level **changed** on that reading (D17): a
+    run of identical Medium rows from band data is one review, not one per
+    reading. Every row is still stored."""
     return patients.filter(
         pregnancies__status=Pregnancy.STATUS_ACTIVE,
         pregnancies__risk_assessments__review_status=RiskAssessment.REVIEW_PENDING,
+        pregnancies__risk_assessments__level_changed=True,
         pregnancies__risk_assessments__final_risk_level__in=[RiskAssessment.LEVEL_MEDIUM, RiskAssessment.LEVEL_HIGH],
     ).distinct()
 
 
 def patients_needing_low_confidence_review(patients):
-    """Patients with a pending assessment the model itself was unsure about
-    -- same condition ``LowConfidenceQueueView`` used before consolidation."""
+    """Patients with a pending assessment the model itself was unsure about,
+    on a reading where the final level changed -- the same D17 rule as the
+    risk-review queue."""
     return patients.filter(
         pregnancies__status=Pregnancy.STATUS_ACTIVE,
         pregnancies__risk_assessments__review_status=RiskAssessment.REVIEW_PENDING,
+        pregnancies__risk_assessments__level_changed=True,
         pregnancies__risk_assessments__flagged_for_review=True,
     ).distinct()
 
@@ -214,7 +386,7 @@ def risk_level_breakdown(patients) -> dict:
             pregnancy__patient_id__in=patient_ids,
             pregnancy__status=Pregnancy.STATUS_ACTIVE,
         )
-        .order_by("pregnancy__patient_id", "-assessed_at")
+        .order_by("pregnancy__patient_id", F("reading__recorded_at").desc(nulls_last=True), "-assessed_at")
         .distinct("pregnancy__patient_id")
         .values_list("pregnancy__patient_id", "final_risk_level"),
     )

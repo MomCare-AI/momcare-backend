@@ -7,7 +7,14 @@ from rest_framework import serializers
 
 from momcare_platform.core.common.formatting import humanize_days_ago
 from momcare_platform.core.common.rls import bypass_rls
-from momcare_platform.core.common.validators import ValidatedFieldsMixin, check_gravida_para
+from momcare_platform.core.common.validators import (
+    GLUCOSE_CONTEXT_CHOICES,
+    VITAL_LIMITS,
+    ValidatedFieldsMixin,
+    check_gravida_para,
+    validate_recorded_at,
+    vital_range_message,
+)
 from momcare_platform.core.geo.addresses import AddressInputSerializer, StructuredAddressMixin
 from momcare_platform.core.monitoring.services import format_duration
 from momcare_platform.core.patients.models import BLOOD_GROUP_CHOICES, Patient, PatientJoinRequest, Pregnancy
@@ -51,6 +58,8 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     )
     present_factors = serializers.ListField(read_only=True)
     unanswered_factors = serializers.ListField(read_only=True)
+    # MC-013 48-hour watch after a clinician resolved an alert; ends on its own.
+    on_watch = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Pregnancy
@@ -82,12 +91,16 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             *Pregnancy.FACTOR_FIELDS,
             "present_factors",
             "unanswered_factors",
+            "watch_until",
+            "on_watch",
             "created_at",
             "updated_at",
         ]
         read_only_fields = [
             "id",
             "patient",
+            "watch_until",
+            "on_watch",
             "edd_confirmed_at",
             "provider_is_active",
             "has_responsible_clinician",
@@ -545,6 +558,36 @@ class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seri
         return attrs
 
 
+def _lab_field(field: str):
+    low, high, _unit, _label = VITAL_LIMITS[field]
+    message = vital_range_message(field)
+    return serializers.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        min_value=low,
+        max_value=high,
+        error_messages={"min_value": message, "max_value": message},
+    )
+
+
+class FirstVisitLabsSerializer(serializers.Serializer):
+    """The booking-visit hemoglobin and glucose (Phase 3, decision D20).
+
+    Compulsory whenever onboarding opens a pregnancy: they are the first values
+    the risk engine carries forward (hemoglobin until the next test, glucose
+    for up to 7 days), so the model and the safety net never start blind on
+    the two inputs the band cannot measure. Stored as the pregnancy's first
+    reading -- one place for every measured value, found by the same
+    carry-forward query as any later lab result.
+    """
+
+    hemoglobin = _lab_field("hemoglobin")
+    blood_glucose = _lab_field("blood_glucose")
+    glucose_context = serializers.ChoiceField(choices=GLUCOSE_CONTEXT_CHOICES)
+    # When the samples were taken; defaults to now. Never in the future.
+    measured_at = serializers.DateTimeField(required=False, validators=[validate_recorded_at])
+
+
 class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, AddressInputSerializer):
     """Onboarding: the person, and optionally her current pregnancy.
 
@@ -584,7 +627,9 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
     )
     first_name = serializers.CharField(max_length=60)
     last_name = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
-    date_of_birth = serializers.DateField(required=False, allow_null=True)
+    # Required since Phase 3 (D20): the risk model's age input comes from it,
+    # no longer from a number typed into each reading.
+    date_of_birth = serializers.DateField()
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     national_id = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True, default="")
     blood_group = serializers.CharField(max_length=3, required=False, allow_blank=True, default="")
@@ -623,6 +668,9 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
     # normal way a JS or Dart frontend expresses "no pregnancy yet") means
     # exactly the same thing as omitting the key, and should not be a 400.
     pregnancy = PregnancyWriteSerializer(required=False, allow_null=True)
+    # Required when ``pregnancy`` is given (Phase 3); refused without one, since
+    # a reading only exists on a pregnancy. See FirstVisitLabsSerializer.
+    first_visit_labs = FirstVisitLabsSerializer(required=False, allow_null=True)
 
     PATIENT_FIELDS = [
         "mrn",
@@ -681,6 +729,15 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
         if national_id and organization_id is not None:
             if Patient.objects.filter(organization_id=organization_id, national_id__iexact=national_id).exists():
                 errors["national_id"] = ["A patient with this national ID is already registered at this hospital."]
+
+        has_pregnancy = bool(attrs.get("pregnancy"))
+        has_labs = bool(attrs.get("first_visit_labs"))
+        if has_pregnancy and not has_labs:
+            errors["first_visit_labs"] = [
+                "First-visit hemoglobin and glucose (with when it was taken) are required to open a pregnancy."
+            ]
+        elif has_labs and not has_pregnancy:
+            errors["first_visit_labs"] = ["First-visit labs are recorded on a pregnancy: add the pregnancy too."]
 
         if errors:
             raise serializers.ValidationError(errors)

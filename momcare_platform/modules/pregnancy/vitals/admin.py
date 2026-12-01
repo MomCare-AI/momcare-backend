@@ -1,6 +1,12 @@
 from django.contrib import admin
 
-from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment, VitalReading
+from momcare_platform.modules.pregnancy.vitals.models import (
+    DataBound,
+    DataBoundChange,
+    Device,
+    RiskAssessment,
+    VitalReading,
+)
 
 
 @admin.register(Device)
@@ -22,6 +28,8 @@ class RiskAssessmentAdmin(admin.ModelAdmin):
         "patient",
         "risk_level",
         "final_risk_level",
+        "safety_net_level",
+        "final_source",
         "previous_risk_level",
         "confirmed_risk_level",
         "review_status",
@@ -76,6 +84,45 @@ class VitalReadingAdmin(admin.ModelAdmin):
     def has_change_permission(self, request, obj=None):
         # An observation of what happened at a moment in time is not editable;
         # a correction is a new reading.
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(DataBound)
+class DataBoundAdmin(admin.ModelAdmin):
+    """Read-only: a bound changes only through the API, which validates it
+    against the severe lines and writes the history row. An edit here would
+    skip both."""
+
+    list_display = ["metric", "level", "organization", "location", "patient", "normal_min", "normal_max", "updated_at"]
+    list_filter = ["metric", "organization"]
+    readonly_fields = [f.name for f in DataBound._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(DataBoundChange)
+class DataBoundChangeAdmin(admin.ModelAdmin):
+    """Append-only history; never edited or deleted."""
+
+    list_display = ["changed_at", "level", "metric", "old_min", "old_max", "new_min", "new_max", "changed_by"]
+    list_filter = ["level", "metric", "organization"]
+    readonly_fields = [f.name for f in DataBoundChange._meta.fields]
+    date_hierarchy = "changed_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False
 
     def has_delete_permission(self, request, obj=None):

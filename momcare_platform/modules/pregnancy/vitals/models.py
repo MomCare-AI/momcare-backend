@@ -13,6 +13,7 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from momcare_platform.core.common.models import Deactivatable, TimeStampedModel, UUIDPrimaryKeyModel
+from momcare_platform.core.common.validators import GLUCOSE_CONTEXT_CHOICES
 
 
 class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
@@ -151,6 +152,15 @@ class VitalReading(UUIDPrimaryKeyModel):
     stress_score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     phys_activity_score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
 
+    # Phase 3: checked by the guideline safety net, not fed to the model (the
+    # model was trained on the nine above and is not retrained here).
+    spo2 = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    respiratory_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    # When the glucose sample was taken -- the safety net's glucose bands
+    # depend on it. Blank when this row has no glucose value; "unknown" when it
+    # has one but nobody said, which is scored with the random bands.
+    glucose_context = models.CharField(max_length=20, choices=GLUCOSE_CONTEXT_CHOICES, blank=True)
+
     source = models.CharField(max_length=10, choices=SOURCE_CHOICES, db_index=True)
     recorded_at = models.DateTimeField(_("recorded at"), db_index=True)
     device = models.ForeignKey(
@@ -182,12 +192,15 @@ class VitalReading(UUIDPrimaryKeyModel):
 
 
 class RiskAssessment(UUIDPrimaryKeyModel):
-    """A judgement about one pregnancy at one moment.
+    """A judgement about one pregnancy at one reading.
 
-    Rows are written only when the level **changes**, so this is a history of
-    transitions rather than one row per reading — "she became high risk at
-    14:32" is the fact alerts and audits need, and a row per reading would be
-    millions of near-identical records.
+    One row per reading, unconditionally (27 Sep 2026; still true after
+    Phase 3, decision D17). ``level_changed`` marks the rows where the final
+    level moved -- those are what the review queue and "Unseen Readings" show.
+
+    Phase 3: ``final_risk_level`` is the higher of the model's level (after
+    the Africa+Medium rule, kept in ``model_level``) and the guideline safety
+    net's (``safety_net_level``); ``final_source`` says which produced it.
 
     ``risk_level`` is exactly the model's 3-class scale — Low/Medium/High —
     and nothing else, including the emergency rules engine: a rule-detected
@@ -245,7 +258,10 @@ class RiskAssessment(UUIDPrimaryKeyModel):
         blank=True,
         related_name="risk_assessments",
     )
-    risk_level = models.CharField(max_length=20, choices=LEVEL_CHOICES, db_index=True)
+    # The model's raw answer. Blank only when the model could not score at all
+    # (every one of its inputs missing) and the safety net alone produced the
+    # final level.
+    risk_level = models.CharField(max_length=20, choices=LEVEL_CHOICES, blank=True, db_index=True)
     # What is actually acted on. Equal to risk_level until an escalation rule
     # overrides it (e.g. a low-confidence or region-specific rule bumping a
     # Medium up) — those rules read the trained model's confidence, so until
@@ -262,9 +278,8 @@ class RiskAssessment(UUIDPrimaryKeyModel):
     glucose_category = models.CharField(max_length=32, blank=True)
     hemoglobin_category = models.CharField(max_length=32, blank=True)
 
-    # Only the risk engine produces this table today; confidence being null is
-    # itself the signal that the row came from rules rather than a trained
-    # model, so no separate "source" column is needed to tell them apart.
+    # The model's probability for its own answer. Null when the model could not
+    # score; ``final_source`` says which side produced the final level.
     confidence = models.DecimalField(max_digits=4, decimal_places=3, null=True, blank=True)
 
     assessed_at = models.DateTimeField(auto_now_add=True, db_index=True)
@@ -302,6 +317,47 @@ class RiskAssessment(UUIDPrimaryKeyModel):
         related_name="verified_assessments",
     )
 
+    # ── Phase 3: model plus safety net ──────────────────────────────────────
+    SOURCE_MODEL = "model"
+    SOURCE_SAFETY_NET = "safety_net"
+    SOURCE_BOTH = "both"
+    FINAL_SOURCE_CHOICES = [
+        (SOURCE_MODEL, "Model"),
+        (SOURCE_SAFETY_NET, "Safety net"),
+        (SOURCE_BOTH, "Model and safety net"),
+    ]
+    COMPLETENESS_CHOICES = [
+        ("complete", "Complete"),
+        ("partial", "Partial"),
+        ("none", "Nothing checkable"),
+    ]
+
+    # The model's level after the Africa+Medium rule -- what the model side of
+    # the fusion contributed. Blank when the model could not score.
+    model_level = models.CharField(max_length=20, choices=LEVEL_CHOICES, blank=True)
+    # The guideline safety net's overall level; blank when it had nothing to
+    # check (never "low" for an empty reading).
+    safety_net_level = models.CharField(max_length=20, choices=LEVEL_CHOICES, blank=True)
+    # [{metric, label, value, unit, band, level, rule, source, carried_forward, ...}]
+    # for every metric outside its normal range -- what makes a High name its reading.
+    safety_net_reasons = models.JSONField(default=list, blank=True)
+    # {metric: {value, unit, level, band, normal_min, normal_max, bound_source}}
+    safety_net_metrics = models.JSONField(default=dict, blank=True)
+    final_source = models.CharField(max_length=20, choices=FINAL_SOURCE_CHOICES, blank=True)
+    # The effective normal ranges in force when this was scored, so a later
+    # bound change never rewrites why an old reading was judged as it was.
+    bounds_snapshot = models.JSONField(default=dict, blank=True)
+    completeness = models.CharField(max_length=10, choices=COMPLETENESS_CHOICES, blank=True)
+    missing_metrics = models.JSONField(default=list, blank=True)
+    # What actually went in beyond this reading's own values: carried-forward
+    # hemoglobin/glucose (value, measured_at, reading id) and where age came from.
+    inputs_used = models.JSONField(default=dict, blank=True)
+    # final_risk_level differs from the level standing just before this
+    # reading. The review queue lists only these (D17); every row is still kept.
+    # The engine always sets it; the default is True so a row whose history is
+    # unknown is shown for review rather than silently hidden.
+    level_changed = models.BooleanField(default=True, db_index=True)
+
     class Meta:
         ordering = ["-assessed_at"]
         indexes = [
@@ -331,6 +387,159 @@ class RiskAssessment(UUIDPrimaryKeyModel):
 
     @property
     def needs_review(self) -> bool:
-        """Needs attention and nobody has resolved it yet — the same rule
-        the Risk Review Queue lists against."""
-        return self.needs_attention and self.review_status == self.REVIEW_PENDING
+        """Needs attention, nobody has resolved it yet, and the final level
+        changed on this reading -- the same rule the Risk Review Queue lists
+        against. A run of identical Medium rows is one change, not one review
+        per reading (D17)."""
+        return self.needs_attention and self.review_status == self.REVIEW_PENDING and self.level_changed
+
+
+def _metric_choices():
+    from momcare_model.safety_net import PLATFORM_RULES  # noqa: PLC0415
+
+    return [(metric, rule.label) for metric, rule in PLATFORM_RULES.items()]
+
+
+class DataBound(UUIDPrimaryKeyModel, TimeStampedModel):
+    """A custom **normal** range for one metric, at one level (decision D6).
+
+    Resolution is patient -> location -> organisation -> platform; the platform
+    level is not a row at all but the guideline table in
+    ``momcare_model.safety_net`` (proposal P5), so nothing here can move a
+    severe line. A row holds only the normal min/max -- Medium and High are
+    derived from it and from the platform's severe lines, and a range outside
+    those lines is refused before it is saved.
+
+    ``organization`` is always set, whatever the level: it is the RLS path and
+    the scoping path, and it keeps a location- or patient-level row inside the
+    hospital it was made in. ``location`` and ``patient`` say which narrower
+    level the row is (at most one of them).
+    """
+
+    LEVEL_ORGANIZATION = "organization"
+    LEVEL_LOCATION = "location"
+    LEVEL_PATIENT = "patient"
+    LEVEL_PLATFORM = "platform"
+    LEVEL_CHOICES = [
+        (LEVEL_ORGANIZATION, "Organization"),
+        (LEVEL_LOCATION, "Location"),
+        (LEVEL_PATIENT, "Patient"),
+    ]
+
+    organization = models.ForeignKey(
+        "organization.Organization",
+        on_delete=models.PROTECT,
+        related_name="data_bounds",
+    )
+    location = models.ForeignKey(
+        "locations.Location",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="data_bounds",
+    )
+    patient = models.ForeignKey(
+        "patients.Patient",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="data_bounds",
+    )
+    metric = models.CharField(max_length=40, choices=_metric_choices)
+    normal_min = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    normal_max = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ["metric"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(location__isnull=True) | models.Q(patient__isnull=True),
+                name="data_bound_one_level",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "metric"],
+                condition=models.Q(location__isnull=True, patient__isnull=True),
+                name="one_org_bound_per_metric",
+            ),
+            models.UniqueConstraint(
+                fields=["location", "metric"],
+                condition=models.Q(location__isnull=False),
+                name="one_location_bound_per_metric",
+            ),
+            models.UniqueConstraint(
+                fields=["patient", "metric"],
+                condition=models.Q(patient__isnull=False),
+                name="one_patient_bound_per_metric",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.level} {self.metric}: {self.normal_min}-{self.normal_max}"
+
+    @property
+    def level(self) -> str:
+        if self.patient_id:
+            return self.LEVEL_PATIENT
+        if self.location_id:
+            return self.LEVEL_LOCATION
+        return self.LEVEL_ORGANIZATION
+
+
+class DataBoundChange(UUIDPrimaryKeyModel):
+    """Append-only history of every data-bound change: who, when, old -> new, why.
+
+    A bound decides whether a reading raises an alert, so "who widened her
+    normal range, and when" must be answerable after the fact. Rows are only
+    ever inserted (the service never updates or deletes them, and the admin is
+    read-only). A reset back to the inherited value is a change too, with
+    ``new_min``/``new_max`` null.
+    """
+
+    organization = models.ForeignKey(
+        "organization.Organization",
+        on_delete=models.PROTECT,
+        related_name="data_bound_changes",
+    )
+    level = models.CharField(max_length=20, choices=DataBound.LEVEL_CHOICES)
+    location = models.ForeignKey(
+        "locations.Location",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="data_bound_changes",
+    )
+    patient = models.ForeignKey(
+        "patients.Patient",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="data_bound_changes",
+    )
+    metric = models.CharField(max_length=40, choices=_metric_choices)
+    old_min = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    old_max = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    new_min = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    new_max = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    reason = models.CharField(max_length=500)
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    changed_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-changed_at"]
+        indexes = [models.Index(fields=["organization", "-changed_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.level} {self.metric} changed at {self.changed_at:%Y-%m-%d %H:%M}"

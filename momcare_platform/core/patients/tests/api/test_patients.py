@@ -10,6 +10,7 @@ from datetime import date, timedelta
 import pytest
 from django.conf import settings
 
+from momcare_platform.conftest import with_onboarding_defaults
 from momcare_platform.core.locations.services import ensure_default_location
 from momcare_platform.core.organization.models import Organization
 from momcare_platform.core.patients.models import Patient, Pregnancy
@@ -22,6 +23,7 @@ pytestmark = pytest.mark.django_db
 # Phase 1 an LMP more than 44 weeks old is refused, so a fixed calendar date
 # here would start failing on its own a few months after it was written.
 RECENT_LMP = date.today() - timedelta(weeks=20)
+
 
 PATIENTS = "/api/patients/"
 
@@ -47,7 +49,7 @@ def enrolment_payload(**overrides):
 def post_patient(client, headers, **overrides):
     return client.post(
         PATIENTS,
-        data=json.dumps(enrolment_payload(**overrides)),
+        data=json.dumps(with_onboarding_defaults(enrolment_payload(**overrides))),
         content_type="application/json",
         **headers,
     )

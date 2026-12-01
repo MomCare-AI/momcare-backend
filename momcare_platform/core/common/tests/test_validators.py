@@ -192,6 +192,9 @@ def test_the_vitals_table_is_the_frontends():
         "stress_score": (0, 10),
         "phys_activity_score": (0, 10),
         "age": (10, 60),
+        # Phase 3 additions; the frontend's vitalLimits.ts gains the same two.
+        "spo2": (50, 100),
+        "respiratory_rate": (4, 60),
     }
     assert {k: (int(lo), int(hi)) for k, (lo, hi, _u, _l) in v.VITAL_LIMITS.items()} == expected
 

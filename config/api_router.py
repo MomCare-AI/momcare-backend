@@ -128,6 +128,14 @@ from momcare_platform.modules.pregnancy.care_plans.api.views import (
     ReopenView,
     ReviewView,
 )
+from momcare_platform.modules.pregnancy.vitals.api.bound_views import (
+    DataBoundHistoryView,
+    EffectiveBoundsView,
+    LocationBoundsUpdateView,
+    OrganizationBoundsUpdateView,
+    PatientBoundsUpdateView,
+    SafetyThresholdsView,
+)
 from momcare_platform.modules.pregnancy.vitals.api.patient_views import (
     MyLatestReadingView,
     MyReadingsView,
@@ -222,6 +230,8 @@ core_urlpatterns = [
     re_path(r"^meta/validation-rules/?$", ValidationRulesView.as_view(), name="meta-validation-rules"),
     re_path(r"^meta/countries/?$", CountryListView.as_view(), name="meta-countries"),
     re_path(r"^meta/admin-areas/?$", AdminAreaListView.as_view(), name="meta-admin-areas"),
+    # The guideline safety net's platform table, with sources (Phase 3, P5).
+    re_path(r"^meta/safety-thresholds/?$", SafetyThresholdsView.as_view(), name="meta-safety-thresholds"),
     # Onboarding a hospital creates the tenant itself, not a session — a
     # different kind of action from everything in auth_urlpatterns above,
     # which all assume an organization already exists. Lives here, not under
@@ -487,6 +497,25 @@ core_urlpatterns = [
     # are unaffected -- those are POST actions in Neuro_RPM too, not query
     # params, so only the GET/listing side was ever in scope for this move.
     re_path(r"^risk/bulk-review/?$", RiskBulkReviewView.as_view(), name="risk-bulk-review"),
+    # Data bounds (Phase 3, D6): custom normal ranges per hospital / location /
+    # patient over the platform guideline table, plus their append-only history.
+    re_path(r"^data-bounds/?$", EffectiveBoundsView.as_view(), name="data-bounds"),
+    re_path(r"^data-bounds/history/?$", DataBoundHistoryView.as_view(), name="data-bound-history"),
+    re_path(
+        r"^data-bounds/organization/?$",
+        OrganizationBoundsUpdateView.as_view(),
+        name="data-bounds-organization",
+    ),
+    re_path(
+        r"^data-bounds/locations/(?P<location_id>[0-9a-f-]{36})/?$",
+        LocationBoundsUpdateView.as_view(),
+        name="data-bounds-location",
+    ),
+    re_path(
+        r"^data-bounds/patients/(?P<patient_id>[0-9a-f-]{36})/?$",
+        PatientBoundsUpdateView.as_view(),
+        name="data-bounds-patient",
+    ),
     # Clinical contact logging -- hangs off a patient, not a pregnancy (see
     # core/monitoring/models.py's own docstring for why): a patient can
     # exist with no pregnancy yet, and a note logged between two pregnancies

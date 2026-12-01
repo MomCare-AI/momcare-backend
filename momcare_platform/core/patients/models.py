@@ -3,6 +3,7 @@ from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models
 from django.db.models import Value
 from django.db.models.functions import Concat, Lower, Upper
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from momcare_platform.core.common.models import AddressMixin, Deactivatable, TimeStampedModel, UUIDPrimaryKeyModel
@@ -155,6 +156,12 @@ class Patient(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStampedModel
     # Follow-up / Unseen Readings / Reading Reminder care activities.
     last_monitoring_contact_at = models.DateTimeField(null=True, blank=True)
     last_reading_at = models.DateTimeField(null=True, blank=True)
+    # Phase 3 (D17): ``recorded_at`` of the newest reading whose final risk
+    # level differed from the one standing before it. "Unseen Readings" keys
+    # off this rather than every reading, so a steady stream of band data at
+    # an unchanged level does not keep her on the list. Written by
+    # modules.pregnancy.vitals.services.reassess_risk().
+    last_risk_change_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -330,6 +337,12 @@ class Pregnancy(UUIDPrimaryKeyModel, TimeStampedModel):
     outcome_date = models.DateField(null=True, blank=True)
     notes = models.TextField(blank=True)
 
+    # MC-013: set to 48 hours ahead when a clinician resolves one of her
+    # alerts. Until then any safety-net breach raises a High alert at once,
+    # to tiers 1 and 2 together. Never cleared: the watch ends when the
+    # clock passes it (``on_watch``).
+    watch_until = models.DateTimeField(null=True, blank=True)
+
     # ── Obstetric history ────────────────────────────────────────────────────
     # The standard antenatal booking-form questions, held here on the pregnancy
     # rather than in a table of their own: they are answered once per pregnancy
@@ -426,6 +439,10 @@ class Pregnancy(UUIDPrimaryKeyModel, TimeStampedModel):
     @property
     def is_active(self) -> bool:
         return self.status == self.STATUS_ACTIVE
+
+    @property
+    def on_watch(self) -> bool:
+        return self.watch_until is not None and self.watch_until > timezone.now()
 
     @property
     def has_responsible_clinician(self) -> bool:

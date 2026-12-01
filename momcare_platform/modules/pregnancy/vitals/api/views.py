@@ -138,23 +138,29 @@ class ReadingListCreateView(MonitoringView):
             blood_glucose=data.get("blood_glucose"),
             stress_score=data.get("stress_score"),
             phys_activity_score=data.get("phys_activity_score"),
+            spo2=data.get("spo2"),
+            respiratory_rate=data.get("respiratory_rate"),
+            glucose_context=data.get("glucose_context", ""),
             source=data["source"],
             recorded_at=data.get("recorded_at") or timezone.now(),
             device=pregnancy.devices.filter(status=Device.STATUS_ASSIGNED).first(),
             recorded_by=request.user,
         )
 
-        current_assessment = current_risk(pregnancy)
-        if current_assessment is not None and (
-            previous_assessment is None or current_assessment.id != previous_assessment.id
-        ):
-            risk_changed, risk_level = True, current_assessment.final_risk_level
+        # The assessment written for THIS reading (Phase 3 scores the reading
+        # just saved, so a backdated one has its own row too).
+        assessment = reading.risk_assessments.order_by("-assessed_at").first()
+        if assessment is not None and (previous_assessment is None or assessment.id != previous_assessment.id):
+            risk_changed, risk_level = True, assessment.final_risk_level
         else:
             risk_changed, risk_level = False, None
 
         body = VitalReadingSerializer(reading).data
         body["risk_changed"] = risk_changed
         body["risk_level"] = risk_level
+        body["level_changed"] = bool(assessment and assessment.level_changed)
+        body["final_source"] = assessment.final_source if assessment else None
+        body["safety_net_level"] = (assessment.safety_net_level or None) if assessment else None
         return Response(body, status=status.HTTP_201_CREATED)
 
 
@@ -227,8 +233,8 @@ class RiskAssessmentView(MonitoringView):
         if missing:
             return missing
 
-        assessments = pregnancy.risk_assessments.select_related("verified_by")
-        current = assessments.first()
+        assessments = pregnancy.risk_assessments.select_related("verified_by", "reading")
+        current = current_risk(pregnancy)
 
         history = assessments
         review_status = request.query_params.get("review_status")
@@ -245,6 +251,10 @@ class RiskAssessmentView(MonitoringView):
         flagged_for_review = request.query_params.get("flagged_for_review")
         if flagged_for_review is not None:
             history = history.filter(flagged_for_review=flagged_for_review.lower() in ("true", "1", "yes"))
+        # Phase 3 (D17): the queue's own condition -- rows where the final level changed.
+        level_changed = request.query_params.get("level_changed")
+        if level_changed is not None:
+            history = history.filter(level_changed=level_changed.lower() in ("true", "1", "yes"))
 
         return Response(
             {

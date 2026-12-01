@@ -8,6 +8,7 @@ import json
 import pytest
 from django.core.management import call_command
 
+from momcare_platform.conftest import with_onboarding_defaults
 from momcare_platform.core.common.countries import country_code_for, country_name
 from momcare_platform.core.geo import loaders
 from momcare_platform.core.geo.models import AdminArea, Country
@@ -133,7 +134,7 @@ def test_orm_writes_keep_code_and_name_in_step(make_hospital):
 def _post(client, headers, **body):
     return client.post(
         "/api/patients/",
-        data=json.dumps({"first_name": "Ayesha", **ADDRESS, **body}),
+        data=json.dumps(with_onboarding_defaults({"first_name": "Ayesha", **ADDRESS, **body})),
         content_type="application/json",
         **headers,
     )

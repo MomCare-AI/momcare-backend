@@ -17,12 +17,14 @@ from django.conf import settings
 from django.db import IntegrityError
 from django.utils import timezone
 
+from momcare_platform.conftest import with_onboarding_defaults
 from momcare_platform.core.common.exceptions import CONFLICT_DETAIL
 from momcare_platform.core.patients.models import Patient
 from momcare_platform.core.staff.models import Staff
 from momcare_platform.core.staff.services import _next_employee_id
 
 pytestmark = pytest.mark.django_db
+
 
 PATIENTS = "/api/patients/"
 ADDRESS = {
@@ -36,7 +38,12 @@ ADDRESS = {
 
 
 def post(client, url, body, headers=None):
-    return client.post(url, data=json.dumps(body), content_type="application/json", **(headers or {}))
+    return client.post(
+        url,
+        data=json.dumps(with_onboarding_defaults(body) if url == PATIENTS else body),
+        content_type="application/json",
+        **(headers or {}),
+    )
 
 
 def patch(client, url, body, headers=None):

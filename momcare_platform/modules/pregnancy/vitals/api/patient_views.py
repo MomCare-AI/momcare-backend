@@ -24,6 +24,7 @@ from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.vitals.api.serializers import (
     PatientRiskAssessmentSerializer,
     PatientVitalReadingSerializer,
+    plain_reason,
 )
 from momcare_platform.modules.pregnancy.vitals.models import RiskAssessment
 from momcare_platform.modules.pregnancy.vitals.services import (
@@ -147,6 +148,10 @@ class MyRiskView(PatientVitalsView):
         return Response(
             {
                 "current": PatientRiskAssessmentSerializer(current).data if current else None,
+                # The current level and one plain sentence about why (Phase 3);
+                # the rules, thresholds and sources stay on the staff side.
+                "final_risk_level": current.final_risk_level if current else None,
+                "reason": plain_reason(current) if current else None,
                 "history": PatientRiskAssessmentSerializer(history, many=True).data,
                 "contact_care_team": contact,
                 "contact_message": CONTACT_MESSAGE if contact else None,

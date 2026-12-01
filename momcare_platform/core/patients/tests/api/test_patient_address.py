@@ -7,11 +7,13 @@ import json
 
 import pytest
 
+from momcare_platform.conftest import with_onboarding_defaults
 from momcare_platform.core.patients.models import Patient
 from momcare_platform.core.patients.tests.conftest import PROFILE_BODY
 from momcare_platform.core.users.models import User
 
 pytestmark = pytest.mark.django_db
+
 
 PATIENTS = "/api/patients/"
 REGISTER = "/api/auth/patient/register/"
@@ -29,7 +31,12 @@ ADDRESS = {
 
 
 def post(client, url, body, headers):
-    return client.post(url, data=json.dumps(body), content_type="application/json", **headers)
+    return client.post(
+        url,
+        data=json.dumps(with_onboarding_defaults(body) if url == PATIENTS else body),
+        content_type="application/json",
+        **headers,
+    )
 
 
 def patch(client, url, body, headers):

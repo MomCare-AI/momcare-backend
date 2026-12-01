@@ -11,7 +11,20 @@ class AlertEventSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AlertEvent
-        fields = ["id", "kind", "kind_display", "tier", "tier_label", "detail", "actor_name", "created_at"]
+        # ``reading``/``rule``: the reading and the rule behind a raise, worsen
+        # or recovery (Phase 3) -- empty for events the ladder itself wrote.
+        fields = [
+            "id",
+            "kind",
+            "kind_display",
+            "tier",
+            "tier_label",
+            "detail",
+            "reading",
+            "rule",
+            "actor_name",
+            "created_at",
+        ]
         read_only_fields = fields
 
     def get_tier_label(self, obj) -> str:
@@ -26,6 +39,7 @@ class AlertSerializer(serializers.ModelSerializer):
     """
 
     status_display = serializers.CharField(source="get_status_display", read_only=True)
+    source_display = serializers.CharField(source="get_source_display", read_only=True)
     resolution_display = serializers.CharField(source="get_resolution_display", read_only=True)
     tier_label = serializers.CharField(read_only=True)
     next_escalation_at = serializers.DateTimeField(read_only=True)
@@ -51,7 +65,11 @@ class AlertSerializer(serializers.ModelSerializer):
         model = Alert
         fields = [
             "id",
+            "source",
+            "source_display",
             "level",
+            "raised_during_watch",
+            "last_trigger_recorded_at",
             "status",
             "status_display",
             "tier",

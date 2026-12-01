@@ -93,6 +93,11 @@ class AlertListView(AlertScopedView):
             queryset = queryset.filter(status__in=Alert.LIVE_STATUSES)
         elif requested in dict(Alert.STATUS_CHOICES):
             queryset = queryset.filter(status=requested)
+        # Phase 3 (D19): vitals / symptom / lab / sos. Unknown values are ignored
+        # like an unknown status, so an old client is never refused.
+        source = request.query_params.get("source")
+        if source in dict(Alert.SOURCE_CHOICES):
+            queryset = queryset.filter(source=source)
 
         # Ordered and paginated in the database (Phase 2): the list used to be
         # sorted in Python, which loaded every alert the hospital ever raised

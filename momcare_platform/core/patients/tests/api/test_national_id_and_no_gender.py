@@ -5,9 +5,11 @@ import json
 
 import pytest
 
+from momcare_platform.conftest import with_onboarding_defaults
 from momcare_platform.core.patients.models import Patient
 
 pytestmark = pytest.mark.django_db
+
 
 PATIENTS = "/api/patients/"
 
@@ -25,7 +27,12 @@ BODY = {
 
 
 def enrol(client, headers, **overrides):
-    return client.post(PATIENTS, data=json.dumps({**BODY, **overrides}), content_type="application/json", **headers)
+    return client.post(
+        PATIENTS,
+        data=json.dumps(with_onboarding_defaults({**BODY, **overrides})),
+        content_type="application/json",
+        **headers,
+    )
 
 
 def test_the_patient_detail_calls_it_national_id(client, make_hospital, auth):

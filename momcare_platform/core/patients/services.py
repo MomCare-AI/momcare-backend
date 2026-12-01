@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from django.apps import apps as django_apps
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -21,6 +22,8 @@ def onboard_patient(
     patient_data: dict,
     pregnancy_data: dict | None = None,
     location=None,
+    first_visit_labs: dict | None = None,
+    recorded_by=None,
 ) -> Patient:
     """Create a patient and, optionally, her current pregnancy.
 
@@ -61,7 +64,9 @@ def onboard_patient(
         raise
 
     if pregnancy_data:
-        create_pregnancy(patient=patient, data=pregnancy_data)
+        pregnancy = create_pregnancy(patient=patient, data=pregnancy_data)
+        if first_visit_labs:
+            record_first_visit_labs(pregnancy=pregnancy, labs=first_visit_labs, recorded_by=recorded_by)
 
     # core.ai is another core app -- no import-linter concern reaching it
     # directly, unlike modules.pregnancy.vitals elsewhere in this file.
@@ -92,6 +97,7 @@ def onboard_from_join_request(
     patient_data: dict,
     pregnancy_data: dict | None,
     decided_by,
+    first_visit_labs: dict | None = None,
 ) -> Patient:
     """Saving the onboarding form for a woman who asked to join: the approval.
 
@@ -116,6 +122,8 @@ def onboard_from_join_request(
         patient_data=patient_data,
         pregnancy_data=pregnancy_data,
         location=join_request.location,
+        first_visit_labs=first_visit_labs,
+        recorded_by=decided_by,
     )
 
     # Link her login to the clinical record now that one exists, and make her
@@ -146,6 +154,27 @@ def onboard_from_join_request(
             decision_note="Withdrawn automatically — she was accepted by another hospital.",
         )
     return patient
+
+
+def record_first_visit_labs(*, pregnancy: Pregnancy, labs: dict, recorded_by=None):
+    """Store the booking-visit hemoglobin and glucose as the pregnancy's first
+    reading (Phase 3, D20).
+
+    A reading rather than a separate baseline table, so there is one place
+    every measured value lives and one carry-forward query finds it, like any
+    later lab result; it is scored on save like any other reading. Resolved
+    through the app registry, not imported: core must not import modules.
+    """
+    VitalReading = django_apps.get_model("monitoring", "VitalReading")
+    return VitalReading.objects.create(
+        pregnancy=pregnancy,
+        hemoglobin=labs["hemoglobin"],
+        blood_glucose=labs["blood_glucose"],
+        glucose_context=labs["glucose_context"],
+        source="manual",
+        recorded_at=labs.get("measured_at") or timezone.now(),
+        recorded_by=recorded_by,
+    )
 
 
 @transaction.atomic

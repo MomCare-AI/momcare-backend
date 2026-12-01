@@ -9,11 +9,12 @@ than going quiet.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from momcare_platform.modules.pregnancy.alerts import escalation
 from momcare_platform.modules.pregnancy.alerts.models import Alert, AlertEvent
@@ -114,76 +115,235 @@ def notify(alert: Alert, tier: int) -> int:
 
 # -- Raising and closing ------------------------------------------------------
 
+# Steady alerts (D17). Builder's call: a vitals alert closes as "recovered" only
+# once the final level has stayed Low for 30 minutes AND across at least 6
+# consecutive Low assessments after the newest abnormal reading. Longer than the
+# 15-20 minutes the guidelines use to CONFIRM an abnormal value (ACOG PB 222;
+# MEWT's 20-minute persistence), so closing is stricter than opening and one
+# normal reading cannot clear an alert. A clinician can still resolve it at
+# any time.
+RECOVERY_MIN_DURATION = timedelta(minutes=30)
+RECOVERY_MIN_LOW_READINGS = 6
+
+# MC-013: after a clinician resolves an alert, 48 hours of closer watch.
+WATCH_DURATION = timedelta(hours=48)
+
+
+def _reading_time(assessment) -> datetime:
+    reading = assessment.reading
+    return reading.recorded_at if reading is not None else assessment.assessed_at
+
+
+def _first_rule(assessment) -> str:
+    reasons = assessment.safety_net_reasons or []
+    worst = sorted(reasons, key=lambda r: -_SEVERITY.get(r.get("level", "low"), 0))
+    if worst:
+        return str(worst[0].get("rule", ""))[:255]
+    if assessment.model_level in ACTIONABLE_LEVELS:
+        return f"Risk model: {assessment.model_level}"
+    return ""
+
+
+def _watch_until(pregnancy):
+    """Read fresh: the pregnancy object a reading carries may predate the
+    resolution that started the watch."""
+    return type(pregnancy).objects.filter(pk=pregnancy.pk).values_list("watch_until", flat=True).first()
+
+
+def _on_watch(pregnancy) -> bool:
+    watch_until = _watch_until(pregnancy)
+    return watch_until is not None and watch_until > timezone.now()
+
+
+def _has_new_evidence(assessment) -> bool:
+    """Whether this assessment says something a clinician has not already dealt with.
+
+    A carried-forward value (yesterday's glucose, last month's hemoglobin) is
+    still part of the risk level, but once a clinician has resolved an alert
+    after that value was measured, repeating it on every new reading would
+    re-raise the same alert forever. So, after a clinician's resolution:
+
+    - a safety-net breach measured on THIS reading is always new;
+    - a carried value is new only if it was measured after the resolution;
+    - the model's own Medium/High is new outside the 48-hour watch (as before
+      Phase 3), and during it only when it is worse than what was resolved --
+      the watch has its own, stricter trigger (any measured net breach).
+
+    Before any resolution, any actionable level is new.
+    """
+    from momcare_platform.modules.pregnancy.alerts.models import Alert as _Alert  # noqa: PLC0415
+
+    reasons = [r for r in (assessment.safety_net_reasons or []) if r.get("level") in ACTIONABLE_LEVELS]
+    if any(not r.get("carried_forward") for r in reasons):
+        return True
+    model_actionable = assessment.model_level in ACTIONABLE_LEVELS
+    last = (
+        _Alert.objects.filter(
+            pregnancy_id=assessment.pregnancy_id,
+            source=_Alert.SOURCE_VITALS,
+            status=_Alert.STATUS_RESOLVED,
+            resolved_by__isnull=False,
+        )
+        .order_by("-resolved_at")
+        .first()
+    )
+    if last is None:
+        return model_actionable or bool(reasons)
+    for reason in reasons:
+        measured_at = parse_datetime(reason.get("measured_at") or "")
+        if measured_at is None or last.resolved_at is None or measured_at > last.resolved_at:
+            return True
+    if model_actionable:
+        if not _on_watch(assessment.pregnancy):
+            return True
+        return _worse(assessment.final_risk_level, last.level)
+    return False
+
+
+def _watch_breach(assessment) -> bool:
+    """During a 48-hour watch, any safety-net breach measured on this reading
+    (or carried from a test after the resolution) is a High alert (MC-013)."""
+    if assessment.safety_net_level not in ACTIONABLE_LEVELS or not _on_watch(assessment.pregnancy):
+        return False
+    reasons = [r for r in (assessment.safety_net_reasons or []) if r.get("level") in ACTIONABLE_LEVELS]
+    if any(not r.get("carried_forward") for r in reasons):
+        return True
+    watch_until = _watch_until(assessment.pregnancy)
+    started = watch_until - WATCH_DURATION
+    return any((measured := parse_datetime(r.get("measured_at") or "")) is None or measured > started for r in reasons)
+
+
+def _sustained_low(alert: Alert, assessment) -> bool:
+    """Has the final level stayed Low long enough, and often enough, to close?
+
+    Only Low readings recorded after the alert's newest abnormal reading count
+    -- so a late reading from before it can never close it -- and every
+    actionable reading moves that point forward, restarting the count.
+    """
+    since = alert.last_trigger_recorded_at or alert.raised_at
+    lows = assessment.__class__.objects.filter(
+        pregnancy_id=alert.pregnancy_id,
+        reading__recorded_at__gt=since,
+        final_risk_level="low",
+    )
+    count = lows.values("reading_id").distinct().count()
+    if count < RECOVERY_MIN_LOW_READINGS:
+        return False
+    newest = lows.order_by("-reading__recorded_at").values_list("reading__recorded_at", flat=True).first()
+    return newest is not None and newest - since >= RECOVERY_MIN_DURATION
+
 
 @transaction.atomic
 def sync_alert_for(assessment) -> Alert | None:
-    """Bring the alert state into line with a new assessment.
+    """Bring the pregnancy's **vitals** alert into line with a new assessment.
 
     Called immediately after scoring, so a dangerous reading raises its alert in
     the same request that recorded it rather than whenever a scheduler wakes.
+    Symptom, lab and SOS alerts are never touched here (D19).
 
-    Three outcomes:
-
-    - The patient became actionable and has no live alert -> raise one.
-    - The patient worsened while an alert is live -> sharpen it and re-notify,
-      resetting acknowledgement, because a clinician who accepted "medium"
-      has not accepted "high".
-    - The patient returned to low risk -> resolve the live alert as recovered.
+    - Actionable, no live alert, and something new to say -> raise one.
+    - Worse than the live alert -> sharpen it and re-notify, resetting
+      acknowledgement, because a clinician who accepted "medium" has not
+      accepted "high".
+    - During a 48-hour watch, any safety-net breach is treated as High and
+      tiers 1 and 2 are told together.
+    - Low -> close as "recovered" only after sustained normal readings
+      (``_sustained_low``); one Low reading is not enough, and a reading
+      recorded before the alert's newest trigger can never close it.
     """
     pregnancy = assessment.pregnancy
-    live = Alert.objects.filter(pregnancy=pregnancy, status__in=Alert.LIVE_STATUSES).first()
+    live = (
+        Alert.objects.select_for_update()
+        .filter(pregnancy=pregnancy, source=Alert.SOURCE_VITALS, status__in=Alert.LIVE_STATUSES)
+        .first()
+    )
+    recorded_at = _reading_time(assessment)
 
-    # final_risk_level, not risk_level: escalation rules can raise the level
-    # actually acted on above the model's raw answer, and an alert must follow
-    # what is acted on.
-    if assessment.final_risk_level not in ACTIONABLE_LEVELS:
-        if live:
+    watch = _watch_breach(assessment)
+    level = Alert.LEVEL_HIGH if watch else assessment.final_risk_level
+
+    # final_risk_level, not risk_level: the level acted on is the fused one.
+    if level not in ACTIONABLE_LEVELS:
+        if (
+            live
+            and recorded_at > (live.last_trigger_recorded_at or live.raised_at)
+            and _sustained_low(live, assessment)
+        ):
             _close(
                 live,
                 resolution=Alert.RESOLUTION_RECOVERED,
-                detail=f"Readings returned to {assessment.final_risk_level}.",
+                detail=(
+                    f"Readings stayed low for at least {int(RECOVERY_MIN_DURATION.total_seconds() // 60)} minutes "
+                    f"({RECOVERY_MIN_LOW_READINGS}+ readings)."
+                ),
+                reading=assessment.reading,
+                rule="sustained normal",
             )
-        return None
+            return None
+        return live
 
     if live is None:
-        return _raise(pregnancy, assessment)
+        if not watch and not _has_new_evidence(assessment):
+            # Only standing, carried-forward values a clinician has already
+            # dealt with: still part of the risk level, not a new alert.
+            return None
+        return _raise(pregnancy, assessment, level=level, watch=watch)
 
-    if _worse(assessment.final_risk_level, live.level):
-        return _worsen(live, assessment)
+    if live.last_trigger_recorded_at is None or recorded_at > live.last_trigger_recorded_at:
+        live.last_trigger_recorded_at = recorded_at
+        live.save(update_fields=["last_trigger_recorded_at", "updated_at"])
+
+    if _worse(level, live.level):
+        return _worsen(live, assessment, level=level, watch=watch)
 
     # Same or improved but still actionable: the alert already covers it. A new
-    # row here would be the alert fatigue this design exists to avoid.
-    live.assessment = assessment
-    live.save(update_fields=["assessment", "updated_at"])
+    # row here would be the alert fatigue this design exists to avoid. It is
+    # repointed only at a reading at least as new as the one it shows, so the
+    # alert never ends up describing an older moment.
+    if live.assessment is None or recorded_at >= _reading_time(live.assessment):
+        live.assessment = assessment
+        live.save(update_fields=["assessment", "updated_at"])
     return live
 
 
-def _raise(pregnancy, assessment) -> Alert:
+def _raise(pregnancy, assessment, *, level: str, watch: bool = False) -> Alert:
     alert = Alert.objects.create(
         pregnancy=pregnancy,
         assessment=assessment,
-        level=assessment.final_risk_level,
+        source=Alert.SOURCE_VITALS,
+        level=level,
         tier=escalation.TIER_CLINICIAN,
+        last_trigger_recorded_at=_reading_time(assessment),
+        raised_during_watch=watch,
     )
+    detail = alert.reasons[0] if alert.reasons else assessment.final_risk_level
+    if watch:
+        detail = f"48-hour watch: {detail}"
     AlertEvent.objects.create(
         alert=alert,
         kind=AlertEvent.KIND_RAISED,
         tier=alert.tier,
-        detail=alert.reasons[0] if alert.reasons else assessment.final_risk_level,
+        detail=detail[:255],
+        reading=assessment.reading,
+        rule=_first_rule(assessment),
     )
-    _notify_or_climb(alert)
+    if watch:
+        _notify_watch_tiers(alert)
+    else:
+        _notify_or_climb(alert)
     return alert
 
 
-def _worsen(alert: Alert, assessment) -> Alert:
+def _worsen(alert: Alert, assessment, *, level: str, watch: bool = False) -> Alert:
     previous = alert.level
-    alert.level = assessment.final_risk_level
+    alert.level = level
     alert.assessment = assessment
     # A worse patient is a new question. An acknowledgement of the milder state
     # must not silence the escalation clock for the severe one.
     alert.status = Alert.STATUS_OPEN
     alert.acknowledged_at = None
     alert.acknowledged_by = None
+    alert.raised_during_watch = alert.raised_during_watch or watch
     alert.save(
         update_fields=[
             "level",
@@ -191,18 +351,37 @@ def _worsen(alert: Alert, assessment) -> Alert:
             "status",
             "acknowledged_at",
             "acknowledged_by",
+            "raised_during_watch",
             "updated_at",
         ],
     )
     reason = alert.reasons[0] if alert.reasons else ""
+    prefix = "48-hour watch: " if watch else ""
     AlertEvent.objects.create(
         alert=alert,
         kind=AlertEvent.KIND_WORSENED,
         tier=alert.tier,
-        detail=f"{previous} -> {assessment.final_risk_level}. {reason}".strip(),
+        detail=f"{prefix}{previous} -> {level}. {reason}".strip()[:255],
+        reading=assessment.reading,
+        rule=_first_rule(assessment),
     )
-    _notify_or_climb(alert)
+    if watch:
+        _notify_watch_tiers(alert)
+    else:
+        _notify_or_climb(alert)
     return alert
+
+
+def _notify_watch_tiers(alert: Alert) -> None:
+    """MC-013: during a watch the assigned clinician AND the clinical team are
+    told at once, rather than the team only after the 5-minute clock. The
+    alert then sits at tier 2, so the ladder's next rung is the administrator."""
+    notify(alert, escalation.TIER_CLINICIAN)
+    if alert.tier < escalation.TIER_WARD:
+        alert.tier = escalation.TIER_WARD
+        alert.last_escalated_at = timezone.now()
+        alert.save(update_fields=["tier", "last_escalated_at", "updated_at"])
+    _notify_or_climb(alert)
 
 
 def _notify_or_climb(alert: Alert) -> None:
@@ -232,7 +411,7 @@ def _notify_or_climb(alert: Alert) -> None:
         )
 
 
-def _close(alert: Alert, *, resolution: str, detail: str, actor=None) -> Alert:
+def _close(alert: Alert, *, resolution: str, detail: str, actor=None, reading=None, rule: str = "") -> Alert:
     alert.status = Alert.STATUS_RESOLVED
     alert.resolution = resolution
     alert.resolved_at = timezone.now()
@@ -246,6 +425,8 @@ def _close(alert: Alert, *, resolution: str, detail: str, actor=None) -> Alert:
         tier=alert.tier,
         detail=detail,
         actor=actor,
+        reading=reading,
+        rule=rule,
     )
     return alert
 
@@ -279,14 +460,22 @@ def acknowledge_alert(alert: Alert, user) -> Alert:
 
 @transaction.atomic
 def resolve_alert(alert: Alert, user, resolution: str = Alert.RESOLUTION_HANDLED) -> Alert:
+    """A clinician closes the episode -- and the pregnancy enters a 48-hour
+    watch (MC-013), during which any safety-net breach raises a High alert
+    to tiers 1 and 2 together. The watch ends on its own when the clock passes
+    ``Pregnancy.watch_until``."""
     if not alert.is_live:
         return alert
-    return _close(
+    closed = _close(
         alert,
         resolution=resolution,
         detail=f"Closed by {user.get_full_name() or user.email}.",
         actor=user,
     )
+    pregnancy = alert.pregnancy
+    pregnancy.watch_until = (closed.resolved_at or timezone.now()) + WATCH_DURATION
+    pregnancy.save(update_fields=["watch_until", "updated_at"])
+    return closed
 
 
 # -- The sweep ----------------------------------------------------------------

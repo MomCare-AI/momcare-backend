@@ -11,7 +11,7 @@ import uuid
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Case, Count, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
+from django.db.models import Case, Count, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -146,7 +146,11 @@ def _active_pregnancy_prefetch() -> Prefetch:
 
     RiskAssessment = django_apps.get_model("monitoring", "RiskAssessment")
 
-    latest = RiskAssessment.objects.filter(pregnancy=OuterRef("pk")).order_by("-assessed_at")
+    # The standing level is the latest reading's in clinical time (Phase 3:
+    # a late, backdated reading must not become "current").
+    latest = RiskAssessment.objects.filter(pregnancy=OuterRef("pk")).order_by(
+        F("reading__recorded_at").desc(nulls_last=True), "-assessed_at"
+    )
     # Same "needs attention" condition the old RiskReviewQueueView/
     # LowConfidenceQueueView used before they were consolidated into
     # ?workflow= query params -- see PatientListSerializer's own
@@ -156,17 +160,20 @@ def _active_pregnancy_prefetch() -> Prefetch:
     pending_actionable = RiskAssessment.objects.filter(
         pregnancy=OuterRef("pk"),
         review_status=RiskAssessment.REVIEW_PENDING,
+        level_changed=True,
         final_risk_level__in=[RiskAssessment.LEVEL_MEDIUM, RiskAssessment.LEVEL_HIGH],
     )
     pending_flagged = RiskAssessment.objects.filter(
         pregnancy=OuterRef("pk"),
         review_status=RiskAssessment.REVIEW_PENDING,
+        level_changed=True,
         flagged_for_review=True,
     )
     pending_either = RiskAssessment.objects.filter(
         Q(final_risk_level__in=[RiskAssessment.LEVEL_MEDIUM, RiskAssessment.LEVEL_HIGH]) | Q(flagged_for_review=True),
         pregnancy=OuterRef("pk"),
         review_status=RiskAssessment.REVIEW_PENDING,
+        level_changed=True,
     )
 
     def _count_subquery(qs):
@@ -370,12 +377,15 @@ class PatientListCreateView(PatientScopedView):
                     patient_data=patient_data,
                     pregnancy_data=pregnancy_data,
                     decided_by=request.user,
+                    first_visit_labs=serializer.validated_data.get("first_visit_labs"),
                 )
             else:
                 patient = onboard_patient(
                     organization=org,
                     patient_data=patient_data,
                     pregnancy_data=pregnancy_data,
+                    first_visit_labs=serializer.validated_data.get("first_visit_labs"),
+                    recorded_by=request.user,
                 )
         except AlreadyOnboardedError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)

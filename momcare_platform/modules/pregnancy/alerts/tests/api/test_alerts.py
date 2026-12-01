@@ -4,6 +4,7 @@ The attention queue only works while somebody is looking at a screen. These
 tests cover the part that has to work when nobody is.
 """
 
+import itertools
 import json
 from datetime import timedelta
 
@@ -15,6 +16,7 @@ from django.utils import timezone
 
 from momcare_platform.core.patients.services import onboard_patient
 from momcare_platform.modules.pregnancy.alerts import escalation
+from momcare_platform.modules.pregnancy.alerts import services as alert_services
 from momcare_platform.modules.pregnancy.alerts.models import Alert, AlertEvent
 from momcare_platform.modules.pregnancy.alerts.services import escalate_due_alerts
 from momcare_platform.modules.pregnancy.vitals.models import VitalReading
@@ -76,28 +78,50 @@ LOW_VITALS = {
 }
 
 
-def add_reading(pregnancy, vitals, *, minutes_ago=1):
+# Readings move forward in clinical time, five minutes apart, the way band
+# windows do. Recovery (Phase 3, D17) is judged on ``recorded_at``, so the
+# order the tests write readings in must also be their clinical order.
+_EPOCH = timezone.now() - timedelta(days=3)
+_clock = itertools.count()
+
+
+def next_time():
+    return _EPOCH + timedelta(minutes=5 * next(_clock))
+
+
+def add_reading(pregnancy, vitals, *, recorded_at=None):
     return VitalReading.objects.create(
         pregnancy=pregnancy,
-        recorded_at=timezone.now() - timedelta(minutes=minutes_ago),
+        recorded_at=recorded_at or next_time(),
         source=VitalReading.SOURCE_MANUAL,
         **vitals,
     )
 
 
+def _scored(reading):
+    # The post_save signal scores every reading; this is that row.
+    return reading.risk_assessments.latest("assessed_at")
+
+
 def go_critical(pregnancy):
-    add_reading(pregnancy, HIGH_VITALS)
-    return reassess_risk(pregnancy)
+    return _scored(add_reading(pregnancy, HIGH_VITALS))
 
 
 def go_moderate(pregnancy):
-    add_reading(pregnancy, MEDIUM_VITALS)
-    return reassess_risk(pregnancy)
+    return _scored(add_reading(pregnancy, MEDIUM_VITALS))
+
+
+def one_low_reading(pregnancy):
+    return _scored(add_reading(pregnancy, LOW_VITALS))
 
 
 def recover(pregnancy):
-    add_reading(pregnancy, LOW_VITALS)
-    return reassess_risk(pregnancy)
+    """Sustained normal: enough Low readings, over long enough, to close a
+    vitals alert as recovered (30 minutes and at least 6 readings)."""
+    assessment = None
+    for _ in range(alert_services.RECOVERY_MIN_LOW_READINGS + 1):
+        assessment = one_low_reading(pregnancy)
+    return assessment
 
 
 # -- Raising -------------------------------------------------------------------
@@ -114,7 +138,13 @@ def test_a_dangerous_reading_raises_an_alert(make_hospital, pregnancy_for):
     alert = Alert.objects.get(pregnancy=pregnancy)
     assert alert.status == Alert.STATUS_OPEN
     assert alert.level == "high"
-    assert "hypertensive crisis" in alert.reasons[0].lower()
+    # Phase 3: the reason names the reading's value and the guideline rule.
+    assert alert.reasons[0].startswith("Systolic blood pressure: 185 mmHg")
+    assert ">= 160" in alert.reasons[0]
+    raised = alert.events.get(kind=AlertEvent.KIND_RAISED)
+    assert alert.assessment is not None
+    assert raised.reading_id == alert.assessment.reading_id
+    assert raised.rule
 
 
 def test_a_stable_patient_raises_nothing(make_hospital, pregnancy_for):

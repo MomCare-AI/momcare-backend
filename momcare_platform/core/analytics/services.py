@@ -105,18 +105,23 @@ def patients_needing_monitoring_follow_up(patients: QuerySet) -> QuerySet:
 
 
 def patients_with_unseen_readings(patients: QuerySet) -> QuerySet:
-    """Filters ``patients`` down to those with a reading that arrived after
-    the last monitoring contact, within the last 7 days -- matches
-    Neuro_RPM's own ``unseen_readings`` Care Activity. A patient with no
-    reading at all never qualifies (there is nothing to have missed); one
-    contacted after her most recent reading also doesn't (a human already
-    looked at the state that produced it).
+    """Filters ``patients`` down to those whose risk level **changed** on a
+    reading that arrived after the last monitoring contact, within the last
+    7 days. Redefined in Phase 3 (D17): with band data arriving every few
+    minutes, "any reading since you last looked" would list every monitored
+    woman all the time, so the trigger is a reading whose final level differed
+    from the one before it (``Patient.last_risk_change_at``, kept by the risk
+    engine). A patient whose level never changed never qualifies; one
+    contacted after her latest change also doesn't (a human already looked
+    at the state that produced it).
     """
     cutoff = timezone.now() - timedelta(days=UNSEEN_READINGS_WINDOW_DAYS)
     return patients.filter(
-        last_reading_at__isnull=False,
-        last_reading_at__gte=cutoff,
-    ).filter(Q(last_monitoring_contact_at__isnull=True) | Q(last_reading_at__gt=F("last_monitoring_contact_at")))
+        last_risk_change_at__isnull=False,
+        last_risk_change_at__gte=cutoff,
+    ).filter(
+        Q(last_monitoring_contact_at__isnull=True) | Q(last_risk_change_at__gt=F("last_monitoring_contact_at")),
+    )
 
 
 def patients_needing_reading_reminder(patients: QuerySet) -> QuerySet:

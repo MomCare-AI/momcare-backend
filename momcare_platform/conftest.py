@@ -143,3 +143,22 @@ def auth(client):
         return {"HTTP_AUTHORIZATION": f"Bearer {response.json()['access']}"}
 
     return _auth
+
+
+# ── Phase 3 onboarding contract ──────────────────────────────────────────────
+# Staff onboarding (POST /api/patients/) now requires a date of birth, and
+# first-visit hemoglobin + glucose whenever a pregnancy is opened (decision
+# D20). Tests that are not ABOUT those fields add them through this helper, so
+# each test still reads as what it checks.
+ONBOARDING_DOB = "1996-04-12"
+FIRST_VISIT_LABS = {"hemoglobin": "11.8", "blood_glucose": "88", "glucose_context": "fasting"}
+
+
+def with_onboarding_defaults(body: dict) -> dict:
+    """``body`` plus a date of birth, and first-visit labs when it opens a
+    pregnancy -- only where the test did not set them itself."""
+    body = dict(body)
+    body.setdefault("date_of_birth", ONBOARDING_DOB)
+    if body.get("pregnancy") and "first_visit_labs" not in body:
+        body["first_visit_labs"] = dict(FIRST_VISIT_LABS)
+    return body

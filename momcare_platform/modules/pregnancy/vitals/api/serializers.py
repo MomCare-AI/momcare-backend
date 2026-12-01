@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from momcare_platform.core.common.validators import (
+    GLUCOSE_CONTEXT_CHOICES,
     VITAL_LIMITS,
     ValidatedFieldsMixin,
     validate_recorded_at,
@@ -8,9 +9,9 @@ from momcare_platform.core.common.validators import (
 )
 from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment, VitalReading
 
-# The 9 vitals the risk model trains and predicts on — every reading-carrying
-# field on VitalReading, kept as one list so the create serializer and the
-# view stay in sync with the model without repeating the field names twice.
+# Every value-carrying field on VitalReading: the 9 the risk model trains on,
+# plus SpO2 and respiratory rate (Phase 3), which only the safety net reads.
+# One list so the create serializer and the view stay in sync with the model.
 VITAL_FIELDS = [
     "age",
     "systolic_bp",
@@ -21,6 +22,8 @@ VITAL_FIELDS = [
     "blood_glucose",
     "stress_score",
     "phys_activity_score",
+    "spo2",
+    "respiratory_rate",
 ]
 
 # Physiologically-plausible bounds, not alarm levels -- one table for the whole
@@ -60,6 +63,7 @@ class VitalReadingSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             *VITAL_FIELDS,
+            "glucose_context",
             "source",
             "source_display",
             "recorded_at",
@@ -104,6 +108,12 @@ class VitalReadingCreateSerializer(serializers.Serializer):
     blood_glucose = _bounded("blood_glucose")
     stress_score = _bounded("stress_score")
     phys_activity_score = _bounded("phys_activity_score")
+    spo2 = _bounded("spo2")
+    respiratory_rate = _bounded("respiratory_rate")
+    # When the glucose sample was taken; decides the safety net's glucose bands.
+    # Optional: a glucose value without it is stored as "unknown" and scored
+    # with the random bands, never the stricter fasting ones.
+    glucose_context = serializers.ChoiceField(choices=GLUCOSE_CONTEXT_CHOICES, required=False, allow_blank=True)
     # Always required, never inferred — see VitalReading's own docstring on
     # why a device being assigned does not mean these particular numbers
     # came from it.
@@ -126,6 +136,15 @@ class VitalReadingCreateSerializer(serializers.Serializer):
 
         if not any(attrs.get(field) is not None for field in VITAL_FIELDS):
             raise serializers.ValidationError("At least one vital must be provided.")
+
+        if attrs.get("blood_glucose") is None:
+            if attrs.get("glucose_context"):
+                raise serializers.ValidationError(
+                    {"glucose_context": "glucose_context needs a blood_glucose value."},
+                )
+            attrs["glucose_context"] = ""
+        elif not attrs.get("glucose_context"):
+            attrs["glucose_context"] = "unknown"
 
         return attrs
 
@@ -209,6 +228,17 @@ class RiskAssessmentSerializer(serializers.ModelSerializer):
             "needs_review",
             "verified_at",
             "verified_by_name",
+            # Phase 3: model vs safety net vs final, and why.
+            "model_level",
+            "safety_net_level",
+            "final_source",
+            "safety_net_reasons",
+            "safety_net_metrics",
+            "completeness",
+            "missing_metrics",
+            "inputs_used",
+            "bounds_snapshot",
+            "level_changed",
         ]
         read_only_fields = fields
 
@@ -220,6 +250,7 @@ class PatientRiskAssessmentSerializer(serializers.ModelSerializer):
 
     final_risk_level_display = serializers.CharField(source="get_final_risk_level_display", read_only=True)
     reading = PatientVitalReadingSerializer(read_only=True)
+    reason = serializers.SerializerMethodField()
 
     class Meta:
         model = RiskAssessment
@@ -227,6 +258,7 @@ class PatientRiskAssessmentSerializer(serializers.ModelSerializer):
             "id",
             "final_risk_level",
             "final_risk_level_display",
+            "reason",
             "bp_category",
             "heart_rate_category",
             "temperature_category",
@@ -236,6 +268,40 @@ class PatientRiskAssessmentSerializer(serializers.ModelSerializer):
             "reading",
         ]
         read_only_fields = fields
+
+    def get_reason(self, obj) -> str:
+        return plain_reason(obj)
+
+
+# Worded for her; raw rule data (thresholds, sources, bounds) stays staff-side.
+_PLAIN_BAND = {"severe_low": "very low", "below_normal": "low", "above_normal": "high", "severe_high": "very high"}
+
+
+def plain_reason(assessment: RiskAssessment) -> str:
+    """One plain-language sentence for the patient app: what made this level.
+
+    Built from the safety net's reasons (the worst first), e.g. "Your blood
+    pressure is very high." When the model alone raised the level, a general
+    sentence instead -- never a made-up specific value.
+    """
+    if assessment.final_risk_level == RiskAssessment.LEVEL_LOW:
+        return "Your latest readings are within the expected range."
+    reasons = sorted(
+        assessment.safety_net_reasons or [],
+        key=lambda r: 0 if r.get("level") == RiskAssessment.LEVEL_HIGH else 1,
+    )
+    phrases: list[str] = []
+    seen_labels: set[str] = set()
+    for reason in reasons:
+        label = reason.get("plain_label") or "a reading"
+        if label in seen_labels:
+            continue  # systolic and diastolic are one "blood pressure"
+        seen_labels.add(label)
+        phrases.append(f"{label} is {_PLAIN_BAND.get(reason.get('band'), 'outside the expected range')}")
+    if phrases:
+        joined = phrases[0] if len(phrases) == 1 else ", ".join(phrases[:-1]) + " and " + phrases[-1]
+        return f"Your {joined}."
+    return "Your readings together need a closer look by your care team."
 
 
 class DeviceAssignSerializer(serializers.Serializer):

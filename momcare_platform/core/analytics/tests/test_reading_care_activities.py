@@ -41,14 +41,34 @@ def _set(patient, **fields):
     return patient
 
 
+def test_a_reading_at_an_unchanged_level_is_not_unseen(make_hospital, patient_with_pregnancy):
+    """Band data every few minutes at the same level must not keep her on the
+    list: a new reading alone (last_reading_at) no longer qualifies."""
+    hospital = make_hospital("Steady Level Hospital")
+    patient = patient_with_pregnancy(hospital)
+    now = timezone.now()
+    _set(
+        patient,
+        last_monitoring_contact_at=now - timedelta(days=2),
+        last_reading_at=now - timedelta(hours=1),
+        last_risk_change_at=now - timedelta(days=3),
+    )
+
+    qualifying = patients_with_unseen_readings(Patient.objects.filter(organization=hospital.org))
+
+    assert patient not in qualifying
+
+
 # ── Unseen Readings ───────────────────────────────────────────────────────
+# Phase 3 (D17): keyed off the newest reading whose risk level CHANGED
+# (Patient.last_risk_change_at), not every reading.
 
 
 def test_a_reading_after_the_last_contact_qualifies(make_hospital, patient_with_pregnancy):
     hospital = make_hospital("Unseen Reading Hospital")
     patient = patient_with_pregnancy(hospital)
     now = timezone.now()
-    _set(patient, last_monitoring_contact_at=now - timedelta(days=2), last_reading_at=now - timedelta(hours=1))
+    _set(patient, last_monitoring_contact_at=now - timedelta(days=2), last_risk_change_at=now - timedelta(hours=1))
 
     qualifying = patients_with_unseen_readings(Patient.objects.filter(organization=hospital.org))
 
@@ -61,7 +81,7 @@ def test_a_reading_before_the_last_contact_does_not_qualify(make_hospital, patie
     hospital = make_hospital("Already Seen Hospital")
     patient = patient_with_pregnancy(hospital)
     now = timezone.now()
-    _set(patient, last_reading_at=now - timedelta(days=2), last_monitoring_contact_at=now - timedelta(hours=1))
+    _set(patient, last_risk_change_at=now - timedelta(days=2), last_monitoring_contact_at=now - timedelta(hours=1))
 
     qualifying = patients_with_unseen_readings(Patient.objects.filter(organization=hospital.org))
 
@@ -84,7 +104,7 @@ def test_a_reading_never_contacted_about_but_outside_the_window_does_not_qualify
     hospital = make_hospital("Stale Unseen Reading Hospital")
     patient = patient_with_pregnancy(hospital)
     stale = timezone.now() - timedelta(days=UNSEEN_READINGS_WINDOW_DAYS + 1)
-    _set(patient, last_reading_at=stale, last_monitoring_contact_at=None)
+    _set(patient, last_risk_change_at=stale, last_monitoring_contact_at=None)
 
     qualifying = patients_with_unseen_readings(Patient.objects.filter(organization=hospital.org))
 
@@ -94,7 +114,7 @@ def test_a_reading_never_contacted_about_but_outside_the_window_does_not_qualify
 def test_never_contacted_but_recent_reading_qualifies(make_hospital, patient_with_pregnancy):
     hospital = make_hospital("Never Contacted Hospital")
     patient = patient_with_pregnancy(hospital)
-    _set(patient, last_reading_at=timezone.now() - timedelta(hours=1), last_monitoring_contact_at=None)
+    _set(patient, last_risk_change_at=timezone.now() - timedelta(hours=1), last_monitoring_contact_at=None)
 
     qualifying = patients_with_unseen_readings(Patient.objects.filter(organization=hospital.org))
 

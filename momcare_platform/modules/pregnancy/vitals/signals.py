@@ -34,7 +34,9 @@ from momcare_platform.modules.pregnancy.vitals.services import reassess_risk
 def score_reading_on_save(sender, instance, created, **kwargs):
     if not created:
         return
-    reassess_risk(instance.pregnancy)
+    # The reading just saved, not "the latest": a backdated reading gets its
+    # own row (Phase 3).
+    reassess_risk(instance.pregnancy, instance)
 
 
 @receiver(post_save, sender=VitalReading, dispatch_uid="analytics_update_last_reading_at")

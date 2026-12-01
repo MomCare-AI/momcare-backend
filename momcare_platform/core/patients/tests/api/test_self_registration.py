@@ -14,10 +14,12 @@ The rules these tests hold:
 
 import json
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from django.conf import settings
 
+from momcare_platform.conftest import with_onboarding_defaults
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.organization.models import Organization
 from momcare_platform.core.patients.models import Patient, PatientJoinRequest
@@ -59,7 +61,7 @@ def onboard(client, staff_headers, request_id, **overrides):
     pre-filled form, and save it with the request's id."""
     detail = client.get(f"{REVIEW}{request_id}/", **staff_headers).json()
     form = {**detail["profile"], **overrides, "join_request": request_id}
-    return post_json(client, PATIENTS, form, staff_headers)
+    return post_json(client, PATIENTS, with_onboarding_defaults(form), staff_headers)
 
 
 # -- Registration -----------------------------------------------------------------
@@ -624,6 +626,15 @@ def test_staff_can_open_her_pregnancy_in_the_same_save(client, make_hospital, re
     pregnancy = Patient.objects.get().current_pregnancy
     assert pregnancy is not None
     assert pregnancy.previous_c_section == "yes"
+    # Phase 3: the approval save records her first-visit labs as the
+    # pregnancy's first reading, scored like any other.
+    first = pregnancy.readings.get()
+    assert (first.hemoglobin, first.blood_glucose, first.glucose_context) == (
+        Decimal("11.80"),
+        Decimal("88.00"),
+        "fasting",
+    )
+    assert first.risk_assessments.exists()
 
 
 def test_she_lands_in_the_branch_she_asked_for(client, make_hospital, ready_patient, auth):
@@ -774,6 +785,7 @@ def test_a_failed_save_leaves_the_request_pending(client, make_hospital, ready_p
         PATIENTS,
         {
             "first_name": "Someone",
+            "date_of_birth": "1990-01-01",
             "national_id": "61101-7654321-0",
             "address_line1": "House 1",
             "address_line2": "Street 2",

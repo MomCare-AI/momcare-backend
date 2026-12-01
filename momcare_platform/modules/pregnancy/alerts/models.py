@@ -16,14 +16,44 @@ from momcare_platform.core.common.models import TimeStampedModel, UUIDPrimaryKey
 from momcare_platform.modules.pregnancy.alerts import escalation
 
 
+def _net_reason_text(reason: dict) -> str:
+    value = reason.get("value")
+    shown = f"{value:g}" if isinstance(value, int | float) else str(value)
+    text = f"{reason.get('label') or reason.get('metric')}: {shown} {reason.get('unit', '')}".rstrip()
+    if reason.get("rule"):
+        text += f" ({reason['rule']})"
+    if reason.get("carried_forward"):
+        text += " [carried forward]"
+    return text
+
+
 class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
     """One episode of a patient needing attention.
 
-    Not one row per assessment. A pregnancy has **at most one open alert**, and
-    a worsening assessment sharpens that alert rather than adding another —
-    alert fatigue is what kills clinical alerting systems, and two rows for the
-    same deteriorating patient trains people to dismiss both.
+    Not one row per assessment. A pregnancy has **at most one live alert per
+    source** (Phase 3, D19: vitals, symptom, lab, SOS), and a worsening
+    assessment sharpens that alert rather than adding another — alert fatigue
+    is what kills clinical alerting systems, and two rows for the same
+    deteriorating patient trains people to dismiss both.
+
+    Only ``vitals`` alerts come from risk scoring, and only they can close on
+    their own ("recovered", after sustained normal readings — D17). Symptom,
+    lab and SOS alerts close only by a clinician and never change the risk level.
     """
+
+    LEVEL_MEDIUM = "medium"
+    LEVEL_HIGH = "high"
+
+    SOURCE_VITALS = "vitals"
+    SOURCE_SYMPTOM = "symptom"
+    SOURCE_LAB = "lab"
+    SOURCE_SOS = "sos"
+    SOURCE_CHOICES = [
+        (SOURCE_VITALS, "Vitals"),
+        (SOURCE_SYMPTOM, "Symptom report"),
+        (SOURCE_LAB, "Lab result"),
+        (SOURCE_SOS, "SOS"),
+    ]
 
     STATUS_OPEN = "open"
     STATUS_ACKNOWLEDGED = "acknowledged"
@@ -51,14 +81,24 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
         on_delete=models.CASCADE,
         related_name="alerts",
     )
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default=SOURCE_VITALS, db_index=True)
     # The assessment that currently justifies this alert. Updated in place when
     # the patient worsens, so the alert always points at the reason it is live
-    # rather than at a stale first reading.
+    # rather than at a stale first reading. Null only for non-vitals sources.
     assessment = models.ForeignKey(
         "monitoring.RiskAssessment",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="alerts",
     )
+    # ``recorded_at`` of the newest abnormal reading behind this alert. Recovery
+    # counts only Low readings recorded after it, so a late, older reading can
+    # never close a newer alert (D17).
+    last_trigger_recorded_at = models.DateTimeField(null=True, blank=True)
+    # Raised during a 48-hour watch after a clinician resolved an earlier alert
+    # (MC-013): High, and tiers 1 and 2 told together.
+    raised_during_watch = models.BooleanField(default=False)
     level = models.CharField(max_length=20, db_index=True)
     status = models.CharField(
         max_length=20,
@@ -101,9 +141,9 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
         ]
         constraints = [
             models.UniqueConstraint(
-                fields=["pregnancy"],
+                fields=["pregnancy", "source"],
                 condition=models.Q(status__in=("open", "acknowledged")),
-                name="one_live_alert_per_pregnancy",
+                name="one_live_alert_per_pregnancy_source",
             ),
         ]
 
@@ -131,11 +171,21 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
 
     @property
     def reasons(self) -> list[str]:
-        """Human-readable context for the mail template, from whichever
-        vital categories are outside normal — no free-text finding survives
-        past scoring, so this is what "why" is left."""
+        """Human-readable "why", newest assessment first. Since Phase 3 the
+        safety net's own reasons (metric, value, rule) are the answer; older
+        rows, scored before the net existed, fall back to the vital
+        categories outside normal."""
         if not self.assessment_id:
             return []
+        net_reasons = getattr(self.assessment, "safety_net_reasons", None) or []
+        if net_reasons:
+            return [_net_reason_text(r) for r in net_reasons]
+        categories = self._category_reasons()
+        if not categories and self.assessment is not None and self.assessment.model_level in ("medium", "high"):
+            return ["Risk model: the combination of readings needs review."]
+        return categories
+
+    def _category_reasons(self) -> list[str]:
         return [
             f"{label}: {value}"
             for field_name, label in (
@@ -177,6 +227,16 @@ class AlertEvent(UUIDPrimaryKeyModel):
     kind = models.CharField(max_length=20, choices=KIND_CHOICES)
     tier = models.PositiveSmallIntegerField(null=True, blank=True)
     detail = models.CharField(max_length=255, blank=True)
+    # Phase 3: the reading and the rule behind a raise / worsen / recovery, so
+    # "every High names the reading behind it" holds in the audit trail too.
+    reading = models.ForeignKey(
+        "monitoring.VitalReading",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    rule = models.CharField(max_length=255, blank=True)
     # Null for anything the system did on its own — escalation has no actor,
     # and recording one would misattribute a machine decision to a person.
     actor = models.ForeignKey(

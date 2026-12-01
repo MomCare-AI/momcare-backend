@@ -281,13 +281,36 @@ VITAL_LIMITS: dict[str, tuple[Decimal, Decimal, str, str]] = {
     "blood_glucose": (Decimal("20"), Decimal("800"), "mg/dL", "Blood glucose"),
     "stress_score": (Decimal("0"), Decimal("10"), "score", "Stress score"),
     "phys_activity_score": (Decimal("0"), Decimal("10"), "score", "Physical activity score"),
+    # Phase 3. Plausibility only (builder's call, not a clinical line): an
+    # oximeter reads 50-100 % in practice, and a breathing rate outside 4-60
+    # /min is a typing error, not a measurement. The safety net's alarm
+    # lines live in momcare_model/safety_net.py.
+    "spo2": (Decimal("50"), Decimal("100"), "%", "SpO2"),
+    "respiratory_rate": (Decimal("4"), Decimal("60"), "/min", "Respiratory rate"),
 }
+
+# When a glucose value was taken, which decides the safety net's bands
+# (momcare_model.safety_net.GLUCOSE_METRIC_BY_CONTEXT). "unknown" is scored
+# with the random bands, never the fasting ones.
+GLUCOSE_CONTEXT_CHOICES = [
+    ("fasting", "Fasting"),
+    ("random", "Random"),
+    ("post_meal_1h", "1 hour after a meal"),
+    ("post_meal_2h", "2 hours after a meal"),
+    ("unknown", "Timing unknown"),
+]
 
 
 def vital_range_message(field: str) -> str:
+    """The min/max error for a vital, as a validator message.
+
+    Django's Min/MaxValueValidator %-formats its message with the limit, so a
+    literal "%" (SpO2's unit) must be doubled -- unescaped, it turned a refused
+    SpO2 of 49 into a 500 instead of a 400.
+    """
     low, high, unit, label = VITAL_LIMITS[field]
     unit_text = "" if unit == "score" else f" {unit}"
-    return f"{label} must be between {low:f} and {high:f}{unit_text}. Please correct it."
+    return f"{label} must be between {low:f} and {high:f}{unit_text}. Please correct it.".replace("%", "%%")
 
 
 # ── Serializer wiring ────────────────────────────────────────────────────────
@@ -432,5 +455,7 @@ def rules_payload() -> dict[str, Any]:
             "at least one vital",
             "blood pressure needs both systolic and diastolic",
             "diastolic must be lower than systolic",
+            "glucose_context only with a blood_glucose value; defaults to unknown",
         ],
+        "glucose_contexts": [code for code, _label in GLUCOSE_CONTEXT_CHOICES],
     }

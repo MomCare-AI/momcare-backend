@@ -229,6 +229,25 @@ def main() -> int:
 
                 make_care_plan_rows(ours, "a")
                 make_care_plan_rows(theirs, "b")
+
+                # Phase 3: one data bound and one history row per hospital.
+                from momcare_platform.modules.pregnancy.vitals.models import (  # noqa: PLC0415
+                    DataBound,
+                    DataBoundChange,
+                )
+
+                for org_id in (ours, theirs):
+                    DataBound.objects.create(
+                        organization_id=org_id, metric="systolic_bp", normal_min=95, normal_max=150
+                    )
+                    DataBoundChange.objects.create(
+                        organization_id=org_id,
+                        level="organization",
+                        metric="systolic_bp",
+                        new_min=95,
+                        new_max=150,
+                        reason="verify",
+                    )
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -257,6 +276,8 @@ def main() -> int:
                     check("scoped to hospital A -> sees exactly 1 row", count == 1)
 
                     care_plan_tables = [
+                        "monitoring_databound",
+                        "monitoring_databoundchange",
                         "care_plans_careplan",
                         "care_plans_careplansectionversion",
                         "care_plans_careplanadjustment",
