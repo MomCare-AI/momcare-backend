@@ -387,6 +387,17 @@ notification for her hospital, once per silence. Beat runs it as `monitoring.che
 15 minutes once the `beat` service exists; until then it needs a cron (`*/15 * * * *`) only when real bands
 are paired — with no paired bands it does nothing. Idempotent, runs under `bypass_rls()`.
 
+### Appointment reminders and the missed-medicines check (Phase 8)
+
+`python manage.py send_appointment_reminders` reminds her (in-app, plus an email through the alert-email
+outbox, so it is sent only when `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED` is on and goes to the test inbox outside
+production) and the staff member (in-app) once, in the 24 hours before each booked appointment.
+`python manage.py check_medication_adherence` opens a "medicines missed 3 days in a row" flag (one
+notification each to the care team and to her). Beat runs them as `appointments.send_reminders` (every
+15 minutes) and `adherence.sweep_missed_medication` (hourly) once the `beat` service exists; until then each
+needs a Railway cron service like the others (`*/15 * * * *` and `7 * * * *`), but only once real
+appointments or medicine schedules exist. Both are idempotent and run under `bypass_rls()`.
+
 ### One service for both AI sweeps (`run_ai_sweeps`)
 
 `python manage.py run_ai_sweeps` runs the care plan sweep, then the AI summary refresh. If one raises, the
@@ -460,7 +471,7 @@ ever rebuilt, recreate it from these steps.
 
 | Queue | Jobs |
 |---|---|
-| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily), `monitoring.check_device_offline` (beat, every 15 min, Phase 5) |
+| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily), `monitoring.check_device_offline` (beat, every 15 min, Phase 5), `appointments.send_reminders` (beat, every 15 min, Phase 8), `adherence.sweep_missed_medication` (beat, hourly, Phase 8) |
 | `ai` | `ai.generate_summary` (debounced, coalesced per patient), `care_plans.process_assessment` (plan + reading advice per reading), `care_plans.run_ai_sweeps` (beat, every 15 min = the `run_ai_sweeps` command) |
 | `email` | `email.send` (OTP, password reset, staff invite/resend, hospital application emails), retried 4x with back-off |
 

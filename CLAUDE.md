@@ -53,6 +53,8 @@ MonitoringSession, MonitoringNote, PatientStatus, PatientAnalytics → patient__
 ClinicalTag, StatusLabel, NoteTemplate → organization XOR location__organization (exactly one set)
 PatientConsent, PatientConsentEvent → organization (= patient's hospital; NULL before enrolment)
 MediaAsset, DocumentExtraction → organization (NULL = her own pre-hospital upload: owner=her, bypass + owner filter only)
+SymptomReport, MedicationSchedule/Dose/MissedFlag, ExerciseLog, AvailabilitySlot, Appointment,
+  PatientInstruction → organization (Phase 8; copied from patient/location) ; PregnancyTip → none (platform content, no RLS)
 LabReview, LabResult → organization
 AuthSession → user only, NO RLS (not tenant data; every query filters user=request.user)
 ```
@@ -90,6 +92,9 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   app_label **`monitoring`**, unchanged so table names/RLS didn't move) and `alerts`
   (Alert, AlertEvent; label `alerts`) and `care_plans` (weekly AI nutrition/exercise plan,
   medications and notes; sweep via `run_ai_sweeps`) and `labs` (Phase 6: LabReview, LabResult).
+  Phase 8: `symptoms`, `adherence` (schedules, doses, missed flag, exercise logs), `appointments`,
+  `guidance` (instructions, tips), `home` (no models: `GET /api/my-home/`); shared view bases in
+  `modules/pregnancy/shared.py` (`StaffScopedView`, `HerView`).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
   links, the OCR engine interface and the field parsers (`ocr/parsers.py`).
 - `momcare_model/` — separate top-level, **framework-free** package (no django / momcare_platform
@@ -247,6 +252,19 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   The `emergency_contact_*` columns on Patient/PatientProfile are a deprecated **mirror of the
   primary** — only `patients/emergency_contacts.py` writes either. Onboarding requires one only
   under `MOMCARE_STRICT_ONBOARDING`. Her alert history: `GET /api/my-alerts/` (plain words only).
+- **Clinical workflows (Phase 8, `docs/design/2026-12-01-phase-8-clinical-workflows-design.md`)**:
+  danger-sign catalogue in code (`symptoms/catalogue.py`, WHO PCPNC C15/C7, en+ur, emergency/urgent);
+  `POST /api/my-symptoms/` (enrolment required) stores her signs + note + latest-reading snapshot and
+  raises a **symptom-source alert** via `alerts.services.raise_source_alert()` (emergency → High,
+  urgent → Medium; folds into the one live symptom alert, `reason_text` names the sign; closed only by a
+  clinician). **Symptoms never write a RiskAssessment (D19).** Medicines: `MedicationSchedule` on a
+  `CarePlanMedication` (provider-only PUT), doses generated lazily, she confirms today/yesterday only;
+  3 days in a row with a dose not taken → `MedicationMissedFlag` (once per streak, cleared by a taken
+  dose). Appointments: capacity-1 slots, no double booking (row lock + partial unique index), reschedule
+  = old `rescheduled` + new booked with `rescheduled_from`; reminders 24 h before (beat/command, email via
+  the P1 outbox, `audience=patient`). Instructions are **one-way** (clinician writes; no reply endpoint,
+  on purpose). `clinical_baseline` (MC-004: DOB, EDD, gravida, blood group, Hb + glucose this pregnancy)
+  is on her home and on `GET /api/patients/{id}/`. Tips are sourced platform content (`guidance/tips_seed.py`).
 - **Alert escalation** climbs only when the sweep runs: `manage.py escalate_alerts` (Railway cron,
   every 5 min) or the beat task `alerts.escalate_due_alerts` (every minute, under `bypass_rls()`);
   both write the escalation heartbeat `/health/` reports. Idempotent, tier computed from the clock.
@@ -283,11 +301,12 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   Readings also take `spo2`, `respiratory_rate`, `glucose_context` (temperature stays °F).
 - **Workflows/Care Activities are query params on `GET /api/patients/`**, not standing
   endpoints (consolidated 26–27 Sep 2026 — do not recreate the queue endpoints):
-  `?workflow=risk_review|low_confidence|care_plan_review|care_plan_missing|lab_review`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder`,
+  `?workflow=risk_review|low_confidence|care_plan_review|care_plan_missing|lab_review`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder|medication_missed|appointment_no_show`,
   plus `?location=`/`?is_active=`/`?care_manager=`/`?provider=`/`?nurse=`/`?assigned_to=me`.
   Combined counts: `GET /api/patients/dashboard-kpis/`; org-wide totals (always org-scoped,
   never location-narrowed): `GET /api/patients/quick-lookup-kpis/`. Condition functions live in
-  `modules/pregnancy/vitals/services.py` / `labs/services.py` (resolved via `importlib`) and `core/analytics/services.py`.
+  `modules/pregnancy/vitals/services.py` / `labs/services.py` / `adherence/services.py` / `appointments/services.py`
+  (resolved via `importlib`) and `core/analytics/services.py`.
   Care Activities are live stateless snapshots (no status/review). `unseen_readings` keys off
   `Patient.last_risk_change_at` (a reading whose level CHANGED), not every reading. **Rejected on
   purpose**: Out of Range, Priority Patients (CMS billing-cycle score).

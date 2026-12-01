@@ -1567,7 +1567,7 @@
                 ""
               ]
             },
-            "description": "This hospital's patients only -- scoped through `location__organization`, so another hospital's patient is never in the list.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`search` matches first name, last name, full name, phone, national ID or MRN (case-insensitive, server-side).\n\n`assigned_to=me` narrows to the caller's own caseload: a provider sees pregnancies where they hold the `provider` slot, a nurse the `nurse` slot, a care_manager the `care_manager` slot. For a hospital_admin it returns an honest EMPTY list -- 'my patients' is not a concept that applies to them, and silently returning everyone under that label would be wrong.\n\n`location`/`is_active`/`care_manager`/`provider`/`nurse` are roster filters matching Neuro_RPM's own `_scoped_queryset()` filter set -- the three staff filters reach through the active pregnancy (that's where care team actually lives). Shared with Get Dashboard KPIs below so the two can never disagree about which patients are in scope.\n\n`workflow=risk_review` / `workflow=low_confidence` and `care_activity=monitoring_follow_up` / `unseen_readings` / `reading_reminder` narrow the roster the same way Neuro_RPM's own `?workflow=`/`?care_activity=` params do -- one endpoint, five filters, replacing what used to be five separate standing queue endpoints. `unseen_readings`/`reading_reminder` only return patients with an active pregnancy (a reading always requires one).\n\nEvery row carries the current risk level, `pending_risk_count`/`needs_risk_review`/`needs_low_confidence_review` (unconditionally, not just when filtered by `workflow=`), care-team names, language, gestational age (short and long display), and the Monitoring Follow-up / Unseen Readings / Reading Reminder signals (`last_monitoring_contact_at`, `last_reading_at`, `monitoring_seconds_this_month`) -- all embedded read-only, ownership stays on Pregnancy/User. `last_reading_display`/`last_monitoring_contact_display` give the humanized \"Today\"/\"Yesterday\"/\"N days ago\" form of the two timestamps above, in the patient's own Location timezone -- `null` when she's never had one, never a fabricated value. Risk columns: `risk_latest_level` is the latest assessment's level (`low`/`medium`/`high`) or `not_assessed`; `risk_this_month_level` is the most common level across this calendar month (ties go to the more severe level) or `not_assessed`, never a fabricated Low -- same rule as `risk_this_month` on Vitals Summary, which has the full percentages. The old `risk_level` field was removed -- use `risk_latest_level`. Standard pagination envelope: {count, page, page_size, total_pages, next, previous, results}.\n\n`workflow` also accepts `care_plan_review` (this week's plan exists, nobody has reviewed it, and it is for a medium- or high-risk patient -- low-risk weekly plans need no doctor) and `care_plan_missing` (active pregnancy, but no weekly plan covering today yet).\n\nBackground (Phase 2): `search` is served by a trigram index on first name, last name, \"first last\", phone, national id and MRN (case-insensitive substring match, unchanged).\n\nPhase 6: `?workflow=lab_review` -- patients with a pending lab review."
+            "description": "This hospital's patients only -- scoped through `location__organization`, so another hospital's patient is never in the list.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`search` matches first name, last name, full name, phone, national ID or MRN (case-insensitive, server-side).\n\n`assigned_to=me` narrows to the caller's own caseload: a provider sees pregnancies where they hold the `provider` slot, a nurse the `nurse` slot, a care_manager the `care_manager` slot. For a hospital_admin it returns an honest EMPTY list -- 'my patients' is not a concept that applies to them, and silently returning everyone under that label would be wrong.\n\n`location`/`is_active`/`care_manager`/`provider`/`nurse` are roster filters matching Neuro_RPM's own `_scoped_queryset()` filter set -- the three staff filters reach through the active pregnancy (that's where care team actually lives). Shared with Get Dashboard KPIs below so the two can never disagree about which patients are in scope.\n\n`workflow=risk_review` / `workflow=low_confidence` and `care_activity=monitoring_follow_up` / `unseen_readings` / `reading_reminder` narrow the roster the same way Neuro_RPM's own `?workflow=`/`?care_activity=` params do -- one endpoint, five filters, replacing what used to be five separate standing queue endpoints. `unseen_readings`/`reading_reminder` only return patients with an active pregnancy (a reading always requires one).\n\nEvery row carries the current risk level, `pending_risk_count`/`needs_risk_review`/`needs_low_confidence_review` (unconditionally, not just when filtered by `workflow=`), care-team names, language, gestational age (short and long display), and the Monitoring Follow-up / Unseen Readings / Reading Reminder signals (`last_monitoring_contact_at`, `last_reading_at`, `monitoring_seconds_this_month`) -- all embedded read-only, ownership stays on Pregnancy/User. `last_reading_display`/`last_monitoring_contact_display` give the humanized \"Today\"/\"Yesterday\"/\"N days ago\" form of the two timestamps above, in the patient's own Location timezone -- `null` when she's never had one, never a fabricated value. Risk columns: `risk_latest_level` is the latest assessment's level (`low`/`medium`/`high`) or `not_assessed`; `risk_this_month_level` is the most common level across this calendar month (ties go to the more severe level) or `not_assessed`, never a fabricated Low -- same rule as `risk_this_month` on Vitals Summary, which has the full percentages. The old `risk_level` field was removed -- use `risk_latest_level`. Standard pagination envelope: {count, page, page_size, total_pages, next, previous, results}.\n\n`workflow` also accepts `care_plan_review` (this week's plan exists, nobody has reviewed it, and it is for a medium- or high-risk patient -- low-risk weekly plans need no doctor) and `care_plan_missing` (active pregnancy, but no weekly plan covering today yet).\n\nBackground (Phase 2): `search` is served by a trigram index on first name, last name, \"first last\", phone, national id and MRN (case-insensitive substring match, unchanged).\n\nPhase 6: `?workflow=lab_review` -- patients with a pending lab review.\n\nPhase 8 care activities: `?care_activity=medication_missed` (an open 3-days-missed medicines flag) and `?care_activity=appointment_no_show` (a no-show in the last 30 days, not rebooked); both also counted in Get Dashboard KPIs `care_activities`."
           },
           "response": []
         },
@@ -1588,7 +1588,7 @@
                 ""
               ]
             },
-            "description": "The single combined Dashboard KPIs endpoint, matching Neuro_RPM's own `dashboard-kpis` shape with MomCare's own three workflows/care-activities instead of theirs: `{total_patients, active_patients, inactive_patients, pending_join_requests, risk: {latest, this_month}, workflow: {risk_review, low_confidence, care_plan_review, care_plan_missing}, care_activities: {monitoring_follow_up, unseen_readings, reading_reminder}}`.\n\nNo `priority_list`/`manage_careplans` keys -- Neuro_RPM's Priority Patients is a billing-cycle compliance score with no MomCare equivalent (explicitly declined),. (MomCare's own monthly Care Plan is a different thing: see the Care Plans folder; `care_plan_review` / `care_plan_missing` count it here.)\n\n`total_patients`/`active_patients`/`inactive_patients` and both `workflow`/`care_activities` counts respect the same `location`/`is_active`/`care_manager`/`provider`/`nurse` filters as List / Search Patients above (`apply_roster_filters`, shared so the two can never disagree about scope), via the same underlying condition functions the `?workflow=`/`?care_activity=` filters on that same endpoint use -- a number here can never disagree with what that filter actually returns.\n\n`pending_join_requests` is a top-level sibling, not nested in `workflow`/`care_activities` -- a `PatientJoinRequest` isn't a `Patient` yet (no row exists until a hospital approves it). Scoped only by organization, not affected by the roster filters above (a join request has no location/care-team assignment for those to narrow). No Neuro_RPM equivalent.\n\nPhase 6: `workflow.lab_review` = patients with a lab report waiting for a clinician (same condition as List / Search Patients `?workflow=lab_review`)."
+            "description": "The single combined Dashboard KPIs endpoint, matching Neuro_RPM's own `dashboard-kpis` shape with MomCare's own three workflows/care-activities instead of theirs: `{total_patients, active_patients, inactive_patients, pending_join_requests, risk: {latest, this_month}, workflow: {risk_review, low_confidence, care_plan_review, care_plan_missing}, care_activities: {monitoring_follow_up, unseen_readings, reading_reminder}}`.\n\nNo `priority_list`/`manage_careplans` keys -- Neuro_RPM's Priority Patients is a billing-cycle compliance score with no MomCare equivalent (explicitly declined),. (MomCare's own monthly Care Plan is a different thing: see the Care Plans folder; `care_plan_review` / `care_plan_missing` count it here.)\n\n`total_patients`/`active_patients`/`inactive_patients` and both `workflow`/`care_activities` counts respect the same `location`/`is_active`/`care_manager`/`provider`/`nurse` filters as List / Search Patients above (`apply_roster_filters`, shared so the two can never disagree about scope), via the same underlying condition functions the `?workflow=`/`?care_activity=` filters on that same endpoint use -- a number here can never disagree with what that filter actually returns.\n\n`pending_join_requests` is a top-level sibling, not nested in `workflow`/`care_activities` -- a `PatientJoinRequest` isn't a `Patient` yet (no row exists until a hospital approves it). Scoped only by organization, not affected by the roster filters above (a join request has no location/care-team assignment for those to narrow). No Neuro_RPM equivalent.\n\nPhase 6: `workflow.lab_review` = patients with a lab report waiting for a clinician (same condition as List / Search Patients `?workflow=lab_review`).\n\nPhase 8: `care_activities` also has `medication_missed` and `appointment_no_show`."
           },
           "response": []
         },
@@ -1698,7 +1698,7 @@
                 ""
               ]
             },
-            "description": "Full clinical record: identity, emergency contact, `current_pregnancy` (with its care team and risk factors), full `consents` history, and `program_enrollments`.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nA patient belonging to another hospital returns 404, never 403 -- a 403 would confirm the record exists somewhere else."
+            "description": "Full clinical record: identity, emergency contact, `current_pregnancy` (with its care team and risk factors), full `consents` history, and `program_enrollments`.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nA patient belonging to another hospital returns 404, never 403 -- a 403 would confirm the record exists somewhere else.\n\nPhase 8 (MC-004): `clinical_baseline` {complete, missing: [{field, label}], message} -- date of birth, EDD, gravida, blood group, and a hemoglobin and blood glucose value in this pregnancy."
           },
           "response": []
         },
@@ -5918,6 +5918,27 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "List Danger Signs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/danger-signs/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "danger-signs",
+                ""
+              ]
+            },
+            "description": "The app's \"How are you feeling?\" list: antenatal danger signs from WHO PCPNC 3rd ed. (2015) C15 'Advise on danger signs' (plus C7: reduced fetal movement, waters breaking), each with `code`, `label_en`, `label_ur`, `severity` (`emergency` = go to hospital now, raises a High symptom alert; `urgent` = see a health worker soon, raises a Medium one) and `source`. Also `severities`, the patient `advice` text per severity (en/ur), `source` and `notice`.\n\nPermissions: IsAuthenticated (any role).\n\nUrdu labels are an unreviewed translation. Clinical content is not reviewed by an obstetrician."
+          },
+          "response": []
         }
       ],
       "description": "Public reference data for every client, before and after sign-in: the input rules the server enforces and the address pickers (decision D23). No auth; rate limited per IP (`meta` scope, 120/min)."
@@ -7024,6 +7045,773 @@
       "description": "No sign-in. The one-time \"I am with her\" link from a family alert email (Phase 7). The email links to the web app's `/i-am-with-her?token=...` page, which calls these."
     },
     {
+      "name": "Symptom Reports",
+      "item": [
+        {
+          "name": "List Symptom Reports",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/symptom-reports/?patient={{patient_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "symptom-reports",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "patient",
+                  "value": "{{patient_id}}"
+                }
+              ]
+            },
+            "description": "This hospital's symptom reports, newest first, in the standard pagination envelope.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nOptional query: `patient`, `pregnancy` (UUID), `severity` (emergency|urgent|none), `from`/`to` (YYYY-MM-DD), `assigned_to=me` (a clinician's own pregnancies).\n\nEach row: `id`, `patient_id`, `pregnancy_id`, `patient_name`, `signs` [{code, label_en, label_ur, severity, source}], `note`, `severity`, `severity_display`, `vitals_snapshot` (her latest reading at that moment: reading_id, recorded_at, source, values, final_risk_level -- null when she had none), `alert_id`, `alert_status`, `alert_level`, `reported_at`.\n\nErrors: 400 bad date. Staff never create or edit a report."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_symptom_report_id = b.results && b.results[0] && b.results[0].id;",
+                  "  if (v_symptom_report_id && !pm.variables.get('symptom_report_id')) {",
+                  "    pm.collectionVariables.set('symptom_report_id', v_symptom_report_id);",
+                  "    try { pm.environment.set('symptom_report_id', v_symptom_report_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Symptom Report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/symptom-reports/{{symptom_report_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "symptom-reports",
+                "{{symptom_report_id}}",
+                ""
+              ]
+            },
+            "description": "One symptom report (same fields as the list).\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nErrors: 404 not found. Another hospital's record is 404, never 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "Danger-sign reports she sends from the app (MC-026). Staff read them; a danger sign raises a symptom-source alert (D19) that is answered on the Alerts folder and closed only by a clinician. Symptoms never change the risk level."
+    },
+    {
+      "name": "Medication Adherence",
+      "item": [
+        {
+          "name": "Get Medication Schedule",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/care-plans/{{medication_care_plan_id}}/medications/{{scheduled_medication_id}}/schedule/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "care-plans",
+                "{{medication_care_plan_id}}",
+                "medications",
+                "{{scheduled_medication_id}}",
+                "schedule",
+                ""
+              ]
+            },
+            "description": "A care-plan medicine's schedule.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nResponse: `id`, `medication_id`, `medication` (the medicine's text), `pregnancy_id`, `times` (sorted HH:MM, her location's local time), `start_date`, `end_date`, `is_active`, `created_at`, `updated_at`.\n\nErrors: 404 medicine not found, or it has no schedule. Another hospital's record is 404, never 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Stop Medication Schedule",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/care-plans/{{medication_care_plan_id}}/medications/{{scheduled_medication_id}}/schedule/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "care-plans",
+                "{{medication_care_plan_id}}",
+                "medications",
+                "{{scheduled_medication_id}}",
+                "schedule",
+                ""
+              ]
+            },
+            "description": "Stop a medicine's schedule (deactivated, never deleted). Confirmed doses stay; unconfirmed doses from today on are dropped.\n\nPermissions: IsAuthenticated + provider (only a provider writes medicines).\n\nOptional: `reason`.\n\nResponse: 204.\n\nErrors: 403 not a provider; 404 not found / no active schedule."
+          },
+          "response": []
+        },
+        {
+          "name": "Set Medication Schedule",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/care-plans/{{medication_care_plan_id}}/medications/{{scheduled_medication_id}}/schedule/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "care-plans",
+                "{{medication_care_plan_id}}",
+                "medications",
+                "{{scheduled_medication_id}}",
+                "schedule",
+                ""
+              ]
+            },
+            "description": "Create (201) or replace (200) the schedule of one care-plan medicine; re-activates a stopped one.\n\nPermissions: IsAuthenticated + provider.\n\nRequired: `times` (1-6 distinct 24-hour HH:MM). Optional: `start_date` (default today; cannot start in the past -- days nobody was asked about would show as missed), `end_date` (on or after the start; null = open-ended).\n\nResponse: `id`, `medication_id`, `medication` (the medicine's text), `pregnancy_id`, `times` (sorted HH:MM, her location's local time), `start_date`, `end_date`, `is_active`, `created_at`, `updated_at`.\n\nErrors: 400 validation; 403 not a provider; 404 medicine not found. Another hospital's record is 404, never 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"times\": [\n    \"08:00\",\n    \"20:00\"\n  ],\n  \"end_date\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Compliance Timeline",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/medication-adherence/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "medication-adherence",
+                ""
+              ]
+            },
+            "description": "Taken (green) / missed (red) per day for one pregnancy.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nOptional query: `from`, `to` (YYYY-MM-DD; default the last 14 days; at most 92).\n\nResponse: `pregnancy_id`, `from`, `to`, `today` (her local day), `counts` {taken, skipped, missed, pending}, `adherence_pct` (taken out of doses already due; null when nothing was due), `missed_flag` (open flag {first_missed_day, raised_at} or null), `days` [{date, summary: taken|missed|pending|none, doses: [{id, medication_id, medication, slot, status, confirmed_at}]}], `schedules`.\n\nErrors: 400 bad range; 404 pregnancy not found. Another hospital's record is 404, never 403."
+          },
+          "response": []
+        },
+        {
+          "name": "List Exercise Logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/exercise-logs/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "exercise-logs",
+                ""
+              ]
+            },
+            "description": "What she marked done from her care plan's exercise (MC-025), beside the plan.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nOptional query: `from`, `to` (default the last 14 days).\n\nResponse: `pregnancy_id`, `from`, `to`, `days_with_exercise`, `logs` [{id, item_key, label, date, done, care_plan_id, updated_at}].\n\nErrors: 400 bad range; 404 pregnancy not found. Another hospital's record is 404, never 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "When each care-plan medicine is taken (MC-027), the compliance timeline (MC-028) and her exercise log (MC-025). Three days in a row with a dose not taken opens a flag: a notification to the care team and to her, and the care activity `GET /api/patients/?care_activity=medication_missed`."
+    },
+    {
+      "name": "Appointments",
+      "item": [
+        {
+          "name": "List Availability Slots",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/availability-slots/?staff={{provider_staff_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "availability-slots",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "staff",
+                  "value": "{{provider_staff_id}}"
+                }
+              ]
+            },
+            "description": "Active slots, by start time, paginated.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nOptional query: `from`, `to` (YYYY-MM-DD in the hospital's time zone; default 7 days from today; at most 62), `staff`, `location`, `type`, `available=true` (future and not booked).\n\nSlot: `id`, `location_id`, `location_name`, `staff_id`, `staff_name`, `starts_at`, `ends_at`, `appointment_type` (blank = any type), `appointment_type_display`, `capacity` (always 1), `notes`, `is_active`, `is_booked`, `created_at`.\n\nErrors: 400 bad range."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Slot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/availability-slots/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "availability-slots",
+                ""
+              ]
+            },
+            "description": "Add a bookable slot (capacity 1).\n\nPermissions: hospital_admin for anyone; a provider, nurse or care manager only for themselves (omit `staff`).\n\nRequired: `location`, `starts_at`, `ends_at` (future, after the start, at most 12 h). Optional: `staff` (defaults to the caller), `appointment_type`, `notes` (<=300).\n\nSlot: `id`, `location_id`, `location_name`, `staff_id`, `staff_name`, `starts_at`, `ends_at`, `appointment_type` (blank = any type), `appointment_type_display`, `capacity` (always 1), `notes`, `is_active`, `is_booked`, `created_at`.\n\nErrors: 400 validation or a location/staff member not of this hospital; 403 a clinician adding someone else's slot; 409 overlaps another slot of the same person.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"location\": \"{{location_id}}\",\n  \"staff\": \"{{provider_staff_id}}\",\n  \"starts_at\": \"{{new_slot_starts_at}}\",\n  \"ends_at\": \"{{new_slot_ends_at}}\",\n  \"appointment_type\": \"anc_visit\",\n  \"notes\": \"Bring your antenatal card\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_slot_id = b.id;",
+                  "  if (v_slot_id) {",
+                  "    pm.collectionVariables.set('slot_id', v_slot_id);",
+                  "    try { pm.environment.set('slot_id', v_slot_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Slot",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/availability-slots/{{slot_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "availability-slots",
+                "{{slot_id}}",
+                ""
+              ]
+            },
+            "description": "One slot.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nSlot: `id`, `location_id`, `location_name`, `staff_id`, `staff_name`, `starts_at`, `ends_at`, `appointment_type` (blank = any type), `appointment_type_display`, `capacity` (always 1), `notes`, `is_active`, `is_booked`, `created_at`.\n\nErrors: 404. Another hospital's record is 404, never 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Slot",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/availability-slots/{{slot_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "availability-slots",
+                "{{slot_id}}",
+                ""
+              ]
+            },
+            "description": "Change a slot.\n\nPermissions: hospital_admin, or the slot's own staff member.\n\nOptional: `starts_at`, `ends_at`, `location`, `staff`, `appointment_type`, `notes`.\n\nSlot: `id`, `location_id`, `location_name`, `staff_id`, `staff_name`, `starts_at`, `ends_at`, `appointment_type` (blank = any type), `appointment_type_display`, `capacity` (always 1), `notes`, `is_active`, `is_booked`, `created_at`.\n\nErrors: 400 validation; 403 not yours; 404 not found; 409 the slot is booked (move or cancel the appointment first) or the new time overlaps.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"notes\": \"Room 4, first floor\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Appointments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/appointments/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "appointments",
+                ""
+              ]
+            },
+            "description": "The calendar (day/week/month is a `from`/`to` choice), by start time, paginated.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nOptional query: `from`, `to` (YYYY-MM-DD in the hospital's time zone; default 7 days from today; at most 62), `staff`, `location`, `patient`, `status`, `type`, `assigned_to=me`.\n\nAppointment: `id`, `appointment_type`, `appointment_type_display`, `status`, `status_display`, `starts_at`, `ends_at`, `location_id`, `location_name`, `staff_id`, `staff_name`, `reason` (hers), `slot_id`, `rescheduled_from_id`, `cancelled_at`, `cancel_reason`, `created_at`, `patient_id`, `pregnancy_id`, `patient_name`, `mrn`, `staff_notes`, `no_show_marked_at`, `completed_at`, `reminder_sent_at`.\n\nErrors: 400 bad range."
+          },
+          "response": []
+        },
+        {
+          "name": "Book Appointment for Patient",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/appointments/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "appointments",
+                ""
+              ]
+            },
+            "description": "Book a slot for a patient (she is told in her app).\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nRequired: `slot`, `patient`. Optional: `appointment_type` (required when the slot has none; must match when it has one), `reason`.\n\nResponse 201: Appointment: `id`, `appointment_type`, `appointment_type_display`, `status`, `status_display`, `starts_at`, `ends_at`, `location_id`, `location_name`, `staff_id`, `staff_name`, `reason` (hers), `slot_id`, `rescheduled_from_id`, `cancelled_at`, `cancel_reason`, `created_at`, `patient_id`, `pregnancy_id`, `patient_name`, `mrn`, `staff_notes`, `no_show_marked_at`, `completed_at`, `reminder_sent_at`.\n\nErrors: 404 slot/patient not found; 409 slot already booked, past, withdrawn, or of another type.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"slot\": \"{{slot_id}}\",\n  \"patient\": \"{{patient_id}}\",\n  \"appointment_type\": \"anc_visit\",\n  \"reason\": \"Routine visit\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_appointment_id = b.id;",
+                  "  if (v_appointment_id) {",
+                  "    pm.collectionVariables.set('appointment_id', v_appointment_id);",
+                  "    try { pm.environment.set('appointment_id', v_appointment_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Appointment",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/appointments/{{appointment_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "appointments",
+                "{{appointment_id}}",
+                ""
+              ]
+            },
+            "description": "One appointment.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nAppointment: `id`, `appointment_type`, `appointment_type_display`, `status`, `status_display`, `starts_at`, `ends_at`, `location_id`, `location_name`, `staff_id`, `staff_name`, `reason` (hers), `slot_id`, `rescheduled_from_id`, `cancelled_at`, `cancel_reason`, `created_at`, `patient_id`, `pregnancy_id`, `patient_name`, `mrn`, `staff_notes`, `no_show_marked_at`, `completed_at`, `reminder_sent_at`.\n\nErrors: 404. Another hospital's record is 404, never 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Appointment",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/appointments/{{appointment_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "appointments",
+                "{{appointment_id}}",
+                ""
+              ]
+            },
+            "description": "Staff notes (never shown to her) and completion.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nOptional: `staff_notes`, `status` (only `completed`, once the appointment has started).\n\nAppointment: `id`, `appointment_type`, `appointment_type_display`, `status`, `status_display`, `starts_at`, `ends_at`, `location_id`, `location_name`, `staff_id`, `staff_name`, `reason` (hers), `slot_id`, `rescheduled_from_id`, `cancelled_at`, `cancel_reason`, `created_at`, `patient_id`, `pregnancy_id`, `patient_name`, `mrn`, `staff_notes`, `no_show_marked_at`, `completed_at`, `reminder_sent_at`.\n\nErrors: 400 validation; 404; 409 not booked or not started.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"staff_notes\": \"Asked to bring previous ultrasound report.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Today's Appointments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/appointments/today/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "appointments",
+                "today",
+                ""
+              ]
+            },
+            "description": "Today's appointments in the hospital's time zone (or `location`'s).\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nOptional query: `location`, `staff`, `status`, `type`, `assigned_to=me`.\n\nAppointment: `id`, `appointment_type`, `appointment_type_display`, `status`, `status_display`, `starts_at`, `ends_at`, `location_id`, `location_name`, `staff_id`, `staff_name`, `reason` (hers), `slot_id`, `rescheduled_from_id`, `cancelled_at`, `cancel_reason`, `created_at`, `patient_id`, `pregnancy_id`, `patient_name`, `mrn`, `staff_notes`, `no_show_marked_at`, `completed_at`, `reminder_sent_at`."
+          },
+          "response": []
+        },
+        {
+          "name": "Reschedule Appointment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/appointments/{{appointment_id}}/reschedule/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "appointments",
+                "{{appointment_id}}",
+                "reschedule",
+                ""
+              ]
+            },
+            "description": "Move an upcoming booked appointment to another free slot: the old one becomes `rescheduled`, a new one is booked pointing back at it (`rescheduled_from_id`), and she is told.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nRequired: `slot`. Optional: `reason`.\n\nResponse 201: the new appointment.\n\nErrors: 404; 409 not an upcoming booked appointment, or the slot is taken / of another type.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"slot\": \"{{staff_reschedule_slot_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_appointment_id = b.id;",
+                  "  if (v_appointment_id) {",
+                  "    pm.collectionVariables.set('appointment_id', v_appointment_id);",
+                  "    try { pm.environment.set('appointment_id', v_appointment_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cancel Appointment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/appointments/{{appointment_id}}/cancel/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "appointments",
+                "{{appointment_id}}",
+                "cancel",
+                ""
+              ]
+            },
+            "description": "Cancel a booked appointment (frees the slot; she is told).\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nOptional: `reason`.\n\nAppointment: `id`, `appointment_type`, `appointment_type_display`, `status`, `status_display`, `starts_at`, `ends_at`, `location_id`, `location_name`, `staff_id`, `staff_name`, `reason` (hers), `slot_id`, `rescheduled_from_id`, `cancelled_at`, `cancel_reason`, `created_at`, `patient_id`, `pregnancy_id`, `patient_name`, `mrn`, `staff_notes`, `no_show_marked_at`, `completed_at`, `reminder_sent_at`.\n\nErrors: 404; 409 not booked.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Doctor on leave\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark No-Show",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/appointments/{{past_appointment_id}}/no-show/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "appointments",
+                "{{past_appointment_id}}",
+                "no-show",
+                ""
+              ]
+            },
+            "description": "She did not come. Only for a booked appointment that has started. Puts her on the care activity `?care_activity=appointment_no_show` for 30 days or until she books again.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nAppointment: `id`, `appointment_type`, `appointment_type_display`, `status`, `status_display`, `starts_at`, `ends_at`, `location_id`, `location_name`, `staff_id`, `staff_name`, `reason` (hers), `slot_id`, `rescheduled_from_id`, `cancelled_at`, `cancel_reason`, `created_at`, `patient_id`, `pregnancy_id`, `patient_name`, `mrn`, `staff_notes`, `no_show_marked_at`, `completed_at`, `reminder_sent_at`.\n\nErrors: 404; 409 not booked or not started yet."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete Slot",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/availability-slots/{{slot_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "availability-slots",
+                "{{slot_id}}",
+                ""
+              ]
+            },
+            "description": "Withdraw a slot (deactivated, never deleted).\n\nPermissions: hospital_admin, or the slot's own staff member.\n\nResponse: 204.\n\nErrors: 403 not yours; 404; 409 booked (cancel the appointment first)."
+          },
+          "response": []
+        }
+      ],
+      "description": "Staff availability and the appointment calendar (MC-029...031, MC-045). Types: anc_visit, lab, ultrasound, review. Statuses: booked, rescheduled (moved; the new appointment points back), cancelled, completed, no_show. No double booking (row lock + a unique index). Reminders go out 24 h before (in-app + email through the outbox rules). A no-show is the care activity `GET /api/patients/?care_activity=appointment_no_show`. No fees."
+    },
+    {
+      "name": "Patient Instructions",
+      "item": [
+        {
+          "name": "Create Instruction",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/instructions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "instructions",
+                ""
+              ]
+            },
+            "description": "Send her an instruction (she gets an in-app notification).\n\nPermissions: IsAuthenticated + clinician (provider, nurse, care_manager) -- not hospital_admin.\n\nRequired: `category`, `text` (3-2000).\n\nResponse 201: Instruction: `id`, `pregnancy_id`, `category` (care_advice|medicine_reminder|diet_note|other), `category_display`, `text`, `created_by_name`, `created_at`, `read_at` (when she opened it), `is_active`, `deactivated_at`.\n\nErrors: 400 validation; 403 not a clinician; 404 pregnancy. Another hospital's record is 404, never 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"category\": \"diet_note\",\n  \"text\": \"Add a boiled egg and a bowl of lentils to lunch every day this week.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_instruction_id = b.id;",
+                  "  if (v_instruction_id) {",
+                  "    pm.collectionVariables.set('instruction_id', v_instruction_id);",
+                  "    try { pm.environment.set('instruction_id', v_instruction_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Instructions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/instructions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "instructions",
+                ""
+              ]
+            },
+            "description": "The full history, newest first (withdrawn ones included).\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nInstruction: `id`, `pregnancy_id`, `category` (care_advice|medicine_reminder|diet_note|other), `category_display`, `text`, `created_by_name`, `created_at`, `read_at` (when she opened it), `is_active`, `deactivated_at`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Instruction",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/instructions/{{instruction_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "instructions",
+                "{{instruction_id}}",
+                ""
+              ]
+            },
+            "description": "One instruction.\n\nPermissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).\n\nInstruction: `id`, `pregnancy_id`, `category` (care_advice|medicine_reminder|diet_note|other), `category_display`, `text`, `created_by_name`, `created_at`, `read_at` (when she opened it), `is_active`, `deactivated_at`.\n\nErrors: 404. Another hospital's record is 404, never 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Withdraw Instruction",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/instructions/{{instruction_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "instructions",
+                "{{instruction_id}}",
+                ""
+              ]
+            },
+            "description": "Withdraw an instruction: kept in the staff history, hidden from her app.\n\nPermissions: clinician.\n\nOptional: `reason`.\n\nResponse: 204.\n\nErrors: 403; 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "One-way instructions to the patient (MC-033/035): care advice, medicine reminders, diet notes. She can read them; she can never reply (urgent matters go through readings, symptom reports and alerts)."
+    },
+    {
       "name": "Sessions",
       "item": [
         {
@@ -7311,6 +8099,66 @@
     },
     {
       "key": "my_notification_id",
+      "value": ""
+    },
+    {
+      "key": "slot_id",
+      "value": ""
+    },
+    {
+      "key": "appointment_id",
+      "value": ""
+    },
+    {
+      "key": "instruction_id",
+      "value": ""
+    },
+    {
+      "key": "my_symptom_report_id",
+      "value": ""
+    },
+    {
+      "key": "my_appointment_id",
+      "value": ""
+    },
+    {
+      "key": "symptom_report_id",
+      "value": ""
+    },
+    {
+      "key": "dose_id",
+      "value": ""
+    },
+    {
+      "key": "exercise_item_key",
+      "value": ""
+    },
+    {
+      "key": "my_instruction_id",
+      "value": ""
+    },
+    {
+      "key": "medication_care_plan_id",
+      "value": ""
+    },
+    {
+      "key": "scheduled_medication_id",
+      "value": ""
+    },
+    {
+      "key": "past_appointment_id",
+      "value": ""
+    },
+    {
+      "key": "staff_reschedule_slot_id",
+      "value": ""
+    },
+    {
+      "key": "new_slot_starts_at",
+      "value": ""
+    },
+    {
+      "key": "new_slot_ends_at",
       "value": ""
     }
   ]
