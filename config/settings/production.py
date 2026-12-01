@@ -156,6 +156,13 @@ else:
     )
     _default_storage = {"BACKEND": "django.core.files.storage.FileSystemStorage"}
 
+# Phase 6 documents: the bucket when there is one; otherwise Postgres, not the
+# container disk -- the OCR worker is a separate service and cannot read the
+# web container's disk, and a redeploy would lose every document.
+MOMCARE_MEDIA_STORAGE = env(
+    "DJANGO_MOMCARE_MEDIA_STORAGE", default="default" if _OBJECT_STORAGE_CONFIGURED else "database"
+)
+
 STORAGES = {
     "default": _default_storage,
     "staticfiles": {

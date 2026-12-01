@@ -14,6 +14,15 @@ from momcare_platform.core.locations.api.views import (
     LocationPatientsView,
     LocationReactivateView,
 )
+from momcare_platform.core.media.api.views import (
+    DocumentDetailView,
+    DocumentFileLinkView,
+    DocumentListCreateView,
+    ExtractionCreateView,
+    ExtractionDetailView,
+    MyProfileExtractionCreateView,
+    MyProfileExtractionDetailView,
+)
 from momcare_platform.core.monitoring.api.views import (
     ClinicalTagDetailView,
     ClinicalTagListCreateView,
@@ -139,6 +148,19 @@ from momcare_platform.modules.pregnancy.care_plans.api.views import (
     PreferenceRejectView,
     ReopenView,
     ReviewView,
+)
+from momcare_platform.modules.pregnancy.labs.api.views import (
+    LabResultListView,
+    LabReviewDetailView,
+    LabReviewListCreateView,
+    LabReviewRejectView,
+    LabReviewVerifyView,
+    LabTrendView,
+    MyDocumentDetailView,
+    MyDocumentFileLinkView,
+    MyDocumentListCreateView,
+    MyLabResultListView,
+    MyLabTrendView,
 )
 from momcare_platform.modules.pregnancy.vitals.api.bound_views import (
     DataBoundHistoryView,
@@ -818,4 +840,54 @@ core_urlpatterns = [
     ),
 ]
 
-urlpatterns = router.urls + auth_urlpatterns + core_urlpatterns
+# Phase 6: documents, OCR extraction jobs, lab reviews and lab results.
+_UUID = r"(?P<{}>[0-9a-f-]{{36}})"
+document_urlpatterns = [
+    re_path(r"^documents/?$", DocumentListCreateView.as_view(), name="documents"),
+    re_path(rf"^documents/{_UUID.format('asset_id')}/?$", DocumentDetailView.as_view(), name="document-detail"),
+    re_path(
+        rf"^documents/{_UUID.format('asset_id')}/file-link/?$",
+        DocumentFileLinkView.as_view(),
+        name="document-file-link",
+    ),
+    re_path(r"^document-extractions/?$", ExtractionCreateView.as_view(), name="document-extractions"),
+    re_path(
+        rf"^document-extractions/{_UUID.format('extraction_id')}/?$",
+        ExtractionDetailView.as_view(),
+        name="document-extraction-detail",
+    ),
+    re_path(r"^lab-reviews/?$", LabReviewListCreateView.as_view(), name="lab-reviews"),
+    re_path(rf"^lab-reviews/{_UUID.format('review_id')}/?$", LabReviewDetailView.as_view(), name="lab-review-detail"),
+    re_path(
+        rf"^lab-reviews/{_UUID.format('review_id')}/verify/?$",
+        LabReviewVerifyView.as_view(),
+        name="lab-review-verify",
+    ),
+    re_path(
+        rf"^lab-reviews/{_UUID.format('review_id')}/reject/?$",
+        LabReviewRejectView.as_view(),
+        name="lab-review-reject",
+    ),
+    re_path(r"^lab-results/?$", LabResultListView.as_view(), name="lab-results"),
+    re_path(r"^lab-results/trend/?$", LabTrendView.as_view(), name="lab-results-trend"),
+    # Hers (mobile).
+    re_path(r"^my-documents/?$", MyDocumentListCreateView.as_view(), name="my-documents"),
+    re_path(
+        rf"^my-documents/{_UUID.format('asset_id')}/?$", MyDocumentDetailView.as_view(), name="my-document-detail"
+    ),
+    re_path(
+        rf"^my-documents/{_UUID.format('asset_id')}/file-link/?$",
+        MyDocumentFileLinkView.as_view(),
+        name="my-document-file-link",
+    ),
+    re_path(r"^my-profile/extractions/?$", MyProfileExtractionCreateView.as_view(), name="my-profile-extractions"),
+    re_path(
+        rf"^my-profile/extractions/{_UUID.format('extraction_id')}/?$",
+        MyProfileExtractionDetailView.as_view(),
+        name="my-profile-extraction-detail",
+    ),
+    re_path(r"^my-lab-results/?$", MyLabResultListView.as_view(), name="my-lab-results"),
+    re_path(r"^my-lab-results/trend/?$", MyLabTrendView.as_view(), name="my-lab-results-trend"),
+]
+
+urlpatterns = router.urls + auth_urlpatterns + core_urlpatterns + document_urlpatterns

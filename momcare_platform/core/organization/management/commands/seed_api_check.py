@@ -144,6 +144,19 @@ class Command(BaseCommand):
             band.status = "assigned"
             band.assigned_at = timezone.now() - timedelta(days=1)
             band.save()
+        # Phase 6: she agreed to document storage, so the document and lab-report
+        # uploads in both collections can store their file.
+        from momcare_platform.core.patients.consents import has_consent, record_consent  # noqa: PLC0415
+
+        if not has_consent(patient, "document_storage"):
+            record_consent(
+                purpose="document_storage",
+                status="granted",
+                recorded_by=admin,
+                recorded_via="staff",
+                patient=patient,
+                note="API check seed",
+            )
         ClinicalTag = apps.get_model("clinical_notes", "ClinicalTag")
         tag = ClinicalTag.objects.filter(organization=org, name="API Check").first()
         if tag is None:

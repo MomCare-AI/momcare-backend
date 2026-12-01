@@ -31,6 +31,7 @@ from momcare_platform.core.common.scoping import (
     scope_to_assigned_staff,
 )
 from momcare_platform.core.locations.models import Location
+from momcare_platform.core.media import services as media_services
 from momcare_platform.core.monitoring.models import PatientStatus
 from momcare_platform.core.patients import profile as patient_profile
 from momcare_platform.core.patients.api.serializers import (
@@ -44,7 +45,16 @@ from momcare_platform.core.patients.api.serializers import (
     WorklistPatientSerializer,
     attach_risk_this_month,
 )
-from momcare_platform.core.patients.models import PATIENT_SEARCH_FULL_NAME, Patient, PatientJoinRequest, Pregnancy
+from momcare_platform.core.patients.consents import has_consent, record_consent
+from momcare_platform.core.patients.models import (
+    CONSENT_DOCUMENT_STORAGE,
+    CONSENT_GRANTED,
+    CONSENT_VIA_STAFF,
+    PATIENT_SEARCH_FULL_NAME,
+    Patient,
+    PatientJoinRequest,
+    Pregnancy,
+)
 from momcare_platform.core.patients.services import (
     AlreadyOnboardedError,
     OnboardingError,
@@ -260,6 +270,9 @@ class PatientListCreateView(PatientScopedView):
                 queryset = vitals_services.patients_needing_risk_review(queryset)
             elif workflow == "low_confidence":
                 queryset = vitals_services.patients_needing_low_confidence_review(queryset)
+            elif workflow == "lab_review":
+                labs_services = importlib.import_module("momcare_platform.modules.pregnancy.labs.services")
+                queryset = labs_services.patients_needing_lab_review(queryset)
             elif workflow in ("care_plan_review", "care_plan_missing"):
                 care_plan_services = importlib.import_module("momcare_platform.modules.pregnancy.care_plans.services")
                 queryset = (
@@ -369,6 +382,22 @@ class PatientListCreateView(PatientScopedView):
         serializer.is_valid(raise_exception=True)
         patient_data, pregnancy_data = serializer.split()
 
+        # Phase 6: the uploads this form was pre-filled from, found inside this
+        # hospital only (another hospital's upload id is simply "not found").
+        documents = []
+        for document_id in dict.fromkeys(serializer.validated_data.get("documents") or []):
+            document = media_services.prefill_upload_of(document_id, organization=org)
+            if document is None:
+                return Response(
+                    {
+                        "documents": [
+                            f"No unsaved pre-fill upload {document_id} at this hospital (it may have expired)."
+                        ]
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            documents.append(document)
+
         try:
             if join_request is not None:
                 patient = onboard_from_join_request(
@@ -392,7 +421,27 @@ class PatientListCreateView(PatientScopedView):
         except OnboardingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-        return Response(PatientDetailSerializer(patient).data, status=status.HTTP_201_CREATED)
+        body = PatientDetailSerializer(patient).data
+        if serializer.validated_data.get("document_storage_consent"):
+            record_consent(
+                purpose=CONSENT_DOCUMENT_STORAGE,
+                status=CONSENT_GRANTED,
+                recorded_by=request.user,
+                recorded_via=CONSENT_VIA_STAFF,
+                patient=patient,
+                note="Recorded with the onboarding form.",
+            )
+        if documents:
+            # Kept only with her consent -- given on this form, or already given
+            # in her app before this hospital onboarded her (linked by the join
+            # request). Otherwise the files go now; their text already filled the form.
+            body["documents"] = media_services.settle_prefill_uploads(
+                documents,
+                keep=has_consent(patient, CONSENT_DOCUMENT_STORAGE),
+                by=request.user,
+                patient=patient,
+            )
+        return Response(body, status=status.HTTP_201_CREATED)
 
 
 class PatientDashboardKpisView(PatientScopedView):
@@ -462,6 +511,10 @@ class PatientDashboardKpisView(PatientScopedView):
                     "low_confidence": vitals_services.patients_needing_low_confidence_review(roster).count(),
                     "care_plan_review": care_plan_services.patients_needing_care_plan_review(roster).count(),
                     "care_plan_missing": care_plan_services.patients_missing_care_plan(roster).count(),
+                    # Phase 6: lab reports waiting for a clinician's Verify/Reject.
+                    "lab_review": importlib.import_module("momcare_platform.modules.pregnancy.labs.services")
+                    .patients_needing_lab_review(roster)
+                    .count(),
                 },
                 "care_activities": {
                     "monitoring_follow_up": patients_needing_monitoring_follow_up(roster).count(),
@@ -818,8 +871,27 @@ class MyProfileView(PatientSelfView):
     def patch(self, request):
         serializer = MyProfileSerializer(data=request.data, partial=True, context={"request": request})
         serializer.is_valid(raise_exception=True)
-        patient_profile.save_profile(request.user, serializer.validated_data)
-        return Response(patient_profile.payload(request.user))
+        data = dict(serializer.validated_data)
+        document_id = data.pop("id_document", None)
+        document = None
+        if document_id:
+            with bypass_rls():
+                # Hers alone: her own unattached ID upload, nobody else's.
+                document = media_services.prefill_upload_of(document_id, owner=request.user)
+            if document is None:
+                return Response(
+                    {"id_document": ["No unsaved ID document of yours with this id (it may have expired)."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        patient_profile.save_profile(request.user, data)
+        body = patient_profile.payload(request.user)
+        if document is not None:
+            with bypass_rls():
+                keep = has_consent(request.user, CONSENT_DOCUMENT_STORAGE)
+                body["id_document"] = media_services.settle_prefill_uploads(
+                    [document], keep=keep, by=request.user, owner=request.user
+                )
+        return Response(body)
 
 
 class HospitalDirectoryView(APIView):

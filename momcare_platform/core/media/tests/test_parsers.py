@@ -1,0 +1,374 @@
+"""The field dictionaries, on OCR-shaped text (Phase 6).
+
+Fixtures are written the way EasyOCR returns text: table cells as separate
+segments on one row (``|``), labels printed above values (a CNIC), and the
+errors the spike actually saw -- "CN|C", "mg dL" with the slash lost, "00B"
+for "DOB" -- plus the usual O/0 and l/1 swaps.
+"""
+
+from datetime import date
+
+import pytest
+
+from momcare_platform.core.media.ocr.engine import OCRLine, lines_from_text
+from momcare_platform.core.media.ocr.parsers import (
+    ANALYTES_BY_CODE,
+    convert,
+    group_rows,
+    parse_date,
+    parse_id_document,
+    parse_lab_report,
+    parse_pregnancy_record,
+)
+
+
+def values(fields: dict) -> dict:
+    return {k: v["value"] for k, v in fields.items() if isinstance(v, dict) and "value" in v}
+
+
+def results(fields: dict) -> dict:
+    return {r["analyte"]: (r["value"], r["unit"], r["original_unit"]) for r in fields["results"]}
+
+
+# ── Rows ──────────────────────────────────────────────────────────────────────
+
+
+def test_segments_on_one_line_become_one_row_left_to_right():
+    lines = [
+        OCRLine("g/dL", 0.9, 1, [300, 101, 360, 125]),
+        OCRLine("Haemoglobin", 0.9, 1, [20, 100, 160, 124]),
+        OCRLine("10.2", 0.9, 1, [200, 99, 250, 123]),
+        OCRLine("Platelets", 0.9, 1, [20, 140, 140, 164]),
+    ]
+    rows = group_rows(lines)
+    assert [r.text for r in rows] == ["Haemoglobin 10.2 g/dL", "Platelets"]
+    assert rows[0].box == [20, 99, 360, 125]
+
+
+# ── Dates ─────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("text", "expected", "sure"),
+    [
+        ("12/04/1995", date(1995, 4, 12), 0.95),  # day first by convention
+        ("25-11-2026", date(2026, 11, 25), 1.0),  # only day-first is possible
+        ("12.04.1995", date(1995, 4, 12), 0.95),
+        ("1995-04-12", date(1995, 4, 12), 1.0),
+        ("12 Apr 1995", date(1995, 4, 12), 1.0),
+        ("12th April, 1995", date(1995, 4, 12), 1.0),
+        ("April 12, 1995", date(1995, 4, 12), 0.9),
+        ("04/25/2026", date(2026, 4, 25), 0.6),  # month-first only: read, flagged
+        ("12/04/95", date(1995, 4, 12), 0.665),  # two-digit year is a guess
+        ("1O/O4/2O26", date(2026, 4, 10), 0.95),  # O read for 0
+    ],
+)
+def test_dates_are_day_first(text, expected, sure):
+    parsed = parse_date(text)
+    assert parsed is not None
+    assert parsed[0] == expected
+    assert parsed[1] == pytest.approx(sure, abs=0.01)
+
+
+def test_no_date_is_none():
+    assert parse_date("Haemoglobin 10.2") is None
+    assert parse_date("31/02/2026") is None
+
+
+# ── Identity documents ────────────────────────────────────────────────────────
+
+CNIC_FRONT = """
+PAKISTAN | National Identity Card
+ISLAMIC REPUBLIC OF PAKISTAN
+Name
+AYESHA KHAN
+Father Name
+IMRAN KHAN
+Gender | Country of Stay
+F | Pakistan
+Identity Number | Date of Birth | Date of Expiry
+35202-1234567-1 | 12.04.1995 | 01.06.2029
+"""
+
+
+def test_cnic_front_layout_labels_above_values():
+    fields = parse_id_document(lines_from_text(CNIC_FRONT))
+    assert values(fields) == {
+        "first_name": "Ayesha",
+        "last_name": "Khan",
+        "date_of_birth": "1995-04-12",
+        "national_id": "35202-1234567-1",
+    }
+    # The father's name is never taken for hers.
+    assert "Imran" not in str(values(fields))
+
+
+def test_labelled_lines_with_ocr_noise():
+    text = """
+City Diagnostic Lab
+Name: Ayesha Khan
+00B: 12/04/1995
+CN|C: 35202 1234567 1
+Address: House 12, Street 4,
+F-7/2 Islamabad
+Mobile: 0300 1234567
+"""
+    fields = parse_id_document(lines_from_text(text, confidence=0.8))
+    v = values(fields)
+    assert v["first_name"] == "Ayesha" and v["last_name"] == "Khan"
+    assert v["national_id"] == "35202-1234567-1"
+    assert v["address_line1"] == "House 12, Street 4, F-7/2 Islamabad"
+    assert v["phone"] == "0300 1234567"
+    # "00B" is not a label we know: no date of birth is invented from it.
+    assert "date_of_birth" not in v
+    # The address is always for a person to split into the form's lines.
+    assert fields["address_line1"]["needs_attention"] is True
+
+
+def test_thirteen_digits_without_dashes_are_formatted_and_flagged():
+    fields = parse_id_document(lines_from_text("CNIC No 3520212345671\nName: Sana Ali", confidence=0.85))
+    assert fields["national_id"]["value"] == "35202-1234567-1"
+    assert fields["national_id"]["confidence"] < 0.75
+    assert fields["national_id"]["needs_attention"] is True
+
+
+def test_a_date_of_birth_in_the_future_needs_attention():
+    fields = parse_id_document(lines_from_text("Name: Sana Ali\nDate of Birth: 12/04/2099"))
+    assert fields["date_of_birth"]["value"] == "2099-04-12"
+    assert fields["date_of_birth"]["needs_attention"] is True
+
+
+def test_every_field_carries_page_box_and_source_text():
+    fields = parse_id_document(lines_from_text("Name: Sana Ali"))
+    first = fields["first_name"]
+    assert set(first) >= {"value", "confidence", "page", "box", "needs_attention", "source_text"}
+    assert first["page"] == 1 and len(first["box"]) == 4
+    assert first["source_text"] == "Name: Sana Ali"
+
+
+def test_an_unrelated_document_gives_no_fields():
+    assert parse_id_document(lines_from_text("Thank you for shopping\nTotal 1,250")) == {}
+
+
+# ── Previous pregnancy records ────────────────────────────────────────────────
+
+ANC_CARD = """
+CITY MATERNITY HOSPITAL | Antenatal Card
+Name: Ayesha Khan | Age: 30
+G3 P2+0 | Blood Group: O Rh +ve
+LMP: 15/06/2026
+EDD: 22/03/2027
+Previous LSCS: Yes
+Previous pre-eclampsia: No
+Chronic Hypertension: Nil
+Diabetes: no
+Twins: No
+Hb | 10.8 | g/dL
+"""
+
+
+def test_antenatal_card():
+    fields = parse_pregnancy_record(lines_from_text(ANC_CARD))
+    assert values(fields) == {
+        "pregnancy.lmp": "2026-06-15",
+        "pregnancy.edd": "2027-03-22",
+        "pregnancy.gravida": 3,
+        "pregnancy.para": 2,
+        "blood_group": "O+",
+        "pregnancy.previous_c_section": "yes",
+        "pregnancy.previous_preeclampsia": "no",
+        "pregnancy.chronic_hypertension": "no",
+        "pregnancy.diabetes": "no",
+        "pregnancy.multiple_pregnancy": "no",
+        "first_visit_labs.hemoglobin": "10.8",
+    }
+    # The EDD's source is only set when the record says how it was dated.
+    assert "pregnancy.edd_source" not in fields
+
+
+def test_ultrasound_report_dates_the_edd_by_scan():
+    text = """
+OBSTETRIC ULTRASOUND REPORT
+Patient: Sana Ali
+Single live intrauterine pregnancy
+Gestational age 11 weeks 2 days
+EDD: 05 Jun 2027
+"""
+    fields = parse_pregnancy_record(lines_from_text(text))
+    assert fields["pregnancy.edd"]["value"] == "2027-06-05"
+    assert fields["pregnancy.edd_source"]["value"] == "ultrasound"
+    # Inferred from the title, not stated on the EDD line: less certain.
+    assert fields["pregnancy.edd_source"]["confidence"] < fields["pregnancy.edd"]["confidence"]
+
+
+def test_edd_line_naming_its_method():
+    usg = parse_pregnancy_record(lines_from_text("EDD (by USG): 24/03/2027"))
+    assert usg["pregnancy.edd_source"]["value"] == "ultrasound"
+    lmp = parse_pregnancy_record(lines_from_text("EDD by LMP: 24/03/2027"))
+    assert lmp["pregnancy.edd_source"]["value"] == "lmp"
+
+
+def test_gravida_and_para_written_out_and_primigravida():
+    fields = parse_pregnancy_record(lines_from_text("Gravida: 2\nPara: 1"))
+    assert (fields["pregnancy.gravida"]["value"], fields["pregnancy.para"]["value"]) == (2, 1)
+    primi = parse_pregnancy_record(lines_from_text("Primigravida, 28 years"))
+    assert (primi["pregnancy.gravida"]["value"], primi["pregnancy.para"]["value"]) == (1, 0)
+
+
+def test_para_above_gravida_is_flagged():
+    fields = parse_pregnancy_record(lines_from_text("G1 P3"))
+    assert fields["pregnancy.para"]["needs_attention"] is True
+
+
+@pytest.mark.parametrize(
+    ("text", "group"),
+    [
+        ("Blood Group: B Positive", "B+"),
+        ("Blood Group: AB -ve", "AB-"),
+        ("Blood Group: 0+", "O+"),
+        ("Blood group: A Rh negative", "A-"),
+    ],
+)
+def test_blood_groups(text, group):
+    assert parse_pregnancy_record(lines_from_text(text))["blood_group"]["value"] == group
+
+
+def test_glucose_on_a_record_fills_the_first_visit_labs_with_its_timing():
+    fields = parse_pregnancy_record(lines_from_text("FBS | 5.2 | mmol/L"))
+    assert fields["first_visit_labs.blood_glucose"]["value"] == "93.68"
+    assert fields["first_visit_labs.glucose_context"]["value"] == "fasting"
+
+
+# ── Lab reports ───────────────────────────────────────────────────────────────
+
+CBC_REPORT = """
+CHUGHTAI LAB | Lahore
+Patient Name: Ayesha Khan | Age/Sex: 30Y/F
+Sample Collected: 20-Nov-2026 | Reported: 21-Nov-2026
+Test | Result | Unit | Reference Range
+Haemoglobin (Hb) | 9.8 | L | g/dL | 11.5 - 15.5
+Total Leucocyte Count | 7.4 | x10^9/L | 4.0 - 11.0
+Platelet Count | 2.5 | lac/cmm | 1.5 - 4.5
+Serum Ferritin | 11 | ng/mL | 13 - 150
+"""
+
+
+def test_cbc_report_with_flags_and_lakh_units():
+    fields = parse_lab_report(lines_from_text(CBC_REPORT))
+    assert results(fields) == {
+        "hemoglobin": ("9.8", "g/dL", "g/dL"),
+        "wbc": ("7.4", "x10^3/µL", "x10^9/L"),
+        "platelets": ("250", "x10^3/µL", "lac/cmm"),
+        "ferritin": ("11", "ng/mL", "ng/mL"),
+    }
+    hb = fields["results"][0]
+    assert (hb["reference_low"], hb["reference_high"], hb["reference_text"]) == ("11.5", "15.5", "11.5 - 15.5")
+    platelets = next(r for r in fields["results"] if r["analyte"] == "platelets")
+    assert (platelets["reference_low"], platelets["reference_high"]) == ("150", "450")
+    assert fields["collected_on"]["value"] == "2026-11-20"
+    assert fields["patient_name"]["value"] == "Ayesha Khan"
+
+
+def test_si_units_are_converted_keeping_the_original():
+    text = """
+Sample collected on: 18/11/2026
+Hemoglobin | 102 | g/L | 115 - 155
+Fasting Blood Glucose | 5.6 | mmol/L | 3.9 - 5.5
+HbA1c | 42 | mmol/mol
+Creatinine | 62 | umol/L
+"""
+    fields = parse_lab_report(lines_from_text(text))
+    by_code = {r["analyte"]: r for r in fields["results"]}
+    hb = by_code["hemoglobin"]
+    assert (hb["value"], hb["unit"], hb["original_value"], hb["original_unit"]) == ("10.2", "g/dL", "102", "g/L")
+    assert (hb["reference_low"], hb["reference_high"]) == ("11.5", "15.5")
+    glucose = by_code["fasting_glucose"]
+    assert (glucose["value"], glucose["glucose_context"]) == ("100.89", "fasting")  # 5.6 x 18.016
+    assert by_code["hba1c"]["value"] == "5.99"  # 0.09148 x 42 + 2.152
+    assert by_code["creatinine"]["value"] == "0.7"  # 62 / 88.42
+
+
+def test_spike_output_slash_lost_and_letter_digits():
+    # EasyOCR's ['ur','en'] reading of the spike image, plus an O-for-0 slip.
+    text = "Haemoglobin 1O.2 g dL\nBlood Glucose (F) 94 mgldL"
+    assert results(parse_lab_report(lines_from_text(text, confidence=0.45))) == {
+        "hemoglobin": ("10.2", "g/dL", "g dL"),
+        "fasting_glucose": ("94", "mg/dL", "mgldL"),
+    }
+
+
+def test_random_and_unspecified_glucose_and_their_synonyms():
+    text = "RBS 142 mg/dl\nBSF: 88 mg%\nBlood Sugar 120 mg/dL"
+    fields = parse_lab_report(lines_from_text(text))
+    assert {r["analyte"]: r.get("glucose_context") for r in fields["results"]} == {
+        "random_glucose": "random",
+        "fasting_glucose": "fasting",
+        "glucose": "unknown",
+    }
+
+
+def test_hba1c_is_never_read_as_hemoglobin():
+    fields = parse_lab_report(lines_from_text("HbA1c 5.4 %\nHb 11.2 g/dL"))
+    assert results(fields) == {"hba1c": ("5.4", "%", "%"), "hemoglobin": ("11.2", "g/dL", "g/dL")}
+
+
+def test_a_missing_unit_is_assumed_and_flagged():
+    fields = parse_lab_report(lines_from_text("Haemoglobin 10.4\nGlucose (R) 6.1"))
+    by_code = {r["analyte"]: r for r in fields["results"]}
+    assert by_code["hemoglobin"]["value"] == "10.4"
+    assert by_code["hemoglobin"]["needs_attention"] is True
+    # A glucose of 6.1 can only be mmol/L.
+    assert by_code["random_glucose"]["value"] == "109.9"
+    assert "mmol/L" in by_code["random_glucose"]["note"]
+
+
+def test_an_implausible_value_is_flagged_not_dropped():
+    fields = parse_lab_report(lines_from_text("Hemoglobin 102 g/dL"))
+    hb = fields["results"][0]
+    assert hb["value"] == "102" and hb["needs_attention"] is True
+
+
+def test_a_wrong_unit_for_the_analyte_is_not_guessed():
+    # "Hb 10.2 mg/dL" is a misprint or misread; a unit we cannot convert from
+    # is left out, the value flagged, never silently converted.
+    fields = parse_lab_report(lines_from_text("Hb 10.2 mmHg"))
+    assert fields["results"][0]["original_unit"] == ""
+    assert fields["results"][0]["needs_attention"] is True
+
+
+def test_report_date_is_a_flagged_fallback_for_collection_date():
+    fields = parse_lab_report(lines_from_text("Reported on: 21/11/2026\nHb 11 g/dL"))
+    assert fields["collected_on"]["value"] == "2026-11-21"
+    assert fields["collected_on"]["needs_attention"] is True
+
+
+def test_each_analyte_once_first_row_wins():
+    fields = parse_lab_report(lines_from_text("Hb 10.1 g/dL\nHaemoglobin 12.0 g/dL"))
+    assert results(fields) == {"hemoglobin": ("10.1", "g/dL", "g/dL")}
+
+
+def test_conversion_table_reaches_every_platform_unit():
+    for analyte in ANALYTES_BY_CODE.values():
+        converted = convert(analyte, __import__("decimal").Decimal("1"), analyte.unit)
+        assert converted is not None, analyte.code
+        assert converted[1] == 1.0
+
+
+def test_a_missed_result_is_not_replaced_by_the_reference_range():
+    # Real EasyOCR output: the lone "7" was not detected, leaving "13 - 150".
+    fields = parse_lab_report(lines_from_text("Serum Ferritin | 13 - 150 | ng/mL\nHb 10.4 g/dL"))
+    assert results(fields) == {"hemoglobin": ("10.4", "g/dL", "g/dL")}
+
+
+def test_with_a_result_column_the_value_is_read_only_from_it():
+    # The result cell was not detected: the row's only numbers are the range.
+    text = (
+        "Test | Result | Unit | Reference\nSerum Ferritin | | ng/mL | 13 150\nHaemoglobin | 10.4 | g/dL | 11.5 - 15.5"
+    )
+    assert results(parse_lab_report(lines_from_text(text))) == {"hemoglobin": ("10.4", "g/dL", "g/dL")}
+
+
+def test_a_fathers_or_husbands_name_printed_first_is_never_taken_for_hers():
+    text = "Husband Name: Bilal Ahmed\nFather Name: Imran Khan\nName: Ayesha Khan"
+    fields = parse_id_document(lines_from_text(text))
+    assert (fields["first_name"]["value"], fields["last_name"]["value"]) == ("Ayesha", "Khan")

@@ -673,6 +673,13 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
     # a reading only exists on a pregnancy. See FirstVisitLabsSerializer.
     first_visit_labs = FirstVisitLabsSerializer(required=False, allow_null=True)
 
+    # Phase 6: the ID card / pregnancy record this form was pre-filled from
+    # (``POST /api/document-extractions/``). Saving attaches them to her record
+    # when she agreed to document storage -- given here, or already on file --
+    # and removes them otherwise (D22). Not patient fields (absent from PATIENT_FIELDS).
+    documents = serializers.ListField(child=serializers.UUIDField(), required=False, default=list, max_length=5)
+    document_storage_consent = serializers.BooleanField(required=False, default=False)
+
     PATIENT_FIELDS = [
         "mrn",
         "first_name",
@@ -858,6 +865,10 @@ class MyProfileSerializer(ValidatedFieldsMixin, StructuredAddressMixin, AddressI
     emergency_contact_name = serializers.CharField(max_length=60)
     emergency_contact_phone = serializers.CharField(max_length=20)
     emergency_contact_relation = serializers.CharField(max_length=50)
+    # Phase 6: the ID card she photographed to fill this form
+    # (``POST /api/my-profile/extractions/``). Saving keeps it when she agreed to
+    # document storage, and removes it otherwise (D22). Not a profile field.
+    id_document = serializers.UUIDField(required=False, allow_null=True)
     emergency_contact_email = serializers.EmailField(max_length=254)
 
     def validate_phone(self, value):

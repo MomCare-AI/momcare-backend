@@ -303,6 +303,50 @@ def main() -> int:
                         organization_id=org_id, serial_number=f"VERIFY-{str(org_id)[:8]}", model=band_model
                     )
                     DeviceEvent.objects.create(organization_id=org_id, device=band, event_type="status_changed")
+
+                # Phase 6: one document, OCR job, lab review and lab result per
+                # hospital, plus her own pre-hospital ID upload (no hospital)
+                # that no hospital session may see.
+                from momcare_platform.core.media.models import DocumentExtraction, MediaAsset  # noqa: PLC0415
+                from momcare_platform.modules.pregnancy.labs.models import LabResult, LabReview  # noqa: PLC0415
+
+                def make_document(org_id, owner=None):
+                    patient = Patient.objects.get(organization_id=org_id) if org_id else None
+                    asset = MediaAsset.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        owner=owner,
+                        category="lab_report" if org_id else "id_document",
+                        purpose="lab_review" if org_id else "prefill",
+                        file="documents/verify.png",
+                        mime_type="image/png",
+                        size_bytes=1,
+                        sha256="0" * 64,
+                    )
+                    extraction = DocumentExtraction.objects.create(
+                        asset=asset, organization_id=org_id, owner=owner, purpose=asset.category
+                    )
+                    return asset, extraction, patient
+
+                verifier = User.objects.create_user(email="verifier@rls-verify.test", password=PASSWORD)
+                for org_id in (ours, theirs):
+                    asset, extraction, patient = make_document(org_id)
+                    review = LabReview.objects.create(
+                        organization_id=org_id, patient=patient, document=asset, extraction=extraction, source="staff"
+                    )
+                    LabResult.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        lab_review=review,
+                        source_document=asset,
+                        analyte="hemoglobin",
+                        value=10,
+                        unit="g/dL",
+                        collected_on=datetime.date.today(),
+                        verified_by=verifier,
+                        verified_at=datetime.datetime.now(datetime.UTC),
+                    )
+                make_document(None, owner=unenrolled)
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -339,6 +383,11 @@ def main() -> int:
                         "monitoring_databoundchange",
                         "monitoring_device",
                         "monitoring_deviceevent",
+                        # Phase 6: the hospital-less ID upload is in neither count.
+                        "media_mediaasset",
+                        "media_documentextraction",
+                        "labs_labreview",
+                        "labs_labresult",
                         "care_plans_careplan",
                         "care_plans_careplansectionversion",
                         "care_plans_careplanadjustment",
@@ -410,6 +459,24 @@ def main() -> int:
                     pre_enrolment_rows = cur.fetchone()[0]
                     cur.execute("COMMIT")
                     check("a pre-enrolment consent is reachable only through the bypass", pre_enrolment_rows >= 1)
+
+                # Phase 6: her own ID upload (no hospital) -- invisible to a
+                # hospital session, reachable through the bypass her views use.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(ours)])
+                    cur.execute("SELECT count(*) FROM media_mediaasset WHERE organization_id IS NULL")
+                    as_hospital = cur.fetchone()[0]
+                    cur.execute("COMMIT")
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                    cur.execute("SELECT count(*) FROM media_mediaasset WHERE organization_id IS NULL")
+                    as_bypass = cur.fetchone()[0]
+                    cur.execute("COMMIT")
+                    check(
+                        "her hospital-less ID upload: hidden from a hospital session, reachable through the bypass",
+                        as_hospital == 0 and as_bypass >= 1,
+                    )
                     cur.execute(
                         "SELECT relrowsecurity FROM pg_class WHERE relname = 'users_authsession'",
                     )

@@ -15,6 +15,8 @@ ENV/
 local_settings.py
 db.sqlite3
 media/
+# ...but not the Phase 6 documents app (code, not uploaded files).
+!momcare_platform/core/media/
 staticfiles/
 
 # Testing / coverage
@@ -50,3 +52,4 @@ uv.lock.bak
 # OS
 .DS_Store
 Thumbs.db
+private_media/

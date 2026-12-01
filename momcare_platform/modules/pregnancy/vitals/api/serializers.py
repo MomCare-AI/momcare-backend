@@ -131,7 +131,7 @@ class VitalReadingCreateSerializer(serializers.Serializer):
     # Always required, never inferred — see VitalReading's own docstring on
     # why a device being assigned does not mean these particular numbers
     # came from it.
-    source = serializers.ChoiceField(choices=VitalReading.SOURCE_CHOICES)
+    source = serializers.ChoiceField(choices=VitalReading.MANUAL_ENTRY_SOURCES)
     recorded_at = serializers.DateTimeField(required=False, validators=[validate_recorded_at])
 
     def validate(self, attrs):

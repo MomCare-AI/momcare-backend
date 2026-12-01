@@ -54,6 +54,15 @@ _PHI_PREFIXES = (
     "/api/my-profile",
     "/api/my-requests",
     "/api/my-care-plans",
+    # Phase 6: documents, OCR results (they carry her identity and lab values),
+    # lab reviews and results. Document downloads are audited by the download
+    # view itself (core/media/links.py), which is outside /api.
+    "/api/documents",
+    "/api/document-extractions",
+    "/api/lab-reviews",
+    "/api/lab-results",
+    "/api/my-documents",
+    "/api/my-lab-results",
 )
 
 _METHOD_TO_ACTION = {

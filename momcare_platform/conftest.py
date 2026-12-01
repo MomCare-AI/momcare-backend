@@ -23,6 +23,8 @@ DEFAULT_PASSWORD = "TestPass!2026"
 @pytest.fixture(autouse=True)
 def _media_storage(settings, tmpdir) -> None:
     settings.MEDIA_ROOT = tmpdir.strpath
+    # Phase 6 documents ("local" storage): a per-test directory, never the repo.
+    settings.MOMCARE_PRIVATE_MEDIA_ROOT = tmpdir.join("private").strpath
 
 
 @pytest.fixture(autouse=True)

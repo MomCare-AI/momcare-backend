@@ -32,6 +32,10 @@ TEMPLATES[0]["OPTIONS"]["debug"] = True  # type: ignore[index]
 # MEDIA
 # ------------------------------------------------------------------------------
 MEDIA_URL = "http://media.testserver/"
+# Phase 6: documents on local disk (MEDIA_ROOT is a per-test tmpdir, see
+# conftest.py) and the deterministic OCR engine -- the suite never needs torch.
+MOMCARE_MEDIA_STORAGE = "local"
+MOMCARE_OCR_ENGINE = "fake"
 
 # Celery
 # ------------------------------------------------------------------------------

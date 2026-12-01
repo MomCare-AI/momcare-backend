@@ -302,10 +302,17 @@ class VitalReading(UUIDPrimaryKeyModel):
 
     SOURCE_DEVICE = "device"
     SOURCE_MANUAL = "manual"
+    # Phase 6: written only by a clinician's Verify of a lab review
+    # (labs.services.verify); recorded_at is the sample's collection date.
+    SOURCE_LAB_REPORT = "lab_report"
     SOURCE_CHOICES = [
         (SOURCE_DEVICE, "Device"),
         (SOURCE_MANUAL, "Manual entry"),
+        (SOURCE_LAB_REPORT, "Verified lab report"),
     ]
+    # What a person may declare on the manual reading endpoint: a lab-report
+    # reading only ever comes from a verified lab review.
+    MANUAL_ENTRY_SOURCES = [(SOURCE_DEVICE, "Device"), (SOURCE_MANUAL, "Manual entry")]
 
     pregnancy = models.ForeignKey(
         "patients.Pregnancy",

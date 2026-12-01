@@ -7,6 +7,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from momcare_platform.core.common.health import health_check
 from momcare_platform.core.common.storage import file_blob_download
+from momcare_platform.core.media.links import download as media_asset_download
 
 urlpatterns = [
     # Root + health check both return the service status (public, no auth) so the
@@ -28,6 +29,10 @@ urlpatterns = [
     # A path converter alone won't do: names carry the same nested
     # upload_to directories as disk storage did ("licenses/2026/09/<uuid>.pdf").
     re_path(r"^media/db/(?P<name>.+)$", file_blob_download, name="file-blob-download"),
+    # Phase 6 documents: streamed only for a valid 5-minute signed link (see
+    # core/media/links.py). Before the MEDIA_URL static route, which would
+    # otherwise serve local-disk files to anyone who knew a name.
+    re_path(r"^media/documents/(?P<asset_id>[0-9a-f-]{36})/?$", media_asset_download, name="media-asset-download"),
     # Media files still on local disk (dev fallback, or anything not yet
     # migrated to DatabaseStorage).
     *static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT),

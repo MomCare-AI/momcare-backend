@@ -75,3 +75,7 @@ if importlib.util.find_spec("django_extensions"):
 # and need `celery -A config.celery_app worker -Q default,ai,email`.
 CELERY_TASK_ALWAYS_EAGER = not BACKGROUND_JOBS_ENABLED
 CELERY_TASK_EAGER_PROPAGATES = True
+
+# Phase 6: development uses the fake OCR engine unless the ocr group is
+# installed and DJANGO_MOMCARE_OCR_ENGINE=easyocr is set.
+MOMCARE_OCR_ENGINE = env("DJANGO_MOMCARE_OCR_ENGINE", default="fake")

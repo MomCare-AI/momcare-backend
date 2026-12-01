@@ -99,6 +99,13 @@ LOCAL_APPS = [
     # Monthly Care Plan -- nutrition/exercise generated per reading, medications
     # and notes written by staff. See docs/design/2026-10-05-care-plan-design.md.
     "momcare_platform.modules.pregnancy.care_plans",
+    # Phase 6: uploaded documents (private storage, signed links) and the
+    # EasyOCR extraction jobs that pre-fill forms. Core: patients onboarding and
+    # her own profile attach documents too.
+    "momcare_platform.core.media",
+    # Phase 6: lab reviews (a clinician verifies what OCR read from a lab
+    # report) and the verified lab results; verifying writes a VitalReading.
+    "momcare_platform.modules.pregnancy.labs",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -339,6 +346,9 @@ CELERY_TASK_ROUTES = {
     "ai.*": {"queue": "ai"},
     "care_plans.*": {"queue": "ai"},
     "email.*": {"queue": "email"},
+    # Phase 6: EasyOCR holds ~1.4 GB per process and a page takes seconds, so
+    # it gets its own queue and its own worker service (see DEPLOY.md).
+    "ocr.*": {"queue": "ocr"},
 }
 # The schedule lives in code (one reviewed source), and beat keeps its own
 # bookkeeping in a local file: no database tables, no grants for the restricted
@@ -358,6 +368,8 @@ CELERY_BEAT_SCHEDULE = {
     # Phase 5: a paired band silent for 4 hours tells her and the care team.
     # Every 15 minutes is ample for a 4-hour threshold.
     "check-device-offline": {"task": "monitoring.check_device_offline", "schedule": 15 * 60.0},
+    # Phase 6: expired unattached uploads and soft-deleted blobs past their grace.
+    "cleanup-media": {"task": "media.cleanup", "schedule": 60 * 60.0},
 }
 CELERY_WORKER_SEND_TASK_EVENTS = True
 CELERY_TASK_SEND_SENT_EVENT = True
@@ -412,6 +424,11 @@ REST_FRAMEWORK = {
         # backlog (288 windows = 24 requests) many times over.
         "device_upload": env("DJANGO_THROTTLE_DEVICE_UPLOAD", default="120/hour"),
         "device_status": env("DJANGO_THROTTLE_DEVICE_STATUS", default="60/hour"),
+        # Per user (Phase 6): every document upload is stored and most start an
+        # OCR job on a one-process worker, so a client stuck in a retry loop
+        # must not fill the disk or the ocr queue. A busy clinic uploads a few
+        # documents per patient, not hundreds an hour.
+        "document_upload": env("DJANGO_THROTTLE_DOCUMENT_UPLOAD", default="60/hour"),
     },
     "EXCEPTION_HANDLER": "momcare_platform.core.common.exceptions.drf_exception_handler",
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
@@ -525,6 +542,40 @@ ORG_STATUS_CACHE_SECONDS = env.int("DJANGO_ORG_STATUS_CACHE_SECONDS", default=30
 # Links are minted fresh in every API response that shows the file, so this
 # only needs to outlive the page load that uses it.
 SIGNED_FILE_URL_MAX_AGE = env.int("DJANGO_SIGNED_FILE_URL_MAX_AGE_SECONDS", default=15 * 60)
+
+# ── Documents and OCR (Phase 6) ──────────────────────────────────────────────
+# Where uploaded documents live: "default" = STORAGES["default"] (the S3 bucket
+# in production when DJANGO_STORAGE_* is set, else local disk), "database" =
+# Postgres via DatabaseStorage (survives a redeploy and is readable by a
+# separate OCR worker), "local" = this container's MEDIA_ROOT. production.py
+# picks "default" with a bucket and "database" without one.
+MOMCARE_MEDIA_STORAGE = env("DJANGO_MOMCARE_MEDIA_STORAGE", default="local")
+# "local" documents live here: outside MEDIA_ROOT, never served as static files.
+MOMCARE_PRIVATE_MEDIA_ROOT = env("DJANGO_MOMCARE_PRIVATE_MEDIA_ROOT", default=str(BASE_DIR / "private_media"))
+# A document link is minted after a scope check and works this long (roadmap: ~5 minutes).
+MOMCARE_MEDIA_LINK_MAX_AGE = env.int("DJANGO_MOMCARE_MEDIA_LINK_MAX_AGE_SECONDS", default=5 * 60)
+# An upload that was never attached by a Save (a pre-fill nobody saved) is removed after this.
+MOMCARE_MEDIA_UNATTACHED_HOURS = env.int("DJANGO_MOMCARE_MEDIA_UNATTACHED_HOURS", default=24)
+# A soft-deleted document's bytes are kept this long (an undo window), then removed.
+MOMCARE_MEDIA_DELETE_GRACE_DAYS = env.int("DJANGO_MOMCARE_MEDIA_DELETE_GRACE_DAYS", default=30)
+MOMCARE_MEDIA_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MOMCARE_MEDIA_MAX_PDF_BYTES = 20 * 1024 * 1024
+MOMCARE_MEDIA_MAX_PDF_PAGES = 10
+# "easyocr" (the real engine, needs the `ocr` dependency group) or "fake" (a
+# deterministic stand-in for tests and development; its output is labelled
+# engine="fake" so it can never pass for a real reading).
+MOMCARE_OCR_ENGINE = env("DJANGO_MOMCARE_OCR_ENGINE", default="easyocr")
+# Where the EasyOCR weights are; empty = EasyOCR's own default (~/.EasyOCR).
+MOMCARE_OCR_MODEL_DIR = env("DJANGO_MOMCARE_OCR_MODEL_DIR", default="")
+# Download missing weights from GitHub at start-up. Off in production: the
+# worker's build step downloads them once (DEPLOY.md).
+MOMCARE_OCR_DOWNLOAD_MODELS = env.bool("DJANGO_MOMCARE_OCR_DOWNLOAD_MODELS", default=False)
+# A field whose confidence (OCR x parsing certainty) is below this is flagged
+# needs_attention for the person checking the form.
+MOMCARE_OCR_ATTENTION_THRESHOLD = env.float("DJANGO_MOMCARE_OCR_ATTENTION_THRESHOLD", default=0.75)
+# Test/dev only: text the fake engine "reads" (one line per row) instead of its
+# built-in sample for the purpose.
+MOMCARE_FAKE_OCR_TEXT: str | None = None
 
 # Printed in every transactional email as the address to contact for help, so
 # it has to be one somebody actually reads. Configurable because the right
