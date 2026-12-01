@@ -21,7 +21,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 6 | Documents, media and EasyOCR (form pre-fill and lab review) | L | In review | `2026-12-01-phase-6-documents-ocr-design.md` | in the design doc |
 | 7 | Notifications and email alerts (incl. family) | M | In review | `2026-12-01-phase-7-notifications-design.md` | in the design doc |
 | 8 | Clinical workflows: symptoms, medicines, appointments, instructions | L | In review | `2026-12-01-phase-8-clinical-workflows-design.md` | in the design doc |
-| 9 | Super-admin console | L | Not started | — | — |
+| 9 | Super-admin console | L | In review | `2026-12-01-phase-9-super-admin-design.md` | in the design doc |
 | 10A | NGO portal: onboarding, members, bands, applications | L | Not started | — | — |
 | 10B | NGO portal: emergencies, ambulances, camps, programmes, reports | L | Not started | — | — |
 | 11 | Patient transfer between hospitals | M | Not started | — | — |

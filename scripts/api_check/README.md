@@ -22,7 +22,7 @@ API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \
 ## Reading the result
 
 `ok` is a 2xx, `ERR` a 5xx or no response (the run exits non-zero), `4xx` is printed for a human to
-judge. On a fresh database (1 Dec 2026: 149 ok) the 4xx that remain are correct answers, not bugs:
+judge. On a fresh database (1 Dec 2026, Phase 9: 298 ok across both collections) the 4xx that remain are correct answers, not bugs:
 
 - **Business rules the folder order runs into on purpose:** Delete Location/Staff before they are
   deactivated, Open New Pregnancy while one is active, Escalate/Bulk Review of an already-reviewed
@@ -55,3 +55,9 @@ judge. On a fresh database (1 Dec 2026: 149 ok) the 4xx that remain are correct 
   slots (`bookable_slot_id`, `reschedule_slot_id`, `staff_reschedule_slot_id`), a booked appointment that has
   already started (`past_appointment_id`, for Mark No-Show) and the time for Create Slot (`new_slot_starts_at`).
   Stop Medication Schedule runs before Set Medication Schedule, which re-activates it for the app's doses.
+- **Platform console (Phase 9):** every request in the ten `Platform Admin — …` folders runs as the platform admin
+  and answers 2xx on a fresh database. The seed adds two pending hospitals (`pending_hospital_id`: approved, then
+  suspended and reactivated, with a licence scan on file; `reject_hospital_id`: rejected), two approved hospitals
+  with a pending deactivation request each (`deactivation_request_id` approved, `dismiss_deactivation_request_id`
+  dismissed) and a nurse account for the Users folder (`governed_user_id`), never one of the run's own logins. The
+  two-factor requests are in the web Auth folder, which the runner skips (they change the account's sign-in).

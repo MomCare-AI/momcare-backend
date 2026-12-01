@@ -57,9 +57,12 @@ SymptomReport, MedicationSchedule/Dose/MissedFlag, ExerciseLog, AvailabilitySlot
   PatientInstruction → organization (Phase 8; copied from patient/location) ; PregnancyTip → none (platform content, no RLS)
 LabReview, LabResult → organization
 AuthSession → user only, NO RLS (not tenant data; every query filters user=request.user)
+OrganizationDecision → organization (Phase 9; append-only, DB trigger)
+PlatformAuditLog, TOTPDevice, MFARecoveryCode → PLATFORM-ONLY RLS (bypass only, no tenant clause)
 ```
 Only exception: `platform_admin`'s views are cross-tenant by design and run in `bypass_rls()`
-(same sanctioned path as `escalate_alerts` and Django admin).
+(same sanctioned path as `escalate_alerts` and Django admin) — console views subclass
+`PlatformConsoleView` (dispatch wrapped in `bypass_rls()`, gated `IsPlatformAdmin`).
 
 ## Roles — two-tier
 - **Platform**: `platform_admin` (org null, bypasses scoping).
@@ -70,7 +73,7 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ```bash
 uv sync
 uv run python manage.py migrate | createsuperuser | runserver
-uv run pytest [--create-db]               # full suite, real Postgres (~2300 tests, 5 skipped)
+uv run pytest [--create-db]               # full suite, real Postgres (~2450 tests, 5 skipped)
 uv run pytest momcare_platform/core -q    # faster core subset (~1220)
 uv run ruff check . ; uv run ruff format .
 uv run mypy momcare_platform
@@ -86,8 +89,10 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   middleware, validators), `geo` (countries/admin areas reference data, Phase 1), `users`, `organization`, `locations`, `staff`, `patients`, `notifications` (Phase 7: per-person `Notification` — table still `organization_notification` —, `EmailOutbox`, `NotificationPreference`, the `channels.notify()` seam), `monitoring`
   (app_label **`clinical_notes`**), `analytics`, `ai` (OpenRouter client, patient AI summary,
   summary templates, provider config; default model `google/gemini-2.5-flash`), `platform_admin`
-  (no models; its API is the AI-config endpoints under `/api/platform-admin/ai-config/…`; the
-  hospital review console is roadmap Phase 9 — until then org/deactivation review is Django admin).
+  (Phase 9 super-admin console: `PlatformAuditLog`, `services.py`, `/api/platform-admin/{overview,applications,
+  hospitals,organizations,deactivation-requests,activity,users,system-health,settings}/` + AI config + device
+  models; see `docs/design/2026-12-01-phase-9-super-admin-design.md`). Platform admins are created with
+  `createsuperuser` / Django admin only — no API.
 - `momcare_platform/modules/pregnancy/` — `vitals` (Device, VitalReading, RiskAssessment;
   app_label **`monitoring`**, unchanged so table names/RLS didn't move) and `alerts`
   (Alert, AlertEvent; label `alerts`) and `care_plans` (weekly AI nutrition/exercise plan,
@@ -325,7 +330,20 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   (a correction is a new reading / a new verified report).
 - **Clinical thresholds are unreviewed by an obstetrician** (model data, category cutoffs,
   safety-net table and its builder's calls, escalation/recovery/watch timings). Required before real clinical use — never imply otherwise.
-- **Not built yet** (see the roadmap): NGO portal, super-admin console beyond AI config,
+- **Hospital review rules (Phase 9) live in `organization/review.py`** — the frontend's table:
+  pending→approved|rejected, approved→suspended, suspended→approved, **rejected is final** (re-apply).
+  Reject/suspend need a reason. Console and Django admin both call `platform_admin.services.decide_hospital`;
+  `set_review_status` is the low-level writer (stamp, note always replaced, default Location, one email + one
+  `OrganizationDecision` per genuine change). Emails: approved, rejected, suspended, reactivated.
+- **Console never returns clinical data** — organisation/account/decision data and bare counts only (tested by
+  key absence). User governance (suspend, reactivate, force reset, revoke sessions) never sets a password and
+  refuses your own / any platform-admin account. Every platform-admin action writes `PlatformAuditLog`.
+- **Platform-admin TOTP (Phase 9)**: enrolled account → login returns `mfa_required` + `mfa_token`, finish at
+  `/api/auth/mfa/verify/`; session gets `AuthSession.mfa_verified`. `MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED`
+  (default **False**, production too — the live admin has no authenticator) makes `IsPlatformAdmin` demand it.
+- **Licence scan**: `Organization.license_document` → `MediaAsset(category=hospital_licence)`; upload at
+  registration (multipart `license_image`) or `/api/organization/me/license-image/`; signed links only.
+- **Not built yet** (see the roadmap): NGO portal (Phase 10A plugs into `platform-admin/applications/`),
   `.claude/skills/momcare-*` content.
 
 ## Conventions & testing
