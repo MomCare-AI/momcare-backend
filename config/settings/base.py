@@ -441,6 +441,51 @@ REFRESH_COOKIE_SAMESITE = env("DJANGO_REFRESH_COOKIE_SAMESITE", default="Lax")
 REFRESH_COOKIE_SECURE = env.bool("DJANGO_REFRESH_COOKIE_SECURE", default=True)
 REFRESH_COOKIE_DOMAIN = env("DJANGO_REFRESH_COOKIE_DOMAIN", default=None)
 
+# Mobile token mode (Phase 4, proposal P6)
+# -------------------------------------------------------------------------------
+# A request carrying ``X-Client-Type: mobile`` gets its refresh token in the
+# response body instead of a cookie (the Flutter app has no cookie jar it can
+# trust). Mobile refresh tokens live longer than the web's 7 days because a
+# phone app is expected to stay signed in; every refresh rotates the token and
+# restarts this window, and a replayed (already rotated) token ends the whole
+# session. See core/users/sessions.py.
+MOBILE_REFRESH_TOKEN_LIFETIME = timedelta(days=env.int("DJANGO_MOBILE_REFRESH_TOKEN_DAYS", default=30))
+
+# Where links in patient emails open. A patient has no web portal, so her
+# password-reset and email-confirmation messages open the app: a custom scheme
+# (``momcare://``) or a universal/app link (``https://momcare.solutions/app/``).
+# Empty switches the app links off (web link only). Staff invitations always
+# use FRONTEND_URL.
+MOMCARE_MOBILE_APP_LINK_BASE = env("DJANGO_MOMCARE_MOBILE_APP_LINK_BASE", default="momcare://")
+
+# Served by GET /api/app/config/ (public). The app compares its own version with
+# these on launch: below the minimum it must update; below the latest it may.
+MOMCARE_APP_MIN_SUPPORTED_VERSION = env("DJANGO_MOMCARE_APP_MIN_SUPPORTED_VERSION", default="1.0.0")
+MOMCARE_APP_LATEST_VERSION = env("DJANGO_MOMCARE_APP_LATEST_VERSION", default="1.0.0")
+# Feature switches the app reads. Every key is listed (off unless named in the
+# env list) so the app never has to guess what a missing key means. A feature
+# is switched on here only once its backend phase has shipped.
+MOMCARE_APP_FEATURE_KEYS = [
+    "band_pairing",
+    "sos",
+    "ngo_band_application",
+    "documents",
+    "family_alerts",
+    "symptom_reports",
+]
+MOMCARE_APP_FEATURES_ENABLED = env.list("DJANGO_MOMCARE_APP_FEATURES_ENABLED", default=[])
+
+# Consent texts (Phase 4, D22). Per purpose, the text versions the app or the
+# portal may say it showed; the LAST one is the current text. A new wording is
+# a new version appended here, so every recorded consent still names the exact
+# words she agreed to.
+MOMCARE_CONSENT_TEXT_VERSIONS = {
+    "family_alerts": ["2026-12-01"],
+    "ngo_band_programme": ["2026-12-01"],
+    "emergency_location": ["2026-12-01"],
+    "document_storage": ["2026-12-01"],
+}
+
 # Frontend origin — used to build links that are opened in the SPA, not the API
 # (invitation acceptance, password reset). Must not be derived from the request:
 # an attacker-supplied Host header would otherwise end up inside an email.

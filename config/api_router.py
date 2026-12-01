@@ -38,6 +38,12 @@ from momcare_platform.core.organization.api.views import (
     OrganizationDeactivationRequestView,
     OrganizationNotificationsView,
 )
+from momcare_platform.core.patients.api.consent_views import (
+    MyConsentDetailView,
+    MyConsentListView,
+    PatientConsentHistoryView,
+    PatientConsentListView,
+)
 from momcare_platform.core.patients.api.views import (
     HospitalDirectoryView,
     JoinRequestDetailView,
@@ -75,6 +81,7 @@ from momcare_platform.core.staff.api.views import (
     StaffReactivateView,
     StaffResendInviteView,
 )
+from momcare_platform.core.users.api.app_views import AppConfigView
 from momcare_platform.core.users.api.auth import (
     ForgotPasswordView,
     LoginView,
@@ -88,6 +95,11 @@ from momcare_platform.core.users.api.auth import (
     ResetPasswordView,
     VerifyPatientEmailView,
     VerifyResetTokenView,
+)
+from momcare_platform.core.users.api.session_views import (
+    MySessionListView,
+    MySessionRevokeAllView,
+    MySessionRevokeView,
 )
 from momcare_platform.modules.pregnancy.alerts.api.views import (
     AlertAcknowledgeView,
@@ -194,6 +206,15 @@ auth_urlpatterns = [
     re_path(r"^auth/refresh/?$", RefreshView.as_view(), name="auth-refresh"),
     re_path(r"^auth/logout/?$", LogoutView.as_view(), name="auth-logout"),
     re_path(r"^auth/me/?$", MeView.as_view(), name="auth-me"),
+    # Sign-in sessions (Phase 4): one per refresh-token family, always the
+    # caller's own. revoke-all before the id route so it is not read as an id.
+    re_path(r"^auth/sessions/?$", MySessionListView.as_view(), name="auth-sessions"),
+    re_path(r"^auth/sessions/revoke-all/?$", MySessionRevokeAllView.as_view(), name="auth-sessions-revoke-all"),
+    re_path(
+        r"^auth/sessions/(?P<auth_session_id>[0-9a-f-]{36})/revoke/?$",
+        MySessionRevokeView.as_view(),
+        name="auth-session-revoke",
+    ),
     # Passwords. Sensitive enough to be throttled harder than the rest.
     re_path(r"^auth/password/change/?$", PasswordChangeView.as_view(), name="password-change"),
     # Names match Neuro_RPM's own auth endpoints exactly (forgot-password ->
@@ -228,6 +249,8 @@ auth_urlpatterns = [
 core_urlpatterns = [
     # Reference data for every client, before and after sign-in (Phase 1).
     re_path(r"^meta/validation-rules/?$", ValidationRulesView.as_view(), name="meta-validation-rules"),
+    # What the patient app reads on launch: versions, feature switches (Phase 4).
+    re_path(r"^app/config/?$", AppConfigView.as_view(), name="app-config"),
     re_path(r"^meta/countries/?$", CountryListView.as_view(), name="meta-countries"),
     re_path(r"^meta/admin-areas/?$", AdminAreaListView.as_view(), name="meta-admin-areas"),
     # The guideline safety net's platform table, with sources (Phase 3, P5).
@@ -354,6 +377,9 @@ core_urlpatterns = [
     # that differ by a single segment read the same at a glance, and these are
     # two different people's endpoints with two different permission classes.
     re_path(r"^my-profile/?$", MyProfileView.as_view(), name="my-profile"),
+    # Her per-purpose consents (Phase 4, D22) -- before and after enrolment.
+    re_path(r"^my-consents/?$", MyConsentListView.as_view(), name="my-consents"),
+    re_path(r"^my-consents/(?P<purpose>[a-z_]+)/?$", MyConsentDetailView.as_view(), name="my-consent-detail"),
     re_path(r"^hospitals/?$", HospitalDirectoryView.as_view(), name="hospital-directory"),
     re_path(
         r"^my-requests/?$",
@@ -396,6 +422,16 @@ core_urlpatterns = [
         r"^patients/(?P<patient_id>[0-9a-f-]{36})/?$",
         PatientDetailView.as_view(),
         name="patient-detail",
+    ),
+    re_path(
+        r"^patients/(?P<patient_id>[0-9a-f-]{36})/consents/?$",
+        PatientConsentListView.as_view(),
+        name="patient-consents",
+    ),
+    re_path(
+        r"^patients/(?P<patient_id>[0-9a-f-]{36})/consents/history/?$",
+        PatientConsentHistoryView.as_view(),
+        name="patient-consent-history",
     ),
     re_path(
         r"^patients/(?P<patient_id>[0-9a-f-]{36})/ai-summary/?$",

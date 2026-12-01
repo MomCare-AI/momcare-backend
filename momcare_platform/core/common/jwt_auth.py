@@ -23,6 +23,9 @@ Django admin is their surface, and it carries its own bypass already
 
 from __future__ import annotations
 
+import uuid
+from datetime import timedelta
+
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -30,6 +33,10 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from momcare_platform.core.common.rls import bypass_rls, set_current_organization
 
 ORG_CLAIM = "org_id"
+# The sign-in session (refresh-token family) a token belongs to (Phase 4). See
+# core/users/sessions.py. Copied from the refresh token onto every access token
+# it mints, so a revoked session's access tokens stop working too.
+SESSION_CLAIM = "sid"
 
 
 class TenantAwareJWTAuthentication(JWTAuthentication):
@@ -54,12 +61,56 @@ class TenantAwareJWTAuthentication(JWTAuthentication):
             raise AuthenticationFailed({**error, "code": "organization_access_denied"})
         return user
 
+    def authenticate(self, request):
+        result = super().authenticate(request)
+        if result is None:
+            return None
+        _user, validated_token = result
+        # A signed-out session's access tokens die with it (Phase 4): "sign out
+        # everywhere" that left a stolen access token working for its last hour
+        # would not be what it says. One primary-key read per request, against
+        # a table with no RLS (see AuthSession). A token minted before sessions
+        # existed carries no claim and is left to expire on its own.
+        session_id = validated_token.get(SESSION_CLAIM)
+        if session_id:
+            from django.apps import apps  # noqa: PLC0415
 
-def issue_tokens_for(user) -> RefreshToken:
+            auth_session = apps.get_model("users", "AuthSession")
+            # Fail closed: no such session (or a malformed id) is treated as revoked.
+            rows = (
+                list(auth_session.objects.filter(pk=session_id).values_list("revoked_at", flat=True)[:1])
+                if _is_uuid(session_id)
+                else []
+            )
+            if not rows or rows[0] is not None:
+                raise AuthenticationFailed(
+                    {"detail": "This session has been signed out. Sign in again.", "code": "session_revoked"},
+                )
+        return result
+
+
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        return False
+    return True
+
+
+def issue_tokens_for(user, *, session_id=None, lifetime: timedelta | None = None) -> RefreshToken:
     """The one place a refresh/access pair is minted, so the org claim is
     never something a caller remembers to add — it is simply part of issuing
-    a token at all."""
+    a token at all.
+
+    ``session_id`` stamps the sign-in session (Phase 4) and ``lifetime``
+    overrides the refresh token's default 7 days (the mobile app's 30). Both
+    are set by core/users/sessions.py, which is the only caller that passes
+    them."""
     refresh = RefreshToken.for_user(user)
     if user.organization_id:
         refresh[ORG_CLAIM] = str(user.organization_id)
+    if session_id is not None:
+        refresh[SESSION_CLAIM] = str(session_id)
+    if lifetime is not None:
+        refresh.set_exp(lifetime=lifetime)
     return refresh

@@ -1,0 +1,196 @@
+"""Per-purpose consent (Phase 4, decision D22).
+
+``has_consent(subject, purpose)`` is the one check later phases call before
+acting -- family alert emails (Phase 7), document storage (Phase 6), the NGO
+band programme (Phase 10), emergency location sharing (Phase 10B). A feature
+stays off without a granted consent: no row, or a withdrawn one, is "no".
+
+``record_consent()`` is the one writer, used by her app and by hospital staff
+alike, and every change it makes appends a ``PatientConsentEvent``.
+"""
+
+from __future__ import annotations
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.patients.models import (
+    CONSENT_GRANTED,
+    CONSENT_PURPOSE_CHOICES,
+    Patient,
+    PatientConsent,
+    PatientConsentEvent,
+)
+
+PURPOSES = [code for code, _ in CONSENT_PURPOSE_CHOICES]
+PURPOSE_LABELS = dict(CONSENT_PURPOSE_CHOICES)
+
+
+def text_versions(purpose: str) -> list[str]:
+    return list(settings.MOMCARE_CONSENT_TEXT_VERSIONS.get(purpose) or [])
+
+
+def current_text_version(purpose: str) -> str:
+    versions = text_versions(purpose)
+    return versions[-1] if versions else ""
+
+
+def _subject_filter(subject) -> Q:
+    """Rows that belong to this woman, whichever key they were recorded under:
+    her account, her clinical record, or both."""
+    if isinstance(subject, Patient):
+        condition = Q(patient=subject)
+        if subject.user_id:
+            condition |= Q(user_id=subject.user_id)
+        return condition
+    # A user account: her own rows, and any recorded against the clinical
+    # record linked to her account.
+    return Q(user=subject) | Q(patient__user=subject)
+
+
+def consents_for(subject):
+    """Every consent row of this woman. Read under ``bypass_rls`` because a
+    pre-enrolment row belongs to no hospital yet (organization null) and is
+    invisible to every tenant session; the filter on her own identity is what
+    scopes it. Callers return only her own data to her, or to staff who
+    already reached her record through tenant scoping."""
+    with bypass_rls():
+        return list(
+            PatientConsent.objects.filter(_subject_filter(subject))
+            .select_related("recorded_by__role")
+            .order_by("-changed_at")
+        )
+
+
+def current_state(subject) -> dict[str, PatientConsent | None]:
+    """purpose -> her latest consent row (None when never recorded). Where two
+    rows exist for one purpose (her account's and her record's, before they
+    were linked), the most recent change wins."""
+    state: dict[str, PatientConsent | None] = dict.fromkeys(PURPOSES)
+    for row in consents_for(subject):  # newest first
+        if state.get(row.purpose) is None:
+            state[row.purpose] = row
+    return state
+
+
+def has_consent(subject, purpose: str) -> bool:
+    """True only when her latest answer for ``purpose`` is "granted".
+
+    ``subject`` is her ``User`` account or her ``Patient`` record. A purpose
+    not in D22's list is a programming error, not a "no", so it raises."""
+    if purpose not in PURPOSES:
+        raise ValueError(f"Unknown consent purpose: {purpose!r}")
+    if subject is None:
+        return False
+    row = current_state(subject)[purpose]
+    return row is not None and row.status == CONSENT_GRANTED
+
+
+@transaction.atomic
+def record_consent(
+    *,
+    purpose: str,
+    status: str,
+    recorded_by,
+    recorded_via: str,
+    patient: Patient | None = None,
+    user=None,
+    text_version: str = "",
+    note: str = "",
+) -> tuple[PatientConsent, bool]:
+    """Set her answer for one purpose. Returns ``(row, changed)``.
+
+    Recording the same status and text version again changes nothing and adds
+    no history: the history is of *changes*. A new text version with the same
+    status is a change (she agreed to new wording).
+
+    Staff pass ``patient`` (and her linked account comes with it); her app
+    passes ``user`` (and her clinical record, if she has one, comes with it).
+    """
+    if purpose not in PURPOSES:
+        raise ValueError(f"Unknown consent purpose: {purpose!r}")
+    if patient is None and user is None:
+        raise ValueError("A consent needs a patient or a user.")
+    text_version = text_version or current_text_version(purpose)
+
+    # Bypass: the row may be a pre-enrolment one (no hospital, invisible to a
+    # tenant session), and the lookup is keyed on her own identity.
+    with bypass_rls():
+        if patient is not None and user is None and patient.user_id:
+            user = patient.user
+        if patient is None and user is not None:
+            patient = Patient.objects.filter(user=user).first()
+        organization_id = patient.organization_id if patient is not None else None
+
+        keys = Q()
+        if patient is not None:
+            keys |= Q(patient=patient)
+        if user is not None:
+            keys |= Q(user=user)
+        rows = list(PatientConsent.objects.select_for_update().filter(keys, purpose=purpose).order_by("-changed_at"))
+        row = rows[0] if rows else None
+        now = timezone.now()
+        if row is None:
+            row = PatientConsent(purpose=purpose)
+            previous_status = ""
+        else:
+            previous_status = row.status
+            if row.status == status and row.text_version == text_version:
+                return row, False
+        row.status = status
+        row.text_version = text_version
+        row.changed_at = now
+        row.recorded_by = recorded_by
+        row.recorded_via = recorded_via
+        # Fill in a missing key, never overwrite one (a row linked to another
+        # record would be a data error, not something to paper over).
+        if row.patient_id is None and patient is not None and not _taken(PatientConsent, "patient", patient, purpose):
+            row.patient = patient
+        if row.user_id is None and user is not None and not _taken(PatientConsent, "user", user, purpose):
+            row.user = user
+        if row.patient_id is not None:
+            row.organization_id = organization_id or row.organization_id
+        row.save()
+        PatientConsentEvent.objects.create(
+            consent=row,
+            organization_id=row.organization_id,
+            purpose=purpose,
+            status=status,
+            previous_status=previous_status,
+            text_version=text_version,
+            recorded_by=recorded_by,
+            recorded_via=recorded_via,
+            note=note,
+            created_at=now,
+        )
+    return row, True
+
+
+def _taken(model, field: str, value, purpose: str) -> bool:
+    return model.objects.filter(**{field: value, "purpose": purpose}).exists()
+
+
+def link_user_consents_to_patient(patient: Patient) -> int:
+    """She was just onboarded: consents she gave in the app before she had a
+    hospital now belong to her clinical record and her hospital, so the
+    hospital can see them. Called from ``onboard_from_join_request`` inside
+    its transaction. Returns how many rows were linked.
+
+    A purpose for which her record already has its own row is left as it is;
+    ``current_state()`` reads both and the newest answer wins."""
+    if not patient.user_id:
+        return 0
+    linked = 0
+    with bypass_rls():
+        for row in PatientConsent.objects.select_for_update().filter(user_id=patient.user_id, patient__isnull=True):
+            if PatientConsent.objects.filter(patient=patient, purpose=row.purpose).exists():
+                continue
+            row.patient = patient
+            row.organization_id = patient.organization_id
+            row.save(update_fields=["patient", "organization", "updated_at"])
+            row.events.filter(organization__isnull=True).update(organization_id=patient.organization_id)
+            linked += 1
+    return linked

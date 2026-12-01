@@ -52,6 +52,9 @@ STAFF_ME_KEYS = {
     "is_email_verified",
     "requires_password_reset",
     "created_at",
+    # Phase 4: her (or his) language preference, en/ur -- one key added on
+    # purpose for every role; nothing patient-specific.
+    "language",
 }
 
 

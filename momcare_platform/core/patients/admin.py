@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from momcare_platform.core.patients.models import Patient, Pregnancy
+from momcare_platform.core.patients.models import Patient, PatientConsent, PatientConsentEvent, Pregnancy
 
 
 class PregnancyInline(admin.TabularInline):
@@ -61,3 +61,29 @@ class PregnancyAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+class _ReadOnlyAdmin(admin.ModelAdmin):
+    """Consents change only through record_consent(), which writes the history
+    row too; an admin edit would change the answer with no history."""
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PatientConsent)
+class PatientConsentAdmin(_ReadOnlyAdmin):
+    list_display = ["purpose", "status", "patient", "user", "organization", "text_version", "changed_at"]
+    list_filter = ["purpose", "status", "recorded_via"]
+
+
+@admin.register(PatientConsentEvent)
+class PatientConsentEventAdmin(_ReadOnlyAdmin):
+    list_display = ["purpose", "previous_status", "status", "organization", "recorded_via", "created_at"]
+    list_filter = ["purpose", "status", "recorded_via"]

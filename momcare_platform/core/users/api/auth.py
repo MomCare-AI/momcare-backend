@@ -3,6 +3,7 @@ from typing import ClassVar
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth.tokens import default_token_generator
+from django.db import transaction
 from django.utils.decorators import method_decorator
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -16,12 +17,13 @@ from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.settings import api_settings as simplejwt_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from momcare_platform.core.common.jwt_auth import issue_tokens_for
+from momcare_platform.core.common.links import mobile_app_link
 from momcare_platform.core.common.mail import send_application_received, send_email_otp, send_password_reset
 from momcare_platform.core.common.permissions import user_role_code
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.throttling import AUTH_THROTTLES, LoginFailureLimiter
 from momcare_platform.core.patients import profile as patient_profile
+from momcare_platform.core.users import sessions as auth_sessions
 from momcare_platform.core.users.api.serializers import (
     ForgotPasswordSerializer,
     PasswordChangeSerializer,
@@ -29,9 +31,10 @@ from momcare_platform.core.users.api.serializers import (
     RegisterSerializer,
     ResetPasswordSerializer,
     UserMeSerializer,
+    UserPreferencesSerializer,
     VerifyResetTokenSerializer,
 )
-from momcare_platform.core.users.models import User
+from momcare_platform.core.users.models import AuthSession, User
 
 REFRESH_COOKIE = settings.REFRESH_COOKIE_NAME
 COOKIE_MAX_AGE = 7 * 24 * 60 * 60  # 7 days, matches JWT REFRESH_TOKEN_LIFETIME
@@ -214,15 +217,28 @@ class LoginView(APIView):
         if gate is not None:
             return Response(gate, status=status.HTTP_403_FORBIDDEN)
 
-        refresh = issue_tokens_for(user)
-        response = Response(
-            {
-                "access": str(refresh.access_token),
-                "user": UserMeSerializer(user).data,
-            }
-        )
-        _set_refresh_cookie(response, str(refresh))
-        return response
+        return _signed_in_response(request, user, {})
+
+
+def _signed_in_response(request, user, extra: dict) -> Response:
+    """Start a session and deliver its first tokens -- the end of every sign-in.
+
+    Web (no ``X-Client-Type: mobile``): exactly the response it always was,
+    the access token in the body and the refresh token in the HttpOnly cookie.
+    Mobile: both tokens in the body and no cookie (proposal P6). The header
+    changes how the tokens travel, never what the account may do.
+    """
+    client_type = auth_sessions.client_type_for(request)
+    _session, refresh = auth_sessions.start_session(user, request, client_type)
+    body = {**extra, "access": str(refresh.access_token)}
+    if client_type == AuthSession.CLIENT_MOBILE:
+        body["refresh"] = str(refresh)
+        body["user"] = UserMeSerializer(user).data
+        return Response(body)
+    body["user"] = UserMeSerializer(user).data
+    response = Response(body)
+    _set_refresh_cookie(response, str(refresh))
+    return response
 
 
 class RefreshView(APIView):
@@ -235,22 +251,45 @@ class RefreshView(APIView):
     token's whole 7-day life, not just the access token's 1 hour. Re-reading
     the user's *current* organization here instead means a reassignment
     self-heals at the very next refresh.
+
+    Phase 4: the token arrives in the cookie (web) or as ``{"refresh": ...}``
+    in the body (``X-Client-Type: mobile``), and every refresh token belongs to
+    a session (``AuthSession``). A genuine token that is not its session's
+    current one has been used before, and ends the session (replay detection).
+
+    The replay path must *keep* the revocation it writes while answering
+    with an error, and DRF's exception handler marks the request transaction
+    for rollback; ``_refuse`` answers the same way and clears that mark.
     """
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
 
     def post(self, request):
-        raw = request.COOKIES.get(REFRESH_COOKIE)
-        if not raw:
-            return Response(
-                {"detail": "Refresh token cookie missing."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        client_type = auth_sessions.client_type_for(request)
+        if client_type == AuthSession.CLIENT_MOBILE:
+            raw = request.data.get("refresh") if hasattr(request.data, "get") else None
+            if not raw or not isinstance(raw, str):
+                return Response(
+                    {"detail": 'Refresh token missing: send it as {"refresh": "..."}.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            raw = request.COOKIES.get(REFRESH_COOKIE)
+            if not raw:
+                return Response(
+                    {"detail": "Refresh token cookie missing."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         try:
-            old_refresh = RefreshToken(raw)
+            old_refresh = RefreshToken(raw)  # type: ignore[arg-type]
         except TokenError as exc:
+            # Refused -- most often because it was already rotated away. If it
+            # is a genuine token of a still-live session, that is a replay and
+            # the session ends here, before the usual answer goes back.
+            if auth_sessions.handle_possible_replay(raw):
+                return self._refuse(exc.args[0])
             raise InvalidToken(exc.args[0]) from exc
 
         user_id = old_refresh[simplejwt_settings.USER_ID_CLAIM]
@@ -266,13 +305,19 @@ class RefreshView(APIView):
         # so a suspension took up to the refresh token's 7-day life to bite.
         with bypass_rls():
             gate = _tenant_access_error(user)
+        session_id = auth_sessions.session_id_from(old_refresh)
         if gate is not None:
             try:
                 old_refresh.blacklist()
             except AttributeError, TokenError:
                 pass
+            if session_id:
+                session = AuthSession.objects.filter(pk=session_id, user=user).first()
+                if session is not None:
+                    auth_sessions.revoke(session, AuthSession.REVOKED_ORG_ACCESS)
             response = Response(gate, status=status.HTTP_403_FORBIDDEN)
-            response.delete_cookie(REFRESH_COOKIE, **_cookie_attrs())
+            if client_type == AuthSession.CLIENT_WEB:
+                response.delete_cookie(REFRESH_COOKIE, **_cookie_attrs())
             return response
 
         # SIMPLE_JWT above hardcodes rotation on, with no env override — so
@@ -280,31 +325,91 @@ class RefreshView(APIView):
         # token path here. Handling one only speculatively, with no way to
         # actually exercise it, is exactly the kind of untested branch worth
         # not carrying.
-        try:
-            old_refresh.blacklist()
-        except AttributeError:
-            pass
-        new_refresh = issue_tokens_for(user)
+        refused: str | None = None
+        new_refresh: RefreshToken | None = None
+        if session_id:
+            session = AuthSession.objects.select_for_update().filter(pk=session_id, user=user).first()
+            if session is None or session.revoked_at is not None:
+                refused = "This session has been signed out. Sign in again."
+            elif old_refresh[simplejwt_settings.JTI_CLAIM] != session.current_jti:
+                # Genuine, unexpired, not blacklisted -- and still not the
+                # current token. Rotation blacklists the old one, so this
+                # is the case where that did not happen (or a concurrent
+                # refresh raced it). Either way the family is compromised.
+                auth_sessions.revoke(session, AuthSession.REVOKED_REPLAY)
+                refused = "This refresh token was already used, so its session has been signed out."
+            elif session.client_type != client_type:
+                # A web cookie's token may not be turned into a 30-day
+                # mobile one by changing a header, nor the reverse.
+                refused = "This token belongs to a different kind of client."
+            else:
+                try:
+                    old_refresh.blacklist()
+                except AttributeError:
+                    pass
+                app_version = request.data.get("app_version") if hasattr(request.data, "get") else ""
+                new_refresh = auth_sessions.rotate(session, user, app_version=str(app_version or ""))
+        else:
+            # Issued before sessions existed (Phase 4 deploy). Accepted
+            # once, the same as before, and its replacement starts a session.
+            try:
+                old_refresh.blacklist()
+            except AttributeError:
+                pass
+            _session, new_refresh = auth_sessions.start_session(user, request, client_type)
+        if refused is not None or new_refresh is None:
+            return self._refuse(refused or "Token is invalid")
+
+        if client_type == AuthSession.CLIENT_MOBILE:
+            return Response({"access": str(new_refresh.access_token), "refresh": str(new_refresh)})
         response = Response({"access": str(new_refresh.access_token)})
         _set_refresh_cookie(response, str(new_refresh))
         return response
 
+    def _refuse(self, message: str) -> Response:
+        """The same answer as raising ``InvalidToken(message)`` -- built by the
+        same handler -- but the revocation this request just wrote is kept:
+        the handler marks the request transaction for rollback, and this
+        clears the mark (nothing failed in the database; the refusal is ours)."""
+        response = self.handle_exception(InvalidToken(message))
+        transaction.set_rollback(False)
+        return response
+
 
 class LogoutView(APIView):
-    """Blacklist the refresh token and clear the cookie."""
+    """Blacklist the refresh token, end its session, and clear the cookie.
+
+    Web reads the token from the cookie; mobile (``X-Client-Type: mobile``)
+    sends ``{"refresh": ...}``. Either way the session of the access token
+    used for this call ends too, so a client that lost its refresh token can
+    still sign out properly.
+    """
 
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        raw = request.COOKIES.get(REFRESH_COOKIE)
-        if raw:
-            try:
-                RefreshToken(raw).blacklist()
-            except TokenError:
-                pass  # Already invalid — still clear the cookie
+        client_type = auth_sessions.client_type_for(request)
+        if client_type == AuthSession.CLIENT_MOBILE:
+            raw = request.data.get("refresh") if hasattr(request.data, "get") else None
+        else:
+            raw = request.COOKIES.get(REFRESH_COOKIE)
+        if raw and isinstance(raw, str):
+            if client_type == AuthSession.CLIENT_WEB:
+                try:
+                    RefreshToken(raw).blacklist()  # type: ignore[arg-type]
+                except TokenError:
+                    pass  # Already invalid — still clear the cookie
+            auth_sessions.revoke_by_refresh_token(raw, request.user, AuthSession.REVOKED_LOGOUT)
+
+        current = auth_sessions.session_id_from(request.auth)
+        if current:
+            session = AuthSession.objects.filter(pk=current, user=request.user).first()
+            if session is not None:
+                auth_sessions.revoke(session, AuthSession.REVOKED_LOGOUT)
 
         response = Response({"detail": "Logged out."}, status=status.HTTP_200_OK)
-        response.delete_cookie(REFRESH_COOKIE, **_cookie_attrs())
+        if client_type == AuthSession.CLIENT_WEB:
+            response.delete_cookie(REFRESH_COOKIE, **_cookie_attrs())
         return response
 
 
@@ -321,12 +426,28 @@ def _own_patient_ids(user) -> dict:
 
 
 class MeView(APIView):
-    """Return the authenticated user's profile."""
+    """Return the authenticated user's profile; PATCH changes her preferences.
+
+    Only ``language`` (en/ur) can be changed here (Phase 4). Names, phone and
+    address have their own endpoints with their own rules (staff profile, a
+    patient's My Profile), and a second way to edit them would be a second
+    place to get those rules wrong.
+    """
 
     permission_classes = [IsAuthenticated]
 
+    def patch(self, request):
+        serializer = UserPreferencesSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return self.get(request)
+
     def get(self, request):
         data = dict(UserMeSerializer(request.user).data)
+        # en / ur (Phase 4), changed with PATCH. Added here rather than to
+        # UserMeSerializer so the login response, which the live portal
+        # parses, stays exactly as it was.
+        data["language"] = request.user.language or "en"
         if user_role_code(request.user) == settings.ROLE_PATIENT:
             # A patient has no patient list to find her own ids in, and every URL she may
             # call (her care plan, her readings...) is built from them. ONLY a patient
@@ -385,6 +506,7 @@ class PasswordChangeView(APIView):
         user.save(update_fields=["password"])
 
         _revoke_outstanding_refresh_tokens(user)
+        auth_sessions.revoke_all(user, AuthSession.REVOKED_PASSWORD)
 
         response = Response(
             {"detail": "Your password has been changed. Please sign in again."},
@@ -422,9 +544,18 @@ class ForgotPasswordView(APIView):
         if user is not None:
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
+            # A patient has no web portal: her link opens the app (Phase 4),
+            # with the web page kept as a fallback for a mail client that will
+            # not open a custom-scheme link. Staff keep the web link only.
+            app_url = (
+                mobile_app_link("reset-password", uid=uid, token=token)
+                if user.role_code == settings.ROLE_PATIENT
+                else None
+            )
             send_password_reset(
                 user,
                 f"{settings.FRONTEND_URL.rstrip('/')}/reset-password/{uid}/{token}",
+                app_url=app_url,
             )
 
         return Response(
@@ -470,6 +601,7 @@ class ResetPasswordView(APIView):
         # password invalidates the token that produced this link, but not the
         # refresh tokens issued before it.
         _revoke_outstanding_refresh_tokens(user)
+        auth_sessions.revoke_all(user, AuthSession.REVOKED_PASSWORD)
 
         return Response(
             {"detail": "Your password has been set. You can now sign in."},
@@ -584,16 +716,11 @@ class VerifyPatientEmailView(APIView):
             user.is_email_verified = True
             user.save(update_fields=["is_email_verified", "updated_at"])
 
-        refresh = issue_tokens_for(user)
-        response = Response(
-            {
-                "detail": "Email confirmed. Choose a hospital to request care from.",
-                "access": str(refresh.access_token),
-                "user": UserMeSerializer(user).data,
-            },
+        return _signed_in_response(
+            request,
+            user,
+            {"detail": "Email confirmed. Choose a hospital to request care from."},
         )
-        _set_refresh_cookie(response, str(refresh))
-        return response
 
 
 class ResendPatientVerificationView(APIView):

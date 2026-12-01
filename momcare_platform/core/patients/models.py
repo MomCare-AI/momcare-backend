@@ -612,3 +612,151 @@ class PatientJoinRequest(UUIDPrimaryKeyModel, TimeStampedModel):
     @property
     def is_pending(self) -> bool:
         return self.status == self.STATUS_PENDING
+
+
+# ── Per-purpose consent (Phase 4, decision D22) ──────────────────────────────
+
+CONSENT_FAMILY_ALERTS = "family_alerts"
+CONSENT_NGO_BAND_PROGRAMME = "ngo_band_programme"
+CONSENT_EMERGENCY_LOCATION = "emergency_location"
+CONSENT_DOCUMENT_STORAGE = "document_storage"
+CONSENT_PURPOSE_CHOICES = [
+    (CONSENT_FAMILY_ALERTS, "Email alerts to her family members"),
+    (CONSENT_NGO_BAND_PROGRAMME, "NGO health-band programme"),
+    (CONSENT_EMERGENCY_LOCATION, "Share her location in an emergency"),
+    (CONSENT_DOCUMENT_STORAGE, "Store her documents"),
+]
+
+CONSENT_GRANTED = "granted"
+CONSENT_WITHDRAWN = "withdrawn"
+CONSENT_STATUS_CHOICES = [(CONSENT_GRANTED, "Granted"), (CONSENT_WITHDRAWN, "Withdrawn")]
+
+CONSENT_VIA_PATIENT_APP = "patient_app"
+CONSENT_VIA_STAFF = "staff"
+CONSENT_VIA_CHOICES = [(CONSENT_VIA_PATIENT_APP, "Patient, in the app"), (CONSENT_VIA_STAFF, "Hospital staff")]
+
+
+class PatientConsent(UUIDPrimaryKeyModel, TimeStampedModel):
+    """Her current answer for one purpose (D22). The history is
+    ``PatientConsentEvent``; this row is only the latest state, kept so
+    ``has_consent()`` is one indexed read.
+
+    Keyed on her *account* (``user``), her *clinical record* (``patient``), or
+    both. A woman who has signed up in the app but is not yet any hospital's
+    patient can already consent -- the NGO band programme is open to her before
+    enrolment (D18) -- so a row may exist with ``user`` only and no hospital.
+    When a hospital onboards her (``onboard_from_join_request``) those rows are
+    linked to the new Patient and take its hospital, which is when the
+    hospital starts to see them. A patient a hospital registered without an
+    app account has ``patient`` only.
+
+    Tenancy: ``organization`` is the patient's hospital (null before
+    enrolment). RLS on ``organization_id`` like every tenant table, so a
+    pre-enrolment row is visible to no hospital at all; only her own
+    self-service views (which filter on ``user`` under ``bypass_rls``, like
+    ``PatientSelfView``) and ``has_consent()`` read it.
+
+    The general enrolment consent stays ``Patient.consent_date``.
+    """
+
+    organization = models.ForeignKey(
+        "organization.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="patient_consents",
+    )
+    patient = models.ForeignKey(
+        Patient,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="consents",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="patient_consents",
+    )
+    purpose = models.CharField(max_length=30, choices=CONSENT_PURPOSE_CHOICES)
+    status = models.CharField(max_length=10, choices=CONSENT_STATUS_CHOICES)
+    # Which wording she was shown (settings.MOMCARE_CONSENT_TEXT_VERSIONS).
+    text_version = models.CharField(max_length=32)
+    changed_at = models.DateTimeField(default=timezone.now)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    recorded_via = models.CharField(max_length=15, choices=CONSENT_VIA_CHOICES)
+
+    class Meta:
+        ordering = ["purpose"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(patient__isnull=False) | models.Q(user__isnull=False),
+                name="patient_consent_has_subject",
+            ),
+            # A row with a clinical record always carries that record's hospital.
+            models.CheckConstraint(
+                condition=models.Q(patient__isnull=True) | models.Q(organization__isnull=False),
+                name="patient_consent_patient_has_organization",
+            ),
+            models.UniqueConstraint(
+                fields=["patient", "purpose"],
+                condition=models.Q(patient__isnull=False),
+                name="unique_consent_per_patient_purpose",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "purpose"],
+                condition=models.Q(user__isnull=False),
+                name="unique_consent_per_user_purpose",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.purpose}: {self.status}"
+
+
+class PatientConsentEvent(UUIDPrimaryKeyModel):
+    """One change to one consent: append-only, never edited or deleted.
+
+    Carries its own copy of what changed (purpose, status, text version, who,
+    how) so the history reads correctly on its own, and its own
+    ``organization`` for RLS (filled in when a pre-enrolment consent is linked
+    to her hospital, like the consent row itself)."""
+
+    consent = models.ForeignKey(PatientConsent, on_delete=models.PROTECT, related_name="events")
+    organization = models.ForeignKey(
+        "organization.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="patient_consent_events",
+    )
+    purpose = models.CharField(max_length=30, choices=CONSENT_PURPOSE_CHOICES)
+    status = models.CharField(max_length=10, choices=CONSENT_STATUS_CHOICES)
+    previous_status = models.CharField(max_length=10, choices=CONSENT_STATUS_CHOICES, blank=True)
+    text_version = models.CharField(max_length=32)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    recorded_via = models.CharField(max_length=15, choices=CONSENT_VIA_CHOICES)
+    # Optional free text from staff ("signed paper form at booking visit").
+    note = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["consent", "-created_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.purpose}: {self.previous_status or '-'} -> {self.status}"

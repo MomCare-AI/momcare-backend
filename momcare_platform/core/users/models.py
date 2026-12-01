@@ -231,3 +231,81 @@ class EmailVerificationCode(UUIDPrimaryKeyModel, TimeStampedModel):
             row.consumed_at = timezone.now()
         row.save(update_fields=["attempts", "consumed_at"])
         return correct
+
+
+class AuthSession(UUIDPrimaryKeyModel):
+    """One signed-in device: a refresh-token *family* (Phase 4, proposal P6).
+
+    Login starts a family; every refresh rotates its token and keeps the
+    family. The family's id travels in every token it issues (the ``sid``
+    claim), and ``current_jti`` names the one refresh token of the family that
+    may still be used. A signed, unexpired refresh token of this family whose
+    jti is *not* the current one has already been rotated away -- presenting it
+    again is a replay (RFC 9700 section 4.14.2), and ends the whole session,
+    because one of the two parties holding it is not the owner and the server
+    cannot tell which.
+
+    Not tenant data and not under RLS: a session is keyed by the user, holds
+    no clinical content, and is read before anyone's hospital is known (the
+    refresh call). Every endpoint filters it to ``user=request.user``; see
+    core/users/api/sessions.py. Never deleted: a revoked session is the record
+    of when and why a device was signed out.
+    """
+
+    CLIENT_WEB = "web"
+    CLIENT_MOBILE = "mobile"
+    CLIENT_CHOICES = [(CLIENT_WEB, "Web"), (CLIENT_MOBILE, "Mobile")]
+
+    PLATFORM_ANDROID = "android"
+    PLATFORM_IOS = "ios"
+    PLATFORM_WEB = "web"
+    PLATFORM_OTHER = "other"
+    PLATFORM_CHOICES = [
+        (PLATFORM_ANDROID, "Android"),
+        (PLATFORM_IOS, "iOS"),
+        (PLATFORM_WEB, "Web"),
+        (PLATFORM_OTHER, "Other"),
+    ]
+
+    REVOKED_LOGOUT = "logout"
+    REVOKED_BY_USER = "revoked_by_user"
+    REVOKED_ALL = "signed_out_everywhere"
+    REVOKED_PASSWORD = "password_changed"
+    REVOKED_REPLAY = "refresh_token_replayed"
+    REVOKED_ORG_ACCESS = "organization_access_denied"
+    REVOKED_CHOICES = [
+        (REVOKED_LOGOUT, "Signed out"),
+        (REVOKED_BY_USER, "Signed out from another device"),
+        (REVOKED_ALL, "Signed out everywhere"),
+        (REVOKED_PASSWORD, "Password changed or reset"),
+        (REVOKED_REPLAY, "Refresh token used twice"),
+        (REVOKED_ORG_ACCESS, "Hospital access withdrawn"),
+    ]
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="auth_sessions")
+    client_type = models.CharField(max_length=10, choices=CLIENT_CHOICES)
+    device_name = models.CharField(max_length=100, blank=True)
+    platform = models.CharField(max_length=10, choices=PLATFORM_CHOICES, blank=True)
+    app_version = models.CharField(max_length=20, blank=True)
+    # The browser's own description of itself, for a web session's "which
+    # device is this" -- truncated, and nothing else about the request is kept
+    # (no IP address: it is personal data the list does not need).
+    user_agent = models.CharField(max_length=255, blank=True)
+    current_jti = models.CharField(max_length=255)
+    rotation_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoked_reason = models.CharField(max_length=30, choices=REVOKED_CHOICES, blank=True)
+
+    class Meta:
+        ordering = ["-last_used_at"]
+        indexes = [models.Index(fields=["user", "revoked_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} {self.client_type} {self.device_name or self.platform}".strip()
+
+    @property
+    def is_active(self) -> bool:
+        return self.revoked_at is None and self.expires_at > timezone.now()

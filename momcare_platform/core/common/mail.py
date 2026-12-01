@@ -29,6 +29,8 @@ from enum import StrEnum
 from django.conf import settings
 from django.core.mail import send_mail
 
+from momcare_platform.core.common.links import mobile_app_link
+
 logger = logging.getLogger(__name__)
 
 # From settings, not hardcoded. It was momcare.pk — a domain this project does
@@ -205,22 +207,33 @@ def send_staff_invitation(user, invite_url: str, organization) -> EmailOutcome:
     )
 
 
-def send_password_reset(user, reset_url: str) -> EmailOutcome:
+def send_password_reset(user, reset_url: str, app_url: str | None = None) -> EmailOutcome:
     """The link that lets somebody back into their own account.
 
     Sent to an address that may not belong to the person who asked — anyone can
     type an email into a reset form — so it says what to do if the request was
     not theirs, and names no detail about the account beyond the address it
     arrived at.
+
+    ``app_url`` (patients, Phase 4) opens the MomCare app; the web link stays
+    underneath because some mail clients will not open a custom-scheme link.
     """
+    if app_url:
+        links = (
+            "Open this link on your phone to choose a new one in the MomCare app:\n\n"
+            f"{app_url}\n\n"
+            "If that link does not open the app, use this one instead:\n\n"
+            f"{reset_url}\n\n"
+        )
+    else:
+        links = f"Open the link below to choose a new one:\n\n{reset_url}\n\n"
     return _send(
         subject="Reset your MomCare password",
         body=(
             f"Hello {user.first_name or 'there'},\n\n"
             "Someone asked to reset the password for the MomCare account using "
             "this email address.\n\n"
-            "Open the link below to choose a new one:\n\n"
-            f"{reset_url}\n\n"
+            f"{links}"
             "The link works once and expires in one hour.\n\n"
             "If this was not you, no action is needed — your password has not "
             "changed and this link can be ignored. If you receive these "
@@ -234,7 +247,12 @@ def send_password_reset(user, reset_url: str) -> EmailOutcome:
 def send_email_otp(user, code: str) -> EmailOutcome:
     """The six-digit code that proves a self-registered patient controls the
     address she signed up with. See ``core.users.models.EmailVerificationCode``
-    for how the code itself is generated, hashed and expired."""
+    for how the code itself is generated, hashed and expired.
+
+    Phase 4: the message also carries an app link that opens the app with the
+    code filled in. The code alone still works -- the link is a shortcut."""
+    app_url = mobile_app_link("verify-email", email=user.email, code=code)
+    shortcut = f"Or open this link on your phone to confirm in the MomCare app:\n\n{app_url}\n\n" if app_url else ""
     return _send(
         subject="Confirm your MomCare account",
         body=(
@@ -242,6 +260,7 @@ def send_email_otp(user, code: str) -> EmailOutcome:
             "Use this code to confirm your email address and finish creating "
             "your MomCare account:\n\n"
             f"    {code}\n\n"
+            f"{shortcut}"
             "It expires in 15 minutes. If you did not try to create an "
             f"account, no action is needed — contact {SUPPORT_EMAIL} if you "
             "receive these repeatedly.\n\n"

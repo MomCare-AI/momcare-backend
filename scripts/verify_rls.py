@@ -248,6 +248,47 @@ def main() -> int:
                         new_max=150,
                         reason="verify",
                     )
+
+                # Phase 4 (D22): one consent + one history row per hospital, and
+                # one pre-enrolment consent (her account only, no hospital) that
+                # no hospital session may see.
+                from momcare_platform.core.patients.models import (  # noqa: PLC0415
+                    PatientConsent,
+                    PatientConsentEvent,
+                )
+
+                for org_id in (ours, theirs):
+                    consent = PatientConsent.objects.create(
+                        organization_id=org_id,
+                        patient=Patient.objects.get(organization_id=org_id),
+                        purpose="family_alerts",
+                        status="granted",
+                        text_version="2026-12-01",
+                        recorded_via="staff",
+                    )
+                    PatientConsentEvent.objects.create(
+                        consent=consent,
+                        organization_id=org_id,
+                        purpose="family_alerts",
+                        status="granted",
+                        text_version="2026-12-01",
+                        recorded_via="staff",
+                    )
+                unenrolled = User.objects.create_user(email="unenrolled@rls-verify.test", password=PASSWORD)
+                pre_enrolment = PatientConsent.objects.create(
+                    user=unenrolled,
+                    purpose="ngo_band_programme",
+                    status="granted",
+                    text_version="2026-12-01",
+                    recorded_via="patient_app",
+                )
+                PatientConsentEvent.objects.create(
+                    consent=pre_enrolment,
+                    purpose="ngo_band_programme",
+                    status="granted",
+                    text_version="2026-12-01",
+                    recorded_via="patient_app",
+                )
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -276,6 +317,10 @@ def main() -> int:
                     check("scoped to hospital A -> sees exactly 1 row", count == 1)
 
                     care_plan_tables = [
+                        # Phase 4: the pre-enrolment row (no hospital) must be
+                        # in neither count -- hence exactly 1 when scoped.
+                        "patients_patientconsent",
+                        "patients_patientconsentevent",
                         "monitoring_databound",
                         "monitoring_databoundchange",
                         "care_plans_careplan",
@@ -340,6 +385,21 @@ def main() -> int:
                     check(
                         f"bypass flag -> sees every hospital's rows ({total_patients} total)",
                         count == total_patients,
+                    )
+
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                    cur.execute("SELECT count(*) FROM patients_patientconsent WHERE organization_id IS NULL")
+                    pre_enrolment_rows = cur.fetchone()[0]
+                    cur.execute("COMMIT")
+                    check("a pre-enrolment consent is reachable only through the bypass", pre_enrolment_rows >= 1)
+                    cur.execute(
+                        "SELECT relrowsecurity FROM pg_class WHERE relname = 'users_authsession'",
+                    )
+                    check(
+                        "users_authsession has no RLS by design (user-scoped in the app)",
+                        cur.fetchone()[0] is False,
                     )
 
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:

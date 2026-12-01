@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.locations.services import ensure_default_location
+from momcare_platform.core.patients.consents import link_user_consents_to_patient
 from momcare_platform.core.patients.models import Patient, PatientJoinRequest, Pregnancy
 
 
@@ -135,6 +136,10 @@ def onboard_from_join_request(
         patient.save(update_fields=["user", "updated_at"])
         applicant.organization = organization
         applicant.save(update_fields=["organization", "updated_at"])
+
+        # Consents she gave in the app before she had a hospital (D22) now
+        # belong to this record, so the hospital can see them (Phase 4).
+        link_user_consents_to_patient(patient)
 
         join_request.status = PatientJoinRequest.STATUS_APPROVED
         join_request.patient = patient

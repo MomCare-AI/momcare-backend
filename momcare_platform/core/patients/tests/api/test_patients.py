@@ -766,13 +766,16 @@ def test_listing_more_patients_does_not_cost_more_queries(
     view: its own transaction (a savepoint and its release, here inside the
     test's transaction) and the tenant context SET for it, so RLS accepts the
     row.
+
+    Phase 4 added one more fixed cost: the per-request check that the token's
+    sign-in session has not been revoked (TenantAwareJWTAuthentication).
     """
     hospital = make_hospital("Volume Hospital")
     headers = auth(hospital.admin.email)
     for index in range(6):
         post_patient(client, headers, first_name=f"Patient {chr(65 + index)}", national_id=f"61101-000000{index}-1")
 
-    with django_assert_max_num_queries(18):
+    with django_assert_max_num_queries(19):
         response = client.get(PATIENTS, **headers)
 
     assert response.status_code == 200

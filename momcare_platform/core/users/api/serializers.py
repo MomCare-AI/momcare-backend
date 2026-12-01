@@ -7,6 +7,7 @@ from django.utils.encoding import DjangoUnicodeDecodeError
 from django.utils.http import urlsafe_base64_decode
 from rest_framework import serializers
 
+from momcare_platform.core.common.languages import SUPPORTED_LANGUAGES
 from momcare_platform.core.common.mail import send_email_otp
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.validators import ValidatedFieldsMixin, validate_password_shape
@@ -149,6 +150,28 @@ class UserMeSerializer(serializers.ModelSerializer):
     def get_staff_id(self, obj):
         staff = getattr(obj, "staff", None)
         return str(staff.id) if staff else None
+
+
+class UserPreferencesSerializer(serializers.ModelSerializer):
+    """PATCH /api/auth/me/: the preferences a user sets for themselves.
+
+    Unknown keys are refused rather than ignored, so a client that tries to
+    change a name or a role here learns at once that this is not the place.
+    """
+
+    language = serializers.ChoiceField(choices=[lang["code"] for lang in SUPPORTED_LANGUAGES])
+
+    class Meta:
+        model = User
+        fields = ["language"]
+
+    def validate(self, attrs):
+        unknown = set(self.initial_data) - set(self.fields)
+        if unknown:
+            raise serializers.ValidationError(
+                {key: "This field cannot be changed here." for key in sorted(unknown)},
+            )
+        return attrs
 
 
 class PasswordChangeSerializer(serializers.Serializer):
