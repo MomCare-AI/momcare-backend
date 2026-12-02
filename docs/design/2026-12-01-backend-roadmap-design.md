@@ -25,7 +25,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 10A | NGO portal: onboarding, members, bands, applications | L | In review | `2026-12-01-phase-10a-ngo-portal-design.md` | in the design doc |
 | 10B | NGO portal: emergencies, ambulances, camps, programmes, reports | L | In review | `2026-12-01-phase-10b-ngo-emergencies-design.md` | in the design doc |
 | 11 | Patient transfer between hospitals | M | In review | `2026-12-01-phase-11-patient-transfer-design.md` | in the design doc |
-| 12 | Analytics, reports and exports | M | Not started | — | — |
+| 12 | Analytics, reports and exports | M | In review | `2026-12-01-phase-12-reports-design.md` | in the design doc |
 | 13 | Scale and operations | L | Not started | — | — |
 | 14 | Nutrition daily logging (to confirm) | L | Not started | — | — |
 | 15 | Real health-band integration | L | Not started | — | — |

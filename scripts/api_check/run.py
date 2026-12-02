@@ -99,6 +99,8 @@ REQUEST_ROLE = {
     "List Incoming Transfers": "receiving_admin",
     "Decline Transfer": "receiving_admin",
     "Accept Transfer": "receiving_admin",
+    # Phase 12: the population insight is a clinician's own (admins get 403).
+    "Get Population Insight": "provider",
 }
 
 

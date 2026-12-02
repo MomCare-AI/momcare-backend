@@ -8765,6 +8765,193 @@
       "description": "Refer and transfer a mother to another hospital on the platform (Phase 11, D24). The sending hospital requests; the receiving hospital's admin or care manager accepts or declines; the sender can withdraw while it waits. One open transfer per patient. Before acceptance the receiver sees only her identity summary, the reason and the referral note -- no clinical data. Acceptance is one transaction: national-ID (and MRN) uniqueness checked at the receiver first; her record (patient, pregnancies, readings, risk, alerts, care plans, documents, labs, data bounds, consents, contacts, symptoms, medicines, instructions) moves to the receiver; her care team is cleared for the receiver to assign; a live alert restarts on the receiver's escalation ladder; future appointments at the sender are cancelled; the sender's band is returned to its inventory (an NGO band lent to her stays); her app account follows and she is notified. The sender keeps a frozen, read-only copy of what it held (Transferred Patients)."
     },
     {
+      "name": "Reports",
+      "item": [
+        {
+          "name": "Get Executive Report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/reports/executive/?from=2026-07-01&to=2026-12-31",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "executive",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-07-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "The hospital executive report for a period: risk distribution, enrolment trend, alert metrics, staff workload, device coverage, lab-review turnaround and appointments. A fixed number of database queries whatever the hospital's size.\n\nPermissions: ROLE_HOSPITAL_ADMIN (the whole hospital; `location` narrows to one of its branches) or a location manager (any staff account set as `location_manager` of an active branch: only the branches they manage). Other hospital staff 403, patients 403, anonymous 401. Every figure is scoped to the caller's hospital and branches before it is counted: another hospital's branch id is 404, never 403; a location manager naming a branch they do not manage gets 404.\n\nOptional query: `from`, `to` (YYYY-MM-DD, inclusive, in the caller's display time zone; default the last six calendar months including this one; at most 366 days), `location` (a branch id).\n\nResponse 200: `period` {from, to, days, timezone}, `scope` {location_ids: null = whole hospital}, `generated_at`, `risk` {current: {low, medium, high, not_assessed, total, needing_attention} over active pregnancies by their standing final level; period: {assessments, by_final_level {low, medium, high}, level_changes, flagged_low_confidence, raised_by_safety_net, pregnancies_by_peak_level {low, medium, high}}}, `enrolment` {trend: [{month YYYY-MM, new_pregnancies, new_patients, transferred_in, transferred_out}], totals, active_pregnancies_now, pregnancies_by_status} -- a mother transferred out is counted only in transferred_out (from the sender's frozen copy), `alerts` {raised, by_level {medium, high}, by_source {vitals, symptom, lab, sos}, acknowledged, resolved, still_open, by_resolution, time_to_acknowledge {alerts, median_minutes, p90_minutes} (from the ladder's start), escalations_by_tier {2, 3}, alerts_that_reached_tier {2, 3}, live_now {open, acknowledged}}, `staff_workload` {members: [{staff_id, user_id, name, role, active_patients, alerts_acknowledged}], active_pregnancies_without {provider, nurse, care_manager}, care_team_assignments, alerts_acknowledged_by_others}, `device_coverage` {patient_days, band_reading_days, any_reading_days, band_coverage_percent, any_reading_coverage_percent, active_pregnancies_with_band_now}, `lab_reviews` {submitted, verified, rejected, pending_now, submit_to_verify {reviews, median_hours, p90_hours}}, `appointments` {by_status, kept, no_show, kept_percent, past_still_unmarked}, `notes`. A rate with no denominator is null, never 0.\n\nErrors: 400 `from`/`to` not a date, start after end, or a period over 366 days; 401; 403 not an administrator or location manager; 404 unknown branch."
+          },
+          "response": []
+        },
+        {
+          "name": "Get ANC Indicators",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/reports/anc-indicators/?from=2026-07-01&to=2026-12-31",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "anc-indicators",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-07-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "WHO antenatal-care indicators for this hospital, only those our data computes honestly, each with its definition, numerator, denominator and sources; the rest listed as not computable with the reason. Facility-based proportions over the pregnancies this hospital holds, not population coverage.\n\nPermissions: ROLE_HOSPITAL_ADMIN (the whole hospital; `location` narrows to one of its branches) or a location manager (any staff account set as `location_manager` of an active branch: only the branches they manage). Other hospital staff 403, patients 403, anonymous 401. Every figure is scoped to the caller's hospital and branches before it is counted: another hospital's branch id is 404, never 403; a location manager naming a branch they do not manage gets 404.\n\nOptional query: `from`, `to` (YYYY-MM-DD, inclusive, in the caller's display time zone; default the last six calendar months including this one; at most 366 days), `location` (a branch id).\n\nCohort: pregnancies whose first contact here (the day the pregnancy was opened, or an earlier staff-entered reading) fell in the period.\n\nResponse 200: `period`, `scope`, `generated_at`, `cohort` {definition, pregnancies, without_edd}, `indicators` [{code, name, computable: true, definition, numerator, denominator, percent, excluded, sources, notes}] -- first_contact_by_12_weeks (WHO 2016 ANC; SMART ANC ANC.IND.01), bp_third_trimester (Lattof et al. 2020), hb_measured (WHO 2016 B.1.1), anaemia_at_first_hb (WHO 2024 Hb cut-offs by trimester; adds `severe`), `not_computable` [{code, name, computable: false, reason, sources}] (8+ contacts, ANC4 coverage, ultrasound before 24 weeks, syphilis/HIV screening, iron-folic acid 90+ days, tetanus, GDM screening, experience of care), `sources` {code: full reference}, `notes`.\n\nErrors: as Get Executive Report."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Export",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/reports/exports/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "exports",
+                ""
+              ]
+            },
+            "description": "Ask for a report file. Built off the request path (the `default` worker queue; inline when the server has no broker, so it can already be `ready` in this response). Poll Get Export until `ready`, then fetch `download.url` (a 5-minute signed link, no Authorization header; saved as an attachment). The file is kept 24 hours (DJANGO_MOMCARE_REPORT_EXPORT_HOURS), then removed; the export then shows `expired`.\n\nPermissions: executive and anc_indicators as Get Executive Report (a location manager's export is frozen to their branches at the request). `patient_list` names every patient: ROLE_HOSPITAL_ADMIN only (others 403 `admin_only`). Requesting and downloading are audited. Throttled per user (DJANGO_THROTTLE_REPORT_EXPORT, 30/hour).\n\nRequired: `report` (executive | anc_indicators | patient_list), `format` (csv | pdf).\nOptional: `filters` {`from`, `to` (YYYY-MM-DD; ignored for patient_list), `location` (a branch id)}.\n\nResponse 202: the export (see Get Export).\n\nErrors: 400 bad report/format or `filters.from`/`filters.to`; 401; 403 role (or patient_list by a non-administrator); 404 unknown branch; 429 too many exports.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"report\": \"executive\",\n  \"format\": \"csv\",\n  \"filters\": {\n    \"from\": \"2026-07-01\",\n    \"to\": \"2026-12-31\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_report_export_id = b.id;",
+                  "  if (v_report_export_id) {",
+                  "    pm.collectionVariables.set('report_export_id', v_report_export_id);",
+                  "    try { pm.environment.set('report_export_id', v_report_export_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Exports",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/reports/exports/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "exports",
+                ""
+              ]
+            },
+            "description": "The caller's own exports, newest first (paginated). Only the person who asked sees an export.\n\nPermissions: any hospital staff (an empty list for someone who never asked); patients 403.\n\nResponse 200: the pagination envelope of exports (see Get Export)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Export",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/reports/exports/{{report_export_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "exports",
+                "{{report_export_id}}",
+                ""
+              ]
+            },
+            "description": "One of the caller's exports, with a fresh signed download link while the file exists.\n\nPermissions: the hospital staff member who requested it. Another hospital's or a colleague's export is 404.\n\nResponse 200: `id`, `report`, `format`, `filters` {from, to, location}, `status` (queued | running | ready | failed | expired), `error` (why it failed), `row_count`, `created_at`, `finished_at`, `expires_at`, `size_bytes`, `filename`, `download` {url, expires_in (seconds), mime_type, filename} | null. Each link minted and each download is audited.\n\nErrors: 401; 403 patients; 404 not found."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Population Insight",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/reports/population-insight/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "population-insight",
+                ""
+              ]
+            },
+            "description": "MC-041: today's short paragraph about trends across the caller's own patients (the active pregnancies where they are the provider, nurse or care manager). Cached once per clinician per day. Only aggregate counts are sent to the AI provider -- no name, id, date of birth or free text; without AI (no key, or a failed call) the same numbers are written out as a plain-statistics paragraph (`source: statistics`).\n\nPermissions: ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER with a staff record; hospital admins 403 (no own patients), patients 403.\n\nResponse 200 (ready) or 202 (being written on the `ai` worker; ask again): `id`, `day`, `status` (pending | ready), `source` (ai | statistics), `content`, `stats` (the counts it was written from: patients, by_trimester, current_risk, risk_changes_last_7_days, alerts_last_7_days, open_alerts_unacknowledged_now, median_minutes_to_acknowledge_last_30_days, patients_without_a_reading_last_7_days, missed_medicine_flags_open, appointments_next_7_days, no_shows_last_30_days, lab_reviews_pending), `model_used`, `generated_at`.\n\nErrors: 401; 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 12: the hospital's executive report and WHO ANC indicators (computed on the server with database aggregates, replacing the portal paging every patient), CSV/PDF exports built off the request path with a 5-minute signed download link, and the clinician's daily population insight (MC-041). Clinical thresholds and indicator definitions come from named sources and have not been reviewed by an obstetrician."
+    },
+    {
       "name": "Sessions",
       "item": [
         {
@@ -13494,6 +13681,10 @@
     },
     {
       "key": "transferred_patient_id",
+      "value": ""
+    },
+    {
+      "key": "report_export_id",
       "value": ""
     }
   ]

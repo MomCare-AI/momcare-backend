@@ -78,6 +78,8 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Request Ambulance for Patient": [("hospital_emergency_case_id", "b.id")],
     # Phase 11: the transfer the folder itself requests (accepted later in it).
     "Request Patient Transfer": [("transfer_id", "b.id")],
+    # Phase 12: the export Get Export polls.
+    "Create Export": [("report_export_id", "b.id")],
     # Phase 9: a two-factor login hands back an mfa_token for Verify Two-Factor Code.
     "Login": [("mfa_token", "b.mfa_token")],
     # Always overwritten (a session id from another account would only be a

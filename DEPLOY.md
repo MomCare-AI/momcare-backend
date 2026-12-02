@@ -426,6 +426,22 @@ event choices. The restricted `momcare_app` role picks the new tables up through
 hospitals and checks the sender sees nothing of her afterwards). A transferred patient's app gets one 401 on its
 current access token (the token still names the old hospital) and recovers on its normal refresh.
 
+### Reports and exports (Phase 12)
+
+No new cron or service. New dependency `reportlab` (PDF exports; pure Python, installed by `uv sync` with the
+main dependencies). Migrations add `reports_reportexport` and `reports_populationinsight` (RLS on
+`organization_id`, fail-closed) and a `report_export` category on `media_mediaasset`; the restricted role picks
+the tables up through its default privileges. Run `scripts/verify_rls.py` after the migrate.
+
+- Export files live in the documents storage (`MOMCARE_MEDIA_STORAGE`; Postgres until a bucket exists) and are
+  removed by the existing `media.cleanup` beat / `cleanup_media` command after
+  `DJANGO_MOMCARE_REPORT_EXPORT_HOURS` (default 24). With no broker they are built inside the request.
+- With a worker: `reports.build_export` runs on the `default` queue, `ai.population_insight` on `ai`.
+- Optional: `DJANGO_THROTTLE_REPORT_EXPORT` (default `30/hour` per user),
+  `DJANGO_MOMCARE_POPULATION_INSIGHT_RETRY_MINUTES` (default 15).
+- The population insight sends only aggregate counts to OpenRouter (the existing key); without a key it answers
+  with a plain-statistics paragraph.
+
 ### Appointment reminders and the missed-medicines check (Phase 8)
 
 `python manage.py send_appointment_reminders` reminds her (in-app, plus an email through the alert-email

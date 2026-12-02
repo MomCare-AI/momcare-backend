@@ -73,6 +73,7 @@ Notification → organization OR ngo (Phase 10B: NGO members' feed)
 Phase 11: PatientTransfer → from_organization OR to_organization (exactly its two hospitals) ;
   PatientTransferEvent (append-only) → via its transfer ; TransferredPatientSnapshot, TransferSnapshotItem
   (append-only, the sender's frozen copy) → organization (= the sender)
+Phase 12: ReportExport, PopulationInsight → organization (+ the views filter the one person each belongs to)
 ```
 An NGO session never sets the hospital variable, so **every hospital table reads zero rows for it** (the hard
 data rule: no vitals, risk, obstetric history, notes, patient lists). NGO views compose
@@ -123,6 +124,7 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   Phase 8: `symptoms`, `adherence` (schedules, doses, missed flag, exercise logs), `appointments`,
   `guidance` (instructions, tips), `home` (no models: `GET /api/my-home/`); shared view bases in
   `modules/pregnancy/shared.py` (`StaffScopedView`, `HerView`).
+  Phase 12: `reports` (executive report, WHO ANC indicators, exports, population insight).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
   links, the OCR engine interface and the field parsers (`ocr/parsers.py`).
 - `momcare_model/` — separate top-level, **framework-free** package (no django / momcare_platform
@@ -418,6 +420,20 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   (an INNER JOIN drops the row under RLS), and read via `core/common/people.related_or_none()` in
   serializers. Sender history: `GET /api/transferred-patients/` (+ `{id}/`, `{id}/readings/`), location-scoped.
   Her app: `GET /api/my-hospital/`.
+- **Reports (Phase 12, `modules/pregnancy/reports`, `docs/design/2026-12-01-phase-12-reports-design.md`)**:
+  `GET /api/reports/executive/` and `/anc-indicators/` (`?from=&to=&location=`, ≤ 366 days) are computed on request
+  with DB aggregates only (fixed query count, tested) — never a Python loop over a hospital's rows. Reach
+  (`reports/scope.py`): hospital_admin = the hospital (`location` narrows), a location manager = only the branches
+  they manage, others 403; every query names org + branches explicitly (the export worker runs under bypass).
+  Transferred-out mothers are counted only from the sender's `TransferredPatientSnapshot`. ANC indicators: only the
+  four honestly computable ones (first contact ≤ 12 weeks, BP in T3, Hb measured, anaemia at first Hb — Hb lines
+  imported from `momcare_model.safety_net`), the rest listed `not_computable` with reasons. Exports
+  (`POST /api/reports/exports/` → 202): `enqueue()` task `reports.build_export` (queue default), file =
+  `MediaAsset(category=report_export)` via `media.services.store_generated`, 5-min signed link, expires after
+  `MOMCARE_REPORT_EXPORT_HOURS` (cleanup_media), visible only to the requester, branch reach frozen;
+  `patient_list` (PHI) is hospital_admin only; CSV cells are formula-escaped. Population insight (MC-041,
+  `GET /api/reports/population-insight/`, clinicians): one per clinician per day, task `ai.population_insight`;
+  **only aggregate counts go to OpenRouter** (tested), plain-statistics paragraph without AI.
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content.
 
 ## Conventions & testing

@@ -22,7 +22,7 @@ API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \
 ## Reading the result
 
 `ok` is a 2xx, `ERR` a 5xx or no response (the run exits non-zero), `4xx` is printed for a human to
-judge. On a fresh database (2 Dec 2026, Phase 11: 423 ok across both collections) the 4xx that remain are correct answers, not bugs:
+judge. On a fresh database (2 Dec 2026, Phase 12: 429 ok across both collections) the 4xx that remain are correct answers, not bugs:
 
 - **Business rules the folder order runs into on purpose:** Delete Location/Staff before they are
   deactivated, Open New Pregnancy while one is active, Escalate/Bulk Review of an already-reviewed
@@ -86,6 +86,11 @@ judge. On a fresh database (2 Dec 2026, Phase 11: 423 ok across both collections
   run's main mother): `transfer_patient_id` (requested by the folder, then accepted, moving her to the second
   hospital), and two already referred (`cancel_transfer_id` to withdraw, `decline_transfer_id` to decline). The
   folder sits before the Sessions folder.
+
+- **Reports (Phase 12):** every request in the web `Reports` folder answers 2xx on a fresh database (no seed
+  change: the seed's hospital, its patients and provider are enough). Create Export runs inline (no broker), so
+  Get Export already carries a download link; Get Population Insight runs as the provider (an administrator has
+  no care team and gets 403).
 
 ## Run it as production does
 
