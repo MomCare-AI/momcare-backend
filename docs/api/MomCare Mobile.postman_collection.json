@@ -35,7 +35,7 @@
                 ""
               ]
             },
-            "description": "Sign in with **email + password** and receive both tokens in the body. No auth required.\n\n**Headers:** `X-Client-Type: mobile` (without it the refresh token goes into a browser cookie instead).\n\n**Required:** `email`, `password`.\n**Optional (shown in My Sessions):** `device_name` (≤100 chars, e.g. \"Ayesha's Pixel 7\"), `platform` (`android`/`ios`/`other`), `app_version` (e.g. `1.0.0`).\n\n**Response 200:** `{access, refresh, user}`; no cookie is set. `access` lives 1 hour, `refresh` 30 days.\n\n**Errors:** 400 email or password missing; 401 wrong credentials (same answer for an unknown address); 403 hospital not cleared (`org_status`) or, for a self-registered patient, email not yet confirmed (`requires_email_verification: true`); 429 too many failed attempts.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header.",
+            "description": "Sign in with **email + password** and receive both tokens in the body. No auth required.\n\n**Headers:** `X-Client-Type: mobile` (without it the refresh token goes into a browser cookie instead).\n\n**Required:** `email`, `password`.\n**Optional (shown in My Sessions):** `device_name` (≤100 chars, e.g. \"Ayesha's Pixel 7\"), `platform` (`android`/`ios`/`other`), `app_version` (e.g. `1.0.0`).\n\n**Response 200:** `{access, refresh, user}`; no cookie is set. `access` lives 1 hour, `refresh` 30 days.\n\n**Errors:** 400 email or password missing; 401 wrong credentials (same answer for an unknown address); 403 hospital not cleared (`org_status`) or, for a self-registered patient, email not yet confirmed (`requires_email_verification: true`); 429 too many failed attempts.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header.\n\n**Phase 10A:** `user.portal` (platform | hospital | ngo | patient_app) says which frontend to open; NGO admins and coordinators sign in here too (403 with `ngo_status` while their NGO is not verified or is suspended).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"patient@example.test\",\n  \"password\": \"ChangeMe!2026\",\n  \"device_name\": \"Ayesha's Pixel 7\",\n  \"platform\": \"android\",\n  \"app_version\": \"1.0.0\"\n}",
@@ -197,7 +197,7 @@
                 ""
               ]
             },
-            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Patient accounts also get:** `patient_id` and `pregnancy_id` (null until a hospital onboards her / a pregnancy is opened) and `profile_complete` -- false means show the profile form (My Profile). Staff accounts get none of these three keys.\n\n**Phase 4:** the response also carries `language` (`en`/`ur`), changed with Update My Language."
+            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Patient accounts also get:** `patient_id` and `pregnancy_id` (null until a hospital onboards her / a pregnancy is opened) and `profile_complete` -- false means show the profile form (My Profile). Staff accounts get none of these three keys.\n\n**Phase 4:** the response also carries `language` (`en`/`ur`), changed with Update My Language.\n\n**Phase 10A:** every account also gets `portal` -- which frontend it belongs in: `platform` (the console), `hospital` (the clinical portal), `ngo` (the NGO portal) or `patient_app`. One login screen routes by it. NGO accounts (ngo_admin, ngo_coordinator) also get `ngo_id`, `ngo_name` and `ngo_badge` (\"Verified by MomCare\"); `organization_id` is null for them."
           },
           "response": []
         },
@@ -1437,6 +1437,96 @@
         }
       ],
       "description": "Her band (Phase 5). No ids in these URLs: everything resolves through her own active pregnancy at her hospital. Monitoring needs enrolment (D18). Band data forwarded by her phone is `source=device`; she can never type or edit a reading."
+    },
+    {
+      "name": "Bands",
+      "item": [
+        {
+          "name": "List NGOs in My Area",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngos/?admin1={{punjab_admin1_id}}&admin2=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngos",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "admin1",
+                  "value": "{{punjab_admin1_id}}"
+                },
+                {
+                  "key": "admin2",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Verified NGOs that run a band programme in an area: name and badge only.\n\nPermissions: any signed-in account.\n\nRequired query: `admin1` (province id).\nOptional: `admin2` (district id).\n\nResponse: `count`, `results` [{`id`, `name`, `badge` (\"Verified by MomCare\"), `website`}].\n\nErrors: 400 (admin1 missing or not a number); 401."
+          },
+          "response": []
+        },
+        {
+          "name": "Apply for a Band",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-band-applications/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-band-applications",
+                ""
+              ]
+            },
+            "description": "Ask an NGO for a band. Records her ngo_band_programme consent (required).\n\nPermissions: ROLE_PATIENT (her own account; enrolment at a hospital not required).\n\nRequired: `ngo` (from List NGOs in My Area), `admin1` (her province), `consent` (true).\nOptional: `admin2` (district), `country_code` (default the NGO's), `note` (at most 500 characters; no medical detail, the NGO reads it).\n\nResponse 201: `id`, `ngo` {id, name}, `source`, `status` (pending), `requested_at`, `area` {country_code, admin1, province, admin2, district, label}, `note`, `decision_note`, `decided_at`, `allocated_band_serial`, `allocated_at`, `next_step`.\n\nErrors: 400 `code` consent_required | area_not_covered | profile_incomplete, field errors; 404 (NGO not found or not verified); 409 `code: already_applied`; 401; 403 (not a patient).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ngo\": \"{{band_ngo_id}}\",\n  \"admin1\": \"{{punjab_admin1_id}}\",\n  \"note\": \"I live 30 km from the nearest clinic and have no transport.\",\n  \"consent\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List My Band Applications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-band-applications/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-band-applications",
+                ""
+              ]
+            },
+            "description": "Her applications, newest first, paginated. Once a band is allocated, `allocated_band_serial` is the serial to pair in My Device after enrolment.\n\nPermissions: ROLE_PATIENT (her own only).\n\nResponse rows: as Apply for a Band.\n\nErrors: 401, 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "Apply for an NGO's band (Phase 10A). Allowed before she is enrolled at any hospital (D18). The application asks for her consent to share her name and area with the NGO (ngo_band_programme, D22; withdraw it in My Consents and the NGO stops seeing them). The band sends data only once she is enrolled at a hospital and pairs it in My Device."
     },
     {
       "name": "Meta",
@@ -3172,6 +3262,34 @@
     },
     {
       "key": "deactivation_request_id",
+      "value": ""
+    },
+    {
+      "key": "band_ngo_id",
+      "value": ""
+    },
+    {
+      "key": "punjab_admin1_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_member_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_service_area_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_review_id",
+      "value": ""
+    },
+    {
+      "key": "band_application_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_task_id",
       "value": ""
     }
   ]

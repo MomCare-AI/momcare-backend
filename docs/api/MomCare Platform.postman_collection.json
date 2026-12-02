@@ -75,7 +75,7 @@
                 ""
               ]
             },
-            "description": "Sign in with **email + password**. No auth required.\n\nEmail is deliberately the only accepted identifier. Phone sign-in was built and then removed: a phone number has no single global format, so the same number reaches the API as `+923001234567`, `0300 1234567` or `03001234567` depending on who typed it, and an exact-match lookup authenticates only the one spelling stored at signup. Matching them properly means normalising every number to E.164, which needs a country to interpret a bare national number against — a guess the platform cannot safely make. Email has one worldwide format and no such ambiguity.\n\n`User.phone` is still collected for staff and patients — it is contact information, not a credential.\n\n**Responses**\n- **200** — `access` token in the body, refresh token in an HttpOnly cookie.\n- **400** — email or password missing.\n- **401** — wrong password, unknown address, or a deactivated account. Byte-for-byte the same response in every case, so it cannot be used to discover who has an account here.\n- **403** — credentials were right, but the hospital is pending/rejected/suspended (`org_status` says which); or, for a self-registered patient specifically, her email is not yet confirmed (`requires_email_verification: true` — see Patient Signup > Verify Email).\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header — even for the right password — until the window passes. A successful sign-in clears the count.\n\n**Phase 4:** every sign-in starts a **session** (see Sessions). Web responses are unchanged: access token in the body, refresh token in the HttpOnly cookie. The patient app sends `X-Client-Type: mobile` and gets both tokens in the body instead (Mobile collection).\n\nPhase 9 (two-factor): for an account with two-factor sign-in on (platform admins who enrolled), a correct password returns 200 `{mfa_required: true, mfa_token, mfa_methods: [\"totp\", \"recovery_code\"], expires_in, detail}` and no tokens; finish with Auth -> Verify Two-Factor Code."
+            "description": "Sign in with **email + password**. No auth required.\n\nEmail is deliberately the only accepted identifier. Phone sign-in was built and then removed: a phone number has no single global format, so the same number reaches the API as `+923001234567`, `0300 1234567` or `03001234567` depending on who typed it, and an exact-match lookup authenticates only the one spelling stored at signup. Matching them properly means normalising every number to E.164, which needs a country to interpret a bare national number against — a guess the platform cannot safely make. Email has one worldwide format and no such ambiguity.\n\n`User.phone` is still collected for staff and patients — it is contact information, not a credential.\n\n**Responses**\n- **200** — `access` token in the body, refresh token in an HttpOnly cookie.\n- **400** — email or password missing.\n- **401** — wrong password, unknown address, or a deactivated account. Byte-for-byte the same response in every case, so it cannot be used to discover who has an account here.\n- **403** — credentials were right, but the hospital is pending/rejected/suspended (`org_status` says which); or, for a self-registered patient specifically, her email is not yet confirmed (`requires_email_verification: true` — see Patient Signup > Verify Email).\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header — even for the right password — until the window passes. A successful sign-in clears the count.\n\n**Phase 4:** every sign-in starts a **session** (see Sessions). Web responses are unchanged: access token in the body, refresh token in the HttpOnly cookie. The patient app sends `X-Client-Type: mobile` and gets both tokens in the body instead (Mobile collection).\n\nPhase 9 (two-factor): for an account with two-factor sign-in on (platform admins who enrolled), a correct password returns 200 `{mfa_required: true, mfa_token, mfa_methods: [\"totp\", \"recovery_code\"], expires_in, detail}` and no tokens; finish with Auth -> Verify Two-Factor Code.\n\n**Phase 10A:** `user.portal` (platform | hospital | ngo | patient_app) says which frontend to open; NGO admins and coordinators sign in here too (403 with `ngo_status` while their NGO is not verified or is suspended)."
           },
           "response": []
         },
@@ -152,7 +152,7 @@
                 ""
               ]
             },
-            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Phase 4:** the response also carries `language` (`en`/`ur`), changed with Update My Language."
+            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Phase 4:** the response also carries `language` (`en`/`ur`), changed with Update My Language.\n\n**Phase 10A:** every account also gets `portal` -- which frontend it belongs in: `platform` (the console), `hospital` (the clinical portal), `ngo` (the NGO portal) or `patient_app`. One login screen routes by it. NGO accounts (ngo_admin, ngo_coordinator) also get `ngo_id`, `ngo_name` and `ngo_badge` (\"Verified by MomCare\"); `organization_id` is null for them."
           },
           "response": []
         },
@@ -3674,6 +3674,66 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Band Applications",
+      "item": [
+        {
+          "name": "Create Band Application for Patient",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/band-applications/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "band-applications",
+                ""
+              ]
+            },
+            "description": "Apply for a band for one of this hospital's patients. Her area (province / district) comes from her record, else her clinic's, and must be covered by the NGO.\n\nPermissions: hospital staff (hospital_admin, provider, nurse, care_manager); the patient is looked up in your own hospital first (another hospital's patient is 404).\n\nRequired: `patient`, `ngo` (a verified NGO id, GET /api/ngos/?admin1=).\nOptional: `note` (at most 500 characters; no clinical detail: the NGO reads it), `consent_confirmed` (true when she agreed just now and her consent is not yet on record).\n\nResponse 201: `id`, `ngo` {id, name}, `applicant_name`, `status`, `requested_at`, `decided_at`, `decision_note`, `band_allocated`, `allocated_at`.\n\nErrors: 400 `code` consent_required | area_missing | area_not_covered; 404 (patient or NGO); 409 `code: already_applied`; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patient\": \"{{band_patient_id}}\",\n  \"ngo\": \"{{band_ngo_id}}\",\n  \"note\": \"Twin pregnancy; lives 40 km from the clinic.\",\n  \"consent_confirmed\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Band Applications for Patients",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/band-applications/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "band-applications",
+                ""
+              ]
+            },
+            "description": "This hospital's band applications, newest first, paginated (status only: the NGO's eligibility notes stay the NGO's).\n\nPermissions: hospital staff, scoped to your hospital.\n\nResponse rows: as Create.\n\nErrors: 401, 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "A hospital applying to an NGO's band programme for one of its patients (Phase 10A). Her consent to the NGO band programme must be on record, or confirmed now by staff (recorded via staff). The NGO sees her name, area and the note only while she consents."
     },
     {
       "name": "Monitoring",
@@ -9078,6 +9138,1601 @@
         }
       ],
       "description": "Operational state for the console's Settings / Health screen (Phase 9). Read-only."
+    },
+    {
+      "name": "NGO Applications",
+      "item": [
+        {
+          "name": "Submit NGO Application",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo-applications/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo-applications",
+                ""
+              ]
+            },
+            "description": "Apply to join MomCare's band programme as an NGO (multipart/form-data). Creates a *pending* application, stores the documents privately (only the platform team can open them, through 5-minute signed links) and emails the representative a receipt. No account and no tokens.\n\nPermissions: public (no sign-in); throttled like the other public credential endpoints (`auth_sensitive`).\n\nRequired: `name` (organisation name rule), `email`, `phone`, `admin1` (province id, GET /api/meta/admin-areas/), `address`, `registration_authority` (SECP | Social Welfare Department | Registrar of Societies | Charity Commission | Other, full labels as the wizard), `registration_type` (Section 42 Company | Voluntary Social Welfare Agency | Registered Society | Registered Charity | Trust | Other), `registration_number`, `registration_date` (not in the future), `rep_name`, `rep_national_id` (CNIC XXXXX-XXXXXXX-X when the country is PK; else the general national-ID rule), `rep_designation` (Director | CEO | Chairman | Secretary | President | Founder | Authorized Representative | Other), `rep_email` (must not belong to an existing MomCare account; becomes the NGO admin login), `rep_phone`, `service_areas` (JSON array of {admin1, admin2?, country_code?}, at least one), `declaration_accepted` (true), files `registration_certificate` and `authorization_letter`.\nOptional: `website` (full http(s) URL), `country_code` (default PK), `admin2` (district id inside admin1), `registration_expiry_date` (not before the registration date), `ntn`, files `incorporation_certificate`, `renewal_certificate`, `ntn_document`, `other`.\n\nResponse 201: `detail`, `id`, `status` (pending), `name`, `email` (the representative's), `documents` (types received).\n\nErrors: 400 field errors (a missing required document is reported under its own key), 400 `code: email_in_use` (rep_email), 400 for a refused file (`invalid_file`/`file_too_large`...), 409 `code: duplicate_application` (a live application with this registration number), 429 throttled.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "name",
+                  "value": "Roshni Health Trust",
+                  "type": "text"
+                },
+                {
+                  "key": "email",
+                  "value": "info@roshnihealth.example",
+                  "type": "text"
+                },
+                {
+                  "key": "phone",
+                  "value": "042-35761234",
+                  "type": "text"
+                },
+                {
+                  "key": "website",
+                  "value": "https://roshnihealth.example",
+                  "type": "text"
+                },
+                {
+                  "key": "country_code",
+                  "value": "PK",
+                  "type": "text"
+                },
+                {
+                  "key": "admin1",
+                  "value": "{{punjab_admin1_id}}",
+                  "type": "text",
+                  "description": "Province id from GET /api/meta/admin-areas/?country=PK&level=1"
+                },
+                {
+                  "key": "address",
+                  "value": "45 Canal Road, Lahore",
+                  "type": "text"
+                },
+                {
+                  "key": "registration_authority",
+                  "value": "Registrar of Societies",
+                  "type": "text"
+                },
+                {
+                  "key": "registration_type",
+                  "value": "Registered Society",
+                  "type": "text"
+                },
+                {
+                  "key": "registration_number",
+                  "value": "RS-LHR-2015-778",
+                  "type": "text"
+                },
+                {
+                  "key": "registration_date",
+                  "value": "2015-03-01",
+                  "type": "text"
+                },
+                {
+                  "key": "registration_expiry_date",
+                  "value": "2030-02-28",
+                  "type": "text"
+                },
+                {
+                  "key": "ntn",
+                  "value": "4123456-7",
+                  "type": "text"
+                },
+                {
+                  "key": "rep_name",
+                  "value": "Zara Ahmed",
+                  "type": "text"
+                },
+                {
+                  "key": "rep_national_id",
+                  "value": "35202-1234567-1",
+                  "type": "text"
+                },
+                {
+                  "key": "rep_designation",
+                  "value": "Director",
+                  "type": "text"
+                },
+                {
+                  "key": "rep_email",
+                  "value": "zara.ahmed@roshnihealth.example",
+                  "type": "text"
+                },
+                {
+                  "key": "rep_phone",
+                  "value": "0300-1234567",
+                  "type": "text"
+                },
+                {
+                  "key": "service_areas",
+                  "value": "[{\"admin1\": {{punjab_admin1_id}}}, {\"admin1\": {{sindh_admin1_id}}}]",
+                  "type": "text"
+                },
+                {
+                  "key": "declaration_accepted",
+                  "value": "true",
+                  "type": "text"
+                },
+                {
+                  "key": "registration_certificate",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "Required. JPEG, PNG, WebP or PDF (checked by its bytes)."
+                },
+                {
+                  "key": "authorization_letter",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "Required."
+                },
+                {
+                  "key": "ntn_document",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "Optional (also incorporation_certificate, renewal_certificate, other)."
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Public, no sign-in (Phase 10A). The NGO registration wizard at /register/ngo posts here. Creates a pending application only; the NGO admin account is created when the platform team verifies it."
+    },
+    {
+      "name": "Platform Admin — NGO Applications",
+      "item": [
+        {
+          "name": "List NGO Applications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/?status=pending,under_review&search=&ordering=-created_at",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending,under_review"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                },
+                {
+                  "key": "ordering",
+                  "value": "-created_at"
+                }
+              ]
+            },
+            "description": "Every NGO application, any status, paginated.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nOptional query: `status` (one or comma-separated: pending, under_review, verified, rejected, suspended), `search` (name, emails, registration number, representative, province/district), `ordering` (name, created_at, status, reviewed_at; prefix - for descending), `page`, `page_size`.\n\nResponse: paginated rows {`id`, `name`, `email`, `registration_number`, `location`, `status`, `status_label`, `group`, `badge`, `submitted_at`, `reviewed_at`, `verified_at`}.\n\nErrors: 401, 403."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_ngo_review_id = b.results && b.results[0] && b.results[0].id;",
+                  "  if (v_ngo_review_id && !pm.variables.get('ngo_review_id')) {",
+                  "    pm.collectionVariables.set('ngo_review_id', v_ngo_review_id);",
+                  "    try { pm.environment.set('ngo_review_id', v_ngo_review_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get NGO Application",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                ""
+              ]
+            },
+            "description": "The review page of one application.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nResponse: `id`, `status` (pending | under_review | verified | rejected | suspended), `status_label` (verified reads \"Verified by MomCare\", never \"Government verified\"), `group` (pending | approved | rejected | suspended, as the Applications inbox), `badge`, `status_reason` (latest reject / suspend reason), `submitted_at`, `reviewed_at`, `reviewed_by_email`, `verified_at`, `declaration_accepted_at`, `organization` {name, email, phone, website, country_code, country, admin1, province, admin2, district, address}, `legal` {authority, type, registration_number, registration_date, expiry_date, ntn}, `representative` {name, national_id, designation, email, phone}, `documents` [{id, type, type_label, required, file_name, size_bytes, mime_type, status (pending | verified | rejected), rejection_reason, reviewed_at, created_at}], `info_requests` [{id, message, at, requested_by_email, email_status}], `service_areas`, `available_actions`, `reason_required_actions`, `unverified_required_documents`, `admin_user` {id, email, requires_password_reset} | null.\n\nErrors: 401, 403, 404 unknown id."
+          },
+          "response": []
+        },
+        {
+          "name": "Get NGO Document File Link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/documents/{{ngo_document_id}}/file-link/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                "documents",
+                "{{ngo_document_id}}",
+                "file-link",
+                ""
+              ]
+            },
+            "description": "A fresh signed link to one uploaded document, valid 5 minutes; every link minted (and every download) is written to the audit log. The file itself is private storage, never a public URL.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nResponse: `document_id`, `link` {`url`, `expires_in`, `mime_type`, `filename`} or `link: null` once the file is gone.\n\nErrors: 401, 403, 404 unknown application or document."
+          },
+          "response": []
+        },
+        {
+          "name": "Start Review",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/start-review/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                "start-review",
+                ""
+              ]
+            },
+            "description": "pending -> under_review. Emails the representative that the review started.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nOptional: `note`.\n\nResponse 200: the application (as Get) plus `decision` {action, from_status, to_status}, `email_sent`, `email_status` (sent | queued | failed).\n\nErrors: 400 `{detail, code, status}` with `code` invalid_transition | note_too_long; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Picked up for review.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Request More Info",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/request-info/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                "request-info",
+                ""
+              ]
+            },
+            "description": "Ask the applicant for something (emailed to the representative, who replies to the support address) and keep the message on the application.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nRequired: `message` (at most 2000 characters). Allowed while pending or under review.\n\nResponse 201: `info_request` {id, message, at, requested_by_email, email_status}, `application` (as Get), `email_sent`.\n\nErrors: 400 `code` message_required | invalid_transition | note_too_long; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Please send the 2025 renewal certificate; the one uploaded expired in March.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify Document",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/documents/{{ngo_document_id}}/verify/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                "documents",
+                "{{ngo_document_id}}",
+                "verify",
+                ""
+              ]
+            },
+            "description": "Mark one document verified, after checking it by hand against the issuing authority (an uploaded certificate never verifies an NGO by itself). Only while under review. No email.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nResponse 200: `document` (the document row) and `application` (as Get).\n\nErrors: 400 `code: review_not_started`; 401; 403; 404 unknown application or document."
+          },
+          "response": []
+        },
+        {
+          "name": "Verify Document — Authorization Letter",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/documents/{{ngo_document_2_id}}/verify/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                "documents",
+                "{{ngo_document_2_id}}",
+                "verify",
+                ""
+              ]
+            },
+            "description": "The same as Verify Document, for the second required document (both must be verified before Approve).\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nResponse 200: `document`, `application`.\n\nErrors: 400 `code: review_not_started`; 401; 403; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Reject Document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/documents/{{ngo_optional_document_id}}/reject/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                "documents",
+                "{{ngo_optional_document_id}}",
+                "reject",
+                ""
+              ]
+            },
+            "description": "Mark one document rejected, with the reason. Only while under review; a rejected document can be verified later after a re-check (the reason is then cleared). No email: use Request More Info to tell the applicant.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nRequired: `reason`.\n\nResponse 200: `document`, `application`.\n\nErrors: 400 `code` reason_required | review_not_started | note_too_long; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"The tax document is for a different organisation name.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Approve NGO",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/approve/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                "approve",
+                ""
+              ]
+            },
+            "description": "under_review -> verified (\"Verified by MomCare\"). Needs both required documents verified. Creates the NGO admin account from the representative (role ngo_admin, no password, requires_password_reset) and emails a one-time link to the NGO portal's set-password page (/reset-password/ngo/<uid>/<token>, 72 h).\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nOptional: `note`.\n\nResponse 200: the application (with `admin_user`) plus `decision`, `email_sent`, `email_status`.\n\nErrors: 400 `code` invalid_transition | documents_not_verified | note_too_long; 409 `code: admin_email_taken` (the representative's email now belongs to another account); 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Registration RS-REVIEW-2015 confirmed with the Registrar of Societies, Lahore, by phone on 2 Dec.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Suspend NGO",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/suspend/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                "suspend",
+                ""
+              ]
+            },
+            "description": "verified -> suspended. Every member is locked out on their next request (401 `code: ngo_access_denied`); bands and loans are kept. Emails the NGO admin with the reason.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nRequired: `note` (the reason).\n\nResponse 200: as Approve NGO.\n\nErrors: 400 `code` invalid_transition | reason_required | note_too_long; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Complaints about bands sold to mothers instead of lent; under investigation.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reactivate NGO",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_review_id}}/reactivate/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_review_id}}",
+                "reactivate",
+                ""
+              ]
+            },
+            "description": "suspended -> verified. Members can sign in again. Emails the NGO admin.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nOptional: `note`.\n\nResponse 200: as Approve NGO.\n\nErrors: 400 `code` invalid_transition | note_too_long; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Investigation closed; the bands were confirmed on loan.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject NGO",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ngos/{{ngo_reject_id}}/reject/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ngos",
+                "{{ngo_reject_id}}",
+                "reject",
+                ""
+              ]
+            },
+            "description": "under_review -> rejected (final: the NGO re-applies with a new application). Emails the representative with the reason.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles, NGO roles and patients 403, anonymous 401); with DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED on, the session must also have passed two-factor sign-in.\n\nRequired: `note` (the reason).\n\nResponse 200: as Approve NGO.\n\nErrors: 400 `code` invalid_transition | reason_required | note_too_long; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"The registration number is not on the registrar's list and the authorisation letter is unsigned.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "NGO review (Phase 10A), in the same console as hospitals. Transitions follow the frontend's NGO_TRANSITIONS: pending -> start_review -> under_review; under_review -> approve -> verified | reject -> rejected; verified -> suspend -> suspended; suspended -> reactivate -> verified. A rejected NGO re-applies. Reject and suspend need a reason. Approval needs both required documents (registration certificate, authorization letter) verified; it creates the NGO admin account from the representative, passwordless, and emails a one-time set-password link for the NGO portal. One email per real change; every action is in the platform audit log (Activity, target_type=ngo). NGO rows also appear in GET /api/platform-admin/applications/ (type=ngo) and the overview's `ngos` counts."
+    },
+    {
+      "name": "NGO — Dashboard",
+      "item": [
+        {
+          "name": "Get NGO Dashboard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/dashboard/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "dashboard",
+                ""
+              ]
+            },
+            "description": "Counts for the NGO's overview.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse: `generated_at`, `bands` {in_stock, deployed, offline, low_battery, recall_pending, returned, retired, total} (live display statuses), `band_summary` {in_stock, deployed (incl. offline and low battery), needs_attention (offline + low battery + recall requested), pending_applications} (the frontend's NgoBandSummary), `applications` {pending, approved, rejected, awaiting_band}, `loans` {open, to_mothers, to_hospitals, due_back_this_week}, `tasks` {open, overdue, unassigned}, `members` {active, invites_pending}, `service_areas`, `phase_10b` (programmes, beneficiaries, reports: null until Phase 10B). Never contains vitals, risk, obstetric history, notes, pregnancy or patient ids (the NGO hard data rule).\n\nErrors: 401 (also `code: ngo_access_denied` when the NGO is suspended), 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Get NGO Profile",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/profile/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "profile",
+                ""
+              ]
+            },
+            "description": "The NGO's own card for the portal header.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse: `id`, `name`, `email`, `phone`, `website`, `country_code`, `province`, `district`, `address`, `registration_number`, `status`, `status_label`, `badge` (\"Verified by MomCare\"), `verified_at`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "The NGO portal's overview (Phase 10A). Counts only. Signed in with the same /api/auth/login/ as everyone; `user.portal` (and /api/auth/me/) says \"ngo\" for ngo_admin / ngo_coordinator accounts, which also carry `ngo_id`, `ngo_name` and `ngo_badge`."
+    },
+    {
+      "name": "NGO — Members",
+      "item": [
+        {
+          "name": "List Members",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/members/?is_active=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "members",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "is_active",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "The NGO's members, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `is_active` (true | false), `role` (ngo_admin | ngo_coordinator).\n\nResponse rows: `id`, `email`, `first_name`, `last_name`, `phone`, `role`, `role_name`, `is_active`, `invite_pending` (has not chosen a password yet), `last_login`, `created_at`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Invite Member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/members/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "members",
+                ""
+              ]
+            },
+            "description": "Create a passwordless account in this NGO and email the invitation link (/reset-password/ngo/<uid>/<token>, 72 h, single use).\n\nPermissions: ROLE_NGO_ADMIN of a verified NGO only (coordinators 403, everyone else 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404.\n\nRequired: `email` (not already a MomCare account), `first_name`.\nOptional: `last_name`, `phone` (unique across accounts; blank stored as null), `role` (ngo_coordinator, default | ngo_admin).\n\nResponse 201: the member (as List) plus `email_sent`, `email_status` (sent | queued | failed).\n\nErrors: 400 field errors, `code` email_in_use | phone_in_use | invalid_role; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"sana.iqbal@roshnihealth.example\",\n  \"first_name\": \"Sana\",\n  \"last_name\": \"Iqbal\",\n  \"phone\": \"0301-7654321\",\n  \"role\": \"ngo_coordinator\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_ngo_member_id = b.id;",
+                  "  if (v_ngo_member_id) {",
+                  "    pm.collectionVariables.set('ngo_member_id', v_ngo_member_id);",
+                  "    try { pm.environment.set('ngo_member_id', v_ngo_member_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Member",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/members/{{ngo_member_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "members",
+                "{{ngo_member_id}}",
+                ""
+              ]
+            },
+            "description": "One member.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse: as a List row.\n\nErrors: 401, 403, 404 (not in your NGO)."
+          },
+          "response": []
+        },
+        {
+          "name": "Resend Member Invite",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/members/{{ngo_member_id}}/resend-invite/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "members",
+                "{{ngo_member_id}}",
+                "resend-invite",
+                ""
+              ]
+            },
+            "description": "Email a fresh invitation link to a member who has not chosen a password yet.\n\nPermissions: ROLE_NGO_ADMIN of a verified NGO only (coordinators 403, everyone else 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404.\n\nResponse 200: `detail`, `email_sent`, `email_status`, `expires_in_hours`.\n\nErrors: 400 (already activated, or deactivated); 401; 403; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Deactivate Member",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/members/{{ngo_member_id}}/deactivate/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "members",
+                "{{ngo_member_id}}",
+                "deactivate",
+                ""
+              ]
+            },
+            "description": "Turn the account off and sign it out everywhere; their next request answers 401. Never your own account.\n\nPermissions: ROLE_NGO_ADMIN of a verified NGO only (coordinators 403, everyone else 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404.\n\nResponse 200: the member plus `sessions_ended`.\n\nErrors: 400 `code: already_deactivated`; 403 `code: own_account`; 401; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Reactivate Member",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/members/{{ngo_member_id}}/reactivate/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "members",
+                "{{ngo_member_id}}",
+                "reactivate",
+                ""
+              ]
+            },
+            "description": "Turn a deactivated account back on.\n\nPermissions: ROLE_NGO_ADMIN of a verified NGO only (coordinators 403, everyone else 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404.\n\nResponse 200: the member.\n\nErrors: 400 `code: already_active`; 401; 403; 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "The NGO's team (Phase 10A). An NGO admin invites coordinators (or another admin) with a passwordless account and a one-time set-password link (the staff-invite pattern: nobody else ever knows the password); deactivate / reactivate, never delete."
+    },
+    {
+      "name": "NGO — Service Areas",
+      "item": [
+        {
+          "name": "List Service Areas",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/service-areas/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "service-areas",
+                ""
+              ]
+            },
+            "description": "The NGO's active areas (`?include_inactive=true` for removed ones too), paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse rows: `id`, `country_code`, `admin1`, `admin1_name`, `admin2`, `admin2_name`, `label`, `is_active`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Add Service Area",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/service-areas/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "service-areas",
+                ""
+              ]
+            },
+            "description": "Add a province (and optionally one district of it).\n\nPermissions: ROLE_NGO_ADMIN of a verified NGO only (coordinators 403, everyone else 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404.\n\nRequired: `admin1` (province id).\nOptional: `admin2` (district id inside admin1), `country_code` (default: the NGO's).\n\nResponse 201: the area.\n\nErrors: 400 (unknown area, district not in the province); 409 `code: duplicate_area`; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"admin1\": \"{{sindh_admin1_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_ngo_service_area_id = b.id;",
+                  "  if (v_ngo_service_area_id) {",
+                  "    pm.collectionVariables.set('ngo_service_area_id', v_ngo_service_area_id);",
+                  "    try { pm.environment.set('ngo_service_area_id', v_ngo_service_area_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Service Area",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/service-areas/{{ngo_service_area_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "service-areas",
+                "{{ngo_service_area_id}}",
+                ""
+              ]
+            },
+            "description": "One area.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse: as a List row.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Remove Service Area",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/service-areas/{{ngo_service_area_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "service-areas",
+                "{{ngo_service_area_id}}",
+                ""
+              ]
+            },
+            "description": "Stop covering an area. The row is deactivated (kept as a record), not deleted.\n\nPermissions: ROLE_NGO_ADMIN of a verified NGO only (coordinators 403, everyone else 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404.\n\nResponse 200: the area with `is_active: false`.\n\nErrors: 401, 403, 404 (unknown or already removed)."
+          },
+          "response": []
+        }
+      ],
+      "description": "Where the NGO runs its band programme (Phase 10A): provinces, optionally narrowed to a district, from the geo tables (GET /api/meta/admin-areas/). Used to route band applications from mothers in those areas (and, in Phase 10B, emergencies). A province row with no district covers the whole province."
+    },
+    {
+      "name": "NGO — Bands",
+      "item": [
+        {
+          "name": "List Bands",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/bands/?status=&batch=&search=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "bands",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": ""
+                },
+                {
+                  "key": "batch",
+                  "value": ""
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "The inventory with live status, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `status` (comma list of display statuses), `batch`, `search` (serial).\n\nBand fields: `id`, `serial`, `batch`, `status` (display: in_stock | deployed | offline | low_battery | recall_pending | returned | retired; offline = no sync for over 4 h, low_battery = under 20 %, both read live from the band's status pings), `lifecycle_status` (the stored state), `battery_percent`, `last_sync_at`, `model` {id, manufacturer, model_name} | null, `loan` {id, borrower (mother | hospital), subsidy_level, loaned_at, due_back_on, recall_requested_at, recall_reason, application_id, consent_withdrawn} | null, `holder_name` (her name only while she consents to the NGO band programme; else null), `hospital_name`, `events` [{id, at, type, type_label, note}] oldest first.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Add Bands",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/bands/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "bands",
+                ""
+              ]
+            },
+            "description": "Register a batch of new bands, in stock.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `batch`, and either `quantity` (1-200; serials generated as MCB-<NGO code>-0001...) or `serials` (1-200 serials as printed on the hardware, unique across MomCare).\nOptional: `model` (an active device-model id, GET /api/device-models/).\n\nResponse 201: `count`, `results` (bands).\n\nErrors: 400 field errors, `code: serial_taken` (lists the taken serials); 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"batch\": \"2026-C\",\n  \"quantity\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Band",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/bands/{{ngo_band_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "bands",
+                "{{ngo_band_id}}",
+                ""
+              ]
+            },
+            "description": "One band with its event log.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nBand fields: `id`, `serial`, `batch`, `status` (display: in_stock | deployed | offline | low_battery | recall_pending | returned | retired; offline = no sync for over 4 h, low_battery = under 20 %, both read live from the band's status pings), `lifecycle_status` (the stored state), `battery_percent`, `last_sync_at`, `model` {id, manufacturer, model_name} | null, `loan` {id, borrower (mother | hospital), subsidy_level, loaned_at, due_back_on, recall_requested_at, recall_reason, application_id, consent_withdrawn} | null, `holder_name` (her name only while she consents to the NGO band programme; else null), `hospital_name`, `events` [{id, at, type, type_label, note}] oldest first.\n\nErrors: 401, 403, 404 (not your NGO's band)."
+          },
+          "response": []
+        },
+        {
+          "name": "Lend Band to Hospital",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/bands/{{ngo_band_id}}/lend/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "bands",
+                "{{ngo_band_id}}",
+                "lend",
+                ""
+              ]
+            },
+            "description": "Lend an in-stock band to an approved hospital (pick one from List Hospitals for Loans). The hospital then sees it in its own device list and can put it on its patients' pregnancies; it cannot change the band's status.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `organization` (hospital id).\nOptional: `subsidy_level` (full | partial | standard, default standard: tracking only, no money moves), `due_back_on`, `note`.\n\nResponse 200: the band.\n\nErrors: 400 `code: invalid_transition` (not in stock); 404 `code: hospital_not_found`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"organization\": \"{{organization_id}}\",\n  \"subsidy_level\": \"partial\",\n  \"due_back_on\": \"2027-06-30\",\n  \"note\": \"For the antenatal ward's high-risk mothers.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Recall Band",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/bands/{{ngo_band_id}}/recall/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "bands",
+                "{{ngo_band_id}}",
+                "recall",
+                ""
+              ]
+            },
+            "description": "Ask for a deployed band back (deployed -> recall_pending). A mother holding it gets an in-app notification.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: `reason`.\n\nResponse 200: the band.\n\nErrors: 400 `code: invalid_transition`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Needed for a mother in Bahawalpur on the waiting list.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark Band Returned",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/bands/{{ngo_band_id}}/return/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "bands",
+                "{{ngo_band_id}}",
+                "return",
+                ""
+              ]
+            },
+            "description": "The band is physically back (deployed | recall_pending -> returned). The loan closes; if it was on a pregnancy it comes off at once (her pairing ends; readings already stored stay with her hospital). Open field tasks for the band close.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: `note`.\n\nResponse 200: the band.\n\nErrors: 400 `code: invalid_transition`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Collected at the Lahore office; strap worn.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Restock Band",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/bands/{{ngo_band_id}}/restock/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "bands",
+                "{{ngo_band_id}}",
+                "restock",
+                ""
+              ]
+            },
+            "description": "A returned band was checked and goes back to stock (returned -> in_stock).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse 200: the band.\n\nErrors: 400 `code: invalid_transition`; 401; 403; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Retire Band",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/bands/{{ngo_retire_band_id}}/retire/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "bands",
+                "{{ngo_retire_band_id}}",
+                "retire",
+                ""
+              ]
+            },
+            "description": "Take a band out of circulation for good (in_stock | returned -> retired).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `reason`.\n\nResponse 200: the band.\n\nErrors: 400 `code` invalid_transition | reason_required; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Screen cracked; not repairable.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Hospitals for Loans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/hospitals/?search=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "hospitals",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Approved hospitals to lend a band to: name and city only (at most 50).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `search` (name or city).\n\nResponse: `count`, `results` [{`id`, `name`, `city`}].\n\nErrors: 401, 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "The NGO's own band inventory (Phase 10A). The NGO keeps ownership; bands go on loan to a mother (through an approved band application) or to a hospital. Lifecycle (the frontend's ngoRepository rules): in_stock -> allocate / lend -> deployed -> recall -> recall_pending; deployed | recall_pending -> return -> returned; returned -> restock -> in_stock; in_stock | returned -> retire (reason) -> retired. The NGO sees battery and last sync only, never a reading (decision D18). Never contains vitals, risk, obstetric history, notes, pregnancy or patient ids (the NGO hard data rule)."
+    },
+    {
+      "name": "NGO — Band Applications",
+      "item": [
+        {
+          "name": "List Band Applications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/band-applications/?status=pending",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "band-applications",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending"
+                }
+              ]
+            },
+            "description": "The NGO's applications, newest first, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `status` (pending | approved | rejected), `source` (mother_app | hospital), `allocated` (true | false).\n\nApplication fields: `id`, `source` (mother_app | hospital), `status` (pending | approved | rejected), `requested_at`, `consent_active`, `applicant_name`, `area` {country_code, admin1, province, admin2, district, label}, `applicant_note` (these three null when she has withdrawn her ngo_band_programme consent), `hospital_name`, `eligibility_notes`, `decision_note`, `decided_at`, `allocated_band_id`, `allocated_band_serial`, `allocated_at`. Never contains vitals, risk, obstetric history, notes, pregnancy or patient ids (the NGO hard data rule).\n\nErrors: 401, 403."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_band_application_id = b.results && b.results[0] && b.results[0].id;",
+                  "  if (v_band_application_id && !pm.variables.get('band_application_id')) {",
+                  "    pm.collectionVariables.set('band_application_id', v_band_application_id);",
+                  "    try { pm.environment.set('band_application_id', v_band_application_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Band Application",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/band-applications/{{band_application_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "band-applications",
+                "{{band_application_id}}",
+                ""
+              ]
+            },
+            "description": "One application.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nApplication fields: `id`, `source` (mother_app | hospital), `status` (pending | approved | rejected), `requested_at`, `consent_active`, `applicant_name`, `area` {country_code, admin1, province, admin2, district, label}, `applicant_note` (these three null when she has withdrawn her ngo_band_programme consent), `hospital_name`, `eligibility_notes`, `decision_note`, `decided_at`, `allocated_band_id`, `allocated_band_serial`, `allocated_at`.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Eligibility Notes",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/band-applications/{{band_application_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "band-applications",
+                "{{band_application_id}}",
+                ""
+              ]
+            },
+            "description": "The NGO's own notes on eligibility (household, distance, need). Not shown to her or her hospital.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `eligibility_notes` (may be blank).\n\nResponse 200: the application.\n\nErrors: 400; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eligibility_notes\": \"Lives 30 km from the nearest clinic; household has one phone; meets programme criteria.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Approve Band Application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/band-applications/{{band_application_id}}/approve/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "band-applications",
+                "{{band_application_id}}",
+                "approve",
+                ""
+              ]
+            },
+            "description": "pending -> approved. She gets an in-app notification.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: `note`.\n\nResponse 200: the application.\n\nErrors: 400 `code: already_decided`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Approved under the Punjab 2026 programme.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Allocate Band",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/band-applications/{{band_application_id}}/allocate/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "band-applications",
+                "{{band_application_id}}",
+                "allocate",
+                ""
+              ]
+            },
+            "description": "Give an approved applicant a band: the one named, else the next in stock. The loan is to her account (she pairs the band in her app once enrolled at a hospital), or to the hospital for a patient with no app account. She gets an in-app notification.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: `band` (an in-stock band id), `subsidy_level` (full | partial | standard, default standard), `due_back_on`.\n\nResponse 200: the application (with `allocated_band_serial`).\n\nErrors: 400 `code` not_approved | already_allocated | no_stock | band_not_in_stock | consent_withdrawn; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subsidy_level\": \"full\",\n  \"due_back_on\": \"2027-08-31\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject Band Application",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/band-applications/{{band_reject_application_id}}/reject/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "band-applications",
+                "{{band_reject_application_id}}",
+                "reject",
+                ""
+              ]
+            },
+            "description": "pending -> rejected, with the reason (she sees it in her app and in a notification).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `note` (the reason).\n\nResponse 200: the application.\n\nErrors: 400 `code` reason_required | already_decided; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Outside the districts this programme serves this year.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Requests for a band (Phase 10A): from a mother's app (Apply for a Band, allowed before she is enrolled at any hospital, D18) or from a hospital for its patient. The NGO sees her name, area and note only while she consents to the NGO band programme (ngo_band_programme, D22); the application form records that consent. Approve / reject (reason), then allocate a band. Her band starts sending data only once she is enrolled at a hospital and pairs it in her app."
+    },
+    {
+      "name": "NGO — Tasks",
+      "item": [
+        {
+          "name": "List Tasks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/tasks/?status=open,in_progress&assigned_to=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "tasks",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "open,in_progress"
+                },
+                {
+                  "key": "assigned_to",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Tasks by due date, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `status` (comma list; default open,in_progress; `all` for every status), `type`, `assigned_to` (me | unassigned | <member id>), `overdue` (true).\n\nTask fields: `id`, `type` (band_offline | low_battery_repeated | return_due), `type_label`, `title`, `detail`, `status` (open | in_progress | done | cancelled), `due_at`, `is_overdue`, `band_id`, `band_serial`, `assigned_to` {id, name} | null, `completed_at`, `resolution_note`, `created_at`.\n\nErrors: 401, 403."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_ngo_task_id = b.results && b.results[0] && b.results[0].id;",
+                  "  if (v_ngo_task_id && !pm.variables.get('ngo_task_id')) {",
+                  "    pm.collectionVariables.set('ngo_task_id', v_ngo_task_id);",
+                  "    try { pm.environment.set('ngo_task_id', v_ngo_task_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Task",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/tasks/{{ngo_task_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "tasks",
+                "{{ngo_task_id}}",
+                ""
+              ]
+            },
+            "description": "One task.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nTask fields: `id`, `type` (band_offline | low_battery_repeated | return_due), `type_label`, `title`, `detail`, `status` (open | in_progress | done | cancelled), `due_at`, `is_overdue`, `band_id`, `band_serial`, `assigned_to` {id, name} | null, `completed_at`, `resolution_note`, `created_at`.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Task",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/tasks/{{ngo_task_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "tasks",
+                "{{ngo_task_id}}",
+                ""
+              ]
+            },
+            "description": "Assign, start, cancel or annotate a task.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable. A coordinator may change only unassigned tasks and their own (else 403 `code: not_your_task`).\n\nOptional: `status` (open | in_progress | cancelled), `assigned_to` (an active member of your NGO, or null), `resolution_note`.\n\nResponse 200: the task.\n\nErrors: 400 (closed task, member not in your NGO); 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assigned_to\": \"{{ngo_coordinator_id}}\",\n  \"status\": \"in_progress\",\n  \"resolution_note\": \"Calling her husband's number first.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Complete Task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/tasks/{{ngo_task_id}}/complete/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "tasks",
+                "{{ngo_task_id}}",
+                "complete",
+                ""
+              ]
+            },
+            "description": "Close a task as done.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable. Same assignment rule as Update Task.\n\nOptional: `note`.\n\nResponse 200: the task.\n\nErrors: 400 `code: already_closed`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Visited; band was in a drawer, charged and back on her wrist.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Field follow-up for coordinators (Phase 10A, the Community Health Toolkit pattern). Opened automatically every 15 minutes (beat `bands.generate_ngo_tasks`, or `manage.py generate_ngo_tasks`), one open task per band and kind: a band with no sync for over 4 hours (due in 1 day), 2+ low-battery episodes in 7 days (due in 2 days), a loan due back within 3 days (due on the due date). A coordinator works unassigned tasks and their own; an admin any."
     }
   ],
   "auth": {
@@ -9345,6 +11000,74 @@
     },
     {
       "key": "governed_user_id",
+      "value": ""
+    },
+    {
+      "key": "band_ngo_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_review_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_reject_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_document_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_document_2_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_optional_document_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_member_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_service_area_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_band_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_retire_band_id",
+      "value": ""
+    },
+    {
+      "key": "band_application_id",
+      "value": ""
+    },
+    {
+      "key": "band_reject_application_id",
+      "value": ""
+    },
+    {
+      "key": "band_patient_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_task_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_coordinator_id",
+      "value": ""
+    },
+    {
+      "key": "punjab_admin1_id",
+      "value": ""
+    },
+    {
+      "key": "sindh_admin1_id",
       "value": ""
     }
   ]

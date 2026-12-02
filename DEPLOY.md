@@ -390,6 +390,16 @@ notification for her hospital, once per silence. Beat runs it as `monitoring.che
 15 minutes once the `beat` service exists; until then it needs a cron (`*/15 * * * *`) only when real bands
 are paired — with no paired bands it does nothing. Idempotent, runs under `bypass_rls()`.
 
+### NGO field tasks (`generate_ngo_tasks`, Phase 10A)
+
+`python manage.py generate_ngo_tasks` opens NGO coordinator tasks: a lent band with no sync for over 4 hours,
+a band with 2+ low-battery episodes in 7 days, a loan due back within 3 days. Beat runs it as
+`bands.generate_ngo_tasks` every 15 minutes once the `beat` service exists; until then it needs a cron
+(`*/15 * * * *`) only once NGOs have bands on loan. Idempotent (one open task per band and kind), runs under
+`bypass_rls()`. No new environment variable. Migrations add the NGO tables and change two existing RLS policies
+(`users_user`, `monitoring_device`); the restricted `momcare_app` role picks up the new tables through its
+default privileges, so no grant is needed. Run `scripts/verify_rls.py` after the deploy's migrate, as usual.
+
 ### Appointment reminders and the missed-medicines check (Phase 8)
 
 `python manage.py send_appointment_reminders` reminds her (in-app, plus an email through the alert-email
@@ -474,7 +484,7 @@ ever rebuilt, recreate it from these steps.
 
 | Queue | Jobs |
 |---|---|
-| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily), `monitoring.check_device_offline` (beat, every 15 min, Phase 5), `appointments.send_reminders` (beat, every 15 min, Phase 8), `adherence.sweep_missed_medication` (beat, hourly, Phase 8) |
+| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily), `monitoring.check_device_offline` (beat, every 15 min, Phase 5), `appointments.send_reminders` (beat, every 15 min, Phase 8), `adherence.sweep_missed_medication` (beat, hourly, Phase 8), `bands.generate_ngo_tasks` (beat, every 15 min, Phase 10A) |
 | `ai` | `ai.generate_summary` (debounced, coalesced per patient), `care_plans.process_assessment` (plan + reading advice per reading), `care_plans.run_ai_sweeps` (beat, every 15 min = the `run_ai_sweeps` command) |
 | `email` | `email.send` (OTP, password reset, staff invite/resend, hospital application emails), retried 4x with back-off |
 

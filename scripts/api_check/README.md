@@ -22,7 +22,7 @@ API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \
 ## Reading the result
 
 `ok` is a 2xx, `ERR` a 5xx or no response (the run exits non-zero), `4xx` is printed for a human to
-judge. On a fresh database (1 Dec 2026, Phase 9: 298 ok across both collections) the 4xx that remain are correct answers, not bugs:
+judge. On a fresh database (2 Dec 2026, Phase 10A: 347 ok across both collections) the 4xx that remain are correct answers, not bugs:
 
 - **Business rules the folder order runs into on purpose:** Delete Location/Staff before they are
   deactivated, Open New Pregnancy while one is active, Escalate/Bulk Review of an already-reviewed
@@ -61,3 +61,13 @@ judge. On a fresh database (1 Dec 2026, Phase 9: 298 ok across both collections)
   with a pending deactivation request each (`deactivation_request_id` approved, `dismiss_deactivation_request_id`
   dismissed) and a nurse account for the Users folder (`governed_user_id`), never one of the run's own logins. The
   two-factor requests are in the web Auth folder, which the runner skips (they change the account's sign-in).
+- **NGO portal (Phase 10A):** every request in `NGO Applications`, `Platform Admin — NGO Applications`, the six
+  `NGO — …` folders (as the seed's `ngo_admin`), the hospital's `Band Applications` and the mobile `Bands` folder
+  answers 2xx on a fresh database. The seed adds a verified NGO covering Punjab (`band_ngo_id`, logins
+  `ngo-admin@apicheck.test` and `ngo-coordinator@apicheck.test`), five of its bands (one lent to the API Check
+  Hospital and silent for a day, so `ngo_task_id` exists), two pending band applications from women not enrolled
+  anywhere (`band_application_id` approved and allocated, `band_reject_application_id` rejected), a patient with no
+  app account for the hospital's own application (`band_patient_id`), and two NGO applications for the console
+  (`ngo_review_id` pending with an optional document to reject; `ngo_reject_id` already under review). Update My
+  Profile's 400 ("phone already registered") predates this phase: the web onboarding example uses the same number.
+

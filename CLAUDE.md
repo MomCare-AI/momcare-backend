@@ -43,7 +43,9 @@ Patient → location__organization (never user__organization)
 Pregnancy / Reading / Alert / RiskAssessment → pregnancy__patient__location__organization
   (Pregnancy: patient__location__organization)
 Staff → user__organization
-SecondaryProvider, PatientJoinRequest, Device, DeviceEvent, OrganizationDeactivationRequest → organization
+SecondaryProvider, PatientJoinRequest, DeviceEvent, OrganizationDeactivationRequest → organization
+Device → organization OR loaned_organization OR wearer's hospital (assigned_pregnancy) OR owner_ngo (Phase 10A;
+  exactly one owner: organization XOR owner_ngo). Hospital views use `devices.hospital_devices()`
 Notification → organization (= recipient's; NULL for her pre-enrolment rows) + ALWAYS recipient=request.user
 EmailOutbox → organization (the alert's hospital); NotificationPreference → user only, NO RLS
 EmergencyContact → organization (= patient's hospital; NULL = on her account before enrolment)
@@ -59,7 +61,13 @@ LabReview, LabResult → organization
 AuthSession → user only, NO RLS (not tenant data; every query filters user=request.user)
 OrganizationDecision → organization (Phase 9; append-only, DB trigger)
 PlatformAuditLog, TOTPDevice, MFARecoveryCode → PLATFORM-ONLY RLS (bypass only, no tenant clause)
+NGO tenant (Phase 10A) — its OWN variable app.current_ngo_id, never app.current_org_id:
+Ngo → id ; NgoDocument, NgoInfoRequest, NgoServiceArea → ngo ; User → organization OR ngo (one, CHECK)
+BandLoan, BandEvent (append-only), NgoTask → ngo ; BandApplication → ngo OR organization (the applying hospital)
 ```
+An NGO session never sets the hospital variable, so **every hospital table reads zero rows for it** (the hard
+data rule: no vitals, risk, obstetric history, notes, patient lists). NGO views compose
+`NgoScopedQuerysetMixin` (`scope_to_ngo`, no unrestricted branch); cross-NGO = 404.
 Only exception: `platform_admin`'s views are cross-tenant by design and run in `bypass_rls()`
 (same sanctioned path as `escalate_alerts` and Django admin) — console views subclass
 `PlatformConsoleView` (dispatch wrapped in `bypass_rls()`, gated `IsPlatformAdmin`).
@@ -67,14 +75,17 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ## Roles — two-tier
 - **Platform**: `platform_admin` (org null, bypasses scoping).
 - **Hospital**: `hospital_admin`, `provider`, `nurse`, `care_manager`, `patient` (one `User.organization`).
+- **NGO** (Phase 10A, D14): `ngo_admin`, `ngo_coordinator` (one `User.ngo`, `organization` null; `IsNgoMember` /
+  `IsNgoAdmin`, no superuser bypass). Same login; `/auth/me/` and the login `user` carry `portal`
+  (platform | hospital | ngo | patient_app) and, for NGO accounts only, `ngo_id`/`ngo_name`/`ngo_badge`.
 - Use `settings.ROLE_*` constants matched against `User.role.code` — never hardcode role strings.
 
 ## Commands (everything via `uv`; default settings `config.settings.local`)
 ```bash
 uv sync
 uv run python manage.py migrate | createsuperuser | runserver
-uv run pytest [--create-db]               # full suite, real Postgres (~2450 tests, 5 skipped)
-uv run pytest momcare_platform/core -q    # faster core subset (~1220)
+uv run pytest [--create-db]               # full suite, real Postgres (~2600 tests, 5 skipped)
+uv run pytest momcare_platform/core -q    # faster core subset (~1550)
 uv run ruff check . ; uv run ruff format .
 uv run mypy momcare_platform
 uv run lint-imports                       # import-linter contracts — run as standard verification
@@ -92,7 +103,10 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   (Phase 9 super-admin console: `PlatformAuditLog`, `services.py`, `/api/platform-admin/{overview,applications,
   hospitals,organizations,deactivation-requests,activity,users,system-health,settings}/` + AI config + device
   models; see `docs/design/2026-12-01-phase-9-super-admin-design.md`). Platform admins are created with
-  `createsuperuser` / Django admin only — no API.
+  `createsuperuser` / Django admin only — no API. `ngo` (Phase 10A: the NGO tenant — `Ngo` = application +
+  tenant, documents, info requests, service areas, members; review rules `ngo/review.py`; public
+  `/api/ngo-applications/`, console `/api/platform-admin/ngos/…`, portal `/api/ngo/{profile,members,
+  service-areas}/`; `docs/design/2026-12-01-phase-10a-ngo-portal-design.md`).
 - `momcare_platform/modules/pregnancy/` — `vitals` (Device, VitalReading, RiskAssessment;
   app_label **`monitoring`**, unchanged so table names/RLS didn't move) and `alerts`
   (Alert, AlertEvent; label `alerts`) and `care_plans` (weekly AI nutrition/exercise plan,
@@ -219,7 +233,7 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   rejected per window. `DeviceModel` catalogue (`/api/platform-admin/device-models/`): a band
   whose model is missing/retired/unvalidated still pairs, readings flagged `unverified_device`.
   Notices (`DeviceEvent`, low battery < 20%, no data > 4 h via `check_device_offline` beat/cron)
-  stay the condition (`my-device` `notices`); opening one also notifies her (and, offline, her care team). Owner = `Device.organization` (NGO owner: Phase 10A).
+  stay the condition (`my-device` `notices`); opening one also notifies her (and, offline, her care team). Owner = `Device.organization` or (Phase 10A) `Device.owner_ngo`.
 - **Documents and OCR (Phase 6, `docs/design/2026-12-01-phase-6-documents-ocr-design.md`)**:
   uploads are checked on the bytes (`media/validation.py`: JPEG/PNG/WebP/PDF magic bytes, images
   ≤10 MB, PDFs ≤10 pages, EXIF stripped) and stored under random keys (`MOMCARE_MEDIA_STORAGE`:
@@ -343,7 +357,19 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   (default **False**, production too — the live admin has no authenticator) makes `IsPlatformAdmin` demand it.
 - **Licence scan**: `Organization.license_document` → `MediaAsset(category=hospital_licence)`; upload at
   registration (multipart `license_image`) or `/api/organization/me/license-image/`; signed links only.
-- **Not built yet** (see the roadmap): NGO portal (Phase 10A plugs into `platform-admin/applications/`),
+- **NGO review (Phase 10A) lives in `ngo/review.py`** — the frontend's NGO_TRANSITIONS: pending→under_review
+  →verified|rejected, verified↔suspended, rejected final. Reject/suspend need a reason; documents verified/rejected
+  one by one only under review; **approval needs both required documents verified** and creates the NGO admin
+  passwordless with an invite link (`/reset-password/ngo/<uid>/<token>`). Badge text **"Verified by MomCare"**,
+  never "Government verified". One email per real change; every action in `PlatformAuditLog` (target `ngo`).
+- **NGO band programme (Phase 10A, `modules/pregnancy/bands`)**: NGO bands are `Device(owner_ngo, ngo_status)`
+  (in_stock → deployed → recall_pending → returned → in_stock | retired; `offline`/`low_battery` are live display
+  states). The NGO sees battery and last sync only — **never a reading** (readings keep hospital-only RLS).
+  Band applications (her app before enrolment, D18, or a hospital) need `ngo_band_programme` consent; her name,
+  area and note are shown to the NGO only while it is granted. An allocated band pairs in `my-device/pair` only
+  once she is enrolled (her open loan, looked up under a narrow bypass). `generate_ngo_tasks` (beat/cron) opens
+  coordinator tasks. NGO payloads are built field by field (`bands/api/serializers.py`) and tested for clinical keys.
+- **Not built yet** (see the roadmap): NGO emergencies / ambulances / camps / programmes / reports (Phase 10B),
   `.claude/skills/momcare-*` content.
 
 ## Conventions & testing
