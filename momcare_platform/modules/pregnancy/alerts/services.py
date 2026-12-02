@@ -562,6 +562,56 @@ def resolve_alert(alert: Alert, user, resolution: str = Alert.RESOLUTION_HANDLED
     return closed
 
 
+# -- Transfer (Phase 11) -------------------------------------------------------
+
+
+def reroute_for_transfer(alert: Alert, *, from_name: str, to_name: str, actor=None) -> Alert:
+    """She moved hospitals while this alert was live: it becomes the new
+    hospital's, starting at its first rung.
+
+    Called inside the acceptance transaction, after her record has moved, so
+    ``recipients_for_tier`` already resolves to the receiving hospital. An
+    acknowledgement by the sender's clinician does not carry over -- nobody at
+    the receiving hospital has seen her yet -- so the alert is open again and
+    its ladder clock restarts now (``ladder_started_at``). Her care team was
+    cleared by the transfer, so tier 1 is empty and the alert climbs straight
+    to the receiver's clinical team, which is the rule for an unowned alert
+    (``_notify_or_climb``). The AlertEvent records the hand-over; the earlier
+    acknowledgement stays in the alert's own history.
+    """
+    previous = {"status": alert.status, "tier": alert.tier}
+    alert.status = Alert.STATUS_OPEN
+    alert.acknowledged_at = None
+    alert.acknowledged_by = None
+    alert.tier = escalation.TIER_CLINICIAN
+    alert.ladder_started_at = timezone.now()
+    alert.last_escalated_at = None
+    alert.save(
+        update_fields=[
+            "status",
+            "acknowledged_at",
+            "acknowledged_by",
+            "tier",
+            "ladder_started_at",
+            "last_escalated_at",
+            "updated_at",
+        ],
+    )
+    AlertEvent.objects.create(
+        alert=alert,
+        kind=AlertEvent.KIND_TRANSFERRED,
+        tier=alert.tier,
+        detail=(
+            f"Transferred from {from_name} to {to_name} (was {previous['status']} at tier "
+            f"{previous['tier']}); escalation restarted at the receiving hospital."
+        )[:255],
+        actor=actor,
+    )
+    # "raised" wording: for the receiving hospital this is a new alert.
+    _notify_or_climb(alert, cause="raised")
+    return alert
+
+
 # -- The sweep ----------------------------------------------------------------
 
 
@@ -611,7 +661,7 @@ def escalate_due_alerts(now: datetime | None = None) -> int:
             if alert is None:
                 continue
 
-            target = escalation.due_tier(alert.level, alert.raised_at, now)
+            target = escalation.due_tier(alert.level, alert.escalation_clock_start, now)
             if target <= alert.tier:
                 continue
 

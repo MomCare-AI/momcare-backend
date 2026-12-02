@@ -133,6 +133,10 @@ LOCAL_APPS = [
     # beneficiaries, reports).
     "momcare_platform.modules.pregnancy.emergencies",
     "momcare_platform.modules.pregnancy.outreach",
+    # Phase 11: a patient moving from one hospital to another (D24). In
+    # modules, not core: accepting a transfer moves rows of every pregnancy
+    # app (readings' alerts, devices, labs, appointments...).
+    "momcare_platform.modules.pregnancy.transfers",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 

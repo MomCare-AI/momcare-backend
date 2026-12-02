@@ -34,7 +34,12 @@ def test_seeds_once_and_is_idempotent(settings):
         # Phase 10A: the NGO portal's two roles.
         "ngo_admin",
         "ngo_coordinator",
+        # Phase 11: the second hospital that accepts a transfer.
+        "receiving_admin",
     }
+    # Phase 11: the second run refers no woman twice.
+    for key in ("receiving_hospital_id", "transfer_patient_id", "cancel_transfer_id", "decline_transfer_id"):
+        assert a["vars"][key] == b["vars"][key], key
     # Phase 10A: the second run adds no second NGO, band or application.
     assert a["vars"]["band_ngo_id"] == b["vars"]["band_ngo_id"]
     assert a["vars"]["band_application_id"] == b["vars"]["band_application_id"]

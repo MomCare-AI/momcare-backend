@@ -122,7 +122,7 @@ class LabView(OrganizationScopedQuerysetMixin, APIView):
         return self.reviews().filter(pk=pk).first() if pk else None
 
     def results(self):
-        return self.scope_to_organization(LabResult.objects.all()).select_related("verified_by")
+        return self.scope_to_organization(LabResult.objects.all()).prefetch_related("verified_by")
 
     def get_patient(self, patient_id):
         pk = as_uuid(patient_id)

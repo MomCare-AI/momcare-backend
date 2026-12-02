@@ -643,6 +643,52 @@ def main() -> int:
                     notification_type="emergency_requested",
                     message="x",
                 )
+
+                # Phase 11: a transfer between two further hospitals (so the
+                # counts above for A and B are untouched), accepted, then a
+                # reading recorded after it. bulk_create: no scoring signal, so
+                # no model or AI call from this script.
+                from unittest import mock  # noqa: PLC0415
+
+                from momcare_platform.modules.pregnancy.transfers import services as transfers  # noqa: PLC0415
+                from momcare_platform.modules.pregnancy.vitals.models import VitalReading  # noqa: PLC0415
+
+                sender_c = make("Verify Hospital C")
+                receiver_d = make("Verify Hospital D")
+                # Only an approved hospital can be asked to take her on.
+                Organization.objects.filter(pk=receiver_d).update(status=Organization.STATUS_APPROVED)
+                moving = Patient.objects.select_related("organization", "location").get(organization_id=sender_c)
+                moving_pregnancy = Pregnancy.objects.create(patient=moving)
+                VitalReading.objects.bulk_create(
+                    [VitalReading(pregnancy=moving_pregnancy, source="manual", recorded_at=now, heart_rate=80)]
+                )
+                c_admin = User.objects.create_user(
+                    email="c-admin@rls-verify.test",
+                    password=PASSWORD,
+                    role=Role.objects.get(code="hospital_admin"),
+                    organization_id=sender_c,
+                )
+                d_admin = User.objects.create_user(
+                    email="d-admin@rls-verify.test",
+                    password=PASSWORD,
+                    role=Role.objects.get(code="hospital_admin"),
+                    organization_id=receiver_d,
+                )
+                transfer = transfers.request_transfer(
+                    patient=moving, to_organization_id=receiver_d, reason="relocation", note="", by=c_admin
+                )
+                with mock.patch("momcare_platform.core.ai.services.schedule_patient_summary"):
+                    transfers.accept_transfer(transfer.pk, by=d_admin)
+                VitalReading.objects.bulk_create(
+                    [
+                        VitalReading(
+                            pregnancy=moving_pregnancy,
+                            source="manual",
+                            recorded_at=now + datetime.timedelta(minutes=1),
+                            heart_rate=82,
+                        )
+                    ]
+                )
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -1006,6 +1052,56 @@ def main() -> int:
                             seen(notification, org=ours, where="WHERE ngo_id IS NOT NULL"),
                         )
                         == (1, 0, 0),
+                    )
+
+                # Phase 11: the transfer is the two hospitals'; the sender keeps
+                # only its frozen copy and sees nothing of her live record --
+                # not even the reading recorded after the transfer.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+
+                    def seen11(table: str, *, org=None, where: str = "") -> int:
+                        cur.execute("BEGIN")
+                        if org is not None:
+                            cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(org)])
+                        cur.execute("SELECT count(*) FROM " + table + " " + where)
+                        n = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        return n
+
+                    for table in ("transfers_patienttransfer", "transfers_patienttransferevent"):
+                        check(
+                            f"{table}: exactly the two hospitals in it (C and D see it; A and unscoped none)",
+                            seen11(table, org=sender_c) > 0
+                            and seen11(table, org=sender_c) == seen11(table, org=receiver_d)
+                            and (seen11(table, org=ours), seen11(table)) == (0, 0),
+                        )
+                    for table in ("transfers_transferredpatientsnapshot", "transfers_transfersnapshotitem"):
+                        check(
+                            f"{table}: the sender's copy is the sender's only (C 1, D 0, A 0, unscoped 0)",
+                            (
+                                seen11(table, org=sender_c),
+                                seen11(table, org=receiver_d),
+                                seen11(table, org=ours),
+                                seen11(table),
+                            )
+                            == (1, 0, 0, 0),
+                        )
+                    by_pregnancy = f"WHERE pregnancy_id = '{moving_pregnancy.pk}'"
+                    check(
+                        "after a transfer the sender sees none of her readings, the receiver all (old and new)",
+                        (
+                            seen11("monitoring_vitalreading", org=sender_c, where=by_pregnancy),
+                            seen11("monitoring_vitalreading", org=receiver_d, where=by_pregnancy),
+                        )
+                        == (0, 2),
+                    )
+                    check(
+                        "after a transfer her patient row is the receiver's only",
+                        (
+                            seen11("patients_patient", org=sender_c, where=f"WHERE id = '{moving.pk}'"),
+                            seen11("patients_patient", org=receiver_d, where=f"WHERE id = '{moving.pk}'"),
+                        )
+                        == (0, 1),
                     )
 
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:

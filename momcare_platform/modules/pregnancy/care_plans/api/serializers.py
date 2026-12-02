@@ -15,6 +15,7 @@ from rest_framework import serializers
 
 from momcare_platform.core.common.obstetrics import calculate_gestational_age as _gestational_age
 from momcare_platform.core.common.obstetrics import trimester_for
+from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.patients.models import DIETARY_PREFERENCE_CHOICES, Pregnancy
 
 from .. import services
@@ -177,8 +178,13 @@ def items_section_payload(plan: CarePlan, section: str) -> dict:
         "status": plan.status,
         "section": section,
         "items": [
-            {"id": str(r.id), "text": r.text, "added_by": _name(r.added_by), "created_at": r.created_at}
-            for r in rows.filter(is_active=True).select_related("added_by").order_by("created_at")
+            {
+                "id": str(r.id),
+                "text": r.text,
+                "added_by": _name(related_or_none(r, "added_by")),
+                "created_at": r.created_at,
+            }
+            for r in rows.filter(is_active=True).prefetch_related("added_by").order_by("created_at")
         ],
         "disclaimer": DISCLAIMER,
         "warning_signs": WARNING_SIGNS,
@@ -195,8 +201,11 @@ def plan_payload(plan: CarePlan, *, for_patient: bool = False) -> dict:
         trimester = trimester_for(_gestational_age(pregnancy.edd, plan.period_start))
 
     week = _current_week(plan)
-    medications = plan.medications.filter(is_active=True)
-    notes = plan.notes.filter(is_active=True)
+    # Prefetched, never joined or read lazily: since Phase 11 an entry may be
+    # by staff of the hospital she was transferred from, whom this hospital's
+    # RLS cannot see (the name is then empty rather than the request failing).
+    medications = plan.medications.filter(is_active=True).prefetch_related("added_by")
+    notes = plan.notes.filter(is_active=True).prefetch_related("added_by")
     payload = {
         "id": str(plan.id),
         "pregnancy_id": str(plan.pregnancy_id),
@@ -231,11 +240,22 @@ def plan_payload(plan: CarePlan, *, for_patient: bool = False) -> dict:
         "nutrition": _section(plan, SECTION_NUTRITION),
         "exercise": _section(plan, SECTION_EXERCISE),
         "medications": [
-            {"id": str(m.id), "text": m.text, "added_by": _name(m.added_by), "created_at": m.created_at}
+            {
+                "id": str(m.id),
+                "text": m.text,
+                "added_by": _name(related_or_none(m, "added_by")),
+                "created_at": m.created_at,
+            }
             for m in medications
         ],
         "notes": [
-            {"id": str(n.id), "text": n.text, "added_by": _name(n.added_by), "created_at": n.created_at} for n in notes
+            {
+                "id": str(n.id),
+                "text": n.text,
+                "added_by": _name(related_or_none(n, "added_by")),
+                "created_at": n.created_at,
+            }
+            for n in notes
         ],
         "allergies_and_conditions": {
             "food_allergies": patient.food_allergies or [],
@@ -252,9 +272,9 @@ def plan_payload(plan: CarePlan, *, for_patient: bool = False) -> dict:
     if not for_patient:
         payload.update(
             {
-                "reviewed_by": _name(plan.reviewed_by),
+                "reviewed_by": _name(related_or_none(plan, "reviewed_by")),
                 "reviewed_at": plan.reviewed_at,
-                "finalized_by": _name(plan.finalized_by),
+                "finalized_by": _name(related_or_none(plan, "finalized_by")),
                 "finalized_at": plan.finalized_at,
                 "last_evaluated_at": plan.last_evaluated_at,
                 "clinical_review": CLINICAL_REVIEW_STATUS,

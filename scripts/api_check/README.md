@@ -22,7 +22,7 @@ API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \
 ## Reading the result
 
 `ok` is a 2xx, `ERR` a 5xx or no response (the run exits non-zero), `4xx` is printed for a human to
-judge. On a fresh database (2 Dec 2026, Phase 10B: 411 ok across both collections) the 4xx that remain are correct answers, not bugs:
+judge. On a fresh database (2 Dec 2026, Phase 11: 423 ok across both collections) the 4xx that remain are correct answers, not bugs:
 
 - **Business rules the folder order runs into on purpose:** Delete Location/Staff before they are
   deactivated, Open New Pregnancy while one is active, Escalate/Bulk Review of an already-reviewed
@@ -79,3 +79,10 @@ judge. On a fresh database (2 Dec 2026, Phase 10B: 411 ok across both collection
   camp near the mobile folder's location, a programme to close (`closable_programme_id`), and the ids for the
   band-loan coordination notes (`ngo_band_loan_id`, `hospital_loaned_band_id`). The hospital `Emergencies` and the
   mobile `Emergency` / `Health Camps` folders sit before the Sessions folders, which sign their accounts out.
+- **Patient transfer (Phase 11):** every request in the web `Patient Transfers` folder and the mobile Get My
+  Hospital answers 2xx on a fresh database. The seed adds a second approved hospital (`receiving_hospital_id`, its
+  branch `receiving_location_id`, login `referral-admin@apicheck.test` as the run's `receiving_admin` — List
+  Incoming, Decline and Accept run as it) and three women of the API Check Hospital kept for transfers (never the
+  run's main mother): `transfer_patient_id` (requested by the folder, then accepted, moving her to the second
+  hospital), and two already referred (`cancel_transfer_id` to withdraw, `decline_transfer_id` to decline). The
+  folder sits before the Sessions folder.

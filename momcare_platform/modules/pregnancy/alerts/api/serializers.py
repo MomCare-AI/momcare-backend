@@ -80,6 +80,7 @@ class AlertSerializer(serializers.ModelSerializer):
             "tier_label",
             "reasons",
             "raised_at",
+            "ladder_started_at",
             "next_escalation_at",
             "last_escalated_at",
             "acknowledged_at",

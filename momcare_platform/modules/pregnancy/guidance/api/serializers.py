@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from momcare_platform.core.common.people import related_or_none
 from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction, PregnancyTip
 
 TEXT_MAX = 2000
@@ -39,7 +40,7 @@ class InstructionSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_created_by_name(self, obj) -> str:
-        user = obj.created_by
+        user = related_or_none(obj, "created_by")
         return (user.get_full_name() or user.email) if user else ""
 
 

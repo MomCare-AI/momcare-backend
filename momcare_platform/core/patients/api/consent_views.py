@@ -17,6 +17,7 @@ from rest_framework import serializers, status
 from rest_framework.response import Response
 
 from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.patients import consents as consent_service
 from momcare_platform.core.patients.api.views import PatientScopedView, PatientSelfView
@@ -100,7 +101,7 @@ class ConsentEventSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_recorded_by(self, obj):
-        return _who(obj.recorded_by)
+        return _who(related_or_none(obj, "recorded_by"))
 
 
 # ── Her own consents (mobile) ────────────────────────────────────────────────

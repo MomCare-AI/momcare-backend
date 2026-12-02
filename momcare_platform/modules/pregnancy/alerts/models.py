@@ -117,6 +117,12 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
     )
 
     raised_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    # Phase 11: when the current escalation ladder started, if not at the
+    # raise. A transfer hands a live alert to another hospital, whose ladder
+    # starts at its own first rung from the moment she arrives -- the clock
+    # the sender's staff ran down is not the receiver's. ``raised_at`` keeps
+    # its meaning (when the episode began).
+    ladder_started_at = models.DateTimeField(null=True, blank=True)
     last_escalated_at = models.DateTimeField(null=True, blank=True)
 
     acknowledged_at = models.DateTimeField(null=True, blank=True)
@@ -172,7 +178,12 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
         """
         if self.status != self.STATUS_OPEN:
             return None
-        return escalation.next_escalation_at(self.level, self.raised_at, self.tier)
+        return escalation.next_escalation_at(self.level, self.escalation_clock_start, self.tier)
+
+    @property
+    def escalation_clock_start(self):
+        """What the ladder's clock counts from: the raise, or a restart (Phase 11)."""
+        return self.ladder_started_at or self.raised_at
 
     @property
     def reasons(self) -> list[str]:
@@ -225,6 +236,9 @@ class AlertEvent(UUIDPrimaryKeyModel):
     # Phase 8: another report (a second danger sign) folded into a live
     # non-vitals alert that already covered it -- no new episode, no re-notice.
     KIND_UPDATED = "updated"
+    # Phase 11: she was transferred to another hospital while this was live;
+    # the alert now belongs to that hospital's ladder, from its first rung.
+    KIND_TRANSFERRED = "transferred"
     KIND_CHOICES = [
         (KIND_RAISED, "Raised"),
         (KIND_WORSENED, "Worsened"),
@@ -234,6 +248,7 @@ class AlertEvent(UUIDPrimaryKeyModel):
         (KIND_RESOLVED, "Resolved"),
         (KIND_FAMILY_PRESENT, "Family member with her"),
         (KIND_UPDATED, "Another report added"),
+        (KIND_TRANSFERRED, "Transferred to another hospital"),
     ]
 
     alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="events")

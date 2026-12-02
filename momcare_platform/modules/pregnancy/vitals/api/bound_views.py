@@ -21,6 +21,7 @@ from rest_framework.views import APIView
 from momcare_model import safety_net
 from momcare_platform.core.common.obstetrics import calculate_gestational_age
 from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.common.permissions import IsClinician, IsHospitalAdmin, IsHospitalStaff, user_role_code
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
 from momcare_platform.core.common.validators import validate_label
@@ -94,7 +95,8 @@ class DataBoundChangeSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_changed_by_name(self, obj) -> str:
-        return obj.changed_by.get_full_name() if obj.changed_by else ""
+        changed_by = related_or_none(obj, "changed_by")
+        return changed_by.get_full_name() if changed_by else ""
 
 
 class BoundsView(OrganizationScopedQuerysetMixin, APIView):

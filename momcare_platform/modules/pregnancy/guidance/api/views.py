@@ -44,7 +44,7 @@ class InstructionListCreateView(StaffScopedView):
             return Response(PREGNANCY_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         queryset = (
             self.scope_to_organization(PatientInstruction.objects.filter(pregnancy=pregnancy))
-            .select_related("created_by")
+            .prefetch_related("created_by")
             .order_by("-created_at", "id")
         )
         paginator = DefaultPagination()
@@ -79,7 +79,7 @@ class InstructionDetailView(StaffScopedView):
         return (
             self.scope_to_organization(PatientInstruction.objects.all())
             .filter(pk=pk, pregnancy_id=pregnancy_pk)
-            .select_related("created_by")
+            .prefetch_related("created_by")
             .first()
         )
 
@@ -102,7 +102,7 @@ class MyInstructionListView(HerView):
     def get(self, request):
         queryset = (
             self.her_rows(PatientInstruction.objects.filter(is_active=True))
-            .select_related("created_by")
+            .prefetch_related("created_by")
             .order_by("-created_at", "id")
         )
         if request.query_params.get("unread") in ("true", "1"):

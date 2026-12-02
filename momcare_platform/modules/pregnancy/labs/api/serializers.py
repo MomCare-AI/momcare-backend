@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.media.api.serializers import MediaAssetSerializer, person
 from momcare_platform.core.media.ocr.parsers import ANALYTES_BY_CODE
 from momcare_platform.modules.pregnancy.labs import services
@@ -51,10 +52,10 @@ class LabReviewSerializer(serializers.ModelSerializer):
         return _patient(obj.patient)
 
     def get_uploaded_by(self, obj):
-        return person(obj.uploaded_by)
+        return person(related_or_none(obj, "uploaded_by"))
 
     def get_reviewed_by(self, obj):
-        return person(obj.reviewed_by)
+        return person(related_or_none(obj, "reviewed_by"))
 
 
 class LabReviewDetailSerializer(LabReviewSerializer):
@@ -105,10 +106,10 @@ class LabReviewDetailSerializer(LabReviewSerializer):
         }
 
     def get_edited_by(self, obj):
-        return person(obj.edited_by)
+        return person(related_or_none(obj, "edited_by"))
 
     def get_results(self, obj):
-        return LabResultSerializer(obj.results.select_related("verified_by").all(), many=True).data
+        return LabResultSerializer(obj.results.prefetch_related("verified_by").all(), many=True).data
 
 
 class LabResultSerializer(serializers.ModelSerializer):
@@ -152,7 +153,7 @@ class LabResultSerializer(serializers.ModelSerializer):
         return analyte.label if analyte else obj.analyte
 
     def get_verified_by(self, obj):
-        return person(obj.verified_by)
+        return person(related_or_none(obj, "verified_by"))
 
 
 class MyLabResultSerializer(LabResultSerializer):

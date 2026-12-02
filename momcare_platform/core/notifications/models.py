@@ -66,6 +66,11 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TYPE_EMERGENCY_UNACCEPTED = "emergency_unaccepted"
     TYPE_COORDINATION_NOTE = "coordination_note_added"
     TYPE_BAND_APPLICATION_RECEIVED = "band_application_received"
+    # Phase 11: a transfer asked of a hospital; its answer (or withdrawal)
+    # told to the other side; and her own notice that her hospital changed.
+    TYPE_TRANSFER_REQUESTED = "patient_transfer_requested"
+    TYPE_TRANSFER_UPDATED = "patient_transfer_updated"
+    TYPE_HOSPITAL_CHANGED = "hospital_changed"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -94,6 +99,9 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_EMERGENCY_UNACCEPTED, "No NGO accepted: arrange transport"),
         (TYPE_COORDINATION_NOTE, "New coordination note"),
         (TYPE_BAND_APPLICATION_RECEIVED, "New band application"),
+        (TYPE_TRANSFER_REQUESTED, "Patient transfer requested"),
+        (TYPE_TRANSFER_UPDATED, "Patient transfer updated"),
+        (TYPE_HOSPITAL_CHANGED, "Your care moved to another hospital"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -112,6 +120,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_BAND_APPLICATION = "band_application"
     TARGET_EMERGENCY = "emergency"
     TARGET_BAND_LOAN = "band_loan"
+    TARGET_TRANSFER = "patient_transfer"
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -128,6 +137,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_BAND_APPLICATION, "Band application"),
         (TARGET_EMERGENCY, "Emergency case"),
         (TARGET_BAND_LOAN, "Band loan"),
+        (TARGET_TRANSFER, "Patient transfer"),
     ]
 
     # In-app types a person may mute (Phase 10B NGO settings). Emergencies and

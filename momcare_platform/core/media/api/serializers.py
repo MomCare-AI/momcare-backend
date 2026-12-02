@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.media.models import DocumentExtraction, MediaAsset
 
 # The poll interval the roadmap gives the client (D10): every 1-2 s.
@@ -43,7 +44,7 @@ class MediaAssetSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_uploaded_by(self, obj):
-        return person(obj.uploaded_by)
+        return person(related_or_none(obj, "uploaded_by"))
 
 
 class DocumentExtractionSerializer(serializers.ModelSerializer):

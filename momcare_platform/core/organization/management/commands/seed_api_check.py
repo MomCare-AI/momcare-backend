@@ -203,6 +203,7 @@ class Command(BaseCommand):
         phase9 = self._seed_phase9(org)
         phase10a = self._seed_phase10a(org, patient, admin)
         phase10b = self._seed_phase10b(org)
+        phase11 = self._seed_phase11(org, admin)
 
         return {
             "password": PASSWORD,
@@ -215,6 +216,7 @@ class Command(BaseCommand):
                 "patient": patient_user.email,
                 "ngo_admin": phase10a.pop("_ngo_admin_email"),
                 "ngo_coordinator": phase10a.pop("_ngo_coordinator_email"),
+                "receiving_admin": phase11.pop("_receiving_admin_email"),
             },
             "vars": {
                 "organization_id": str(org.id),
@@ -236,6 +238,7 @@ class Command(BaseCommand):
                 **phase9,
                 **phase10a,
                 **phase10b,
+                **phase11,
             },
         }
 
@@ -660,4 +663,81 @@ class Command(BaseCommand):
             "hospital_loaned_band_id": str(hospital_loan.device_id) if hospital_loan else "",
             "held_camp_id": str(held.pk),
             "closable_programme_id": str(closable.pk),
+        }
+
+    def _seed_phase11(self, org, admin) -> dict:
+        """Phase 11 (patient transfer): a second approved hospital with its own
+        administrator (the run's ``receiving_admin`` login) and a maternity
+        branch, and three women of the API Check Hospital kept for transfers --
+        never the run's main mother, whose record the other folders keep using:
+        one the folder itself refers and the receiver accepts
+        (``transfer_patient_id``), one already referred for the sender to
+        withdraw (``cancel_transfer_id``) and one for the receiver to decline
+        (``decline_transfer_id``). Module code reached through importlib, as elsewhere."""
+        import importlib  # noqa: PLC0415
+
+        from momcare_platform.core.locations.models import Location  # noqa: PLC0415
+
+        transfers = importlib.import_module("momcare_platform.modules.pregnancy.transfers.services")
+        PatientTransfer = apps.get_model("transfers", "PatientTransfer")
+
+        receiving_admin = _user(
+            f"referral-admin@{DOMAIN}", settings.ROLE_HOSPITAL_ADMIN, first="Nadia", last="Qureshi"
+        )
+        receiving = Organization.objects.filter(owner=receiving_admin).first()
+        if receiving is None:
+            receiving = Organization.objects.create(
+                name="API Check Referral Hospital",
+                owner=receiving_admin,
+                status=Organization.STATUS_APPROVED,
+                email=f"referral@{DOMAIN}",
+                phone="0512345679",
+                city="Rawalpindi",
+                country="Pakistan",
+                country_code="PK",
+            )
+        receiving_admin.organization = receiving
+        receiving_admin.save()
+        wing, _ = Location.objects.get_or_create(
+            organization=receiving,
+            name="Referral Maternity Wing",
+            defaults={"city": "Rawalpindi", "country": "Pakistan", "location_manager": receiving_admin},
+        )
+        Patient = apps.get_model("patients", "Patient")
+
+        def woman(first: str, national_id: str):
+            found = Patient.objects.filter(organization=org, first_name=first, last_name="Transfer").first()
+            if found is None:
+                found = onboard_patient(
+                    organization=org,
+                    patient_data={
+                        "first_name": first,
+                        "last_name": "Transfer",
+                        "national_id": national_id,
+                        "date_of_birth": timezone.now().date() - timedelta(days=365 * 27),
+                    },
+                    pregnancy_data={"lmp": timezone.now().date() - timedelta(weeks=30)},
+                )
+            return Patient.objects.select_related("organization", "location").get(pk=found.pk)
+
+        def referred(patient):
+            open_one = PatientTransfer.objects.filter(patient=patient, status=PatientTransfer.STATUS_REQUESTED).first()
+            return open_one or transfers.request_transfer(
+                patient=patient,
+                to_organization_id=receiving.pk,
+                reason="relocation",
+                note="Family moving to Rawalpindi next week.",
+                by=admin,
+            )
+
+        to_move = woman("Rabia", "3740512345671")
+        to_cancel = referred(woman("Sadia", "3740512345672"))
+        to_decline = referred(woman("Mehwish", "3740512345673"))
+        return {
+            "_receiving_admin_email": receiving_admin.email,
+            "receiving_hospital_id": str(receiving.pk),
+            "receiving_location_id": str(wing.pk),
+            "transfer_patient_id": str(to_move.pk),
+            "cancel_transfer_id": str(to_cancel.pk),
+            "decline_transfer_id": str(to_decline.pk),
         }

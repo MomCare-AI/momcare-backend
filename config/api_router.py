@@ -317,6 +317,19 @@ from momcare_platform.modules.pregnancy.symptoms.api.views import (
     SymptomReportDetailView,
     SymptomReportListView,
 )
+from momcare_platform.modules.pregnancy.transfers.api.views import (
+    IncomingTransferListView,
+    MyHospitalView,
+    OutgoingTransferListView,
+    TransferAcceptView,
+    TransferCancelView,
+    TransferDeclineView,
+    TransferDetailView,
+    TransferListCreateView,
+    TransferredPatientDetailView,
+    TransferredPatientListView,
+    TransferredPatientReadingsView,
+)
 from momcare_platform.modules.pregnancy.vitals.api.bound_views import (
     DataBoundHistoryView,
     EffectiveBoundsView,
@@ -1512,6 +1525,42 @@ phase_10b_urlpatterns = [
     re_path(r"^ngo/reports/export/?$", ReportExportView.as_view(), name="ngo-reports-export"),
 ]
 
+# Phase 11: patient transfer between hospitals (D24). Under /api/patient-transfers
+# and /api/transferred-patients, both on AuditLogMiddleware's PHI prefixes.
+phase_11_urlpatterns = [
+    re_path(r"^patient-transfers/?$", TransferListCreateView.as_view(), name="patient-transfers"),
+    re_path(r"^patient-transfers/outgoing/?$", OutgoingTransferListView.as_view(), name="patient-transfers-out"),
+    re_path(r"^patient-transfers/incoming/?$", IncomingTransferListView.as_view(), name="patient-transfers-in"),
+    re_path(rf"^patient-transfers/(?P<transfer_id>{_ID})/?$", TransferDetailView.as_view(), name="patient-transfer"),
+    re_path(
+        rf"^patient-transfers/(?P<transfer_id>{_ID})/accept/?$",
+        TransferAcceptView.as_view(),
+        name="patient-transfer-accept",
+    ),
+    re_path(
+        rf"^patient-transfers/(?P<transfer_id>{_ID})/decline/?$",
+        TransferDeclineView.as_view(),
+        name="patient-transfer-decline",
+    ),
+    re_path(
+        rf"^patient-transfers/(?P<transfer_id>{_ID})/cancel/?$",
+        TransferCancelView.as_view(),
+        name="patient-transfer-cancel",
+    ),
+    re_path(r"^transferred-patients/?$", TransferredPatientListView.as_view(), name="transferred-patients"),
+    re_path(
+        rf"^transferred-patients/(?P<snapshot_id>{_ID})/?$",
+        TransferredPatientDetailView.as_view(),
+        name="transferred-patient",
+    ),
+    re_path(
+        rf"^transferred-patients/(?P<snapshot_id>{_ID})/readings/?$",
+        TransferredPatientReadingsView.as_view(),
+        name="transferred-patient-readings",
+    ),
+    re_path(r"^my-hospital/?$", MyHospitalView.as_view(), name="my-hospital"),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
@@ -1520,4 +1569,5 @@ urlpatterns = (
     + clinical_workflow_urlpatterns
     + ngo_urlpatterns
     + phase_10b_urlpatterns
+    + phase_11_urlpatterns
 )

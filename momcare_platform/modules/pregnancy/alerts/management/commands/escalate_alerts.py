@@ -78,8 +78,8 @@ class Command(BaseCommand):
             return
 
         for alert in open_alerts:
-            target = escalation.due_tier(alert.level, alert.raised_at, now)
-            waited = int((now - alert.raised_at).total_seconds() // 60)
+            target = escalation.due_tier(alert.level, alert.escalation_clock_start, now)
+            waited = int((now - alert.escalation_clock_start).total_seconds() // 60)
             verdict = (
                 f"would escalate to {escalation.tier_label(target).lower()}" if target > alert.tier else "no change"
             )

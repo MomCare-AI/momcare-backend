@@ -63,6 +63,9 @@ _PHI_PREFIXES = (
     "/api/lab-results",
     "/api/my-documents",
     "/api/my-lab-results",
+    # Phase 11: a transfer names her and its acceptance moves her record.
+    "/api/patient-transfers",
+    "/api/transferred-patients",
 )
 
 _METHOD_TO_ACTION = {

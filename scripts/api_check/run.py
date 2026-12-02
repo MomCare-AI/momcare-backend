@@ -94,6 +94,11 @@ REQUEST_ROLE = {
     "Create Clinical Tag — Location-Level": "hospital_admin",
     "Update Clinical Tag": "hospital_admin",
     "Delete Clinical Tag": "hospital_admin",
+    # Phase 11: the receiving hospital's side of a transfer, as the seed's
+    # second hospital (the sender's requests run as the folder's hospital_admin).
+    "List Incoming Transfers": "receiving_admin",
+    "Decline Transfer": "receiving_admin",
+    "Accept Transfer": "receiving_admin",
 }
 
 

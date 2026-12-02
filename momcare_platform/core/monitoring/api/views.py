@@ -53,6 +53,14 @@ from momcare_platform.core.patients.models import Patient
 
 NO_HOSPITAL = {"detail": "This account is not attached to a hospital."}
 
+# The author of a note, session or status, fetched as a separate query rather
+# than joined. ``added_by`` is NOT NULL, so ``select_related`` is an INNER JOIN,
+# and since Phase 11 a record can hold entries written by staff of the hospital
+# she was transferred from -- users the reading hospital's RLS cannot see. The
+# join then silently dropped those entries; a prefetch just leaves the name
+# empty (the serializers default it to "").
+AUTHOR = "added_by"
+
 
 def visible_clinical_tags(request, org):
     """Tags this caller may see: their hospital's org-level tags, plus
@@ -120,11 +128,11 @@ class PatientMonitoringView(MonitoringView):
     """
 
     def _combined_entries(self, patient, *, start=None, end=None):
-        sessions = patient.monitoring_sessions.select_related("added_by", "pregnancy").prefetch_related("note__tags")
+        sessions = patient.monitoring_sessions.select_related("pregnancy").prefetch_related(AUTHOR, "note__tags")
         standalone_notes = (
             patient.monitoring_notes.filter(session__isnull=True)
-            .select_related("added_by", "pregnancy")
-            .prefetch_related("tags")
+            .select_related("pregnancy")
+            .prefetch_related(AUTHOR, "tags")
         )
         if start is not None and end is not None:
             sessions = sessions.filter(recorded_at__gte=start, recorded_at__lte=end)
@@ -228,7 +236,8 @@ class PatientMonitoringSessionsView(MonitoringView):
             return error
 
         sessions = (
-            patient.monitoring_sessions.select_related("added_by", "pregnancy")
+            patient.monitoring_sessions.select_related("pregnancy")
+            .prefetch_related(AUTHOR)
             .filter(recorded_at__gte=start, recorded_at__lte=end)
             .order_by("-recorded_at", "id")
         )
@@ -256,8 +265,8 @@ class PatientMonitoringNotesView(MonitoringView):
             return missing
 
         notes = (
-            patient.monitoring_notes.select_related("added_by", "pregnancy", "session")
-            .prefetch_related("tags")
+            patient.monitoring_notes.select_related("pregnancy", "session")
+            .prefetch_related(AUTHOR, "tags")
             .order_by("-recorded_at", "id")
         )
         search = request.query_params.get("search")
@@ -288,7 +297,7 @@ class MonitoringSessionDetailView(OrganizationScopedQuerysetMixin, APIView):
     def get_session_or_404(self, session_id):
         try:
             session = self.scope_to_organization(
-                MonitoringSession.objects.select_related("patient", "pregnancy", "added_by"),
+                MonitoringSession.objects.select_related("patient", "pregnancy").prefetch_related(AUTHOR),
             ).get(pk=session_id)
         except MonitoringSession.DoesNotExist, DjangoValidationError, ValueError:
             return None, Response({"detail": "Monitoring session not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -342,7 +351,8 @@ class MonitoringNoteDetailView(OrganizationScopedQuerysetMixin, APIView):
     def get_note_or_404(self, note_id):
         try:
             note = self.scope_to_organization(
-                MonitoringNote.objects.select_related("patient", "pregnancy", "added_by", "session").prefetch_related(
+                MonitoringNote.objects.select_related("patient", "pregnancy", "session").prefetch_related(
+                    AUTHOR,
                     "tags",
                 ),
             ).get(pk=note_id)
@@ -851,7 +861,7 @@ class PatientStatusListCreateView(MonitoringView):
         if missing:
             return missing
 
-        statuses = patient.statuses.select_related("added_by").order_by("-created_at")
+        statuses = patient.statuses.prefetch_related(AUTHOR).order_by("-created_at")
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(statuses, request, view=self)
         return paginator.get_paginated_response(PatientStatusSerializer(page, many=True).data)
@@ -880,7 +890,7 @@ class PatientStatusDetailView(OrganizationScopedQuerysetMixin, APIView):
     def get_status_entry_or_404(self, status_id):
         try:
             entry = self.scope_to_organization(
-                PatientStatus.objects.select_related("patient", "pregnancy", "added_by"),
+                PatientStatus.objects.select_related("patient", "pregnancy").prefetch_related(AUTHOR),
             ).get(pk=status_id)
         except PatientStatus.DoesNotExist, DjangoValidationError, ValueError:
             return None, Response({"detail": "Patient status not found."}, status=status.HTTP_404_NOT_FOUND)
