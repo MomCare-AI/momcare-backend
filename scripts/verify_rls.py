@@ -470,6 +470,32 @@ def main() -> int:
                         text="x",
                         created_by=clinician,
                     )
+                    # Phase 14: one food entry and one meal photo per hospital
+                    # (the photo reuses this hospital's Phase 6 document, so the
+                    # media_mediaasset count below stays one per hospital).
+                    from momcare_platform.modules.pregnancy.nutrition import models as nut  # noqa: PLC0415
+
+                    meal_photo = nut.MealPhoto.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        asset=MediaAsset.objects.filter(organization_id=org_id).first(),
+                        engine="none",
+                        log_date=today,
+                        uploaded_by=clinician,
+                    )
+                    nut.MealEntry.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        log_date=today,
+                        meal_slot="lunch",
+                        source="photo",
+                        provider="local",
+                        food_name="Lentils",
+                        photo=meal_photo,
+                        logged_by=clinician,
+                    )
                 # Phase 9: one review decision per hospital (tenant table), and
                 # the platform-only tables: an audit row naming hospital A, a
                 # TOTP device and a recovery code. No hospital session may see
@@ -767,6 +793,9 @@ def main() -> int:
                         "appointments_availabilityslot",
                         "appointments_appointment",
                         "guidance_patientinstruction",
+                        # Phase 14: her food log and meal photos.
+                        "nutrition_mealentry",
+                        "nutrition_mealphoto",
                         # Phase 9: the hospital review history.
                         "organization_organizationdecision",
                         "care_plans_careplan",

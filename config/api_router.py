@@ -296,6 +296,22 @@ from momcare_platform.modules.pregnancy.labs.api.views import (
     MyLabResultListView,
     MyLabTrendView,
 )
+from momcare_platform.modules.pregnancy.nutrition.api.views import (
+    MyEntryDetailView,
+    MyEntryListCreateView,
+    MyFoodDetailView,
+    MyFoodSearchView,
+    MyPhotoConfirmView,
+    MyPhotoDetailView,
+    MyPhotoDiscardView,
+    MyPhotoFileLinkView,
+    MyPhotoUploadView,
+    MyScoreHistoryView,
+    MyScoreView,
+    NutritionLogView,
+    NutritionRequirementsView,
+    NutritionScoreView,
+)
 from momcare_platform.modules.pregnancy.outreach.api.views import (
     BeneficiaryDetailView,
     BeneficiaryExitView,
@@ -1270,6 +1286,55 @@ clinical_workflow_urlpatterns = [
     ),
     re_path(r"^my-exercise/?$", MyExerciseView.as_view(), name="my-exercise"),
     re_path(r"^my-exercise/log/?$", MyExerciseLogView.as_view(), name="my-exercise-log"),
+    # Phase 14: her daily food log, food search, meal photos, Nutrition Score.
+    re_path(
+        r"^meta/nutrition-requirements/?$", NutritionRequirementsView.as_view(), name="meta-nutrition-requirements"
+    ),
+    re_path(r"^my-nutrition/foods/?$", MyFoodSearchView.as_view(), name="my-nutrition-foods"),
+    re_path(
+        r"^my-nutrition/foods/(?P<provider>[a-z]+)/(?P<food_id>[A-Za-z0-9_.-]{1,64})/?$",
+        MyFoodDetailView.as_view(),
+        name="my-nutrition-food-detail",
+    ),
+    re_path(r"^my-nutrition/entries/?$", MyEntryListCreateView.as_view(), name="my-nutrition-entries"),
+    re_path(
+        rf"^my-nutrition/entries/{_UUID.format('entry_id')}/?$",
+        MyEntryDetailView.as_view(),
+        name="my-nutrition-entry-detail",
+    ),
+    re_path(r"^my-nutrition/score/?$", MyScoreView.as_view(), name="my-nutrition-score"),
+    re_path(r"^my-nutrition/scores/?$", MyScoreHistoryView.as_view(), name="my-nutrition-scores"),
+    re_path(r"^my-nutrition/photos/?$", MyPhotoUploadView.as_view(), name="my-nutrition-photos"),
+    re_path(
+        rf"^my-nutrition/photos/{_UUID.format('photo_id')}/?$",
+        MyPhotoDetailView.as_view(),
+        name="my-nutrition-photo-detail",
+    ),
+    re_path(
+        rf"^my-nutrition/photos/{_UUID.format('photo_id')}/confirm/?$",
+        MyPhotoConfirmView.as_view(),
+        name="my-nutrition-photo-confirm",
+    ),
+    re_path(
+        rf"^my-nutrition/photos/{_UUID.format('photo_id')}/discard/?$",
+        MyPhotoDiscardView.as_view(),
+        name="my-nutrition-photo-discard",
+    ),
+    re_path(
+        rf"^my-nutrition/photos/{_UUID.format('photo_id')}/file-link/?$",
+        MyPhotoFileLinkView.as_view(),
+        name="my-nutrition-photo-file-link",
+    ),
+    re_path(
+        rf"^pregnancies/{_UUID.format('pregnancy_id')}/nutrition-log/?$",
+        NutritionLogView.as_view(),
+        name="nutrition-log",
+    ),
+    re_path(
+        rf"^pregnancies/{_UUID.format('pregnancy_id')}/nutrition-score/?$",
+        NutritionScoreView.as_view(),
+        name="nutrition-score",
+    ),
     # Availability and appointments (MC-029...031, MC-045).
     re_path(r"^availability-slots/?$", AvailabilitySlotListCreateView.as_view(), name="availability-slots"),
     re_path(

@@ -50,6 +50,7 @@ from momcare_platform.modules.pregnancy.alerts.models import Alert
 from momcare_platform.modules.pregnancy.care_plans.api.serializers import plan_payload
 from momcare_platform.modules.pregnancy.care_plans.models import CarePlan
 from momcare_platform.modules.pregnancy.labs.models import LabResult
+from momcare_platform.modules.pregnancy.nutrition.models import NUTRIENT_FIELDS, MealEntry
 from momcare_platform.modules.pregnancy.privacy.models import PatientDataExport
 from momcare_platform.modules.pregnancy.vitals.api.serializers import plain_reason
 from momcare_platform.modules.pregnancy.vitals.models import RiskAssessment, VitalReading
@@ -246,6 +247,22 @@ def build_sections(user) -> list[tuple[str, object]]:
         }
         for r in PatientJoinRequest.objects.filter(user=user).select_related("organization").order_by("created_at")
     ]
+    # Phase 14: her food log as she sees it in the app (removed entries excluded).
+    food_log = _rows(
+        MealEntry.objects.filter(patient_id__in=patient_ids, is_deleted=False).order_by("log_date", "created_at"),
+        [
+            "log_date",
+            "meal_slot",
+            "source",
+            "provider",
+            "food_name",
+            "serving_description",
+            "servings",
+            "note",
+            *NUTRIENT_FIELDS,
+            "created_at",
+        ],
+    )
     readings = (
         VitalReading.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("recorded_at").values(*READING_FIELDS)
     )
@@ -269,6 +286,7 @@ def build_sections(user) -> list[tuple[str, object]]:
         ("care_plans", plans),
         ("lab_results", labs),
         ("documents", documents),
+        ("food_log", food_log),
         ("readings", readings.iterator(chunk_size=2000)),
     ]
 

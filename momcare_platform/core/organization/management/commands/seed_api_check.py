@@ -205,6 +205,7 @@ class Command(BaseCommand):
         phase10b = self._seed_phase10b(org)
         phase11 = self._seed_phase11(org, admin)
         phase13 = self._seed_phase13(org)
+        phase14 = self._seed_phase14(pregnancy, patient_user)
 
         return {
             "password": PASSWORD,
@@ -241,6 +242,7 @@ class Command(BaseCommand):
                 **phase10b,
                 **phase11,
                 **phase13,
+                **phase14,
             },
         }
 
@@ -768,3 +770,29 @@ class Command(BaseCommand):
             "console_account_closure_id": asked(f"closure-console@{DOMAIN}", None, "Lubna"),
             "console_reject_account_closure_id": asked(f"closure-console-reject@{DOMAIN}", None, "Saima"),
         }
+
+    def _seed_phase14(self, pregnancy, patient_user) -> dict:
+        """Phase 14: one meal photo of the main mother still waiting for her
+        answer, for Discard Meal Photo (``discard_meal_photo_id``); the folder's
+        own Upload Meal Photo is confirmed. Module code through importlib."""
+        import importlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
+
+        from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: PLC0415
+        from PIL import Image  # noqa: PLC0415
+
+        nutrition = importlib.import_module("momcare_platform.modules.pregnancy.nutrition.services")
+        shared = importlib.import_module("momcare_platform.modules.pregnancy.shared")
+        MealPhoto = apps.get_model("nutrition", "MealPhoto")
+        waiting = MealPhoto.objects.filter(pregnancy=pregnancy, status="awaiting_confirmation").first()
+        if waiting is None:
+            buffer = io.BytesIO()
+            Image.new("RGB", (160, 100), "white").save(buffer, format="PNG")
+            waiting = nutrition.store_photo(
+                pregnancy,
+                SimpleUploadedFile("meal.png", buffer.getvalue(), content_type="image/png"),
+                by=patient_user,
+                day=shared.local_today(pregnancy),
+                meal_slot="snack",
+            )
+        return {"discard_meal_photo_id": str(waiting.pk)}

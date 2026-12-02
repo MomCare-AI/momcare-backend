@@ -71,6 +71,10 @@ _DENORMALISED: tuple[tuple[str, str, str], ...] = (
     ("adherence", "MedicationDose", "pregnancy"),
     ("adherence", "MedicationMissedFlag", "pregnancy"),
     ("adherence", "ExerciseLog", "pregnancy"),
+    # Phase 14: her food log and meal photos are her record (the photo's
+    # MediaAsset moves with the other documents above).
+    ("nutrition", "MealEntry", "patient"),
+    ("nutrition", "MealPhoto", "patient"),
 )
 # Rows reached through another moved row rather than the patient.
 _DENORMALISED_VIA: tuple[tuple[str, str, str, str, str], ...] = (

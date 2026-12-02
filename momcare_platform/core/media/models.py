@@ -69,6 +69,10 @@ class MediaAsset(UUIDPrimaryKeyModel, TimeStampedModel):
     # hospital and no patient on the asset (only her signed link reaches it),
     # expires.
     CATEGORY_DATA_EXPORT = "data_export"
+    # Phase 14: a meal photo from her food log. Unattached (purpose prefill)
+    # until she confirms what she ate; kept on confirm only with her
+    # document_storage consent, otherwise its bytes go at once.
+    CATEGORY_MEAL_PHOTO = "meal_photo"
     CATEGORY_CHOICES = [
         (CATEGORY_ID_DOCUMENT, "Identity document"),
         (CATEGORY_PREGNANCY_RECORD, "Previous pregnancy record"),
@@ -78,6 +82,7 @@ class MediaAsset(UUIDPrimaryKeyModel, TimeStampedModel):
         (CATEGORY_NGO_DOCUMENT, "NGO application document"),
         (CATEGORY_REPORT_EXPORT, "Report export"),
         (CATEGORY_DATA_EXPORT, "Patient data export"),
+        (CATEGORY_MEAL_PHOTO, "Meal photo"),
     ]
 
     # Why it was uploaded, which decides its lifecycle.

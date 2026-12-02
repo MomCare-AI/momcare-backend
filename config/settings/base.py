@@ -153,6 +153,8 @@ LOCAL_APPS = [
     "momcare_platform.modules.pregnancy.reports",
     # Phase 13: her data export and account closure (data rights).
     "momcare_platform.modules.pregnancy.privacy",
+    # Phase 14: her daily food log, food search, meal photos, Nutrition Score.
+    "momcare_platform.modules.pregnancy.nutrition",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -694,6 +696,18 @@ MOMCARE_OCR_ATTENTION_THRESHOLD = env.float("DJANGO_MOMCARE_OCR_ATTENTION_THRESH
 # Test/dev only: text the fake engine "reads" (one line per row) instead of its
 # built-in sample for the purpose.
 MOMCARE_FAKE_OCR_TEXT: str | None = None
+
+# ── Nutrition daily log (Phase 14) ───────────────────────────────────────────
+# FatSecret Platform API (OAuth 2.0 client credentials). Both empty = food
+# search uses the local USDA SR28 table and says so (provider "local"). The
+# secret is never logged or returned.
+FATSECRET_CLIENT_ID = env("DJANGO_FATSECRET_CLIENT_ID", default="")
+FATSECRET_CLIENT_SECRET = env("DJANGO_FATSECRET_CLIENT_SECRET", default="")
+# Meal-photo recognition: "none" (no guess -- she picks what she ate; the only
+# honest default while no real model exists) or "fake" (tests/dev, labelled).
+MOMCARE_MEAL_RECOGNITION_ENGINE = env("DJANGO_MOMCARE_MEAL_RECOGNITION_ENGINE", default="none")
+# Test/dev only: the local food codes the fake engine "recognises".
+MOMCARE_FAKE_MEAL_GUESSES: list[str] | None = None
 
 # Printed in every transactional email as the address to contact for help, so
 # it has to be one somebody actually reads. Configurable because the right

@@ -71,6 +71,16 @@ def _progress_block(progress: str) -> str:
     return f"HOW SHE HAS BEEN DOING (facts from her own readings; respond to them, do not repeat them)\n{progress}\n"
 
 
+def _food_log_block(lines: list[str] | None) -> str:
+    """Phase 14: what her own food log shows for the last 7 days (counts and
+    averages computed by code, never a food name). The plan should respond to
+    the nutrients she keeps missing."""
+    if not lines:
+        return ""
+    body = "\n".join(f"- {line}" for line in lines)
+    return f"WHAT HER FOOD LOG SHOWS (last 7 days, counted by code from what she logged; respond to it, do not repeat it)\n{body}\n"
+
+
 def _fence(title: str, lines: list[str]) -> str:
     if not lines:
         return ""
@@ -107,6 +117,7 @@ def build_prompt(
     adjustments: list[str],
     country: str = "",
     progress: str = "",
+    food_log: list[str] | None = None,
 ) -> str:
     """The prompt for one section: ``"nutrition"`` or ``"exercise"``."""
     if section == "nutrition":
@@ -130,7 +141,7 @@ def build_prompt(
     return f"""You write the {title} plan for a pregnant patient. A clinician will review it.
 
 {_situation(state, country)}
-{_progress_block(progress)}
+{_progress_block(progress)}{_food_log_block(food_log)}
 WHAT TO DO
 {task}
 

@@ -276,10 +276,17 @@ def prepare_section_request(
     adjustments: list[str],
     country: str = "",
     progress: str = "",
+    food_log: list[str] | None = None,
 ) -> SectionRequest:
     config = get_ai_config()
     prompt = build_prompt(
-        section, state, preferences=preferences, adjustments=adjustments, country=country, progress=progress
+        section,
+        state,
+        preferences=preferences,
+        adjustments=adjustments,
+        country=country,
+        progress=progress,
+        food_log=food_log if section == SECTION_NUTRITION else None,
     )
     return SectionRequest(
         section, prompt, config.current_model, state.risk, excluded_foods(state.allergies, state.dietary_preference)
@@ -450,6 +457,8 @@ def generate_week_plan(
     if not week.progress:
         week.progress = build_week_progress(plan, pregnancy, week, state, reading)
     stored = week.progress or {}
+    # Phase 14: her last 7 days of food log, as counts and averages only.
+    food_summary = food_log_summary(pregnancy) if SECTION_NUTRITION in sections else None
 
     requests = {
         section: prepare_section_request(
@@ -463,6 +472,7 @@ def generate_week_plan(
             # Each section is told how she is doing in ITS OWN vitals (an older week that
             # was stored before this existed falls back to the overall summary).
             progress=(stored.get(section) or {}).get("text") or stored.get("text", ""),
+            food_log=food_summary["lines"] if food_summary else None,
         )
         for section in sections
     }
@@ -474,7 +484,18 @@ def generate_week_plan(
             return 0
 
     for section, (content, removed, model_name, is_fallback) in results.items():
-        _write_version(plan, week, section, state, reading, content, removed, model_name, is_fallback)
+        _write_version(
+            plan,
+            week,
+            section,
+            state,
+            reading,
+            content,
+            removed,
+            model_name,
+            is_fallback,
+            food_log=food_summary["summary"] if food_summary and section == SECTION_NUTRITION else None,
+        )
 
     is_replan = bool(week.baseline_state_key)
     if not retry:
@@ -512,10 +533,26 @@ def _tell_her_plan_ready(plan: CarePlan, pregnancy: Pregnancy, *, replan: bool) 
     )
 
 
-def _write_version(plan, week, section, state, reading, content, removed, model_name, is_fallback):
+def food_log_summary(pregnancy: Pregnancy) -> dict | None:
+    """Phase 14: the food-log summary the nutrition prompt receives -- counts and
+    averages of her last 7 complete days, never a food name or a note. Never
+    fails the plan: a broken summary is simply left out."""
+    from momcare_platform.modules.pregnancy.nutrition import services as nutrition  # noqa: PLC0415
+
+    try:
+        summary = nutrition.week_summary(pregnancy)
+    except Exception:
+        logger.warning("food-log summary failed for a care plan; generating without it", exc_info=True)
+        return None
+    return {"summary": summary, "lines": nutrition.summary_lines(summary)}
+
+
+def _write_version(plan, week, section, state, reading, content, removed, model_name, is_fallback, *, food_log=None):
     inputs = state.as_dict()
     inputs["removed_for_allergy"] = removed
     inputs["as_of_reading"] = reading.recorded_at.isoformat() if reading else None
+    if food_log is not None:
+        inputs["food_log"] = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in food_log.items()}
     CarePlanSectionVersion.objects.create(
         care_plan=plan,
         week=week,
