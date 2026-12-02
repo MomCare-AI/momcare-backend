@@ -80,6 +80,10 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Request Patient Transfer": [("transfer_id", "b.id")],
     # Phase 12: the export Get Export polls.
     "Create Export": [("report_export_id", "b.id")],
+    # Phase 13: her data export and closure request (Get polls the latest; the
+    # ids are only informative).
+    "Request My Data Export": [("my_data_export_id", "b.id")],
+    "Request Account Closure": [("my_account_closure_id", "b.id")],
     # Phase 9: a two-factor login hands back an mfa_token for Verify Two-Factor Code.
     "Login": [("mfa_token", "b.mfa_token")],
     # Always overwritten (a session id from another account would only be a

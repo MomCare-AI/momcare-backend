@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "805ca678-3012-48bd-bd6e-fbc93350b909",
     "name": "MomCare Mobile",
-    "description": "MomCare patient-side API for the Flutter mobile app. The hospital-staff web app (Next.js) has its own collection, `MomCare Platform`.\n\nSetup:\n1. Set `base_url` (default http://localhost:8000).\n2. Sign up (Patient Signup -> Sign Up), confirm the emailed code (Verify Email), then call Auth -> Login -- it auto-saves `access_token` used by every protected request.\n3. The refresh token is an HttpOnly cookie set by Login; Refresh/Logout read it automatically.\n4. Fill in her profile once (My Profile -> Update My Profile). Auth -> Me says `profile_complete`.\n5. Join a Hospital -> Browse Hospitals, set `organization_id` (and optionally `location_id`), then Send Request to Hospital. A request cannot be sent until the profile is complete.\n6. The hospital opens her request, completes the clinical details at her visit and saves the onboarding form -- that is the approval. After that Auth -> Me returns `organization_id`, `patient_id` and (once a clinician opens a pregnancy) `pregnancy_id`; set `pregnancy_id` to use My Care Plan (her plan appears once a reading has been recorded for her; the folder is read-only -- she can see the plan, nutrition, exercise, medications, notes and earlier months, but change none of it).\n\n7. My Readings is read-only: she sees her readings (with the 2 days / 1 week / 1 month / 3 months / 6 months / 1 year / custom filters and averages), her latest reading, the 30-day summary and her risk. Readings are entered by the hospital, never in the app.\n\nConventions:\n- Every endpoint works WITH or WITHOUT a trailing slash.\n- All endpoints require `Authorization: Bearer {{access_token}}` except Login, Forgot/Verify/Reset Password and the three sign-up verification calls.\n- IDs are UUID strings, never integers.\n- A patient only ever reaches her own records; anything else resolves to 404, never 403.\n- Pagination envelope on list endpoints: `{count, page, page_size, total_pages, next, previous, results}`.\n- Her profile is identity only. Medical history, allergies and pregnancy dating are recorded by the hospital at her visit, never asked in the app.\n- Auth and My Care Plan requests are shared with the web collection (staff use them too); keep the two in sync when they change.",
+    "description": "MomCare patient-side API for the Flutter mobile app. The hospital-staff web app (Next.js) has its own collection, `MomCare Platform`.\n\nSetup:\n1. Set `base_url` (default http://localhost:8000).\n2. Sign up (Patient Signup -> Sign Up), confirm the emailed code (Verify Email), then call Auth -> Login -- it auto-saves `access_token` used by every protected request.\n3. The refresh token is an HttpOnly cookie set by Login; Refresh/Logout read it automatically.\n4. Fill in her profile once (My Profile -> Update My Profile). Auth -> Me says `profile_complete`.\n5. Join a Hospital -> Browse Hospitals, set `organization_id` (and optionally `location_id`), then Send Request to Hospital. A request cannot be sent until the profile is complete.\n6. The hospital opens her request, completes the clinical details at her visit and saves the onboarding form -- that is the approval. After that Auth -> Me returns `organization_id`, `patient_id` and (once a clinician opens a pregnancy) `pregnancy_id`; set `pregnancy_id` to use My Care Plan (her plan appears once a reading has been recorded for her; the folder is read-only -- she can see the plan, nutrition, exercise, medications, notes and earlier months, but change none of it).\n\n7. My Readings is read-only: she sees her readings (with the 2 days / 1 week / 1 month / 3 months / 6 months / 1 year / custom filters and averages), her latest reading, the 30-day summary and her risk. Readings are entered by the hospital, never in the app.\n\nConventions:\n- Every endpoint works WITH or WITHOUT a trailing slash.\n- All endpoints require `Authorization: Bearer {{access_token}}` except Login, Forgot/Verify/Reset Password and the three sign-up verification calls.\n- IDs are UUID strings, never integers.\n- A patient only ever reaches her own records; anything else resolves to 404, never 403.\n- Pagination envelope on list endpoints: `{count, page, page_size, total_pages, next, previous, results}`.\n- Her profile is identity only. Medical history, allergies and pregnancy dating are recorded by the hospital at her visit, never asked in the app.\n- Auth and My Care Plan requests are shared with the web collection (staff use them too); keep the two in sync when they change.\n\nVersioning (Phase 13): every request here also works under `/api/v1/` (for example `{{base_url}}/api/v1/patients/`) -- the same views, an alias clients can pin now. `/api/` stays and is what these requests use. The web refresh cookie is scoped to `/api/auth`, so the portal keeps refreshing at `/api/auth/refresh/`. Swagger (`/api/docs/`) documents each route once, under `/api/`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -3087,6 +3087,148 @@
       "description": "Short, sourced pregnancy tips by gestational week, in English and Urdu (MC-036/011)."
     },
     {
+      "name": "My Data",
+      "item": [
+        {
+          "name": "Request My Data Export",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-data-export/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-data-export",
+                ""
+              ]
+            },
+            "description": "Gather everything MomCare keeps about her into one machine-readable JSON file (data rights). Answers 202 at once; the file is built off the request path (`enqueue()`: by a worker when one runs, otherwise during this request, so it is usually already `ready`). Poll Get My Data Export until `status` is `ready`, then open `download.url`. The file holds what she can already see in the app: account and profile, her hospital record(s), pregnancies, consents and their history, emergency contacts, join requests, readings (no device id), risk levels with the plain sentence, alerts in plain words, care plans, verified lab results and document metadata (each document is downloaded in My Documents). It expires after 24 hours (`DJANGO_MOMCARE_DATA_EXPORT_HOURS`); ask again for a fresh one.\n\nPermissions: the patient herself (before or after enrolment). Staff 403.\nRequired: nothing (no body).\n\nResponse fields: `id`, `status` (queued | running | ready | failed | expired), `error` (why it failed, plain words), `sections` ({section: number of entries} -- account, profile, hospital_records, pregnancies, consents, consent_history, emergency_contacts, join_requests, risk_counts, risk_changes, alerts, care_plans, lab_results, documents, readings), `created_at`, `finished_at`, `expires_at`, `size_bytes`, `filename`, `format` (application/json), `download` ({url, expires_in: 300, mime_type, filename} -- a 5-minute signed link minted for her, null unless ready; open it without the Authorization header).\n\nErrors: 409 `export_in_progress` (one is still being gathered; its `id` is in the body), 429 (more than 5 a day, `DJANGO_THROTTLE_DATA_EXPORT`), 401, 403."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_my_data_export_id = b.id;",
+                  "  if (v_my_data_export_id) {",
+                  "    pm.collectionVariables.set('my_data_export_id', v_my_data_export_id);",
+                  "    try { pm.environment.set('my_data_export_id', v_my_data_export_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Data Export",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-data-export/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-data-export",
+                ""
+              ]
+            },
+            "description": "Her latest data export and, while the file exists, a fresh 5-minute download link (minted and audited on each call). Poll this after Request My Data Export.\n\nPermissions: the patient herself.\n\nResponse fields: `id`, `status` (queued | running | ready | failed | expired), `error` (why it failed, plain words), `sections` ({section: number of entries} -- account, profile, hospital_records, pregnancies, consents, consent_history, emergency_contacts, join_requests, risk_counts, risk_changes, alerts, care_plans, lab_results, documents, readings), `created_at`, `finished_at`, `expires_at`, `size_bytes`, `filename`, `format` (application/json), `download` ({url, expires_in: 300, mime_type, filename} -- a 5-minute signed link minted for her, null unless ready; open it without the Authorization header).\n\nErrors: 404 (she never asked), 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Request Account Closure",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-account/closure/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-account",
+                "closure",
+                ""
+              ]
+            },
+            "description": "Ask for her account to be closed. Recorded and decided by her hospital's administrator (or MomCare, if no hospital ever had her); nothing changes until then. Closing removes her sign-in and clears her name, phone, date of birth and address from the account; her hospital keeps her medical record (it is never deleted). Show `what_happens` before she confirms.\n\nPermissions: the patient herself.\nRequired: `confirm` (must be true).\nOptional: `reason` (up to 500 characters; the decider reads it).\n\nResponse fields: `id`, `status` (pending | completed | rejected), `status_text` (plain words to show), `reason` (hers), `created_at`, `decided_at`, `decision_note` (the reason given when it was rejected; empty otherwise), `decided_by` (\"your hospital\" or \"MomCare\"), `what_happens` (the sentence to show before she confirms).\n\nErrors: 400 (confirm missing or false), 409 `already_pending`, 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"I have moved abroad and will not use the app any more.\",\n  \"confirm\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_my_account_closure_id = b.id;",
+                  "  if (v_my_account_closure_id) {",
+                  "    pm.collectionVariables.set('my_account_closure_id', v_my_account_closure_id);",
+                  "    try { pm.environment.set('my_account_closure_id', v_my_account_closure_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get My Closure Request",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-account/closure/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-account",
+                "closure",
+                ""
+              ]
+            },
+            "description": "Her latest closure request and where it stands (a rejection carries the reason in `decision_note`). After completion she can no longer sign in, so the app sees `completed` only if it asks in the same session.\n\nPermissions: the patient herself.\n\nResponse fields: `id`, `status` (pending | completed | rejected), `status_text` (plain words to show), `reason` (hers), `created_at`, `decided_at`, `decision_note` (the reason given when it was rejected; empty otherwise), `decided_by` (\"your hospital\" or \"MomCare\"), `what_happens` (the sentence to show before she confirms).\n\nErrors: 404 (she never asked), 401, 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "Her data rights (Phase 13): a machine-readable export of her own data, and a request to close her account."
+    },
+    {
       "name": "My Sessions",
       "item": [
         {
@@ -3486,6 +3628,30 @@
     },
     {
       "key": "report_export_id",
+      "value": ""
+    },
+    {
+      "key": "account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "reject_account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "console_account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "console_reject_account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "my_data_export_id",
+      "value": ""
+    },
+    {
+      "key": "my_account_closure_id",
       "value": ""
     }
   ]

@@ -74,6 +74,9 @@ Phase 11: PatientTransfer → from_organization OR to_organization (exactly its 
   PatientTransferEvent (append-only) → via its transfer ; TransferredPatientSnapshot, TransferSnapshotItem
   (append-only, the sender's frozen copy) → organization (= the sender)
 Phase 12: ReportExport, PopulationInsight → organization (+ the views filter the one person each belongs to)
+Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
+  policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
+  → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
 ```
 An NGO session never sets the hospital variable, so **every hospital table reads zero rows for it** (the hard
 data rule: no vitals, risk, obstetric history, notes, patient lists). NGO views compose
@@ -101,9 +104,13 @@ uv run mypy momcare_platform
 uv run lint-imports                       # import-linter contracts — run as standard verification
 uv run python manage.py cleanup_media     # Phase 6: expired uploads + deleted documents' bytes (beat runs it hourly)
 uv run python manage.py ocr_check [--download]  # Phase 6: run the configured OCR engine on a sample
+uv run python manage.py check_heartbeats   # Phase 13: email MOMCARE_OPS_ALERT_EMAIL if escalation stopped (exit 1)
+uv run python manage.py prune_notifications [--days 180] [--dry-run]   # Phase 13: read notifications only
+uv run python manage.py partition_plan [--ddl TABLE]   # Phase 13: sizes, blockers, cut-over SQL (never runs it)
+uv run python manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yml   # must stay at 0 warnings
 uv run pre-commit run --all-files
 ```
-URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also `/`).
+URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swagger, admin login), `/health/` (also `/`).
 
 ## Architecture
 - `momcare_platform/core/` — `common` (no models: base classes, permissions, scoping, gating,
@@ -122,7 +129,7 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   (Alert, AlertEvent; label `alerts`) and `care_plans` (weekly AI nutrition/exercise plan,
   medications and notes; sweep via `run_ai_sweeps`) and `labs` (Phase 6: LabReview, LabResult).
   Phase 8: `symptoms`, `adherence` (schedules, doses, missed flag, exercise logs), `appointments`,
-  `guidance` (instructions, tips), `home` (no models: `GET /api/my-home/`); shared view bases in
+  `guidance` (instructions, tips), `home` (no models: `GET /api/my-home/`); Phase 13: `privacy` (her data export, account closure); shared view bases in
   `modules/pregnancy/shared.py` (`StaffScopedView`, `HerView`).
   Phase 12: `reports` (executive report, WHO ANC indicators, exports, population insight).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
@@ -434,7 +441,35 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   `patient_list` (PHI) is hospital_admin only; CSV cells are formula-escaped. Population insight (MC-041,
   `GET /api/reports/population-insight/`, clinicians): one per clinician per day, task `ai.population_insight`;
   **only aggregate counts go to OpenRouter** (tested), plain-statistics paragraph without AI.
-- **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content.
+- **Scale and operations (Phase 13, `docs/design/2026-12-01-phase-13-scale-ops-design.md`)**: the four hot tables'
+  `organization_id` is written **only by the database** (`DerivedTenantForeignKey`, `db_returning`, no FK): a
+  `BEFORE INSERT OR UPDATE` trigger overwrites it from the row's chain under the caller's RLS (a session that cannot
+  see the pregnancy derives NULL → refused), and cascade triggers rewrite it when a patient's branch moves to another
+  hospital or a pregnancy changes patient. **Never set or "fix" it in code**; the transfer only *checks* it
+  (`DERIVED_BY_DATABASE`, 500 `not_moved` + rollback if a row still names the sender). Policies read settings through
+  scalar subqueries (`(SELECT NULLIF(current_setting(...)))`, one evaluation per statement). Every connection runs
+  `jit=off`. Live-safe migration pattern for a hot table: nullable column + trigger → non-atomic batched backfill
+  (`core/common/online_schema.py`) → CHECK NOT VALID/VALIDATE → SET NOT NULL → `AddIndexConcurrently` → policy swap
+  in its own atomic migration. **Partitioning: plan only** (`manage.py partition_plan [--ddl T] [--upkeep T]`,
+  `core/common/partitioning.py`; readings/assessments are blocked by inbound FKs; the generated cut-over is tested on
+  the audit log). `/api/v1/` = alias of `/api/` (second include, namespace `api-v1`; `reverse()` keeps `/api/`;
+  audited like `/api/`; refresh cookie stays on `/api/auth`). OpenAPI: `core/common/schema.py` (`MomCareAutoSchema`,
+  JWT extension, `/api/v1/` dropped); `manage.py spectacular --validate --fail-on-warn` must stay at **zero** (tested)
+  — never name a view attribute `action` (it broke the whole schema). Data rights (`modules/pregnancy/privacy`): her
+  `POST /api/my-data-export/` → 202 (JSON of what she sees in the app, `MediaAsset(category=data_export)` with no
+  hospital and no patient, signed link, expires `MOMCARE_DATA_EXPORT_HOURS`); `POST /api/my-account/closure/`
+  (`confirm: true`) → her hospital_admin decides (`/api/account-closures/…`), the console only for `organization IS
+  NULL` (`/api/platform-admin/account-closures/…`); completing removes the login and minimises the **account**
+  (deactivate, `end_all`, unusable password, e-mail replaced, identifiers cleared) and **retains the clinical record**;
+  a pending request follows a transfer. Ops: `check_heartbeats` (cron / beat `common.check_heartbeats`) emails
+  `MOMCARE_OPS_ALERT_EMAIL` via the outbox (`audience=ops`, org NULL, hourly cooldown as the dedupe key) when
+  escalation is stale > 10 min or never ran; slow requests logged on `momcare_platform.slow_requests` (path only);
+  Sentry options in `core/common/observability.py` (sentry-sdk **3.x**: no `send_default_pii`; scrubbing in
+  `scrub_sentry_event`); `prune_notifications` deletes only **read** notifications older than 180 days — never audit,
+  append-only, outbox or clinical rows. Load tests: `loadtests/scale_locustfile.py` + `manage.py seed_loadtest`
+  (DEBUG) + `config/settings/loadtest.py`; EXPLAIN review: `scripts/explain_hot_queries.py`. Production database
+  cache `MAX_ENTRIES` 100,000 (300 culled the heartbeat).
+- **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred).
 
 ## Conventions & testing
 - Pagination envelope `{count, page, page_size, total_pages, next, previous, results}`

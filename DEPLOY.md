@@ -280,7 +280,12 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOMCARE_MOBILE_APP_LINK_BASE` | Where links in **patient** emails (password reset, email confirmation) open: `momcare://` (default) or a universal link such as `https://momcare.solutions/app/`. Empty = web link only. Staff emails always use `DJANGO_FRONTEND_URL`. |
 | `DJANGO_MOMCARE_APP_MIN_SUPPORTED_VERSION` / `DJANGO_MOMCARE_APP_LATEST_VERSION` | Served by `GET /api/app/config/`; below the minimum the app must update. Default `1.0.0` / `1.0.0`. |
 | `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`). Default: none. Switch one on only after its backend phase ships. |
-| `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. |
+| `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. **Before Phase 13, setting it would have crashed `web` at start-up** (the settings passed `send_default_pii`, which the locked sentry-sdk 3.x refuses); fixed. Events are scrubbed of query strings, bodies, cookies, most headers, frame variables and SQL details (`core/common/observability.py`). |
+| `DJANGO_MOMCARE_OPS_ALERT_EMAIL` | Phase 13: one operator address told when alert escalation stops (`check_heartbeats`). Empty = log only. Not behind `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED`; at most one email per `DJANGO_MOMCARE_HEARTBEAT_ALERT_COOLDOWN_MINUTES` (60). `DJANGO_MOMCARE_HEARTBEAT_STALE_MINUTES` (10) is how old the heartbeat may get. |
+| `DJANGO_MOMCARE_SLOW_REQUEST_MS` | Phase 13: requests slower than this (default `1000`) are logged again at WARNING on `momcare_platform.slow_requests` (path only). `0` turns it off. |
+| `DJANGO_MOMCARE_DATA_EXPORT_HOURS` / `DJANGO_THROTTLE_DATA_EXPORT` | Phase 13: her data export file lives 24 h; 5 exports a day per account. |
+| `DJANGO_MOMCARE_NOTIFICATION_RETENTION_DAYS` | Phase 13: `prune_notifications` removes notifications read more than this many days ago (default `180`). |
+| `DJANGO_CACHE_MAX_ENTRIES` | Phase 13: the database cache's size before it culls (default `100000`; Django's own 300 let a cull delete the escalation heartbeat and deadlocked under load). Irrelevant once Redis is the cache. |
 | `DJANGO_THROTTLE_AUTH_SENSITIVE` / `DJANGO_THROTTLE_AUTH_LOGIN` / `DJANGO_THROTTLE_META` | Per-IP rates, default `10/min` / `30/min` / `120/min` (Phase 1). Keyed on the client address DRF trusts after `DJANGO_NUM_PROXIES` proxies. |
 | `DJANGO_THROTTLE_DEVICE_UPLOAD` / `DJANGO_THROTTLE_DEVICE_STATUS` | Per paired band (Phase 5), default `120/hour` window uploads / `60/hour` status pings. |
 | `DJANGO_NUM_PROXIES` | Proxies in front of `web`. **Production defaults to `1`** (Railway's one edge proxy) since Phase 2, so the per-IP throttles cannot be dodged with a forged `X-Forwarded-For` even if this was never set. Raise it only if a CDN is added in front. |
@@ -441,6 +446,69 @@ the tables up through its default privileges. Run `scripts/verify_rls.py` after 
   `DJANGO_MOMCARE_POPULATION_INSIGHT_RETRY_MINUTES` (default 15).
 - The population insight sends only aggregate counts to OpenRouter (the existing key); without a key it answers
   with a plain-statistics paragraph.
+
+### Scale and operations (Phase 13)
+
+**Migrations** `monitoring.0023–0025` and `alerts.0006–0008` add a database-derived `organization_id` to readings,
+risk assessments, alerts and alert events (trigger-filled, backfilled in 5,000-row batches, NOT NULL via a
+validated check, indexes built `CONCURRENTLY`) and switch those four RLS policies to it. `monitoring.0024` and
+`alerts.0007` are **non-atomic** on purpose. If the release is interrupted during `CREATE INDEX CONCURRENTLY`, an
+INVALID index can be left behind: drop it as the owner (`DROP INDEX CONCURRENTLY reading_org_recorded;` -- or
+`assessment_org_assessed`, `alert_org_status_raised`, `alertevent_org_created`) and redeploy; every step re-runs
+safely. On the live demo data the whole migrate takes seconds (locally ≈ 9 s for 84,000 readings and as many
+assessments). Afterwards run `scripts/verify_rls.py` (six new checks). Also `privacy.0001–0002` (her data export,
+account closures; RLS), `media.0006`, `notifications.0009` (an operations email has no hospital).
+
+**Every connection now runs with `jit=off`** (`DATABASES OPTIONS`, a libpq startup parameter); nothing to set on
+Railway's Postgres. Behind a connection pooler that refuses startup parameters (PgBouncer, Neon's pooled URL) set
+`DJANGO_DB_JIT_OFF=false` and run `ALTER DATABASE … SET jit = off` as the owner instead.
+
+**New cron service (recommended):** `check-heartbeats`, start command `python manage.py check_heartbeats`, schedule
+`*/15 * * * *`, variables as references to `web` like the other crons (`DATABASE_URL=${{web.DATABASE_URL}}`,
+`DJANGO_MOMCARE_OPS_ALERT_EMAIL=${{web.DJANGO_MOMCARE_OPS_ALERT_EMAIL}}`, …), plus `DJANGO_MOMCARE_OPS_ALERT_EMAIL`
+on `web` itself. It exits 1 while escalation is stale (the cron's run shows red) and emails once an hour at most.
+With beat running, `common.check_heartbeats` does the same every 5 minutes and the cron can go. Optional daily cron
+`python manage.py prune_notifications` (beat: `notifications.prune`).
+
+**Uptime monitor (outside Railway; the only thing that notices if *everything* stops):** a free UptimeRobot or Better
+Stack HTTP monitor on `https://api.momcare.solutions/health/` every 5 minutes, alerting the same address when the
+status is not 200 **or** the body lacks the keyword `"escalation": {"state": "ok"` (both services support a keyword
+check). That covers web down, database down and the escalation cron stopping, even if `check-heartbeats` stopped
+too.
+
+**Slow queries in Postgres:** as the owner role (`MIGRATION_DATABASE_URL`), `ALTER DATABASE railway SET
+log_min_duration_statement = '500ms';` and `ALTER DATABASE railway SET log_parameter_max_length = 0;` (database name
+as in the URL; new connections pick it up). Statements slower than 500 ms then appear in the Postgres service's logs
+**without their parameter values** (values can be patient data). Django's own slow-request line is on by default.
+
+**Data rights:** no service. Her export is built inline without a broker (task `privacy.build_data_export` on
+`default` with one) and stored like report exports (expires through `cleanup_media`).
+
+### Backups and the restore drill (Phase 13)
+
+Railway's Postgres volume can be backed up from the dashboard where the plan offers it, but a backup is only as
+good as its last restore. The drill, also run locally on 2 Dec 2026 (timings in the Phase 13 design doc: dump
+1.2 s, restore 4.7 s, verify 4 s on a 142 MB database):
+
+1. **Dump as the owner role** (`postgres` on Railway, which bypasses RLS; every tenant table has FORCE ROW LEVEL
+   SECURITY, and pg_dump runs with `row_security = off`, so a role that RLS binds -- `momcare_app` -- fails with an
+   error instead of dumping anything):
+   `pg_dump --format=custom --no-owner --no-privileges "$MIGRATION_DATABASE_URL" -f momcare-$(date +%F).dump`
+   (from a machine with `pg_dump` 16; Railway's TCP proxy URL works from outside). Store it outside Railway, private
+   (the file holds every patient's data: encrypt it, e.g. `gpg -c`, and keep it out of git and shared drives).
+2. **Restore to a scratch database**, never over production: `createdb momcare_restore` (locally, or a throwaway
+   Railway Postgres) and `pg_restore --no-owner --no-privileges --exit-on-error -d postgres://…/momcare_restore
+   momcare-….dump`. Table data loads in foreign-key order, so the derive triggers find each row's pregnancy.
+3. **Check it:** row counts of `monitoring_vitalreading`, `patients_patient`, `users_user`, `organization_auditlog`
+   equal the source's; `SELECT count(*) FROM pg_policies` and `… FROM pg_class WHERE relrowsecurity AND
+   relforcerowsecurity` equal the source's; `DATABASE_URL=postgres://…/momcare_restore uv run python manage.py
+   migrate --check`; `DATABASE_URL=postgres://…/momcare_restore uv run python scripts/verify_rls.py` (all checks pass).
+4. **Write down** the date, the dump size, and how long dump and restore took; drop the scratch database
+   (`dropdb momcare_restore`) and delete any unencrypted copy.
+
+Run the drill at least monthly and before any risky migration. A `--no-owner --no-privileges` restore leaves the
+tables owned by whoever restored them and grants nothing to `momcare_app`: to promote a restore to production,
+re-create the role's grants as in "Database roles" first.
 
 ### Appointment reminders and the missed-medicines check (Phase 8)
 

@@ -22,7 +22,7 @@ API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \
 ## Reading the result
 
 `ok` is a 2xx, `ERR` a 5xx or no response (the run exits non-zero), `4xx` is printed for a human to
-judge. On a fresh database (2 Dec 2026, Phase 12: 429 ok across both collections) the 4xx that remain are correct answers, not bugs:
+judge. On a fresh database (2 Dec 2026, Phase 13: 441 ok across both collections) the 4xx that remain are correct answers, not bugs:
 
 - **Business rules the folder order runs into on purpose:** Delete Location/Staff before they are
   deactivated, Open New Pregnancy while one is active, Escalate/Bulk Review of an already-reviewed
@@ -91,6 +91,14 @@ judge. On a fresh database (2 Dec 2026, Phase 12: 429 ok across both collections
   change: the seed's hospital, its patients and provider are enough). Create Export runs inline (no broker), so
   Get Export already carries a download link; Get Population Insight runs as the provider (an administrator has
   no care team and gets 403).
+
+- **Scale and operations (Phase 13):** every request in the web `Account Closures` and `Platform Admin — Account
+  Closures` folders and the mobile `My Data` folder answers 2xx on a fresh database. The seed adds four pending
+  closure requests from app accounts kept for it (never the run's main mother): two of the API Check Hospital
+  (`account_closure_id` completed, `reject_account_closure_id` rejected) and two enrolled nowhere, for the console
+  (`console_account_closure_id`, `console_reject_account_closure_id`). The mother's own Request Account Closure stays
+  pending (nobody decides it in the run), so her later requests keep working. Her data export runs inline (no
+  broker), so Get My Data Export already carries a download link. Every request also works under `/api/v1/`.
 
 ## Run it as production does
 

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "670df6e3-ed24-4883-8d15-19acfb51f114",
     "name": "MomCare Platform",
-    "description": "MomCare backend API: Auth (JWT), Organization (onboarding a hospital, hospital settings, confidence threshold, AI Summary instruction presets), Locations (a hospital's own sites -- create/update/deactivate/reactivate/move-patients, no platform-admin approval), Staff (inviting a hospital's own team: a passwordless account plus an emailed one-time link to set a password), Readings & Risk (readings, risk assessments, review), Devices, Monitoring (clinical tags, sessions and notes), Care Plans, Platform Admin (the platform-wide AI model/word-cap config and its summary templates -- ROLE_PLATFORM_ADMIN only).\n\nSetup:\n1. Set `base_url` (default http://localhost:8000).\n2. Call Auth -> Login -- it auto-saves `access_token` (collection variable) used by every protected request below.\n3. The refresh token is an HttpOnly cookie set by Login; Refresh/Logout read it automatically (Postman keeps cookies per domain).\n4. Set `pregnancy_id` to a real pregnancy UUID (from the patients API) before running the Readings & Risk folder.\n5. Set `template_id` to a real AI summary template UUID (from List Platform Summary Templates) before running Activate/Deactivate Platform Summary Template.\n\nConventions:\n- Every endpoint works WITH or WITHOUT a trailing slash.\n- All endpoints below require `Authorization: Bearer {{access_token}}` except Login and Organization -> Onboard Organization.\n- IDs are UUID strings throughout -- never integers.\n- `source` on a reading is required on every POST: `\"device\"` or `\"manual\"`. It is never inferred -- a band can be assigned to a pregnancy while a nurse still enters a separate manual measurement by hand, so the two are independent facts the caller must declare.\n- Roles: platform_admin, hospital_admin, provider, nurse, care_manager, patient. Access is hospital-scoped via `request.user.organization`; a request against another hospital's pregnancy resolves to 404, never 403 (a 403 would confirm the record exists elsewhere).\n- Pagination envelope on list endpoints: `{count, page, page_size, total_pages, next, previous, results}`.\n- There is no self-registration for anyone except a hospital itself. Staff (hospital_admin, provider, nurse, care_manager) are invited by their hospital_admin or their own location's manager (see Staff -> Invite Staff): the account is created without a password and a one-time link to set one is emailed to them. An admin never sets or sees a staff member's password. Patients are enrolled by staff, or sign themselves up from the mobile app and are approved by a hospital (Patient Requests). The patient-side endpoints (sign-up, profile, join requests) live in the separate `MomCare Mobile` collection. A join request is approved by saving the onboarding form with `join_request` (Patients -> Onboard Patient From Join Request); there is no approve endpoint.",
+    "description": "MomCare backend API: Auth (JWT), Organization (onboarding a hospital, hospital settings, confidence threshold, AI Summary instruction presets), Locations (a hospital's own sites -- create/update/deactivate/reactivate/move-patients, no platform-admin approval), Staff (inviting a hospital's own team: a passwordless account plus an emailed one-time link to set a password), Readings & Risk (readings, risk assessments, review), Devices, Monitoring (clinical tags, sessions and notes), Care Plans, Platform Admin (the platform-wide AI model/word-cap config and its summary templates -- ROLE_PLATFORM_ADMIN only).\n\nSetup:\n1. Set `base_url` (default http://localhost:8000).\n2. Call Auth -> Login -- it auto-saves `access_token` (collection variable) used by every protected request below.\n3. The refresh token is an HttpOnly cookie set by Login; Refresh/Logout read it automatically (Postman keeps cookies per domain).\n4. Set `pregnancy_id` to a real pregnancy UUID (from the patients API) before running the Readings & Risk folder.\n5. Set `template_id` to a real AI summary template UUID (from List Platform Summary Templates) before running Activate/Deactivate Platform Summary Template.\n\nConventions:\n- Every endpoint works WITH or WITHOUT a trailing slash.\n- All endpoints below require `Authorization: Bearer {{access_token}}` except Login and Organization -> Onboard Organization.\n- IDs are UUID strings throughout -- never integers.\n- `source` on a reading is required on every POST: `\"device\"` or `\"manual\"`. It is never inferred -- a band can be assigned to a pregnancy while a nurse still enters a separate manual measurement by hand, so the two are independent facts the caller must declare.\n- Roles: platform_admin, hospital_admin, provider, nurse, care_manager, patient. Access is hospital-scoped via `request.user.organization`; a request against another hospital's pregnancy resolves to 404, never 403 (a 403 would confirm the record exists elsewhere).\n- Pagination envelope on list endpoints: `{count, page, page_size, total_pages, next, previous, results}`.\n- There is no self-registration for anyone except a hospital itself. Staff (hospital_admin, provider, nurse, care_manager) are invited by their hospital_admin or their own location's manager (see Staff -> Invite Staff): the account is created without a password and a one-time link to set one is emailed to them. An admin never sets or sees a staff member's password. Patients are enrolled by staff, or sign themselves up from the mobile app and are approved by a hospital (Patient Requests). The patient-side endpoints (sign-up, profile, join requests) live in the separate `MomCare Mobile` collection. A join request is approved by saving the onboarding form with `join_request` (Patients -> Onboard Patient From Join Request); there is no approve endpoint.\n\nVersioning (Phase 13): every request here also works under `/api/v1/` (for example `{{base_url}}/api/v1/patients/`) -- the same views, an alias clients can pin now. `/api/` stays and is what these requests use. The web refresh cookie is scoped to `/api/auth`, so the portal keeps refreshing at `/api/auth/refresh/`. Swagger (`/api/docs/`) documents each route once, under `/api/`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -8952,6 +8952,131 @@
       "description": "Phase 12: the hospital's executive report and WHO ANC indicators (computed on the server with database aggregates, replacing the portal paging every patient), CSV/PDF exports built off the request path with a 5-minute signed download link, and the clinician's daily population insight (MC-041). Clinical thresholds and indicator definitions come from named sources and have not been reviewed by an obstetrician."
     },
     {
+      "name": "Account Closures",
+      "item": [
+        {
+          "name": "List Account Closures",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/account-closures/?status=pending",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "account-closures",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending"
+                }
+              ]
+            },
+            "description": "Her hospital's patients' requests to close their app accounts, newest first (paginated). A request is decided by the hospital she belonged to when she asked; a transfer hands a pending one to the receiving hospital.\n\nPermissions: hospital_admin.\nOptional: `status` (pending | completed | rejected).\n\nResponse 200: the pagination envelope of requests (see Get Account Closure).\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Account Closure",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/account-closures/{{account_closure_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "account-closures",
+                "{{account_closure_id}}",
+                ""
+              ]
+            },
+            "description": "One closure request.\n\nPermissions: hospital_admin of her hospital (another hospital's request: 404).\n\nResponse fields: `id`, `status` (pending | completed | rejected), `reason` (hers), `created_at`, `account` ({id, email, name, phone, is_active} -- after completion the e-mail is the replaced one and the rest is empty), `patient` ({id, name, mrn} of her record at this hospital, or null), `decided_by` ({id, name} or null), `decided_at`, `decision_note`, `summary` (after completion: sessions_ended, account_fields_cleared, profile_cleared, join_requests_withdrawn, account_contacts_deactivated, clinical_record: \"retained\").\n\nErrors: 404, 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Complete Account Closure",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/account-closures/{{account_closure_id}}/complete/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "account-closures",
+                "{{account_closure_id}}",
+                "complete",
+                ""
+              ]
+            },
+            "description": "Completing removes her sign-in and keeps her medical record: the account is deactivated, every session ends (refresh tokens blacklisted, access tokens refused at once), the password is made unusable, the e-mail is replaced by an address that cannot receive mail, name/phone/date of birth/address on the account are cleared, her profile's national ID and emergency details are cleared, pending join requests are withdrawn and emergency contacts on her account (not on a hospital record) are deactivated. Her Patient record, pregnancies, readings, risk, alerts, care plans, documents, lab results and consents are retained unchanged (records are never deleted). Audited (AuditLog resource `account-closure`).\n\nPermissions: hospital_admin of her hospital.\nOptional: `note` (up to 500 characters, kept on the request).\n\nResponse fields: `id`, `status` (pending | completed | rejected), `reason` (hers), `created_at`, `account` ({id, email, name, phone, is_active} -- after completion the e-mail is the replaced one and the rest is empty), `patient` ({id, name, mrn} of her record at this hospital, or null), `decided_by` ({id, name} or null), `decided_at`, `decision_note`, `summary` (after completion: sessions_ended, account_fields_cleared, profile_cleared, join_requests_withdrawn, account_contacts_deactivated, clinical_record: \"retained\").\n\nErrors: 404 (not this hospital's), 409 `already_decided`, 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Confirmed with her by phone on 2 December.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject Account Closure",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/account-closures/{{reject_account_closure_id}}/reject/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "account-closures",
+                "{{reject_account_closure_id}}",
+                "reject",
+                ""
+              ]
+            },
+            "description": "Keep her account open. She reads the reason in the app (Get My Closure Request).\n\nPermissions: hospital_admin of her hospital.\nRequired: `reason` (up to 500 characters).\n\nResponse fields: `id`, `status` (pending | completed | rejected), `reason` (hers), `created_at`, `account` ({id, email, name, phone, is_active} -- after completion the e-mail is the replaced one and the rest is empty), `patient` ({id, name, mrn} of her record at this hospital, or null), `decided_by` ({id, name} or null), `decided_at`, `decision_note`, `summary` (after completion: sessions_ended, account_fields_cleared, profile_cleared, join_requests_withdrawn, account_contacts_deactivated, clinical_record: \"retained\").\n\nErrors: 400 (reason missing), 404, 409 `already_decided`, 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Please visit the clinic first: you still have an appointment booked next week.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Patients' requests to close their app accounts (Phase 13): the hospital administrator completes or rejects them. Her medical record is always kept."
+    },
+    {
       "name": "Sessions",
       "item": [
         {
@@ -9954,6 +10079,135 @@
         }
       ],
       "description": "Operational state for the console's Settings / Health screen (Phase 9). Read-only."
+    },
+    {
+      "name": "Platform Admin — Account Closures",
+      "item": [
+        {
+          "name": "List Account Closures (No Hospital)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/account-closures/?status=pending",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "account-closures",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "pending"
+                }
+              ]
+            },
+            "description": "Closure requests from women no hospital ever had (self-registered, never enrolled). A hospital's patients' requests are decided by that hospital, never here.\n\nPermissions: platform_admin.\nOptional: `status` (pending | completed | rejected).\n\nResponse 200: the pagination envelope of requests (see Get Account Closure; `patient` is always null).\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Account Closure (No Hospital)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/account-closures/{{console_account_closure_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "account-closures",
+                "{{console_account_closure_id}}",
+                ""
+              ]
+            },
+            "description": "One closure request with no hospital.\n\nPermissions: platform_admin. A hospital's request answers 404 here.\n\nResponse fields: `id`, `status` (pending | completed | rejected), `reason` (hers), `created_at`, `account` ({id, email, name, phone, is_active} -- after completion the e-mail is the replaced one and the rest is empty), `patient` ({id, name, mrn} of her record at this hospital, or null), `decided_by` ({id, name} or null), `decided_at`, `decision_note`, `summary` (after completion: sessions_ended, account_fields_cleared, profile_cleared, join_requests_withdrawn, account_contacts_deactivated, clinical_record: \"retained\").\n\nErrors: 404, 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Complete Account Closure (No Hospital)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/account-closures/{{console_account_closure_id}}/complete/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "account-closures",
+                "{{console_account_closure_id}}",
+                "complete",
+                ""
+              ]
+            },
+            "description": "Completing removes her sign-in and keeps her medical record: the account is deactivated, every session ends (refresh tokens blacklisted, access tokens refused at once), the password is made unusable, the e-mail is replaced by an address that cannot receive mail, name/phone/date of birth/address on the account are cleared, her profile's national ID and emergency details are cleared, pending join requests are withdrawn and emergency contacts on her account (not on a hospital record) are deactivated. Her Patient record, pregnancies, readings, risk, alerts, care plans, documents, lab results and consents are retained unchanged (records are never deleted). Audited (AuditLog resource `account-closure`). Also written to PlatformAuditLog (`user.account_closure.complete`).\n\nPermissions: platform_admin.\nOptional: `note`.\n\nResponse fields: `id`, `status` (pending | completed | rejected), `reason` (hers), `created_at`, `account` ({id, email, name, phone, is_active} -- after completion the e-mail is the replaced one and the rest is empty), `patient` ({id, name, mrn} of her record at this hospital, or null), `decided_by` ({id, name} or null), `decided_at`, `decision_note`, `summary` (after completion: sessions_ended, account_fields_cleared, profile_cleared, join_requests_withdrawn, account_contacts_deactivated, clinical_record: \"retained\").\n\nErrors: 404, 409 `already_decided`, 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Requested in the app; no hospital record.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reject Account Closure (No Hospital)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/account-closures/{{console_reject_account_closure_id}}/reject/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "account-closures",
+                "{{console_reject_account_closure_id}}",
+                "reject",
+                ""
+              ]
+            },
+            "description": "Keep the account open; she reads the reason in the app. Written to PlatformAuditLog (`user.account_closure.reject`).\n\nPermissions: platform_admin.\nRequired: `reason`.\n\nResponse fields: `id`, `status` (pending | completed | rejected), `reason` (hers), `created_at`, `account` ({id, email, name, phone, is_active} -- after completion the e-mail is the replaced one and the rest is empty), `patient` ({id, name, mrn} of her record at this hospital, or null), `decided_by` ({id, name} or null), `decided_at`, `decision_note`, `summary` (after completion: sessions_ended, account_fields_cleared, profile_cleared, join_requests_withdrawn, account_contacts_deactivated, clinical_record: \"retained\").\n\nErrors: 400, 404, 409 `already_decided`, 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"We could not confirm this request came from you; please write to support.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Closure requests from women no hospital ever had (Phase 13), decided by the platform admin."
     },
     {
       "name": "NGO Applications",
@@ -13685,6 +13939,30 @@
     },
     {
       "key": "report_export_id",
+      "value": ""
+    },
+    {
+      "key": "account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "reject_account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "console_account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "console_reject_account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "my_data_export_id",
+      "value": ""
+    },
+    {
+      "key": "my_account_closure_id",
       "value": ""
     }
   ]

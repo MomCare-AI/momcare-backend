@@ -59,6 +59,8 @@ FOLDER_ROLE = {
         "Platform Admin — System Health": "platform_admin",
         # Phase 10A: the console's NGO review, and the NGO portal as its admin.
         "Platform Admin — NGO Applications": "platform_admin",
+        # Phase 13: closures of accounts no hospital ever had.
+        "Platform Admin — Account Closures": "platform_admin",
         "NGO — Dashboard": "ngo_admin",
         "NGO — Members": "ngo_admin",
         "NGO — Service Areas": "ngo_admin",
