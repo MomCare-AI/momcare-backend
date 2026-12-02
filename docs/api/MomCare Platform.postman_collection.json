@@ -2681,7 +2681,7 @@
                 ""
               ]
             },
-            "description": "This hospital's alerts, newest first.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`assigned_to=me` follows CARE-TEAM ASSIGNMENT, not location: a nurse legitimately needs to see an alert for a patient outside her usual ward if she is on that patient's care team. A hospital_admin gets an honest empty list for that filter.\n\nAlerts are raised inside the request that recorded the triggering reading, not by a scheduler - a dangerous value escalates immediately.\n\nBackground (Phase 2): ordered (worst level first, then oldest) and paginated in the database; `unacknowledged` counts every open alert matching the filters, not just this page.\n\n**Phase 3 (safety net):** each alert has `source` (`vitals` / `symptom` / `lab` / `sos`; one live alert per pregnancy per source), `raised_during_watch` and `last_trigger_recorded_at`; new optional filter `source`. `reasons` now name the value and the guideline rule (e.g. \"Systolic blood pressure: 165 mmHg (Systolic blood pressure >= 160 mmHg)\"). A vitals alert closes as `recovered` only after the final level stays Low for 30 minutes AND 6+ consecutive readings after its newest abnormal reading; an older, late reading never closes it. Medium alerts climb on the 60/180-minute ladder, High on 5/15."
+            "description": "This hospital's alerts, newest first.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`assigned_to=me` follows CARE-TEAM ASSIGNMENT, not location: a nurse legitimately needs to see an alert for a patient outside her usual ward if she is on that patient's care team. A hospital_admin gets an honest empty list for that filter.\n\nAlerts are raised inside the request that recorded the triggering reading, not by a scheduler - a dangerous value escalates immediately.\n\nBackground (Phase 2): ordered (worst level first, then oldest) and paginated in the database; `unacknowledged` counts every open alert matching the filters, not just this page.\n\n**Phase 3 (safety net):** each alert has `source` (`vitals` / `symptom` / `lab` / `sos`; one live alert per pregnancy per source), `raised_during_watch` and `last_trigger_recorded_at`; new optional filter `source`. `reasons` now name the value and the guideline rule (e.g. \"Systolic blood pressure: 165 mmHg (Systolic blood pressure >= 160 mmHg)\"). A vitals alert closes as `recovered` only after the final level stays Low for 30 minutes AND 6+ consecutive readings after its newest abnormal reading; an older, late reading never closes it. Medium alerts climb on the 60/180-minute ladder, High on 5/15.\n\nPhase 10B: each alert also has `ambulance_suggested` (true for a live High alert at the top of the escalation ladder while she has no open emergency case). It only suggests 'Request Ambulance for Patient' (Emergencies folder); nothing is dispatched automatically."
           },
           "response": []
         },
@@ -3734,6 +3734,273 @@
         }
       ],
       "description": "A hospital applying to an NGO's band programme for one of its patients (Phase 10A). Her consent to the NGO band programme must be on record, or confirmed now by staff (recorded via staff). The NGO sees her name, area and the note only while she consents."
+    },
+    {
+      "name": "Emergencies",
+      "item": [
+        {
+          "name": "Request Ambulance for Patient",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/emergencies/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "emergencies",
+                ""
+              ]
+            },
+            "description": "Ask the NGOs covering her district for an ambulance. Routed to every verified NGO whose service area covers her (her record's district, else her clinic's); the first to accept owns it. With no NGO covering her area, or nobody accepting within DJANGO_MOMCARE_EMERGENCY_ACCEPT_MINUTES (default 10), the hospital's administrators and her care team are told to arrange transport. Her location goes to the responder only with her emergency_location consent on record, or confirmed by staff now (recorded via staff, D22).\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nRequired: `patient`, `severity` (urgent | critical; coarse, what the NGO sees).\nOptional: `alert` (one of her alerts), `consent_confirmed` (true records her consent), `latitude` + `longitude` (together), `accuracy_m`, `address` (default her record's address), `callback_phone` (default her record's phone).\n\nResponse 201: the case (hospital view) with `events`.\n\nCase fields (hospital view): everything in the NGO view's case fields except `is_owner`/`access`, plus `patient` {id, name} | null, `alert_id`, `responder` {ngo_id, name} | null, `location` and `callback_phone` (always, for its own case), `location_consent` {basis (sos_press | standing_consent | staff_confirmed), label, at}, `offered_to_ngos` (how many NGOs it was routed to), and on Get / Create / actions `events`.\n\nErrors: 400 `code: consent_required`, field errors (`alert` not hers); 404 (patient); 409 `code: case_already_open` with `case_id`; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patient\": \"{{patient_id}}\",\n  \"alert\": \"{{alert_id}}\",\n  \"severity\": \"critical\",\n  \"consent_confirmed\": true,\n  \"latitude\": \"33.684400\",\n  \"longitude\": \"73.047900\",\n  \"address\": \"House 7, Street 12, G-9/2, Islamabad\",\n  \"callback_phone\": \"03001234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_hospital_emergency_case_id = b.id;",
+                  "  if (v_hospital_emergency_case_id) {",
+                  "    pm.collectionVariables.set('hospital_emergency_case_id', v_hospital_emergency_case_id);",
+                  "    try { pm.environment.set('hospital_emergency_case_id', v_hospital_emergency_case_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Emergency Cases",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/emergencies/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "emergencies",
+                ""
+              ]
+            },
+            "description": "This hospital's cases (requested by it, her SOS while enrolled here, or an SOS the NGO is bringing here), newest first, paginated.\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nOptional query: `status` (comma list), `open` (true | false), `patient`.\n\nCase fields (hospital view): everything in the NGO view's case fields except `is_owner`/`access`, plus `patient` {id, name} | null, `alert_id`, `responder` {ngo_id, name} | null, `location` and `callback_phone` (always, for its own case), `location_consent` {basis (sos_press | standing_consent | staff_confirmed), label, at}, `offered_to_ngos` (how many NGOs it was routed to), and on Get / Create / actions `events`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Emergency Case",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/emergencies/{{hospital_handover_case_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "emergencies",
+                "{{hospital_handover_case_id}}",
+                ""
+              ]
+            },
+            "description": "One case with its full event log (who accepted, when the ambulance left, arrived, handed her over).\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nCase fields (hospital view): everything in the NGO view's case fields except `is_owner`/`access`, plus `patient` {id, name} | null, `alert_id`, `responder` {ngo_id, name} | null, `location` and `callback_phone` (always, for its own case), `location_consent` {basis (sos_press | standing_consent | staff_confirmed), label, at}, `offered_to_ngos` (how many NGOs it was routed to), and on Get / Create / actions `events`.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "List Coordination Notes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/coordination-notes/?case={{hospital_handover_case_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "coordination-notes",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "case",
+                  "value": "{{hospital_handover_case_id}}"
+                }
+              ]
+            },
+            "description": "The notes between this hospital and the responding NGO, oldest first.\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nRequired query: `case` (a case an NGO has accepted) or `band` (a band an NGO lent to this hospital, as `/api/devices/` lists it).\n\nNote fields: `id`, `case_id`, `band_loan_id`, `side` (ngo | hospital), `author_name`, `body`, `created_at`.\n\nErrors: 400 `code` subject_required | no_responder; 401; 403; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Add Coordination Note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/coordination-notes/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "coordination-notes",
+                ""
+              ]
+            },
+            "description": "A note to the NGO (its members are told in their portal). Append-only. Logistics only: the NGO never receives clinical detail, so do not write any.\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nRequired: `case` or `band`, `body` (at most 2000 characters).\n\nResponse 201: the note.\n\nErrors: 400 `code` no_responder | loan_closed, field errors; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"case\": \"{{hospital_handover_case_id}}\",\n  \"body\": \"Received in the labour ward, thank you.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add Band Coordination Note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/coordination-notes/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "coordination-notes",
+                ""
+              ]
+            },
+            "description": "A note about a band the NGO lent to this hospital (its open loan).\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nRequired: `band`, `body`.\n\nResponse 201: the note.\n\nErrors: 400 `code: loan_closed`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"band\": \"{{hospital_loaned_band_id}}\",\n  \"body\": \"The strap is torn; can you bring a spare when you collect it?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Close Emergency Case",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/emergencies/{{hospital_handover_case_id}}/close/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "emergencies",
+                "{{hospital_handover_case_id}}",
+                "close",
+                ""
+              ]
+            },
+            "description": "After the NGO handed her over, the hospital may close the case. The NGO's access grant ends.\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nOptional: `note`.\n\nResponse 200: the case.\n\nErrors: 400 `code: invalid_transition` (not handed over yet); 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Admitted to the labour ward.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Emergency Case",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/emergencies/{{hospital_emergency_case_id}}/cancel/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "emergencies",
+                "{{hospital_emergency_case_id}}",
+                "cancel",
+                ""
+              ]
+            },
+            "description": "Stop an open case (the NGO and she are told; the NGO's access ends).\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nRequired: `reason`.\n\nResponse 200: the case.\n\nErrors: 400 `code: reason_required`; 409 `code: already_finished`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Her family is driving her in.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Emergency transport for the hospital's patients (Phase 10B): request an ambulance from the NGOs covering her district (a top-tier alert's `ambulance_suggested` only suggests it -- a person always confirms), follow the case, cancel it or close it after the handover, and exchange coordination notes with the responding NGO."
     },
     {
       "name": "Monitoring",
@@ -10733,6 +11000,1767 @@
         }
       ],
       "description": "Field follow-up for coordinators (Phase 10A, the Community Health Toolkit pattern). Opened automatically every 15 minutes (beat `bands.generate_ngo_tasks`, or `manage.py generate_ngo_tasks`), one open task per band and kind: a band with no sync for over 4 hours (due in 1 day), 2+ low-battery episodes in 7 days (due in 2 days), a loan due back within 3 days (due on the due date). A coordinator works unassigned tasks and their own; an admin any."
+    },
+    {
+      "name": "NGO — Emergencies",
+      "item": [
+        {
+          "name": "List Emergencies",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                ""
+              ]
+            },
+            "description": "Requests offered to this NGO (still waiting) and the cases it owns, newest first, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO. A case is reachable only while it is offered to this NGO and still requested, or once this NGO owns it (the same rule as its RLS policy); anything else is 404, including a case another NGO accepted first.\n\nOptional query: `view` (incoming | mine), `status` (comma list), `open` (true | false).\n\nCase fields (NGO view): `id`, `source` (sos | clinician_request), `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `severity` (urgent | critical; coarse, never a vital sign), `severity_label`, `area` {country_code, admin1, province, admin2, district, label}, `destination_hospital` {id, name} | null, `eta_at`, `eta_minutes`, `transport_escalated_at`, `timings` {requested_at, accepted_at, dispatched_at, en_route_at, arrived_at, handed_over_at, closed_at, cancelled_at}, `response_times` {seconds_to_accept, seconds_to_dispatch, seconds_to_arrive, seconds_to_handover}, `cancelled_by`, `cancel_reason`, `outcome_note`, `is_owner`, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `access` {active, expires_at}, `location` {latitude, longitude, accuracy_m, address, updated_at} | null, `callback_phone` | null, and on Get `events` [{id, at, type, type_label, side, from_status, to_status, note}].\n\n**Hard data rule:** `location` and `callback_phone` are filled only while this NGO holds an active access grant (created when it accepts, revoked when the case closes or is cancelled, capped at DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_HOURS); Postgres RLS on the contact table enforces the same. Never her name, a patient, pregnancy or alert id, a reading, a risk level or a note.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Emergency",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                ""
+              ]
+            },
+            "description": "One case with its event log (the owner sees its own steps; other NGOs' declines are not shown).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO. A case is reachable only while it is offered to this NGO and still requested, or once this NGO owns it (the same rule as its RLS policy); anything else is 404, including a case another NGO accepted first.\n\nCase fields (NGO view): `id`, `source` (sos | clinician_request), `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `severity` (urgent | critical; coarse, never a vital sign), `severity_label`, `area` {country_code, admin1, province, admin2, district, label}, `destination_hospital` {id, name} | null, `eta_at`, `eta_minutes`, `transport_escalated_at`, `timings` {requested_at, accepted_at, dispatched_at, en_route_at, arrived_at, handed_over_at, closed_at, cancelled_at}, `response_times` {seconds_to_accept, seconds_to_dispatch, seconds_to_arrive, seconds_to_handover}, `cancelled_by`, `cancel_reason`, `outcome_note`, `is_owner`, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `access` {active, expires_at}, `location` {latitude, longitude, accuracy_m, address, updated_at} | null, `callback_phone` | null, and on Get `events` [{id, at, type, type_label, side, from_status, to_status, note}].\n\n**Hard data rule:** `location` and `callback_phone` are filled only while this NGO holds an active access grant (created when it accepts, revoked when the case closes or is cancelled, capped at DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_HOURS); Postgres RLS on the contact table enforces the same. Never her name, a patient, pregnancy or alert id, a reading, a risk level or a note.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Decline Emergency",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_decline_case_id}}/decline/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_decline_case_id}}",
+                "decline",
+                ""
+              ]
+            },
+            "description": "This NGO cannot take the request; it disappears from its list. When every offered NGO has declined, her hospital is told at once to arrange transport.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO. A case is reachable only while it is offered to this NGO and still requested, or once this NGO owns it (the same rule as its RLS policy); anything else is 404, including a case another NGO accepted first.\n\nOptional: `reason` (at most 500 characters).\n\nResponse 200: `detail`, `id`.\n\nErrors: 400 `code: not_declinable`; 409 `code: already_declined`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"No vehicle free in that district right now.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Accept Emergency",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/accept/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                "accept",
+                ""
+              ]
+            },
+            "description": "Take the case. First to accept owns it (one conditional UPDATE: two simultaneous accepts cannot both win). Creates the time-limited access grant, so the response now carries her location and callback number. She and her hospital are told who is responding.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO. A case is reachable only while it is offered to this NGO and still requested, or once this NGO owns it (the same rule as its RLS policy); anything else is 404, including a case another NGO accepted first.\n\nResponse 200: the case (NGO view) with `is_owner: true`, `access.active: true`.\n\nErrors: 409 `code` already_accepted (another NGO won) | already_yours | cancelled; 404 (not offered to this NGO, or declined); 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Dispatch Ambulance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/dispatch/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                "dispatch",
+                ""
+              ]
+            },
+            "description": "accepted -> dispatched. Sends one of this NGO's ambulances (it shows as busy until the vehicle is no longer committed: after the handover, a close or a cancel). She is told the ambulance is on its way and the expected time.\n\nPermissions: the owning NGO's admin or coordinator.\n\nRequired: `ambulance` (id of an active, available vehicle of this NGO).\nOptional: `eta_minutes` (0-360), `note`.\n\nResponse 200: the case (NGO view).\n\nErrors: 400 `code` ambulance_required | ambulance_busy | ambulance_off; 400 `code: invalid_transition`; 401; 403 `code: not_owner`; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ambulance\": \"{{ngo_ambulance_id}}\",\n  \"eta_minutes\": 15,\n  \"note\": \"Crew: Bilal (driver), Ali (paramedic)\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update ETA",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/eta/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                "eta",
+                ""
+              ]
+            },
+            "description": "The expected arrival, in minutes from now (her app shows it). Only before the ambulance arrives.\n\nPermissions: the owning NGO.\n\nRequired: `eta_minutes` (0-360).\n\nResponse 200: the case (NGO view).\n\nErrors: 400 `code: invalid_transition`; 401; 403 `code: not_owner`; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eta_minutes\": 10\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Set Destination Hospital",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/destination/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                "destination",
+                ""
+              ]
+            },
+            "description": "Where she is being taken: an approved hospital (pick from List Hospitals to Lend To, `/api/ngo/hospitals/`). For an SOS from a woman enrolled nowhere, the receiving hospital also becomes the case's hospital (it can then read the case and the coordination notes); its administrators are told she is coming. Before the handover only.\n\nPermissions: the owning NGO.\n\nRequired: `organization` (hospital id).\n\nResponse 200: the case.\n\nErrors: 404 `code: hospital_not_found`; 400 `code: invalid_transition`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"organization\": \"{{destination_hospital_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark En Route",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/en-route/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                "en-route",
+                ""
+              ]
+            },
+            "description": "dispatched -> en_route. Optional `eta_minutes`, `note`. Steps are strictly in order and each is a timestamp in the response times.\n\nPermissions: the owning NGO.\n\nResponse 200: the case (NGO view).\n\nErrors: 400 `code: invalid_transition`; 401; 403 `code: not_owner`; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark Arrived",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/arrive/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                "arrive",
+                ""
+              ]
+            },
+            "description": "en_route -> arrived. She is told the ambulance has arrived. Steps are strictly in order and each is a timestamp in the response times.\n\nPermissions: the owning NGO.\n\nResponse 200: the case (NGO view).\n\nErrors: 400 `code: invalid_transition`; 401; 403 `code: not_owner`; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark Handed to Hospital",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/hand-over/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                "hand-over",
+                ""
+              ]
+            },
+            "description": "arrived -> handed_to_hospital. Her hospital is told. Steps are strictly in order and each is a timestamp in the response times.\n\nPermissions: the owning NGO.\n\nResponse 200: the case (NGO view).\n\nErrors: 400 `code: invalid_transition`; 401; 403 `code: not_owner`; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Emergency Coordination Notes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/coordination-notes/?case={{emergency_case_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "coordination-notes",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "case",
+                  "value": "{{emergency_case_id}}"
+                }
+              ]
+            },
+            "description": "The notes between this NGO and the case's hospital, oldest first. Not a chat: one case or one band loan, exactly two parties.\n\nPermissions: the owning NGO's admin or coordinator; the case must have a hospital (set a destination first for an SOS from a woman enrolled nowhere).\n\nRequired query: `case` (case id) or `band_loan` (id of a band loan from this NGO to a hospital).\n\nNote fields: `id`, `case_id`, `band_loan_id`, `side` (ngo | hospital), `author_name`, `body`, `created_at`.\n\nErrors: 400 `code` subject_required | no_hospital | not_a_hospital_loan; 401; 403; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Add Emergency Coordination Note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/coordination-notes/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "coordination-notes",
+                ""
+              ]
+            },
+            "description": "A note to the case's hospital (its staff are told in the portal). Append-only: a correction is a new note. Write logistics only; the NGO never receives clinical detail.\n\nPermissions: the owning NGO.\n\nRequired: `case` or `band_loan`, `body` (at most 2000 characters).\n\nResponse 201: the note.\n\nErrors: 400 `code` no_hospital | not_a_hospital_loan, field errors; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"case\": \"{{emergency_case_id}}\",\n  \"body\": \"Crew is 10 minutes out; please have the labour ward ready.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add Band Loan Coordination Note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/coordination-notes/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "coordination-notes",
+                ""
+              ]
+            },
+            "description": "A note about a band lent to a hospital (the loan id is `loan.id` in the band's payload). Loans to a mother are refused: her hospital is not the NGO's business.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of the lending NGO.\n\nRequired: `band_loan`, `body`.\n\nResponse 201: the note.\n\nErrors: 400 `code` not_a_hospital_loan | loan_closed; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"band_loan\": \"{{ngo_band_loan_id}}\",\n  \"body\": \"We will collect this band on Friday for a battery check.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Close Emergency",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/close/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                "close",
+                ""
+              ]
+            },
+            "description": "handed_to_hospital (or arrived, with an outcome note such as 'treated at the scene') -> closed. **The access grant is revoked here**: from this response on, `location` and `callback_phone` are null for the NGO (RLS hides the contact row too). The case stays in the NGO's history for its reports.\n\nPermissions: the owning NGO.\n\nOptional: `note` (required when closing straight after arriving).\n\nResponse 200: the case, `access.active: false`, `location: null`.\n\nErrors: 400 `code` invalid_transition | note_required; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Handed to the labour ward at 14:20.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Emergency",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_cancel_case_id}}/cancel/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_cancel_case_id}}",
+                "cancel",
+                ""
+              ]
+            },
+            "description": "The owning NGO stops an open case (she and her hospital are told). Access ends.\n\nPermissions: the owning NGO.\n\nRequired: `reason`.\n\nResponse 200: the case.\n\nErrors: 400 `code: reason_required`; 409 `code: already_finished`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"She was not at the address and does not answer the callback number.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Emergency transport (Phase 10B, D15). Every verified NGO whose service area covers her district sees a request; the first to accept owns it and the others' view closes. Lifecycle: requested -> accepted -> dispatched -> en_route -> arrived -> handed_to_hospital -> closed (or cancelled). While it owns an open case the NGO sees only her location, a callback number, a coarse severity and the destination hospital."
+    },
+    {
+      "name": "NGO — Ambulances",
+      "item": [
+        {
+          "name": "List Ambulances",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/ambulances/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "ambulances",
+                ""
+              ]
+            },
+            "description": "The fleet, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `status` (comma list of available | busy | off), `is_active` (default true).\n\nAmbulance fields: `id`, `registration_number`, `vehicle_type` (bls | als | patient_transport | other), `vehicle_type_label`, `capacity`, `status` (available | busy | off; busy is derived from an open case and cannot be set), `base_area` {country_code, admin1, province, admin2, district}, `base_address`, `remarks`, `is_active`, `crew` [crew members], `created_at`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Ambulance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/ambulances/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "ambulances",
+                ""
+              ]
+            },
+            "description": "Add a vehicle.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `registration_number` (3-40 letters/digits, unique among the NGO's active vehicles).\nOptional: `vehicle_type` (default bls), `capacity` (1-20, default 1), `status` (available | off), `country_code` (default PK), `base_admin1`, `base_admin2`, `base_address`, `remarks`.\n\nResponse 201: the ambulance.\n\nErrors: 400 field errors; 409 (registration already in the fleet); 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"registration_number\": \"LES-4321\",\n  \"vehicle_type\": \"als\",\n  \"capacity\": 2,\n  \"status\": \"available\",\n  \"base_admin1\": \"{{punjab_admin1_id}}\",\n  \"base_address\": \"Rescue station, Ferozepur Road, Lahore\",\n  \"remarks\": \"Oxygen and delivery kit on board\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_ambulance_id = b.id;",
+                  "  if (v_ambulance_id) {",
+                  "    pm.collectionVariables.set('ambulance_id', v_ambulance_id);",
+                  "    try { pm.environment.set('ambulance_id', v_ambulance_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Ambulance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/ambulances/{{ambulance_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "ambulances",
+                "{{ambulance_id}}",
+                ""
+              ]
+            },
+            "description": "One vehicle with its crew.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nAmbulance fields: `id`, `registration_number`, `vehicle_type` (bls | als | patient_transport | other), `vehicle_type_label`, `capacity`, `status` (available | busy | off; busy is derived from an open case and cannot be set), `base_area` {country_code, admin1, province, admin2, district}, `base_address`, `remarks`, `is_active`, `crew` [crew members], `created_at`.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Ambulance",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/ambulances/{{ambulance_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "ambulances",
+                "{{ambulance_id}}",
+                ""
+              ]
+            },
+            "description": "Change any field (status: available | off).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: any field of Create Ambulance.\n\nResponse 200: the ambulance.\n\nErrors: 400; 409; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"off\",\n  \"remarks\": \"In the workshop until Monday\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Crew",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew",
+                ""
+              ]
+            },
+            "description": "Crew contacts, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `ambulance`, `is_active` (default true).\n\nCrew fields: `id`, `name`, `role` (driver | paramedic | emt | nurse | midwife | other), `role_label`, `phone`, `ambulance_id`, `is_active`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Crew Member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew",
+                ""
+              ]
+            },
+            "description": "A crew contact (not an account: crews do not sign in).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `name`, `phone`.\nOptional: `role` (default driver), `ambulance` (an active vehicle of this NGO).\n\nResponse 201: the crew member.\n\nErrors: 400; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Bilal Khan\",\n  \"role\": \"paramedic\",\n  \"phone\": \"03211234567\",\n  \"ambulance\": \"{{ambulance_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_crew_member_id = b.id;",
+                  "  if (v_crew_member_id) {",
+                  "    pm.collectionVariables.set('crew_member_id', v_crew_member_id);",
+                  "    try { pm.environment.set('crew_member_id', v_crew_member_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Crew Member",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew/{{crew_member_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew",
+                "{{crew_member_id}}",
+                ""
+              ]
+            },
+            "description": "One crew member.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nCrew fields: `id`, `name`, `role` (driver | paramedic | emt | nurse | midwife | other), `role_label`, `phone`, `ambulance_id`, `is_active`.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Crew Member",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew/{{crew_member_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew",
+                "{{crew_member_id}}",
+                ""
+              ]
+            },
+            "description": "Change name, role, phone or ambulance (null to unassign).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse 200: the crew member.\n\nErrors: 400; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"03219876543\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Deactivate Crew Member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew/{{crew_member_id}}/deactivate/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew",
+                "{{crew_member_id}}",
+                "deactivate",
+                ""
+              ]
+            },
+            "description": "Off the list (kept, never deleted).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: `reason`.\n\nResponse 200: the crew member.\n\nErrors: 400 `code: already_deactivated`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Left the NGO\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Deactivate Ambulance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/ambulances/{{ambulance_id}}/deactivate/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "ambulances",
+                "{{ambulance_id}}",
+                "deactivate",
+                ""
+              ]
+            },
+            "description": "Out of the fleet (kept). Refused while the vehicle is on an open case.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: `reason`.\n\nResponse 200: the ambulance.\n\nErrors: 400 `code` ambulance_busy | already_deactivated; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Sold\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "The NGO's fleet and crew contacts (Phase 10B). Vehicles and crews are never deleted, only deactivated."
+    },
+    {
+      "name": "NGO — Health Camps",
+      "item": [
+        {
+          "name": "List Camps",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/camps/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "camps",
+                ""
+              ]
+            },
+            "description": "The NGO's camps by start time, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `status`, `upcoming` (true), `from`, `to` (YYYY-MM-DD).\n\nCamp fields: `id`, `title`, `description`, `services` [labels], `starts_at`, `ends_at`, `area` {country_code, admin1, province, admin2, district, label}, `address`, `latitude`, `longitude`, `resources` [{item, quantity}], `expected_attendance`, `actual_attendance`, `status` (scheduled | completed | cancelled), `status_label`, `status_note`, `programme_id`, `created_at`, and on Get/Create/Update `coordinators` [{id, name}].\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Camp",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/camps/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "camps",
+                ""
+              ]
+            },
+            "description": "Schedule a camp.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `title`, `starts_at`, `ends_at` (after the start, at most 14 days later), `admin1`, `address`.\nOptional: `description`, `services` (up to 30 labels), `country_code` (default PK), `admin2`, `latitude` + `longitude` (together; needed for 'nearby' in her app), `resources`, `expected_attendance`, `coordinators` (active members of this NGO), `programme`.\n\nResponse 201: the camp.\n\nErrors: 400 field errors; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Antenatal check-up camp\",\n  \"description\": \"Free blood pressure checks, iron tablets and counselling for pregnant women.\",\n  \"services\": [\n    \"Antenatal check-up\",\n    \"Iron supplements\",\n    \"Counselling\"\n  ],\n  \"starts_at\": \"2027-01-15T09:00:00+05:00\",\n  \"ends_at\": \"2027-01-15T15:00:00+05:00\",\n  \"admin1\": \"{{punjab_admin1_id}}\",\n  \"address\": \"Community hall, Township, Lahore\",\n  \"latitude\": \"31.450000\",\n  \"longitude\": \"74.300000\",\n  \"resources\": [\n    {\n      \"item\": \"BP cuffs\",\n      \"quantity\": 4\n    },\n    {\n      \"item\": \"Iron tablets (strips)\",\n      \"quantity\": 200\n    }\n  ],\n  \"expected_attendance\": 80,\n  \"coordinators\": [\n    \"{{ngo_coordinator_id}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_camp_id = b.id;",
+                  "  if (v_camp_id) {",
+                  "    pm.collectionVariables.set('camp_id', v_camp_id);",
+                  "    try { pm.environment.set('camp_id', v_camp_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Camp",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/camps/{{camp_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "camps",
+                "{{camp_id}}",
+                ""
+              ]
+            },
+            "description": "One camp with its coordinators.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nCamp fields: `id`, `title`, `description`, `services` [labels], `starts_at`, `ends_at`, `area` {country_code, admin1, province, admin2, district, label}, `address`, `latitude`, `longitude`, `resources` [{item, quantity}], `expected_attendance`, `actual_attendance`, `status` (scheduled | completed | cancelled), `status_label`, `status_note`, `programme_id`, `created_at`, and on Get/Create/Update `coordinators` [{id, name}].\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Camp",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/camps/{{camp_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "camps",
+                "{{camp_id}}",
+                ""
+              ]
+            },
+            "description": "Change a scheduled camp (`coordinators` replaces the list).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: any field of Create Camp.\n\nResponse 200: the camp.\n\nErrors: 400 `code: not_editable` (completed or cancelled), field errors; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expected_attendance\": 120,\n  \"coordinators\": [\n    \"{{ngo_coordinator_id}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Complete Camp",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/camps/{{held_camp_id}}/complete/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "camps",
+                "{{held_camp_id}}",
+                "complete",
+                ""
+              ]
+            },
+            "description": "The camp was held: record actual attendance. Only once it has started.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `actual_attendance`.\nOptional: `note`.\n\nResponse 200: the camp.\n\nErrors: 400 `code` not_started | invalid_transition; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"actual_attendance\": 64,\n  \"note\": \"Ran out of iron tablets by 13:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Camp",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/camps/{{camp_id}}/cancel/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "camps",
+                "{{camp_id}}",
+                "cancel",
+                ""
+              ]
+            },
+            "description": "Cancel a scheduled camp (it disappears from her app).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `reason`.\n\nResponse 200: the camp.\n\nErrors: 400 `code` reason_required | invalid_transition; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Venue flooded\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Outreach camps (MC-052, Phase 10B). Mothers find upcoming camps in the app (mobile Health Camps)."
+    },
+    {
+      "name": "NGO — Programmes",
+      "item": [
+        {
+          "name": "List Programmes",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/programmes/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "programmes",
+                ""
+              ]
+            },
+            "description": "Programmes with progress against targets.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `status` (active | closed).\n\nProgramme fields: `id`, `name`, `description`, `funder`, `starts_on`, `ends_on`, `targets` {beneficiaries, bands, camps}, `status` (active | closed), `status_label`, `closed_at`, `created_at`, `progress` {beneficiaries_active, beneficiaries_ever, bands_held, camps_held, camps_scheduled}.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Programme",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/programmes/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "programmes",
+                ""
+              ]
+            },
+            "description": "Create a programme.\n\nPermissions: ROLE_NGO_ADMIN of a verified NGO (coordinators 403, other roles 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404.\n\nRequired: `name` (unique among active programmes), `starts_on`.\nOptional: `description`, `funder`, `ends_on`, `target_beneficiaries`, `target_bands`, `target_camps`.\n\nResponse 201: the programme.\n\nErrors: 400; 409 (name in use); 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Safe Motherhood Lahore 2027\",\n  \"description\": \"Bands and monthly camps for mothers in peri-urban Lahore.\",\n  \"funder\": \"Provincial Health Fund\",\n  \"starts_on\": \"2027-01-01\",\n  \"ends_on\": \"2027-12-31\",\n  \"target_beneficiaries\": 300,\n  \"target_bands\": 150,\n  \"target_camps\": 12\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_programme_id = b.id;",
+                  "  if (v_programme_id) {",
+                  "    pm.collectionVariables.set('programme_id', v_programme_id);",
+                  "    try { pm.environment.set('programme_id', v_programme_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Programme",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/programmes/{{programme_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "programmes",
+                "{{programme_id}}",
+                ""
+              ]
+            },
+            "description": "One programme.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nProgramme fields: `id`, `name`, `description`, `funder`, `starts_on`, `ends_on`, `targets` {beneficiaries, bands, camps}, `status` (active | closed), `status_label`, `closed_at`, `created_at`, `progress` {beneficiaries_active, beneficiaries_ever, bands_held, camps_held, camps_scheduled}.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Programme",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/programmes/{{programme_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "programmes",
+                "{{programme_id}}",
+                ""
+              ]
+            },
+            "description": "Change an active programme.\n\nPermissions: ROLE_NGO_ADMIN of a verified NGO (coordinators 403, other roles 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404.\n\nOptional: any field of Create Programme.\n\nResponse 200: the programme.\n\nErrors: 400 `code: closed`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target_beneficiaries\": 350\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Close Programme",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/programmes/{{closable_programme_id}}/close/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "programmes",
+                "{{closable_programme_id}}",
+                "close",
+                ""
+              ]
+            },
+            "description": "End a programme (kept, with its beneficiaries' history).\n\nPermissions: ROLE_NGO_ADMIN of a verified NGO (coordinators 403, other roles 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404.\n\nResponse 200: the programme.\n\nErrors: 400 `code: already_closed`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Named, funded programmes with targets (Phase 10B)."
+    },
+    {
+      "name": "NGO — Beneficiaries",
+      "item": [
+        {
+          "name": "List Beneficiaries",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/beneficiaries/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "beneficiaries",
+                ""
+              ]
+            },
+            "description": "Newest enrolments first, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `programme`, `is_active`, `eligibility`.\n\nBeneficiary fields: `id`, `programme` {id, name}, `band_application_id`, `consent_active`, `name`, `area` {country_code, admin1, province, admin2, district, label}, `band_serial` (these three null once she withdraws her ngo_band_programme consent), `eligibility` (eligible | under_review | not_eligible), `eligibility_label`, `eligibility_notes`, `enrolled_at`, `is_active`, `exited_at`, `exit_reason`. Never vitals, risk, obstetric history, notes, patient or pregnancy ids.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Enrol Beneficiary",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/beneficiaries/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "beneficiaries",
+                ""
+              ]
+            },
+            "description": "Enrol a mother from her approved band application (where her consent was recorded).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `programme` (active), `band_application` (approved, this NGO's).\nOptional: `eligibility` (default eligible), `eligibility_notes`.\n\nResponse 201: the beneficiary.\n\nErrors: 400 `code` not_approved | consent_withdrawn | programme_closed; 404; 409 `code: already_enrolled`; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"programme\": \"{{programme_id}}\",\n  \"band_application\": \"{{band_application_id}}\",\n  \"eligibility\": \"eligible\",\n  \"eligibility_notes\": \"Lives 30 km from the nearest clinic\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_beneficiary_id = b.id;",
+                  "  if (v_beneficiary_id) {",
+                  "    pm.collectionVariables.set('beneficiary_id', v_beneficiary_id);",
+                  "    try { pm.environment.set('beneficiary_id', v_beneficiary_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Beneficiary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/beneficiaries/{{beneficiary_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "beneficiaries",
+                "{{beneficiary_id}}",
+                ""
+              ]
+            },
+            "description": "One beneficiary.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nBeneficiary fields: `id`, `programme` {id, name}, `band_application_id`, `consent_active`, `name`, `area` {country_code, admin1, province, admin2, district, label}, `band_serial` (these three null once she withdraws her ngo_band_programme consent), `eligibility` (eligible | under_review | not_eligible), `eligibility_label`, `eligibility_notes`, `enrolled_at`, `is_active`, `exited_at`, `exit_reason`. Never vitals, risk, obstetric history, notes, patient or pregnancy ids.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Beneficiary",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/beneficiaries/{{beneficiary_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "beneficiaries",
+                "{{beneficiary_id}}",
+                ""
+              ]
+            },
+            "description": "Eligibility and notes.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: `eligibility`, `eligibility_notes`.\n\nResponse 200: the beneficiary.\n\nErrors: 400; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"eligibility\": \"under_review\",\n  \"eligibility_notes\": \"Household survey due next week\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Exit Beneficiary",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/beneficiaries/{{beneficiary_id}}/exit/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "beneficiaries",
+                "{{beneficiary_id}}",
+                "exit",
+                ""
+              ]
+            },
+            "description": "She leaves the programme (kept, never deleted).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: `reason`.\n\nResponse 200: the beneficiary.\n\nErrors: 400 `code: already_exited`; 401; 403; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Moved to Karachi\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Mothers enrolled through the NGO (Phase 10B): name, area, eligibility and band held -- no clinical data, and her name/area only while she consents to the NGO band programme."
+    },
+    {
+      "name": "NGO — Reports",
+      "item": [
+        {
+          "name": "Get Report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/reports/?from=2026-11-01&to=2026-12-31",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "reports",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "The NGO's own work in a period.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `from`, `to` (YYYY-MM-DD; default the last 30 days; at most 366 days).\n\nResponse 200: `period` {from, to}, `generated_at`, `suppression`, `bands` {total, available, deployed, offline, low_battery, recall_pending, returned, faulty_or_retired, offline_rate_percent, lent_in_period} (a snapshot now; equipment, not suppressed), `applications` {received, approved, rejected, pending, from_mothers_app, from_hospitals}, `camps` {scheduled, held, cancelled, expected_attendance_at_held_camps, actual_attendance}, `emergencies` {requests_received, declined, accepted, handed_to_hospital, closed, cancelled, still_open, from_sos, from_hospitals, response_times {request_to_accept, request_to_arrival, request_to_handover: {cases, median_minutes, mean_minutes, suppressed}}, by_district [{area, cases}]}, `programmes` {active, beneficiaries_active, beneficiaries_enrolled_in_period, beneficiaries_exited_in_period}. People counts are a number or the string '<5'. No name, phone, account, case or band id appears.\n\nErrors: 400 (bad dates or period); 401; 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Report CSV",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/reports/export/?from=2026-11-01&to=2026-12-31",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "reports",
+                "export",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "The same report as `text/csv` (columns section, metric, value), as an attachment, small cells suppressed.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `from`, `to`.\n\nErrors: 400; 401; 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "De-identified aggregates (Phase 10B). Counts of 1-4 people are shown as '<5'; response times need 5 or more cases."
+    },
+    {
+      "name": "NGO — Settings",
+      "item": [
+        {
+          "name": "Get NGO Settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/settings/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "settings",
+                ""
+              ]
+            },
+            "description": "The settings page in one call.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse 200: `profile` (as Get NGO Profile), `profile_editable` (admin), `notification_preferences` {muted_in_app_types, mutable_types [{type, label}], updated_at}, `members` {active, deactivated, manage_url ('/api/ngo/members/'), can_manage}.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Update NGO Profile",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/profile/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "profile",
+                ""
+              ]
+            },
+            "description": "Contact details only. The name, registration and representative are what MomCare verified and change only through the platform team (other keys are ignored).\n\nPermissions: ROLE_NGO_ADMIN (coordinators 403).\n\nOptional: `email` (P4 rule), `phone`, `website`, `address`.\n\nResponse 200: the profile (as Get NGO Profile).\n\nErrors: 400 field errors; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"0429876543\",\n  \"email\": \"contact@ngo.example\",\n  \"website\": \"https://ngo.example\",\n  \"address\": \"45 Canal Road, Lahore\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Notification Preferences",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/notification-preferences/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "notification-preferences",
+                ""
+              ]
+            },
+            "description": "The member's own in-app choices.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse 200: `muted_in_app_types`, `mutable_types` [{type, label}], `updated_at`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Notification Preferences",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/notification-preferences/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "notification-preferences",
+                ""
+              ]
+            },
+            "description": "Mute in-app types. Only coordination_note_added and band_application_received can be muted; emergency requests and updates always arrive.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional: `muted_in_app_types` (list; replaces the old one).\n\nResponse 200: the preferences.\n\nErrors: 400 (a type that cannot be muted); 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"muted_in_app_types\": [\n    \"band_application_received\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "The NGO's profile, the member's notification preferences, and the members link (Phase 10B)."
+    },
+    {
+      "name": "NGO — Notifications",
+      "item": [
+        {
+          "name": "List NGO Notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/notifications/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "notifications",
+                ""
+              ]
+            },
+            "description": "Newest first, paginated, plus `unread_count`. The caller's own rows only.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `is_read`, `type` (comma list).\n\nNotification fields: `id`, `notification_type`, `notification_type_display`, `message`, `target` {kind (emergency | band_loan | band_application), id} | null, `related_object_id`, `is_read`, `read_at`, `created_at`.\n\nErrors: 401, 403."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_ngo_notification_id = b.results && b.results[0] && b.results[0].id;",
+                  "  if (v_ngo_notification_id && !pm.variables.get('ngo_notification_id')) {",
+                  "    pm.collectionVariables.set('ngo_notification_id', v_ngo_notification_id);",
+                  "    try { pm.environment.set('ngo_notification_id', v_ngo_notification_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get NGO Unread Count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/notifications/unread-count/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "notifications",
+                "unread-count",
+                ""
+              ]
+            },
+            "description": "`unread_count` for the bell.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark NGO Notification Read",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/notifications/{{ngo_notification_id}}/mark-read/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "notifications",
+                "{{ngo_notification_id}}",
+                "mark-read",
+                ""
+              ]
+            },
+            "description": "Mark one read (somebody else's id is 404).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse 200: the notification.\n\nErrors: 401, 403, 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark All NGO Notifications Read",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/notifications/mark-all-read/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "notifications",
+                "mark-all-read",
+                ""
+              ]
+            },
+            "description": "Mark every unread one read.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse 200: `marked`, `unread_count` (0).\n\nErrors: 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "The NGO member's own feed (Phase 10B): emergency requests and updates, coordination notes, new band applications."
     }
   ],
   "auth": {
@@ -11068,6 +13096,34 @@
     },
     {
       "key": "sindh_admin1_id",
+      "value": ""
+    },
+    {
+      "key": "ambulance_id",
+      "value": ""
+    },
+    {
+      "key": "crew_member_id",
+      "value": ""
+    },
+    {
+      "key": "camp_id",
+      "value": ""
+    },
+    {
+      "key": "programme_id",
+      "value": ""
+    },
+    {
+      "key": "beneficiary_id",
+      "value": ""
+    },
+    {
+      "key": "hospital_emergency_case_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_notification_id",
       "value": ""
     }
   ]

@@ -302,6 +302,8 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_THROTTLE_DOCUMENT_UPLOAD` | Document/lab-report uploads per user (Phase 6), default `60/hour`; reading lists is not counted. |
 | `DJANGO_MOMCARE_OCR_ATTENTION_THRESHOLD` | Fields below this confidence are flagged for the person checking the form, default `0.75`. |
 | `DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED` | Phase 9: `true` makes every platform-admin endpoint (console, AI config, device models) refuse a session that did not pass two-factor sign-in (403 `mfa_required`). **Default off, production included**, so the live platform admin — who has no authenticator yet — is not locked out by a deploy. Before turning it on: sign in as each platform admin, enrol at `/api/auth/mfa/setup/` + `/confirm/`, store the recovery codes, sign out and back in with a code. An account that has enrolled always needs a code to sign in, whatever this says. Lost authenticator and all recovery codes (the two-factor tables are deliberately not in Django admin): open `uv run python manage.py shell` on `web` and run `with bypass_rls(): mfa.disable(User.objects.get(email="…"))` (imports: `core.common.rls.bypass_rls`, `core.users.mfa`, `core.users.models.User`); the account then signs in with its password and can enrol again. |
+| `DJANGO_MOMCARE_EMERGENCY_ACCEPT_MINUTES` | Phase 10B (D15): minutes an emergency transport request waits for an NGO to accept before her hospital is told to arrange transport, default `10`. A product number to confirm with the NGOs. Needs `escalate_unaccepted_emergencies` running (below). |
+| `DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_HOURS` | Phase 10B: hard cap on the responding NGO's access to her location and callback number, default `12`. Access normally ends when the case closes or is cancelled; this only stops a case left open by mistake from sharing her location indefinitely. |
 | `DJANGO_MOMCARE_MFA_ISSUER` | Phase 9: the name an authenticator app shows beside the code, default `MomCare`. |
 | `DJANGO_MOMCARE_OCR_HEARTBEAT` | Phase 9: `true` on **`beat` and `web`** once the `ocr-worker` service runs: beat then sends `ocr.heartbeat` to the `ocr` queue every minute and the console's System Health shows the OCR worker's last sign of life. Off by default: without an OCR worker the heartbeats would pile up in Redis. |
 
@@ -399,6 +401,20 @@ a band with 2+ low-battery episodes in 7 days, a loan due back within 3 days. Be
 `bypass_rls()`. No new environment variable. Migrations add the NGO tables and change two existing RLS policies
 (`users_user`, `monitoring_device`); the restricted `momcare_app` role picks up the new tables through its
 default privileges, so no grant is needed. Run `scripts/verify_rls.py` after the deploy's migrate, as usual.
+
+### Unaccepted emergencies (`escalate_unaccepted_emergencies`, Phase 10B)
+
+`python manage.py escalate_unaccepted_emergencies` tells the hospital (its administrators and her care team, in
+the portal) to arrange transport for every emergency request no NGO accepted within
+`DJANGO_MOMCARE_EMERGENCY_ACCEPT_MINUTES` (default 10); with no hospital (an SOS before enrolment) it tells her
+to call her local emergency number. Beat runs it as `emergencies.escalate_unaccepted` every minute once the
+`beat` service exists. **Until then it needs a cron**, like `escalate_alerts` (Railway's shortest interval is
+5 minutes, so the hand-off can come up to 5 minutes late): `*/5 * * * * python manage.py
+escalate_unaccepted_emergencies`, variables referencing `web`. A request that no NGO covers, or that every NGO
+declines, is handed to the hospital at once without waiting for the command. Idempotent (each case once), runs
+under `bypass_rls()`. Migrations add the emergency and outreach tables and change one existing policy
+(`organization_notification` gains the NGO clause); the restricted role picks the new tables up through its
+default privileges. Run `scripts/verify_rls.py` after the deploy's migrate.
 
 ### Appointment reminders and the missed-medicines check (Phase 8)
 

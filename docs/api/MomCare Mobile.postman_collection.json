@@ -1529,6 +1529,142 @@
       "description": "Apply for an NGO's band (Phase 10A). Allowed before she is enrolled at any hospital (D18). The application asks for her consent to share her name and area with the NGO (ngo_band_programme, D22; withdraw it in My Consents and the NGO stops seeing them). The band sends data only once she is enrolled at a hospital and pairs it in My Device."
     },
     {
+      "name": "Emergency",
+      "item": [
+        {
+          "name": "Send SOS",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-emergency/sos/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-emergency",
+                "sos",
+                ""
+              ]
+            },
+            "description": "Press SOS. The app first shows 'this shares your location with responders'; sending `location_sharing_acknowledged: true` is her consent to share her location **for this case only** (her standing emergency_location consent is not changed). The request goes to every verified NGO covering her district; if she is enrolled at a hospital, an SOS alert is also raised there (it never changes her risk level). Pressing again while a case is open returns that case with her newest location (200), never a second case.\n\nPermissions: ROLE_PATIENT (her own account; enrolment not required).\n\nRequired: `location_sharing_acknowledged` (true).\nOptional: `latitude` + `longitude` (together; from her phone), `accuracy_m`, `address` (landmark when there is no GPS fix), `callback_phone` (default her account's phone), `admin1`/`admin2`/`country_code` (default her profile's area).\n\nResponse 201 (new) or 200 (already open): `{case, created}` with `case`: {`id`, `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `is_open`, `source`, `responder` {name} | null, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `eta_at`, `eta_minutes`, `destination_hospital`, `hospital_asked_to_arrange_transport`, `location_shared` {latitude, longitude, accuracy_m, address, updated_at}, `callback_phone`, `location_consent` (sos_press | standing_consent | staff_confirmed), `timings` {...}, `cancel_reason`}.\n\nErrors: 400 `code: location_sharing_not_acknowledged`, field errors; 401; 403 (not a patient).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"location_sharing_acknowledged\": true,\n  \"latitude\": \"31.520400\",\n  \"longitude\": \"74.358700\",\n  \"accuracy_m\": 25,\n  \"address\": \"House 12, Street 4, Model Town, Lahore\",\n  \"callback_phone\": \"03001234567\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Emergency",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-emergency/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-emergency",
+                ""
+              ]
+            },
+            "description": "Her open case, else her most recent one, else `case: null`. Poll it while the case is open for the responder, ambulance and ETA.\n\nPermissions: ROLE_PATIENT.\n\nResponse 200: `case`: {`id`, `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `is_open`, `source`, `responder` {name} | null, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `eta_at`, `eta_minutes`, `destination_hospital`, `hospital_asked_to_arrange_transport`, `location_shared` {latitude, longitude, accuracy_m, address, updated_at}, `callback_phone`, `location_consent` (sos_press | standing_consent | staff_confirmed), `timings` {...}, `cancel_reason`} | `{\"case\": null}`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel My SOS",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-emergency/cancel/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-emergency",
+                "cancel",
+                ""
+              ]
+            },
+            "description": "'I am safe now'. The responder and her hospital are told; the responder's access to her location ends.\n\nPermissions: ROLE_PATIENT.\n\nOptional: `reason`.\n\nResponse 200: `case`.\n\nErrors: 404 `code: no_open_case`; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"I am safe now; my husband is taking me.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Her SOS button (Phase 10B). Allowed before she is enrolled at any hospital (D18)."
+    },
+    {
+      "name": "Health Camps",
+      "item": [
+        {
+          "name": "List Nearby Camps",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/health-camps/?latitude=31.520400&longitude=74.358700&radius_km=25",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "health-camps",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "latitude",
+                  "value": "31.520400"
+                },
+                {
+                  "key": "longitude",
+                  "value": "74.358700"
+                },
+                {
+                  "key": "radius_km",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "Scheduled, upcoming camps of verified NGOs, nearest first (or soonest first by area).\n\nPermissions: any signed-in account (her app).\n\nOptional query: `latitude` + `longitude` (+ `radius_km`, default 50, at most 200), or `admin1` (+ `admin2`: her district plus province-wide camps); with neither, her profile's area.\n\nCamp fields: `id`, `title`, `description`, `services`, `starts_at`, `ends_at`, `area` {country_code, admin1, province, admin2, district, label}, `address`, `latitude`, `longitude`, `distance_km` (with a location), `ngo` {id, name, badge, phone}.\n\nErrors: 400 (bad coordinates or radius; `code: area_required` with no location, no area and none on her profile); 401."
+          },
+          "response": []
+        }
+      ],
+      "description": "Upcoming NGO health camps near her (MC-052, Phase 10B). Allowed before enrolment (D18)."
+    },
+    {
       "name": "Meta",
       "item": [
         {
@@ -3290,6 +3426,34 @@
     },
     {
       "key": "ngo_task_id",
+      "value": ""
+    },
+    {
+      "key": "ambulance_id",
+      "value": ""
+    },
+    {
+      "key": "crew_member_id",
+      "value": ""
+    },
+    {
+      "key": "camp_id",
+      "value": ""
+    },
+    {
+      "key": "programme_id",
+      "value": ""
+    },
+    {
+      "key": "beneficiary_id",
+      "value": ""
+    },
+    {
+      "key": "hospital_emergency_case_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_notification_id",
       "value": ""
     }
   ]

@@ -23,7 +23,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 8 | Clinical workflows: symptoms, medicines, appointments, instructions | L | In review | `2026-12-01-phase-8-clinical-workflows-design.md` | in the design doc |
 | 9 | Super-admin console | L | In review | `2026-12-01-phase-9-super-admin-design.md` | in the design doc |
 | 10A | NGO portal: onboarding, members, bands, applications | L | In review | `2026-12-01-phase-10a-ngo-portal-design.md` | in the design doc |
-| 10B | NGO portal: emergencies, ambulances, camps, programmes, reports | L | Not started | — | — |
+| 10B | NGO portal: emergencies, ambulances, camps, programmes, reports | L | In review | `2026-12-01-phase-10b-ngo-emergencies-design.md` | in the design doc |
 | 11 | Patient transfer between hospitals | M | Not started | — | — |
 | 12 | Analytics, reports and exports | M | Not started | — | — |
 | 13 | Scale and operations | L | Not started | — | — |

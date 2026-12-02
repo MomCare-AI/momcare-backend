@@ -64,6 +64,12 @@ PlatformAuditLog, TOTPDevice, MFARecoveryCode → PLATFORM-ONLY RLS (bypass only
 NGO tenant (Phase 10A) — its OWN variable app.current_ngo_id, never app.current_org_id:
 Ngo → id ; NgoDocument, NgoInfoRequest, NgoServiceArea → ngo ; User → organization OR ngo (one, CHECK)
 BandLoan, BandEvent (append-only), NgoTask → ngo ; BandApplication → ngo OR organization (the applying hospital)
+Phase 10B: Ambulance, CrewMember, EmergencyOffer, HealthCamp(+Coordinator), Programme, Beneficiary → ngo
+EmergencyCase → organization OR owner_ngo OR (status='requested' AND an undeclined EmergencyOffer for the NGO)
+EmergencyContact (her lat/lng, address, callback) → case's hospital OR an ACTIVE EmergencyAccessGrant of the NGO
+EmergencyAccessGrant → ngo OR case's hospital ; EmergencyEvent (append-only) → via its case
+CoordinationNote (append-only) → ngo OR organization (exactly those two tenants)
+Notification → organization OR ngo (Phase 10B: NGO members' feed)
 ```
 An NGO session never sets the hospital variable, so **every hospital table reads zero rows for it** (the hard
 data rule: no vitals, risk, obstetric history, notes, patient lists). NGO views compose
@@ -369,8 +375,28 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   area and note are shown to the NGO only while it is granted. An allocated band pairs in `my-device/pair` only
   once she is enrolled (her open loan, looked up under a narrow bypass). `generate_ngo_tasks` (beat/cron) opens
   coordinator tasks. NGO payloads are built field by field (`bands/api/serializers.py`) and tested for clinical keys.
-- **Not built yet** (see the roadmap): NGO emergencies / ambulances / camps / programmes / reports (Phase 10B),
-  `.claude/skills/momcare-*` content.
+- **Emergencies (Phase 10B, `modules/pregnancy/emergencies`, D15/D18/D19/D22)**: triggers are her SOS
+  (`/api/my-emergency/sos/`, allowed before enrolment; `location_sharing_acknowledged: true` is her consent **for
+  that case only** — never flips her standing `emergency_location` consent; with a hospital pregnancy it also
+  raises an SOS-source alert, never a risk change) and a hospital's request (`/api/emergencies/`; needs her
+  `emergency_location` consent or staff confirmation). A top-tier live High alert only *suggests* it
+  (`ambulance_suggested`); **nothing auto-dispatches**. Routing: an `EmergencyOffer` per verified NGO covering her
+  district; **first accept wins via one conditional UPDATE** (`status='requested'`; `one_live_grant_per_case` is
+  the DB backstop) — never replace it with read-then-write. Lifecycle requested→accepted→dispatched→en_route→
+  arrived→handed_to_hospital→closed (+cancelled), strictly in order; `EmergencyEvent` append-only. **The NGO sees
+  her location/callback only through an active `EmergencyAccessGrant`** (created on accept, revoked on
+  close/cancel, capped by `MOMCARE_EMERGENCY_GRANT_MAX_HOURS`), checked in `ngo_case_payload` AND by the
+  contact table's RLS; never her name or any patient/pregnancy/alert id. Ambulance "busy" is derived from open
+  cases, never stored. `escalate_unaccepted_emergencies` (beat/cron) hands unaccepted requests to the hospital
+  after `MOMCARE_EMERGENCY_ACCEPT_MINUTES` (10). Coordination notes: one case or one *hospital* band loan,
+  exactly the NGO and the hospital, append-only. Design: `docs/design/2026-12-01-phase-10b-ngo-emergencies-design.md`.
+- **Outreach (Phase 10B, `modules/pregnancy/outreach`)**: health camps (her app: `/api/health-camps/`, verified
+  NGOs' upcoming camps only), programmes (admin writes), beneficiaries (from an approved band application; name/
+  area/band shown only while `ngo_band_programme` consent is granted), reports `/api/ngo/reports/` + CSV export:
+  **de-identified counts, 1-4 people shown as "<5", response times only over 5+ cases**. NGO settings
+  (`/api/ngo/settings/`, `PATCH /api/ngo/profile/` contact fields only, admin), NGO notification feed
+  `/api/ngo/notifications/` and `muted_in_app_types` (only `MUTABLE_IN_APP_TYPES`; emergencies never mutable).
+- **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content.
 
 ## Conventions & testing
 - Pagination envelope `{count, page, page_size, total_pages, next, previous, results}`
