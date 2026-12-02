@@ -73,7 +73,14 @@ def _tenant_access_error(user) -> dict | None:
     """
     from momcare_platform.core.organization.access import access_error_for_organization  # noqa: PLC0415
 
-    org = user.organization
+    # Read the account's own hospital through the bypass: at sign-in no tenant
+    # variable is set yet, so under the production role (NOBYPASSRLS) the
+    # organization row is invisible and a lazy ``user.organization`` raised
+    # DoesNotExist -> 500. It only ever worked because an earlier bypass leaked
+    # into the rest of the request, the leak Phase 1 closed (2 Dec 2026 fix;
+    # test_login_under_rls.py signs in as such a role).
+    with bypass_rls():
+        org = user.organization if user.organization_id else None
     if org is None:
         # Phase 10A: an NGO user is gated by their NGO's review status the same
         # way (only a verified NGO signs in; a suspension locks it out).
