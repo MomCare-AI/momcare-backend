@@ -233,3 +233,89 @@ Results (2 Dec 2026):
 - `RESTRICTED=1 scripts/api_check/full_local.sh --show-errors` (runserver as a NOBYPASSRLS role, like production):
   **460 ok**; ERR only the three known AI-without-key 503s. Every new request answered 2xx against the live server:
   `Nutrition Logs` (2), `My Nutrition` (15), both `Meta` → Get Nutrition Requirements.
+
+## Addendum (2 Dec 2026): USDA FoodData Central provider
+
+**Why:** without a FatSecret key, live search only knew the 59 local foods. USDA FoodData Central (FDC) is free,
+public domain (CC0 1.0, so storing a snapshot on her entry raises no licence question, unlike FatSecret) and needs only
+an api.data.gov key.
+
+**What was built** (`foods.py::UsdaFdcProvider`, provider value `usda_fdc`, migration `0003_usda_fdc_provider` for the
+`MealEntry.provider` choice):
+
+- Search: `POST https://api.nal.usda.gov/fdc/v1/foods/search` with `{query, dataType: ["Foundation", "SR Legacy",
+  "Survey (FNDDS)"], pageSize: 20}`; results not of those types are dropped by us too (never a branded label).
+  Search results carry no servings (like FatSecret): the app calls Get Food.
+- Detail: `GET https://api.nal.usda.gov/fdc/v1/food/{fdcId}?format=full`. Nutrients are FDC's per-100 g values, matched
+  by FDC nutrient **id** (the legacy SR number is the fallback for the abridged shape) and kept only when the unit is
+  the one we store; servings = `100g` plus each `foodPortions` entry with a positive `gramWeight` (`p<portion id>`,
+  description from `portionDescription`, else amount + unit + modifier), nutrients scaled by grams.
+- Order: FatSecret (if keyed) → USDA FDC (if keyed) → local table. A provider that fails **or finds nothing** hands
+  over to the next; the local table always answers, so search never fails because a provider is down.
+  `fallback_reason` gains `no_results`.
+- Detail/logging through FDC while FDC is down = 503 `food_provider_unavailable` (unchanged contract; the local table
+  cannot answer for an FDC id).
+
+**Nutrient mapping** (FDC nutrient table, `nutrient.csv` in the FDC download / the `nutrient` object of the API;
+id → legacy SR number):
+
+| Our key | FDC id (SR #), in order of preference | Unit |
+|---|---|---|
+| `energy_kcal` | 1008 Energy (208); 2047 Energy, Atwater General Factors (957); 2048 Energy, Atwater Specific Factors (958) | kcal |
+| `protein_g` | 1003 Protein (203) | g |
+| `carbohydrate_g` | 1005 Carbohydrate, by difference (205); 1050 Carbohydrate, by summation (205.2) | g |
+| `fat_g` | 1004 Total lipid (fat) (204) | g |
+| `fibre_g` | 1079 Fiber, total dietary (291) | g |
+| `calcium_mg` | 1087 Calcium, Ca (301) | mg |
+| `iron_mg` | 1089 Iron, Fe (303) | mg |
+| `sodium_mg` | 1093 Sodium, Na (307) | mg |
+
+Sources: USDA ARS, *FoodData Central API Guide* (fdc.nal.usda.gov/api-guide) and the FDC data dictionary / `nutrient.csv`
+(FoodData Central, USDA ARS Beltsville Human Nutrition Research Center). These ids are the same SR28 nutrients the local
+table uses (SR #203/204/205/208/291/301/303/307), so an FDC lentil and a local lentil agree (tested on SR #16070 =
+FDC 172421: 116 kcal, 3.33 mg iron per 100 g). **Not re-fetched live:** the build sandbox cannot resolve
+`api.nal.usda.gov` or `fdc.nal.usda.gov`, so the ids, payload shapes and data-type names are from the published
+documentation and were not checked against a live answer. Live verification is pending on Railway (DEPLOY.md gives the
+one request to make).
+
+### Builder's calls (addendum)
+
+17. **Enabled only when `DJANGO_USDA_FDC_API_KEY` is set; no `DEMO_KEY` default.** DEMO_KEY is limited per IP to about
+    30 requests an hour and 50 a day: in production most searches would be refused, each adding a slow round trip
+    before the local table answers. A real key is free and takes a minute (DEPLOY.md). Setting the variable to
+    `DEMO_KEY` still works for a quick trial.
+18. **Key in the `X-Api-Key` header** (api.data.gov accepts it), never the `api_key` query parameter: httpx and proxies
+    log URLs. Errors log the failure kind (`HTTP 429`, `request failed (ConnectTimeout)`) only. Tested: the key is in no
+    response, no log line, no URL, no body.
+19. **Generic foods only** (Foundation, SR Legacy, Survey (FNDDS)); Branded excluded at the request and again on our
+    side, and a branded id on Get Food is 404: label data is per serving, often incomplete, and floods searches.
+20. **A value in an unexpected unit is unknown** (`None`), never converted or trusted — e.g. energy in kJ (1062) is
+    ignored. Missing stays `None`, never 0 (the scorer's lower-bound rule).
+21. **Energy falls back to Atwater 2047 then 2048**: Foundation foods often publish only these; general factors first
+    because SR28 (the local table) used general factors for most foods.
+22. **An empty external answer moves on** (`fallback_reason: no_results`): FDC does not know "palak" or "roti"; the
+    local table's Urdu/Punjabi words do. Applies to FatSecret too.
+23. **Caching**: search 6 h (keyed on the normalised words, hashed), food 24 h, in the Django cache (FDC data changes a
+    few times a year). A **429 pauses FDC for 5 minutes** (cache flag) so a rate-limited hour does not spend every
+    search on a refusal. Timeouts 3 s connect / 5 s total.
+24. **One `fallback_reason` for every failure** (`provider_unavailable`), as before: the app's contract stays the same;
+    the log says which failure.
+
+### Verification (addendum)
+
+Fault injections (protection removed → its test failed → restored → passes): our own data-type filter on search
+results; the 429 cooldown; the unit check; the Branded refusal on Get Food.
+Test-ordering note: the log assertion attaches its handler to the module logger and re-enables it, because an earlier
+test's `dictConfig` disables existing loggers.
+
+Results (2 Dec 2026):
+
+- `uv run pytest -q -p no:cacheprovider --create-db`: **2900 passed, 5 skipped** (14 new in
+  `nutrition/tests/test_usda_fdc.py`, HTTP mocked at `httpx.request` only).
+- `ruff check .`: all checks passed; `ruff format` on changed files; `mypy momcare_platform`: no issues (867 files);
+  `lint-imports`: 2 kept, 0 broken; `makemigrations --check`: no changes; `spectacular --validate --fail-on-warn`: 0 warnings.
+- `RESTRICTED=1 scripts/api_check/full_local.sh --show-errors`: **470 ok**; ERR only the three known AI-without-key 503s
+  (no key set, so Search Foods answered from the local table as before).
+- Real network, key set: the sandbox proxy refuses `api.nal.usda.gov`; `foods.search("lentils")` answered
+  `provider: local`, `fallback_reason: provider_unavailable` in 0.29 s, logging `request failed (ProxyError)` and not
+  the key. **A live FDC answer has not been seen yet**: first check on Railway once the key is set (DEPLOY.md).

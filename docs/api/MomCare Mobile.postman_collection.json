@@ -3133,7 +3133,7 @@
                 }
               ]
             },
-            "description": "Search foods. With FatSecret keys configured the search asks FatSecret; otherwise (and whenever FatSecret fails) the local USDA SR28 table answers, searchable by everyday words (roti, dal, palak, chawal).\n\nPermissions: IsAuthenticated + patient.\n\nRequired query: `q` (at least 2 letters).\n\nResponse 200: `{provider (local|fatsecret), fallback_reason (null|no_api_key|provider_unavailable), source, results [{provider, food_id, name, description, servings [{serving_id, description, grams, nutrients}] (null for FatSecret: use Get Food)}]}`.\n\nErrors: 400 `q` too short; 403 not a patient."
+            "description": "Search foods. Providers are asked in order: FatSecret (only with `DJANGO_FATSECRET_CLIENT_ID/SECRET`), then USDA FoodData Central (only with `DJANGO_USDA_FDC_API_KEY`; generic foods only: Foundation, SR Legacy, Survey (FNDDS), never branded labels), then the local USDA SR28 table, searchable by everyday words (roti, dal, palak, chawal). A provider that fails (timeout, HTTP error, rate limit) or finds nothing hands over to the next; the local table always answers, so this never fails because a provider is down. Answers from USDA FDC are cached for a few hours.\n\nPermissions: IsAuthenticated + patient.\n\nRequired query: `q` (at least 2 letters).\n\nResponse 200: `{provider (local|fatsecret|usda_fdc), fallback_reason (null|no_api_key|provider_unavailable|no_results), source, results [{provider, food_id, name, description, servings [{serving_id, description, grams, nutrients}] (null for FatSecret and USDA FDC: use Get Food)}]}`. `no_api_key` = no external provider is configured; `provider_unavailable` = one failed; `no_results` = an external one found nothing and a later one answered.\n\nErrors: 400 `q` too short; 403 not a patient."
           },
           "response": []
         },
@@ -3156,7 +3156,7 @@
                 ""
               ]
             },
-            "description": "One food's servings with nutrients per serving (null = unknown).\n\nPermissions: IsAuthenticated + patient.\n\nPath: `provider` (local|fatsecret), `food_id`.\n\nResponse 200: `{provider, food_id, name, description, servings [...]}`.\n\nErrors: 404 unknown food or provider not configured; 503 `food_provider_unavailable`."
+            "description": "One food's servings with nutrients per serving (null = unknown, never 0).\n\nPermissions: IsAuthenticated + patient.\n\nPath: `provider` (local|fatsecret|usda_fdc), `food_id` (for usda_fdc the numeric FDC id, e.g. `172421`).\n\nResponse 200: `{provider, food_id, name, description, servings [{serving_id, description, grams, nutrients}]}`. USDA FDC servings: `100g` plus each of the food's gram-weighed portions (`p<portion id>`, e.g. \"1 cup\", 198 g); nutrients scaled from FDC's per-100 g values.\n\nErrors: 404 unknown food, a branded FDC food, or provider not configured; 503 `food_provider_unavailable` (the provider did not answer: try again or type the food)."
           },
           "response": []
         },
@@ -3182,7 +3182,7 @@
                 ""
               ]
             },
-            "description": "Log a food she ate, picked from search. The server looks the food up again and multiplies by her portion -- nutrient numbers sent by the app are ignored. Only her today or yesterday.\n\nPermissions: IsAuthenticated + patient (her own record only).\n\nRequired: `meal_slot` (breakfast|lunch|dinner|snack), and either `provider` + `food_id` or `typed_name`.\nOptional: `serving_id` (default the first serving), `servings` (0.25-20, default 1), `note` (<=300), `date` (YYYY-MM-DD, today or yesterday).\n\nResponse 201: `{id, date, meal_slot (breakfast|lunch|dinner|snack), source (search|typed|photo), provider (local|fatsecret|none), food_id, serving_id, food_name, serving_description, serving_grams, servings, note, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg} (null = unknown, never 0), has_nutrients, photo_id, editable, created_at, updated_at}`.\n\nErrors: 400 validation, `food_not_found`, `day_not_editable`; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18); 503 `food_provider_unavailable`.",
+            "description": "Log a food she ate, picked from search. The server looks the food up again and multiplies by her portion -- nutrient numbers sent by the app are ignored. Only her today or yesterday.\n\nPermissions: IsAuthenticated + patient (her own record only).\n\nRequired: `meal_slot` (breakfast|lunch|dinner|snack), and either `provider` + `food_id` or `typed_name`.\nOptional: `serving_id` (default the first serving), `servings` (0.25-20, default 1), `note` (<=300), `date` (YYYY-MM-DD, today or yesterday).\n\nResponse 201: `{id, date, meal_slot (breakfast|lunch|dinner|snack), source (search|typed|photo), provider (local|fatsecret|usda_fdc|none), food_id, serving_id, food_name, serving_description, serving_grams, servings, note, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg} (null = unknown, never 0), has_nutrients, photo_id, editable, created_at, updated_at}`.\n\nErrors: 400 validation, `food_not_found`, `day_not_editable`; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18); 503 `food_provider_unavailable`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"meal_slot\": \"lunch\",\n  \"provider\": \"local\",\n  \"food_id\": \"lentils_cooked\",\n  \"serving_id\": \"m1\",\n  \"servings\": 1,\n  \"note\": \"With rice\"\n}",
@@ -3289,7 +3289,7 @@
                 ""
               ]
             },
-            "description": "One of her entries.\n\nPermissions: IsAuthenticated + patient (another woman's entry is 404).\n\nResponse 200: `{id, date, meal_slot (breakfast|lunch|dinner|snack), source (search|typed|photo), provider (local|fatsecret|none), food_id, serving_id, food_name, serving_description, serving_grams, servings, note, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg} (null = unknown, never 0), has_nutrients, photo_id, editable, created_at, updated_at}`.\n\nErrors: 404."
+            "description": "One of her entries.\n\nPermissions: IsAuthenticated + patient (another woman's entry is 404).\n\nResponse 200: `{id, date, meal_slot (breakfast|lunch|dinner|snack), source (search|typed|photo), provider (local|fatsecret|usda_fdc|none), food_id, serving_id, food_name, serving_description, serving_grams, servings, note, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg} (null = unknown, never 0), has_nutrients, photo_id, editable, created_at, updated_at}`.\n\nErrors: 404."
           },
           "response": []
         },

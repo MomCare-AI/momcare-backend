@@ -478,9 +478,13 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `/api/pregnancies/{id}/nutrition-log|nutrition-score/`; `GET /api/meta/nutrition-requirements/`. Enrolment required
   (D18). **Nutrients are looked up by the server at log time** (never the app's numbers) and snapshotted on the entry;
   a typed food keeps every nutrient NULL. Food search = `foods.py` provider interface: FatSecret (OAuth2 client
-  credentials, `DJANGO_FATSECRET_CLIENT_ID/SECRET`, token cached, never logged/returned) else the local table
+  credentials, `DJANGO_FATSECRET_CLIENT_ID/SECRET`, token cached, never logged/returned) → USDA FoodData Central
+  (`UsdaFdcProvider`, only with `DJANGO_USDA_FDC_API_KEY` — **no DEMO_KEY fallback**; key in the `X-Api-Key` header,
+  never a URL/log/response; generic data types only, nutrients by FDC nutrient id per 100 g with the unit checked;
+  answers cached, a 429 pauses it 5 min) → the local table
   `food_table.py` — **generated from USDA SR28 ABBREV.txt by `scripts/build_food_table.py`, never edited by hand**;
-  responses say `provider` + `fallback_reason`. Meal photo = Phase 6 upload checks, unattached `MediaAsset(category=
+  a failing or empty provider hands over to the next (search never 500s); responses say `provider` +
+  `fallback_reason` (`no_api_key|provider_unavailable|no_results`). Meal photo = Phase 6 upload checks, unattached `MediaAsset(category=
   meal_photo)`; recognition engine `recognition.py` defaults to `none` (**never a fabricated guess**; `fake` for
   tests); nothing is logged until she confirms; on confirm the photo is kept only with `document_storage` consent,
   else its bytes go. **Nutrition Score** (`scoring.py`): plain arithmetic over `requirements.py` (cited DRIs, ADA SOC
