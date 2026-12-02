@@ -749,7 +749,10 @@ PASSWORD_RESET_TIMEOUT = 3600
 # again after the config row's first creation.
 OPENROUTER_API_KEY = env("DJANGO_OPENROUTER_API_KEY", default="")
 # Seed values only -- used the first time AIProviderConfig's row is created.
-MOMCARE_AI_SUMMARY_DEFAULT_MODEL = env("DJANGO_MOMCARE_AI_SUMMARY_DEFAULT_MODEL", default="google/gemini-2.5-flash")
+# google/gemini-2.5-flash was retired by OpenRouter (404 "no provider serves this
+# model", checked from production 2 Dec 2026); the live config row already runs
+# gemini-2.5-flash-lite, so a fresh database seeds the same working id.
+MOMCARE_AI_SUMMARY_DEFAULT_MODEL = env("DJANGO_MOMCARE_AI_SUMMARY_DEFAULT_MODEL", default="google/gemini-2.5-flash-lite")
 MOMCARE_AI_SUMMARY_DEFAULT_MAX_WORDS = env.int("DJANGO_MOMCARE_AI_SUMMARY_DEFAULT_MAX_WORDS", default=130)
 # How stale an AISummary must be before the periodic refresh command touches
 # it. Low-stakes, easy to tune once real cost data exists.
@@ -765,7 +768,9 @@ MOMCARE_MEAL_RECOGNITION_ENGINE = env(
 )
 # Its own model setting, not AIProviderConfig.current_model: that one is the
 # platform admin's choice for text summaries and need not accept images.
-MOMCARE_MEAL_VISION_MODEL = env("DJANGO_MOMCARE_MEAL_VISION_MODEL", default="google/gemini-2.5-flash")
+# Default checked live on 2 Dec 2026 (a biryani photo was named and weighed);
+# the previous default, gemini-2.5-flash, had been retired by OpenRouter.
+MOMCARE_MEAL_VISION_MODEL = env("DJANGO_MOMCARE_MEAL_VISION_MODEL", default="google/gemini-3.8-flash")
 
 # Phase 3 (D20): staff onboarding requires the date of birth and, with a pregnancy,
 # first-visit hemoglobin + glucose -- they are the risk engine's carried-forward
