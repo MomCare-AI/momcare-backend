@@ -6530,6 +6530,27 @@
             "description": "The app's \"How are you feeling?\" list: antenatal danger signs from WHO PCPNC 3rd ed. (2015) C15 'Advise on danger signs' (plus C7: reduced fetal movement, waters breaking), each with `code`, `label_en`, `label_ur`, `severity` (`emergency` = go to hospital now, raises a High symptom alert; `urgent` = see a health worker soon, raises a Medium one) and `source`. Also `severities`, the patient `advice` text per severity (en/ur), `source` and `notice`.\n\nPermissions: IsAuthenticated (any role).\n\nUrdu labels are an unreviewed translation. Clinical content is not reviewed by an obstetrician."
           },
           "response": []
+        },
+        {
+          "name": "Get Nutrition Requirements",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/nutrition-requirements/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "nutrition-requirements",
+                ""
+              ]
+            },
+            "description": "The daily nutrient requirements the Nutrition Score uses, with their named sources (IOM/NASEM DRIs, ADA Standards of Care 2025 section 15, WHO 2024 haemoglobin cutoffs, NICE NG133), the condition rules and what is deliberately not scored (energy, supplements). Not reviewed by an obstetrician or a dietitian.\n\nPermissions: IsAuthenticated (any role).\n\nResponse 200: `{reviewed_by_clinician: false, note, base [requirement], adolescent_calcium_mg, adolescent_max_age, conditions {anaemia, hypertension, diabetes}, not_scored, weights_note, sources {key: citation}}`."
+          },
+          "response": []
         }
       ],
       "description": "Public reference data for every client, before and after sign-in: the input rules the server enforces and the address pickers (decision D23). No auth; rate limited per IP (`meta` scope, 120/min)."
@@ -8401,6 +8422,56 @@
         }
       ],
       "description": "One-way instructions to the patient (MC-033/035): care advice, medicine reminders, diet notes. She can read them; she can never reply (urgent matters go through readings, symptom reports and alerts)."
+    },
+    {
+      "name": "Nutrition Logs",
+      "item": [
+        {
+          "name": "Get Nutrition Log",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/nutrition-log/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "nutrition-log",
+                ""
+              ]
+            },
+            "description": "Her food log day by day with each day's Nutrition Score, newest first. Default: the last 7 days ending her today.\n\nPermissions: IsAuthenticated + hospital staff of her hospital (another hospital's pregnancy is 404).\n\nOptional query: `from`, `to` (YYYY-MM-DD, at most 31 days).\n\nResponse 200: `{pregnancy_id, from, to, gestational_age, trimester, conditions, condition_evidence {condition: {rule, value, recorded_at}}, days_logged, average_score, reviewed_by_clinician: false, days [score fields + entries [entry]]}`. Entry: `{id, date, meal_slot (breakfast|lunch|dinner|snack), source (search|typed|photo), provider (local|fatsecret|none), food_id, serving_id, food_name, serving_description, serving_grams, servings, note, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg} (null = unknown, never 0), has_nutrients, photo_id, editable, created_at, updated_at}`.\n\nErrors: 400 dates; 403 not hospital staff; 404 pregnancy not in your hospital."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Nutrition Score",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/nutrition-score/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "nutrition-score",
+                ""
+              ]
+            },
+            "description": "One day's Nutrition Score with every component's arithmetic and the evidence for her conditions (anaemia from her latest haemoglobin, hypertension from the pregnancy record or her latest BP, diabetes from the pregnancy record only).\n\nPermissions: IsAuthenticated + hospital staff of her hospital.\n\nOptional query: `date` (YYYY-MM-DD, default her today).\n\nResponse 200: `{date, status (scored|not_logged), score (0-100, null when nothing logged), complete, entries_count, entries_without_nutrients, meals_logged, components [{nutrient, label, unit, kind (reach|limit), target, weight, sources, why, counted, points, status (met|below|over|above_range|not_measurable), in_score, lower_bound}], carbohydrate_share_of_energy, explanation, gestational_age, trimester, conditions [anaemia|hypertension|diabetes], reviewed_by_clinician: false}` plus `condition_evidence`, `pregnancy_id`.\n\nErrors: 400 date; 403 not hospital staff; 404 pregnancy not in your hospital."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 14: read a mother's daily food log and Nutrition Score (staff never write it)."
     },
     {
       "name": "Patient Transfers",
@@ -13963,6 +14034,14 @@
     },
     {
       "key": "my_account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "my_food_entry_id",
+      "value": ""
+    },
+    {
+      "key": "meal_photo_id",
       "value": ""
     }
   ]

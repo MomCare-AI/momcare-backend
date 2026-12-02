@@ -74,6 +74,7 @@ Phase 11: PatientTransfer → from_organization OR to_organization (exactly its 
   PatientTransferEvent (append-only) → via its transfer ; TransferredPatientSnapshot, TransferSnapshotItem
   (append-only, the sender's frozen copy) → organization (= the sender)
 Phase 12: ReportExport, PopulationInsight → organization (+ the views filter the one person each belongs to)
+Phase 14: MealEntry, MealPhoto → organization (copied from her patient; enrolment required) + her views ALWAYS patient__user
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -129,7 +130,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   (Alert, AlertEvent; label `alerts`) and `care_plans` (weekly AI nutrition/exercise plan,
   medications and notes; sweep via `run_ai_sweeps`) and `labs` (Phase 6: LabReview, LabResult).
   Phase 8: `symptoms`, `adherence` (schedules, doses, missed flag, exercise logs), `appointments`,
-  `guidance` (instructions, tips), `home` (no models: `GET /api/my-home/`); Phase 13: `privacy` (her data export, account closure); shared view bases in
+  `guidance` (instructions, tips), `home` (no models: `GET /api/my-home/`); Phase 13: `privacy` (her data export, account closure); Phase 14: `nutrition` (food log, score); shared view bases in
   `modules/pregnancy/shared.py` (`StaffScopedView`, `HerView`).
   Phase 12: `reports` (executive report, WHO ANC indicators, exports, population insight).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
@@ -469,6 +470,24 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   append-only, outbox or clinical rows. Load tests: `loadtests/scale_locustfile.py` + `manage.py seed_loadtest`
   (DEBUG) + `config/settings/loadtest.py`; EXPLAIN review: `scripts/explain_hot_queries.py`. Production database
   cache `MAX_ENTRIES` 100,000 (300 culled the heartbeat).
+- **Nutrition daily log (Phase 14, `modules/pregnancy/nutrition`, `docs/design/2026-12-01-phase-14-nutrition-design.md`)**:
+  her `/api/my-nutrition/` (`foods/?q=`, `foods/{provider}/{id}/`, `entries/` CRUD — **her today/yesterday only**,
+  soft delete —, `score/`, `scores/`, `photos/` upload → `confirm`/`discard`/`file-link`); staff read
+  `/api/pregnancies/{id}/nutrition-log|nutrition-score/`; `GET /api/meta/nutrition-requirements/`. Enrolment required
+  (D18). **Nutrients are looked up by the server at log time** (never the app's numbers) and snapshotted on the entry;
+  a typed food keeps every nutrient NULL. Food search = `foods.py` provider interface: FatSecret (OAuth2 client
+  credentials, `DJANGO_FATSECRET_CLIENT_ID/SECRET`, token cached, never logged/returned) else the local table
+  `food_table.py` — **generated from USDA SR28 ABBREV.txt by `scripts/build_food_table.py`, never edited by hand**;
+  responses say `provider` + `fallback_reason`. Meal photo = Phase 6 upload checks, unattached `MediaAsset(category=
+  meal_photo)`; recognition engine `recognition.py` defaults to `none` (**never a fabricated guess**; `fake` for
+  tests); nothing is logged until she confirms; on confirm the photo is kept only with `document_storage` consent,
+  else its bytes go. **Nutrition Score** (`scoring.py`): plain arithmetic over `requirements.py` (cited DRIs, ADA SOC
+  2025 §15, NASEM 2019 sodium, WHO 2024 Hb); every counted amount is a lower bound, so missing data never reads as
+  good; sodium (hypertension only) is scored only when proven over the limit; nothing logged = `score: null`. Energy
+  is not scored (needs weight/height). Conditions come from clinician data only (`conditions.py`: Hb below the
+  safety-net line, chronic hypertension or latest BP ≥140/90, `Pregnancy.diabetes == yes`). The weekly care plan's
+  nutrition prompt gets `week_summary` lines (counts/averages of the last 7 days, **no food names**). Not reviewed by
+  an obstetrician or a dietitian.
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred).
 
 ## Conventions & testing

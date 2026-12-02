@@ -27,7 +27,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 11 | Patient transfer between hospitals | M | In review | `2026-12-01-phase-11-patient-transfer-design.md` | in the design doc |
 | 12 | Analytics, reports and exports | M | In review | `2026-12-01-phase-12-reports-design.md` | in the design doc |
 | 13 | Scale and operations | L | In review | `2026-12-01-phase-13-scale-ops-design.md` | in the design doc |
-| 14 | Nutrition daily logging (to confirm) | L | Not started | — | — |
+| 14 | Nutrition daily logging (to confirm) | L | In review | `2026-12-01-phase-14-nutrition-design.md` | in the design doc |
 | 15 | Real health-band integration | L | Not started | — | — |
 
 **Sizes:** S ≤ 1 day, M ≈ 2–3 days, L ≈ 4+ days of focused work. These are rough guesses, not commitments.

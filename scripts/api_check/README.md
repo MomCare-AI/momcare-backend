@@ -22,7 +22,7 @@ API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \
 ## Reading the result
 
 `ok` is a 2xx, `ERR` a 5xx or no response (the run exits non-zero), `4xx` is printed for a human to
-judge. On a fresh database (2 Dec 2026, Phase 13: 441 ok across both collections) the 4xx that remain are correct answers, not bugs:
+judge. On a fresh database (2 Dec 2026, Phase 14: 460 ok across both collections) the 4xx that remain are correct answers, not bugs:
 
 - **Business rules the folder order runs into on purpose:** Delete Location/Staff before they are
   deactivated, Open New Pregnancy while one is active, Escalate/Bulk Review of an already-reviewed
@@ -99,6 +99,13 @@ judge. On a fresh database (2 Dec 2026, Phase 13: 441 ok across both collections
   (`console_account_closure_id`, `console_reject_account_closure_id`). The mother's own Request Account Closure stays
   pending (nobody decides it in the run), so her later requests keep working. Her data export runs inline (no
   broker), so Get My Data Export already carries a download link. Every request also works under `/api/v1/`.
+
+- **Nutrition daily log (Phase 14):** every request in the web `Nutrition Logs` folder, the mobile `My Nutrition`
+  folder and both `Meta` → Get Nutrition Requirements answers 2xx on a fresh database. No FatSecret key locally, so
+  Search Foods answers from the local USDA SR28 table (`provider: "local"`, `fallback_reason: "no_api_key"`); the meal
+  photo engine is `none` (no guess). Upload Meal Photo sends the same synthetic PNG as the document folders and Confirm
+  Meal Photo keeps it (the seed records her document-storage consent). The seed adds one more meal photo still waiting
+  for her answer (`discard_meal_photo_id`) for Discard Meal Photo. Delete My Food Entry runs last in the folder.
 
 ## Run it as production does
 

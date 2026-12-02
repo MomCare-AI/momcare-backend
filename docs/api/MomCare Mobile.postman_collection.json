@@ -1799,6 +1799,27 @@
             "description": "The app's \"How are you feeling?\" list: antenatal danger signs from WHO PCPNC 3rd ed. (2015) C15 'Advise on danger signs' (plus C7: reduced fetal movement, waters breaking), each with `code`, `label_en`, `label_ur`, `severity` (`emergency` = go to hospital now, raises a High symptom alert; `urgent` = see a health worker soon, raises a Medium one) and `source`. Also `severities`, the patient `advice` text per severity (en/ur), `source` and `notice`.\n\nPermissions: IsAuthenticated (any role).\n\nUrdu labels are an unreviewed translation. Clinical content is not reviewed by an obstetrician."
           },
           "response": []
+        },
+        {
+          "name": "Get Nutrition Requirements",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/nutrition-requirements/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "nutrition-requirements",
+                ""
+              ]
+            },
+            "description": "The daily nutrient requirements the Nutrition Score uses, with their named sources (IOM/NASEM DRIs, ADA Standards of Care 2025 section 15, WHO 2024 haemoglobin cutoffs, NICE NG133), the condition rules and what is deliberately not scored (energy, supplements). Not reviewed by an obstetrician or a dietitian.\n\nPermissions: IsAuthenticated (any role).\n\nResponse 200: `{reviewed_by_clinician: false, note, base [requirement], adolescent_calcium_mg, adolescent_max_age, conditions {anaemia, hypertension, diabetes}, not_scored, weights_note, sources {key: citation}}`."
+          },
+          "response": []
         }
       ],
       "description": "Public reference data for every client, before and after sign-in: the input rules the server enforces and the address pickers (decision D23). No auth; rate limited per IP (`meta` scope, 120/min)."
@@ -3087,6 +3108,458 @@
       "description": "Short, sourced pregnancy tips by gestational week, in English and Urdu (MC-036/011)."
     },
     {
+      "name": "My Nutrition",
+      "item": [
+        {
+          "name": "Search Foods",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/foods/?q=dal",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "foods",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "dal"
+                }
+              ]
+            },
+            "description": "Search foods. With FatSecret keys configured the search asks FatSecret; otherwise (and whenever FatSecret fails) the local USDA SR28 table answers, searchable by everyday words (roti, dal, palak, chawal).\n\nPermissions: IsAuthenticated + patient.\n\nRequired query: `q` (at least 2 letters).\n\nResponse 200: `{provider (local|fatsecret), fallback_reason (null|no_api_key|provider_unavailable), source, results [{provider, food_id, name, description, servings [{serving_id, description, grams, nutrients}] (null for FatSecret: use Get Food)}]}`.\n\nErrors: 400 `q` too short; 403 not a patient."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Food",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/foods/local/lentils_cooked/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "foods",
+                "local",
+                "lentils_cooked",
+                ""
+              ]
+            },
+            "description": "One food's servings with nutrients per serving (null = unknown).\n\nPermissions: IsAuthenticated + patient.\n\nPath: `provider` (local|fatsecret), `food_id`.\n\nResponse 200: `{provider, food_id, name, description, servings [...]}`.\n\nErrors: 404 unknown food or provider not configured; 503 `food_provider_unavailable`."
+          },
+          "response": []
+        },
+        {
+          "name": "Create My Food Entry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/entries/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "entries",
+                ""
+              ]
+            },
+            "description": "Log a food she ate, picked from search. The server looks the food up again and multiplies by her portion -- nutrient numbers sent by the app are ignored. Only her today or yesterday.\n\nPermissions: IsAuthenticated + patient (her own record only).\n\nRequired: `meal_slot` (breakfast|lunch|dinner|snack), and either `provider` + `food_id` or `typed_name`.\nOptional: `serving_id` (default the first serving), `servings` (0.25-20, default 1), `note` (<=300), `date` (YYYY-MM-DD, today or yesterday).\n\nResponse 201: `{id, date, meal_slot (breakfast|lunch|dinner|snack), source (search|typed|photo), provider (local|fatsecret|none), food_id, serving_id, food_name, serving_description, serving_grams, servings, note, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg} (null = unknown, never 0), has_nutrients, photo_id, editable, created_at, updated_at}`.\n\nErrors: 400 validation, `food_not_found`, `day_not_editable`; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18); 503 `food_provider_unavailable`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meal_slot\": \"lunch\",\n  \"provider\": \"local\",\n  \"food_id\": \"lentils_cooked\",\n  \"serving_id\": \"m1\",\n  \"servings\": 1,\n  \"note\": \"With rice\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_my_food_entry_id = b.id;",
+                  "  if (v_my_food_entry_id) {",
+                  "    pm.collectionVariables.set('my_food_entry_id', v_my_food_entry_id);",
+                  "    try { pm.environment.set('my_food_entry_id', v_my_food_entry_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Typed Food Entry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/entries/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "entries",
+                ""
+              ]
+            },
+            "description": "Log a food in her own words when search does not find it. Its nutrients stay unknown (null): it counts as nothing in the score and the score says so (never a made-up value).\n\nPermissions: IsAuthenticated + patient.\n\nRequired: `meal_slot`, `typed_name` (<=200). Optional: `servings`, `note`, `date`.\n\nResponse 201: entry (provider `none`, source `typed`).\n\nErrors: 400 validation, `day_not_editable`; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meal_slot\": \"breakfast\",\n  \"typed_name\": \"Halwa puri\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List My Food Entries",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/entries/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "entries",
+                ""
+              ]
+            },
+            "description": "Her entries for one day (default her today).\n\nPermissions: IsAuthenticated + patient.\n\nOptional query: `date` (YYYY-MM-DD).\n\nResponse 200: `{date, editable, entries [entry]}`.\n\nErrors: 400 date; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Food Entry",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/entries/{{my_food_entry_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "entries",
+                "{{my_food_entry_id}}",
+                ""
+              ]
+            },
+            "description": "One of her entries.\n\nPermissions: IsAuthenticated + patient (another woman's entry is 404).\n\nResponse 200: `{id, date, meal_slot (breakfast|lunch|dinner|snack), source (search|typed|photo), provider (local|fatsecret|none), food_id, serving_id, food_name, serving_description, serving_grams, servings, note, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg} (null = unknown, never 0), has_nutrients, photo_id, editable, created_at, updated_at}`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update My Food Entry",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/entries/{{my_food_entry_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "entries",
+                "{{my_food_entry_id}}",
+                ""
+              ]
+            },
+            "description": "Change the portion, serving, meal or note of an entry from her today or yesterday (nutrients recomputed by the server).\n\nPermissions: IsAuthenticated + patient.\n\nOptional (at least one): `meal_slot`, `serving_id`, `servings`, `note`.\n\nResponse 200: entry.\n\nErrors: 400 validation or `day_not_editable`; 404; 503 `food_provider_unavailable`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"servings\": 1.5,\n  \"meal_slot\": \"dinner\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Nutrition Score",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/score/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "score",
+                ""
+              ]
+            },
+            "description": "Her Nutrition Score for one day: plain arithmetic against the sourced daily requirements for her age, adjusted for conditions her clinicians recorded (she never sets them). Missing data never reads as a good score; a day with nothing logged has no score.\n\nPermissions: IsAuthenticated + patient.\n\nOptional query: `date` (default her today).\n\nResponse 200: `{date, status (scored|not_logged), score (0-100, null when nothing logged), complete, entries_count, entries_without_nutrients, meals_logged, components [{nutrient, label, unit, kind (reach|limit), target, weight, sources, why, counted, points, status (met|below|over|above_range|not_measurable), in_score, lower_bound}], carbohydrate_share_of_energy, explanation, gestational_age, trimester, conditions [anaemia|hypertension|diabetes], reviewed_by_clinician: false}`.\n\nErrors: 400 date; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18)."
+          },
+          "response": []
+        },
+        {
+          "name": "List My Nutrition Scores",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/scores/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "scores",
+                ""
+              ]
+            },
+            "description": "Her daily scores, newest first (default the last 7 days).\n\nPermissions: IsAuthenticated + patient.\n\nOptional query: `from`, `to` (at most 31 days).\n\nResponse 200: `{from, to, days [{date, status, score, complete, entries_count, meals_logged}]}`.\n\nErrors: 400 dates; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18)."
+          },
+          "response": []
+        },
+        {
+          "name": "Upload Meal Photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/photos/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "photos",
+                ""
+              ]
+            },
+            "description": "Send a photo of a meal (multipart/form-data). Checked like every upload (type on the bytes, size, EXIF stripped) and kept unattached for 24 hours until she answers. The recognition engine may suggest foods -- \"We think this is..., is this correct?\" -- but the default engine makes no guess (`suggestions: []`, \"We could not recognise this meal\"): she picks or types what she ate. Nothing is logged yet.\n\nPermissions: IsAuthenticated + patient.\n\nRequired: `file`. Optional: `meal_slot`, `date` (today or yesterday).\n\nResponse 201: `{id, status (awaiting_confirmation|confirmed|discarded), date, meal_slot, engine (none|fake|...), suggestions [{food_code, name, confidence}], message, photo_kept, expires_at, decided_at, created_at}`.\n\nErrors: 400 file (`unsupported_type`, `file_too_large`, ...) or `day_not_editable`; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18).",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_document.png",
+                  "description": "JPEG, PNG or WebP. Path is relative to the repository root (newman); pick any photo in Postman."
+                },
+                {
+                  "key": "meal_slot",
+                  "value": "lunch",
+                  "type": "text",
+                  "description": "Optional: breakfast|lunch|dinner|snack"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_meal_photo_id = b.id;",
+                  "  if (v_meal_photo_id) {",
+                  "    pm.collectionVariables.set('meal_photo_id', v_meal_photo_id);",
+                  "    try { pm.environment.set('meal_photo_id', v_meal_photo_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Meal Photo",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/photos/{{meal_photo_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "photos",
+                "{{meal_photo_id}}",
+                ""
+              ]
+            },
+            "description": "One of her meal photos and the entries confirmed from it.\n\nPermissions: IsAuthenticated + patient.\n\nResponse 200: `{id, status (awaiting_confirmation|confirmed|discarded), date, meal_slot, engine (none|fake|...), suggestions [{food_code, name, confidence}], message, photo_kept, expires_at, decided_at, created_at}` plus `entries`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm Meal Photo",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/photos/{{meal_photo_id}}/confirm/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "photos",
+                "{{meal_photo_id}}",
+                "confirm",
+                ""
+              ]
+            },
+            "description": "She says what she ate: one entry per item is written now (source `photo`). The photo is kept on her record only with her 'Store my documents' consent (`photo_kept: true`); otherwise its bytes are removed at once.\n\nPermissions: IsAuthenticated + patient.\n\nRequired: `meal_slot`, `items` (1-20; each like Create My Food Entry: `provider` + `food_id` [+ `serving_id`, `servings`] or `typed_name`). Optional: `date`.\n\nResponse 200: photo plus `entries`.\n\nErrors: 400 validation; 404; 409 `photo_already_decided` or `photo_expired`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"meal_slot\": \"lunch\",\n  \"items\": [\n    {\n      \"provider\": \"local\",\n      \"food_id\": \"lentils_cooked\",\n      \"serving_id\": \"m1\",\n      \"servings\": 1\n    },\n    {\n      \"provider\": \"local\",\n      \"food_id\": \"roti_plain\",\n      \"serving_id\": \"m1\",\n      \"servings\": 2\n    },\n    {\n      \"typed_name\": \"Mango pickle\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Meal Photo File Link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/photos/{{meal_photo_id}}/file-link/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "photos",
+                "{{meal_photo_id}}",
+                "file-link",
+                ""
+              ]
+            },
+            "description": "A 5-minute signed link to the photo (audited), while it exists.\n\nPermissions: IsAuthenticated + patient.\n\nResponse 200: `{url, expires_in, mime_type, filename}`.\n\nErrors: 404 (not hers, discarded, or removed for lack of consent)."
+          },
+          "response": []
+        },
+        {
+          "name": "Discard Meal Photo",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/photos/{{discard_meal_photo_id}}/discard/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "photos",
+                "{{discard_meal_photo_id}}",
+                "discard",
+                ""
+              ]
+            },
+            "description": "Throw away a photo she has not answered; its bytes are removed at once and nothing is logged.\n\nPermissions: IsAuthenticated + patient.\n\nResponse 200: `{id, status (awaiting_confirmation|confirmed|discarded), date, meal_slot, engine (none|fake|...), suggestions [{food_code, name, confidence}], message, photo_kept, expires_at, decided_at, created_at}`.\n\nErrors: 404; 409 `photo_already_decided`."
+          },
+          "response": []
+        },
+        {
+          "name": "Delete My Food Entry",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/entries/{{my_food_entry_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "entries",
+                "{{my_food_entry_id}}",
+                ""
+              ]
+            },
+            "description": "Remove a mistaken entry from her today or yesterday (kept as a removed row, never physically deleted).\n\nPermissions: IsAuthenticated + patient.\n\nResponse 204.\n\nErrors: 400 `day_not_editable`; 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 14: her daily food log, food search, meal photos and her daily Nutrition Score."
+    },
+    {
       "name": "My Data",
       "item": [
         {
@@ -3652,6 +4125,14 @@
     },
     {
       "key": "my_account_closure_id",
+      "value": ""
+    },
+    {
+      "key": "my_food_entry_id",
+      "value": ""
+    },
+    {
+      "key": "meal_photo_id",
       "value": ""
     }
   ]
