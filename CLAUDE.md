@@ -485,9 +485,17 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `food_table.py` — **generated from USDA SR28 ABBREV.txt by `scripts/build_food_table.py`, never edited by hand**;
   a failing or empty provider hands over to the next (search never 500s); responses say `provider` +
   `fallback_reason` (`no_api_key|provider_unavailable|no_results`). Meal photo = Phase 6 upload checks, unattached `MediaAsset(category=
-  meal_photo)`; recognition engine `recognition.py` defaults to `none` (**never a fabricated guess**; `fake` for
-  tests); nothing is logged until she confirms; on confirm the photo is kept only with `document_storage` consent,
-  else its bytes go. **Nutrition Score** (`scoring.py`): plain arithmetic over `requirements.py` (cited DRIs, ADA SOC
+  meal_photo)`; engine `recognition.py`: `ai_vision` (default when `DJANGO_OPENROUTER_API_KEY` is set, else `none` =
+  no guess; `fake` for tests/api_check) sends **only the fixed prompt + the image** to OpenRouter
+  (`DJANGO_MOMCARE_MEAL_VISION_MODEL`, default `google/gemini-2.5-flash`) and **only with her `ai_meal_recognition`
+  consent** (else `analysis.status: consent_required`, no call; re-checked on the worker); the model returns names +
+  grams + confidence only (parsed/clamped in `parse_items`, ≤8 items) — **every nutrient comes from the food tables**
+  (`photo_analysis.py`: name → provider chain → first result with a gram serving, × grams; no match = nutrients null,
+  totals `incomplete`). Runs via `enqueue()` task `ai.analyse_meal_photo` (inline without a broker; poll
+  `GET photos/{id}/`); any AI failure = `failed`, never a 500. `photos/{id}/estimate/` recomputes her edited list
+  (nothing saved), `analyse/` retries; confirm takes `grams` (whole, vs the 100 g serving) and looks every food up
+  again. Estimates, labelled so, not reviewed by a dietitian; nothing is logged until she confirms; on confirm the
+  photo is kept only with `document_storage` consent, else its bytes go. **Nutrition Score** (`scoring.py`): plain arithmetic over `requirements.py` (cited DRIs, ADA SOC
   2025 §15, NASEM 2019 sodium, WHO 2024 Hb); every counted amount is a lower bound, so missing data never reads as
   good; sodium (hypertension only) is scored only when proven over the limit; nothing logged = `score: null`. Energy
   is not scored (needs weight/height). Conditions come from clinician data only (`conditions.py`: Hb below the

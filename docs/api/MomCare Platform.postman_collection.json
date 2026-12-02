@@ -2436,7 +2436,7 @@
                 ""
               ]
             },
-            "description": "The patient's current answer for each consent purpose (D22): `family_alerts`, `ngo_band_programme`, `emergency_location`, `document_storage`. Includes consents she gave in the app before this hospital enrolled her.\n\n**Permissions:** hospital staff (admin, provider, nurse, care manager) of her hospital.\n\n**Response 200:** `{count, results}`, always all four purposes. Each item: `purpose`, `label`, `status` (`granted` / `withdrawn` / `not_recorded`), `granted` (boolean — a feature runs only when true), `text_version` (wording she agreed to), `current_text_version`, `changed_at`, `recorded_via` (`patient_app` / `staff`), `recorded_by` (`{id, name, role_code}`).\n\n**Errors:** 404 patient not found (another hospital's patient is 404, never 403); 403 not hospital staff."
+            "description": "The patient's current answer for each consent purpose (D22): `family_alerts`, `ngo_band_programme`, `emergency_location`, `document_storage`, `ai_meal_recognition`. Includes consents she gave in the app before this hospital enrolled her.\n\n**Permissions:** hospital staff (admin, provider, nurse, care manager) of her hospital.\n\n**Response 200:** `{count, results}`, always all five purposes. Each item: `purpose`, `label`, `status` (`granted` / `withdrawn` / `not_recorded`), `granted` (boolean — a feature runs only when true), `text_version` (wording she agreed to), `current_text_version`, `changed_at`, `recorded_via` (`patient_app` / `staff`), `recorded_by` (`{id, name, role_code}`).\n\n**Errors:** 404 patient not found (another hospital's patient is 404, never 403); 403 not hospital staff."
           },
           "response": []
         },
@@ -2463,7 +2463,7 @@
                 ""
               ]
             },
-            "description": "Record her answer for one purpose — typically at onboarding, from the signed form. Every change is kept in the history.\n\n**Permissions:** hospital staff of her hospital.\n\n**Required:** `purpose` (`family_alerts` / `ngo_band_programme` / `emergency_location` / `document_storage`), `status` (`granted` / `withdrawn`).\n**Optional:** `text_version` (defaults to the current wording), `note` (≤500 chars, e.g. where the signed form is kept).\n\n**Response 201** when the answer changed, **200** when the same answer and wording were already recorded (no history added): the purpose's state plus `changed`.\n\n**Errors:** 400 unknown purpose, bad status or unknown text version; 404 patient not found; 403 not hospital staff.",
+            "description": "Record her answer for one purpose — typically at onboarding, from the signed form. Every change is kept in the history.\n\n**Permissions:** hospital staff of her hospital.\n\n**Required:** `purpose` (`family_alerts` / `ngo_band_programme` / `emergency_location` / `document_storage` / `ai_meal_recognition`), `status` (`granted` / `withdrawn`).\n**Optional:** `text_version` (defaults to the current wording), `note` (≤500 chars, e.g. where the signed form is kept).\n\n**Response 201** when the answer changed, **200** when the same answer and wording were already recorded (no history added): the purpose's state plus `changed`.\n\n**Errors:** 400 unknown purpose, bad status or unknown text version; 404 patient not found; 403 not hospital staff.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"purpose\": \"family_alerts\",\n  \"status\": \"granted\",\n  \"note\": \"Signed consent form at booking visit.\"\n}",

@@ -1931,7 +1931,7 @@
                 ""
               ]
             },
-            "description": "Grant or withdraw one purpose. The purpose is the last path segment (`family_alerts`, `ngo_band_programme`, `emergency_location`, `document_storage`). `PATCH` works the same.\n\n**Permissions:** patient accounts only, for herself.\n\n**Required:** `status` — `granted` or `withdrawn`.\n**Optional:** `text_version` — the wording version the app showed (from Get App Config's `consent_text_versions`); defaults to the current one.\n\n**Response 200:** the purpose's new state (as in List My Consents) plus `changed` (false when the same answer and wording were already recorded — no history row is added then).\n\n**Errors:** 400 bad `status` or unknown `text_version`; 404 unknown purpose; 401; 403 not a patient.",
+            "description": "Grant or withdraw one purpose. The purpose is the last path segment (`family_alerts`, `ngo_band_programme`, `emergency_location`, `document_storage`, `ai_meal_recognition` -- her meal photos may be sent to an AI model to recognise the food). `PATCH` works the same.\n\n**Permissions:** patient accounts only, for herself.\n\n**Required:** `status` — `granted` or `withdrawn`.\n**Optional:** `text_version` — the wording version the app showed (from Get App Config's `consent_text_versions`); defaults to the current one.\n\n**Response 200:** the purpose's new state (as in List My Consents) plus `changed` (false when the same answer and wording were already recorded — no history row is added then).\n\n**Errors:** 400 bad `status` or unknown `text_version`; 404 unknown purpose; 401; 403 not a patient.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"granted\",\n  \"text_version\": \"2026-12-01\"\n}",
@@ -3388,7 +3388,7 @@
                 ""
               ]
             },
-            "description": "Send a photo of a meal (multipart/form-data). Checked like every upload (type on the bytes, size, EXIF stripped) and kept unattached for 24 hours until she answers. The recognition engine may suggest foods -- \"We think this is..., is this correct?\" -- but the default engine makes no guess (`suggestions: []`, \"We could not recognise this meal\"): she picks or types what she ate. Nothing is logged yet.\n\nPermissions: IsAuthenticated + patient.\n\nRequired: `file`. Optional: `meal_slot`, `date` (today or yesterday).\n\nResponse 201: `{id, status (awaiting_confirmation|confirmed|discarded), date, meal_slot, engine (none|fake|...), suggestions [{food_code, name, confidence}], message, photo_kept, expires_at, decided_at, created_at}`.\n\nErrors: 400 file (`unsupported_type`, `file_too_large`, ...) or `day_not_editable`; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18).",
+            "description": "Send a photo of a meal (multipart/form-data) for \"We think this is..., is this correct?\". Checked like every upload (type on the bytes, size, EXIF stripped) and kept unattached for 24 hours until she answers.\n\nWith the `ai_vision` engine and her `ai_meal_recognition` consent the photo (and nothing else: no name, no id) goes to the AI vision model, which lists the foods and estimated grams; the server matches each name in the food tables (FatSecret -> USDA FDC -> local USDA SR28) and adds up the nutrients. Without that consent the photo never leaves the platform: `analysis.status: consent_required` (grant it with Update My Consent, then Retry Meal Photo Analysis) or she picks foods by hand. Engine `none` = no guess (`not_run`). Without a job broker the analysis runs during this request (answer `done` or `failed`); with one it is queued (`pending`): poll Get Meal Photo. Nothing is logged yet.\n\nPermissions: IsAuthenticated + patient.\n\nRequired: `file`. Optional: `meal_slot`, `date` (today or yesterday).\n\nResponse 201: `{id, status (awaiting_confirmation|confirmed|discarded), date, meal_slot, engine (ai_vision|none|fake), analysis, suggestions, message, photo_kept, expires_at, decided_at, created_at}`. `analysis` = `{engine, status (not_run|consent_required|pending|done|failed), model, analysed_at, message, items [{name, estimated_grams, confidence, status (matched|not_found|unrecognised|needs_portion), matched_food {provider, food_id, name, serving_id, serving_description, serving_grams} | null, grams, servings, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg}}], totals {same eight keys}, incomplete, items_not_found, disclaimer, can_retry}` (+ `code: consent_required`, `consent_purpose: ai_meal_recognition` while her consent is missing). The model gives only names, grams and confidence; every nutrient is looked up by the server in the food tables (null = unknown, never 0; then `incomplete: true` and every total is a lower bound). `suggestions` (the matched foods) is kept for the first app build; read `analysis`.\n\nErrors: 400 file (`unsupported_type`, `file_too_large`, ...) or `day_not_editable`; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18). An AI failure or timeout is never an error here: `analysis.status: failed`.",
             "body": {
               "mode": "formdata",
               "formdata": [
@@ -3447,7 +3447,67 @@
                 ""
               ]
             },
-            "description": "One of her meal photos and the entries confirmed from it.\n\nPermissions: IsAuthenticated + patient.\n\nResponse 200: `{id, status (awaiting_confirmation|confirmed|discarded), date, meal_slot, engine (none|fake|...), suggestions [{food_code, name, confidence}], message, photo_kept, expires_at, decided_at, created_at}` plus `entries`.\n\nErrors: 404."
+            "description": "One of her meal photos, its analysis (the estimate) and the entries confirmed from it. Poll this while `analysis.status` is `pending`.\n\nPermissions: IsAuthenticated + patient (her own photos only).\n\nResponse 200: `{id, status (awaiting_confirmation|confirmed|discarded), date, meal_slot, engine (ai_vision|none|fake), analysis, suggestions, message, photo_kept, expires_at, decided_at, created_at}`. `analysis` = `{engine, status (not_run|consent_required|pending|done|failed), model, analysed_at, message, items [{name, estimated_grams, confidence, status (matched|not_found|unrecognised|needs_portion), matched_food {provider, food_id, name, serving_id, serving_description, serving_grams} | null, grams, servings, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg}}], totals {same eight keys}, incomplete, items_not_found, disclaimer, can_retry}` (+ `code: consent_required`, `consent_purpose: ai_meal_recognition` while her consent is missing). The model gives only names, grams and confidence; every nutrient is looked up by the server in the food tables (null = unknown, never 0; then `incomplete: true` and every total is a lower bound). `suggestions` (the matched foods) is kept for the first app build; read `analysis`. plus `entries`.\n\nErrors: 404 (not hers)."
+          },
+          "response": []
+        },
+        {
+          "name": "Retry Meal Photo Analysis",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/photos/{{retry_meal_photo_id}}/analyse/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "photos",
+                "{{retry_meal_photo_id}}",
+                "analyse",
+                ""
+              ]
+            },
+            "description": "Run the photo's analysis again -- after she granted `ai_meal_recognition` (status was `consent_required`) or after a failure (`failed`). Checks her consent again first.\n\nPermissions: IsAuthenticated + patient (her own photos only).\n\nRequired: nothing (empty body).\n\nResponse 200: the photo, as Get Meal Photo, with the new `analysis` (`done`, `failed`, `consent_required` again, or `pending` with a broker).\n\nErrors: 404 (not hers); 409 `analysis_not_rerunnable` (not_run, pending or done), `photo_already_decided`, `photo_expired`; 429 upload throttle."
+          },
+          "response": []
+        },
+        {
+          "name": "Estimate Meal Photo Nutrition",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-nutrition/photos/{{meal_photo_id}}/estimate/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-nutrition",
+                "photos",
+                "{{meal_photo_id}}",
+                "estimate",
+                ""
+              ]
+            },
+            "description": "Her corrected list -> fresh per-item nutrients and totals, computed exactly the way Confirm Meal Photo will log them. Use it after she swaps a food (pick from Search Foods), changes grams, removes or adds an item. Nothing is saved. Nutrient numbers in the request are ignored.\n\nPermissions: IsAuthenticated + patient (her own photos only).\n\nRequired: `items` (0-20), each `provider` + `food_id` with `grams` (whole grams 1-3000, measured against `serving_id` or else the food's 100 g serving) or `serving_id` + `servings`; or `typed_name` [+ `grams`] (no nutrients).\n\nResponse 200: `{photo_id, items [as in analysis.items, status matched|typed], totals, incomplete, items_not_found, disclaimer}`.\n\nErrors: 400 validation (`grams` and `servings` together, out of range), `food_not_found`, `no_gram_weight`, `unknown_provider`; 404 (not hers); 503 `food_provider_unavailable`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"provider\": \"local\",\n      \"food_id\": \"lentils_cooked\",\n      \"serving_id\": \"100g\",\n      \"grams\": 180\n    },\n    {\n      \"provider\": \"local\",\n      \"food_id\": \"roti_plain\",\n      \"grams\": 90\n    },\n    {\n      \"typed_name\": \"Mango pickle\",\n      \"grams\": 15\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           },
           "response": []
         },
@@ -3475,10 +3535,10 @@
                 ""
               ]
             },
-            "description": "She says what she ate: one entry per item is written now (source `photo`). The photo is kept on her record only with her 'Store my documents' consent (`photo_kept: true`); otherwise its bytes are removed at once.\n\nPermissions: IsAuthenticated + patient.\n\nRequired: `meal_slot`, `items` (1-20; each like Create My Food Entry: `provider` + `food_id` [+ `serving_id`, `servings`] or `typed_name`). Optional: `date`.\n\nResponse 200: photo plus `entries`.\n\nErrors: 400 validation; 404; 409 `photo_already_decided` or `photo_expired`.",
+            "description": "She says what she ate: one entry per item is written now (source `photo`), its nutrients looked up again by the server (never the app's numbers). Send the analysis items she kept (`provider`, `food_id`, `serving_id`, `grams`) with her corrections, or servings, or typed names. The photo is kept on her record only with her 'Store my documents' consent (`photo_kept: true`); otherwise its bytes are removed at once.\n\nPermissions: IsAuthenticated + patient.\n\nRequired: `meal_slot`, `items` (1-20; each `provider` + `food_id` with `grams` or [`serving_id`, `servings`], or `typed_name` [+ `grams`]). Optional: `date`.\n\nResponse 200: the photo plus `entries` and `logged_totals {totals, incomplete}`.\n\nErrors: 400 validation, `no_gram_weight`; 404; 409 `photo_already_decided` or `photo_expired`.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"meal_slot\": \"lunch\",\n  \"items\": [\n    {\n      \"provider\": \"local\",\n      \"food_id\": \"lentils_cooked\",\n      \"serving_id\": \"m1\",\n      \"servings\": 1\n    },\n    {\n      \"provider\": \"local\",\n      \"food_id\": \"roti_plain\",\n      \"serving_id\": \"m1\",\n      \"servings\": 2\n    },\n    {\n      \"typed_name\": \"Mango pickle\"\n    }\n  ]\n}",
+              "raw": "{\n  \"meal_slot\": \"lunch\",\n  \"items\": [\n    {\n      \"provider\": \"local\",\n      \"food_id\": \"lentils_cooked\",\n      \"serving_id\": \"100g\",\n      \"grams\": 180\n    },\n    {\n      \"provider\": \"local\",\n      \"food_id\": \"roti_plain\",\n      \"serving_id\": \"m1\",\n      \"servings\": 2\n    },\n    {\n      \"typed_name\": \"Mango pickle\",\n      \"grams\": 15\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3530,7 +3590,7 @@
                 ""
               ]
             },
-            "description": "Throw away a photo she has not answered; its bytes are removed at once and nothing is logged.\n\nPermissions: IsAuthenticated + patient.\n\nResponse 200: `{id, status (awaiting_confirmation|confirmed|discarded), date, meal_slot, engine (none|fake|...), suggestions [{food_code, name, confidence}], message, photo_kept, expires_at, decided_at, created_at}`.\n\nErrors: 404; 409 `photo_already_decided`."
+            "description": "Throw away a photo she has not answered; its bytes are removed at once and nothing is logged.\n\nPermissions: IsAuthenticated + patient.\n\nResponse 200: `{id, status (awaiting_confirmation|confirmed|discarded), date, meal_slot, engine (ai_vision|none|fake), analysis, suggestions, message, photo_kept, expires_at, decided_at, created_at}`. `analysis` = `{engine, status (not_run|consent_required|pending|done|failed), model, analysed_at, message, items [{name, estimated_grams, confidence, status (matched|not_found|unrecognised|needs_portion), matched_food {provider, food_id, name, serving_id, serving_description, serving_grams} | null, grams, servings, nutrients {energy_kcal, protein_g, carbohydrate_g, fat_g, fibre_g, calcium_mg, iron_mg, sodium_mg}}], totals {same eight keys}, incomplete, items_not_found, disclaimer, can_retry}` (+ `code: consent_required`, `consent_purpose: ai_meal_recognition` while her consent is missing). The model gives only names, grams and confidence; every nutrient is looked up by the server in the food tables (null = unknown, never 0; then `incomplete: true` and every total is a lower bound). `suggestions` (the matched foods) is kept for the first app build; read `analysis`.\n\nErrors: 404; 409 `photo_already_decided`."
           },
           "response": []
         },

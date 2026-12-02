@@ -197,8 +197,8 @@ information: do not assume she eats well or badly".
 
 ## Deferred / not built in this phase
 
-- **Real meal-photo recognition** — no model; needs a validated engine (and a decision on sending meal photos to a
-  third party). The interface is ready.
+- ~~**Real meal-photo recognition**~~ — built in the addendum below (AI vision model, with its own consent); its
+  accuracy is not measured.
 - **Voice check-in** — the roadmap says "voice later".
 - **FatSecret against a live key** — mocked HTTP only; unverified: response shapes for `food.get.v4`, units, IP
   allow-listing on Railway, and FatSecret's terms on storing its nutrient data (entries keep a snapshot).
@@ -319,3 +319,104 @@ Results (2 Dec 2026):
 - Real network, key set: the sandbox proxy refuses `api.nal.usda.gov`; `foods.search("lentils")` answered
   `provider: local`, `fallback_reason: provider_unavailable` in 0.29 s, logging `request failed (ProxyError)` and not
   the key. **A live FDC answer has not been seen yet**: first check on Railway once the key is set (DEPLOY.md).
+
+## Addendum (2 Dec 2026): AI meal-photo recognition with a nutrition total
+
+**Goal (product owner):** she photographs a meal → the app shows what is on the plate with estimated portions and the
+**total nutrition** (per item and total: energy, protein, carbohydrate, fat, fibre, iron, calcium, sodium) → she
+corrects or confirms → it is logged. Like common calorie-photo apps, with the platform's rules: estimates labelled as
+estimates, numbers from food tables, her consent before her photo leaves.
+
+### What was built
+
+- **`recognition.OpenRouterVisionEngine`** (`engine: "ai_vision"`): the stored photo (already type-checked and
+  EXIF-stripped by the Phase 6 upload) goes to OpenRouter as a `data:` URL with a fixed JSON-only prompt
+  (`VISION_PROMPT`): `{"items": [{name, estimated_grams, confidence}]}`, generic English names, "unknown" allowed,
+  at most 8, **no nutrient values**. `openrouter_client.generate_with_image()` sends exactly `model`, `max_tokens`,
+  `temperature: 0`, `response_format: json_object` and one message (prompt + image) — no `user` field, no metadata
+  (tested by key set and by searching the request for her email, names, ids, MRN, national ID and hospital name).
+  `parse_items()` refuses anything that is not that JSON (prose, wrong keys, non-list, only junk items), strips markup
+  from names, clamps grams to 5–1500 (whole grams; ≤ 0, booleans and text = unknown) and confidence to 0–1, keeps at
+  most 8 items and ignores every other key (calories, nutrients).
+- **`photo_analysis.py`**: each recognised name is searched through the **same provider chain** as her food search
+  (FatSecret → USDA FDC → local SR28); the first provider whose first result has a gram-weighed serving is the match
+  (FatSecret/FDC search results carry no servings, so the food is fetched). Nutrients = that serving × grams, rounded
+  exactly as a logged entry (`scaled()` and `servings_for_grams()` are shared with `services._apply_item`), so the
+  estimate she sees equals what confirm logs. Item status: `matched`, `not_found` (no table knows it), `unrecognised`
+  (the model said "unknown"), `needs_portion` (matched, no usable weight). Totals = the sum of known values; any
+  unmatched item or missing nutrient → `incomplete: true` (every total a lower bound, the scorer's rule).
+- **Consent `ai_meal_recognition`** (new D22 purpose, `patients.0030`, text version `2026-12-02`): grantable through
+  the existing consent endpoints (her `PUT /api/my-consents/ai_meal_recognition/`, staff `POST /api/patients/{id}/consents/`).
+  Without it an external engine is never called: `analysis.status: consent_required` (+ `code`, `consent_purpose`);
+  checked again on the worker just before the call.
+- **Flow**: `POST photos/` stores the photo, then `request_analysis()` → `enqueue()` task `ai.analyse_meal_photo`
+  (queue `ai`); without a broker it runs inline and the upload answers `done`/`failed`; with one, `pending` and the
+  app polls `GET photos/{id}/`. Any failure (HTTP error, timeout, junk answer, a PDF, an expired photo, an exception)
+  → `failed` with a plain message, never a 500, nothing logged. New: `POST photos/{id}/analyse/` (retry from
+  `consent_required` or `failed`; 409 `analysis_not_rerunnable` otherwise), `POST photos/{id}/estimate/` (her edited
+  list → per-item nutrients and totals; nothing saved). Confirm (and Create My Food Entry) items take `grams` (whole
+  grams 1–3000, measured against `serving_id` or the food's 100 g serving; not together with `servings`); typed items
+  may carry grams (kept as the portion, nutrients still NULL). Confirm adds `logged_totals`.
+- `MealPhoto.analysis_status` + `analysis` (JSON: items, model, analysed_at, failure), `nutrition.0004`; totals are
+  computed on read. `photo_body` gains `analysis`; `suggestions` stays (now the matched foods) for the first app build.
+- Settings: `DJANGO_MOMCARE_MEAL_RECOGNITION_ENGINE` defaults to `ai_vision` when `DJANGO_OPENROUTER_API_KEY` is set,
+  else `none`; `DJANGO_MOMCARE_MEAL_VISION_MODEL` (default `google/gemini-2.5-flash`). Tests force `none` and no key.
+  `scripts/api_check/full_local.sh` runs the server with `fake`.
+
+### Builder's calls (addendum 2)
+
+25. **The model names foods and grams; it never supplies a nutrient.** Totals are checkable against USDA/FatSecret
+    tables, and a model's arithmetic (or a prompt-injected number) cannot reach her log or her score.
+26. **First search result = the match, shown by name.** No hidden fuzzy ranking: she sees "matched to Lentils (masoor
+    dal), cooked" and can swap it via food search + estimate. A name no table knows (e.g. "chicken biryani": no
+    composite-dish table yet) is shown as `not_found`, never mapped to a part of the name ("chicken").
+27. **A new consent purpose**, not `document_storage`: storing a document on her record and sending a photo to a
+    third-party AI are different permissions. Never asked = no (D22). The fake engine (never leaves the platform)
+    needs no consent.
+28. **A dedicated vision-model setting** instead of `AIProviderConfig.current_model`: the platform admin picks that
+    model for text summaries and it need not accept images; reusing it could silently break recognition.
+29. **Upload stays 201** in both modes (the photo resource exists either way); `analysis.status` says whether to poll.
+    Inline, the AI call happens inside the request transaction (`ATOMIC_REQUESTS`), as the OCR inline path does; the
+    timeout is 30 s, under gunicorn's 60 s.
+30. **Whole grams** in requests: on the 100 g serving a gram is exactly the entry's precision (servings to the cent),
+    so estimate and logged entry agree to the cent.
+31. **Estimate is stateless** (her edits are not stored on the photo): confirm is the only write, and it looks every
+    food up again.
+32. **Retry only from `consent_required` or `failed`**; a `done` analysis is not re-sent (cost, and her edits belong
+    in estimate).
+33. **Grams clamped to 5–1500 g** per item (a plate item outside that is an estimation error, not a portion);
+    confidence is shown, never used to drop an item (she decides).
+
+### Deferred / not built (addendum 2)
+
+- **Accuracy is unmeasured**: no labelled photo set of Pakistani meals exists here; neither the model's food names
+  nor its gram estimates have been checked against weighed portions. The app must keep the "estimate — check
+  portions" wording; not reviewed by a dietitian.
+- **Composite dishes** (biryani, haleem, nihari, karahi): the local table has none, so they come back `not_found`
+  unless FatSecret/FDC knows the name — needs a sourced South Asian recipe table.
+- **Consent wording in the app**: the mobile app must show the `ai_meal_recognition` text (version `2026-12-02`)
+  before asking; the backend only records the answer.
+- **OpenRouter data handling**: OpenRouter forwards the image to the model provider (Google for Gemini); a data-
+  processing review of that path is pending before real patient use.
+- Live call never made from the build sandbox (no key); HTTP mocked with a realistic chat-completions answer.
+
+### Verification (addendum 2)
+
+Fault injections (protection removed → its test failed → restored → passes):
+
+| Protection | Test(s) that failed |
+|---|---|
+| consent gate (`_may_send` → always true) | `test_without_her_ai_consent_the_photo_never_leaves_and_she_can_allow_it_and_retry`, `test_a_consent_withdrawn_while_queued_stops_the_call` |
+| nutrients only from the tables (an AI-style number written into an item) | `test_she_sees_the_foods_portions_and_a_total_from_the_food_tables`, `test_numbers_from_the_model_are_clamped_and_names_cleaned` |
+| nothing but prompt + image in the request (a `user` field added) | `test_the_ai_request_carries_the_prompt_and_the_image_and_nothing_about_her` |
+| `incomplete` when an item is unmatched | the two total tests above and `test_she_corrects_the_list_and_gets_a_fresh_total_then_confirms_it` |
+
+Results (2 Dec 2026):
+
+- `uv run pytest -q -p no:cacheprovider --create-db`: **2920 passed, 5 skipped** (20 new in
+  `nutrition/tests/test_meal_recognition.py`, OpenRouter mocked at `httpx.post`, FDC at `httpx.request`).
+- `ruff check .`: all checks passed; `ruff format` on changed files; `mypy momcare_platform`: no issues (872 files);
+  `lint-imports`: 2 kept, 0 broken; `makemigrations --check`: no changes; `spectacular --validate --fail-on-warn`: 0 warnings.
+- `RESTRICTED=1 scripts/api_check/full_local.sh --show-errors` (NOBYPASSRLS role, engine `fake`): **472 ok**; ERR only
+  the three known AI-without-key 503s. Upload / Get / Retry Meal Photo Analysis / Estimate Meal Photo Nutrition /
+  Confirm / File Link / Discard and Update My Consent all 2xx against the live server.
