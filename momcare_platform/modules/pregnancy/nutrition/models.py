@@ -8,7 +8,8 @@ typed that no table knows keeps every nutrient ``NULL``: unknown, never 0, so
 it can never make a day look better than it was.
 
 ``MealPhoto`` is one meal photo and its "We think this is..., is this
-correct?" step. The photo is an unattached ``MediaAsset`` until she confirms;
+correct?" step (the engine's estimate is in ``analysis``; nutrients there
+come from the food tables, never from the engine). The photo is an unattached ``MediaAsset`` until she confirms;
 on confirm it is kept only with her ``document_storage`` consent, otherwise its
 bytes are removed at once (the Phase 6 pre-fill rule, D22). Nothing a
 recognition engine suggested becomes an entry until she confirms it.
@@ -64,6 +65,21 @@ class MealPhoto(UUIDPrimaryKeyModel, TimeStampedModel):
         (STATUS_DISCARDED, "Discarded"),
     ]
 
+    # The photo analysis ("We think this is..."): not run (engine "none"),
+    # waiting for her ai_meal_recognition consent, queued, done or failed.
+    ANALYSIS_NOT_RUN = "not_run"
+    ANALYSIS_CONSENT_REQUIRED = "consent_required"
+    ANALYSIS_PENDING = "pending"
+    ANALYSIS_DONE = "done"
+    ANALYSIS_FAILED = "failed"
+    ANALYSIS_CHOICES = [
+        (ANALYSIS_NOT_RUN, "Not run"),
+        (ANALYSIS_CONSENT_REQUIRED, "Needs her consent"),
+        (ANALYSIS_PENDING, "Running"),
+        (ANALYSIS_DONE, "Done"),
+        (ANALYSIS_FAILED, "Failed"),
+    ]
+
     organization = models.ForeignKey("organization.Organization", on_delete=models.PROTECT, related_name="+")
     patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="meal_photos")
     pregnancy = models.ForeignKey("patients.Pregnancy", on_delete=models.PROTECT, related_name="meal_photos")
@@ -74,6 +90,12 @@ class MealPhoto(UUIDPrimaryKeyModel, TimeStampedModel):
     # picks what she ate.
     engine = models.CharField(max_length=20)
     suggestions = models.JSONField(default=list, blank=True)
+    analysis_status = models.CharField(max_length=20, choices=ANALYSIS_CHOICES, default=ANALYSIS_NOT_RUN)
+    # {items: [{name, estimated_grams, confidence, status, matched_food, grams,
+    # nutrients}], model, analysed_at, failure}: names and grams from the engine,
+    # every nutrient from the food tables (photo_analysis). Totals are computed
+    # on read from the items.
+    analysis = models.JSONField(default=dict, blank=True)
     meal_slot = models.CharField(max_length=10, choices=MEAL_SLOT_CHOICES, blank=True)
     log_date = models.DateField()
     photo_kept = models.BooleanField(default=False)

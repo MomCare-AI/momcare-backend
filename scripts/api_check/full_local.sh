@@ -21,6 +21,9 @@ PORT="${PORT:-8100}"
 DB_NAME="${DB_NAME:-momcare_api_check}"
 BASE_URL_DB="$(grep '^DATABASE_URL=' .env | cut -d= -f2-)"
 export DATABASE_URL="${BASE_URL_DB%/*}/${DB_NAME}"
+# Phase 14: the labelled fake meal-photo engine, so the photo requests show an
+# analysis without an OpenRouter key (and never send a photo anywhere).
+export DJANGO_MOMCARE_MEAL_RECOGNITION_ENGINE="${DJANGO_MOMCARE_MEAL_RECOGNITION_ENGINE:-fake}"
 
 psql "${BASE_URL_DB%/*}/postgres" -qc "DROP DATABASE IF EXISTS ${DB_NAME};" -c "CREATE DATABASE ${DB_NAME};"
 uv run python manage.py migrate -v0

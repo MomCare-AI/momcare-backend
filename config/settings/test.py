@@ -64,3 +64,7 @@ CELERY_RESULT_BACKEND = "cache+memory://"
 FATSECRET_CLIENT_ID = ""
 FATSECRET_CLIENT_SECRET = ""
 USDA_FDC_API_KEY = ""
+# No guess by default in the suite, whatever key a developer's .env holds; the
+# meal-recognition tests choose "fake" or "ai_vision" (with HTTP mocked).
+OPENROUTER_API_KEY = ""
+MOMCARE_MEAL_RECOGNITION_ENGINE = "none"

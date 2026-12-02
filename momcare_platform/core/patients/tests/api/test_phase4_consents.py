@@ -50,9 +50,15 @@ def test_before_any_answer_every_purpose_is_not_recorded(client, registered_pati
 
     body = client.get(MY_CONSENTS, **headers).json()
 
-    assert body["count"] == 4
+    assert body["count"] == 5
     assert {row["status"] for row in body["results"]} == {"not_recorded"}
-    assert set(by_purpose(body)) == {"family_alerts", "ngo_band_programme", "emergency_location", "document_storage"}
+    assert set(by_purpose(body)) == {
+        "family_alerts",
+        "ngo_band_programme",
+        "emergency_location",
+        "document_storage",
+        "ai_meal_recognition",
+    }
 
 
 def test_she_can_consent_before_enrolment(client, registered_patient):

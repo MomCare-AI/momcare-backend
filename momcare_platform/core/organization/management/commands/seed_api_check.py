@@ -182,6 +182,17 @@ class Command(BaseCommand):
                 patient=patient,
                 note="API check seed",
             )
+        # Phase 14: and to AI meal recognition (her own choice, in the app), so
+        # a meal photo is analysed even when a real vision engine is configured.
+        if not has_consent(patient, "ai_meal_recognition"):
+            record_consent(
+                purpose="ai_meal_recognition",
+                status="granted",
+                recorded_by=patient.user,
+                recorded_via="patient_app",
+                user=patient.user,
+                note="API check seed",
+            )
         ClinicalTag = apps.get_model("clinical_notes", "ClinicalTag")
         tag = ClinicalTag.objects.filter(organization=org, name="API Check").first()
         if tag is None:
@@ -775,8 +786,10 @@ class Command(BaseCommand):
 
     def _seed_phase14(self, pregnancy, patient_user) -> dict:
         """Phase 14: one meal photo of the main mother still waiting for her
-        answer, for Discard Meal Photo (``discard_meal_photo_id``); the folder's
-        own Upload Meal Photo is confirmed. Module code through importlib."""
+        answer, for Discard Meal Photo (``discard_meal_photo_id``), and one whose
+        analysis failed, for Retry Meal Photo Analysis (``retry_meal_photo_id``);
+        the folder's own Upload Meal Photo is confirmed. Module code through
+        importlib."""
         import importlib  # noqa: PLC0415
         import io  # noqa: PLC0415
 
@@ -786,18 +799,26 @@ class Command(BaseCommand):
         nutrition = importlib.import_module("momcare_platform.modules.pregnancy.nutrition.services")
         shared = importlib.import_module("momcare_platform.modules.pregnancy.shared")
         MealPhoto = apps.get_model("nutrition", "MealPhoto")
-        waiting = MealPhoto.objects.filter(pregnancy=pregnancy, status="awaiting_confirmation").first()
-        if waiting is None:
+
+        def photo(slot: str):
+            found = MealPhoto.objects.filter(pregnancy=pregnancy, status="awaiting_confirmation", meal_slot=slot)
+            if found.exists():
+                return found.first()
             buffer = io.BytesIO()
             Image.new("RGB", (160, 100), "white").save(buffer, format="PNG")
-            waiting = nutrition.store_photo(
+            return nutrition.store_photo(
                 pregnancy,
                 SimpleUploadedFile("meal.png", buffer.getvalue(), content_type="image/png"),
                 by=patient_user,
                 day=shared.local_today(pregnancy),
-                meal_slot="snack",
+                meal_slot=slot,
             )
-        return {"discard_meal_photo_id": str(waiting.pk)}
+
+        waiting = photo("snack")
+        failed = photo("breakfast")
+        # As if the vision model had not answered: the state Retry starts from.
+        MealPhoto.objects.filter(pk=failed.pk).update(analysis_status="failed", analysis={"failure": "error"})
+        return {"discard_meal_photo_id": str(waiting.pk), "retry_meal_photo_id": str(failed.pk)}
 
     def _seed_phase15(self, org) -> dict:
         """Phase 15 (band calibration): a catalogue model, and a second band of

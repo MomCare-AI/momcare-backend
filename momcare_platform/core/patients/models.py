@@ -620,11 +620,15 @@ CONSENT_FAMILY_ALERTS = "family_alerts"
 CONSENT_NGO_BAND_PROGRAMME = "ngo_band_programme"
 CONSENT_EMERGENCY_LOCATION = "emergency_location"
 CONSENT_DOCUMENT_STORAGE = "document_storage"
+# Phase 14 (MC-020): her meal photo may be sent to an external AI model
+# (OpenRouter) to name the foods. Without it the photo never leaves the platform.
+CONSENT_AI_MEAL_RECOGNITION = "ai_meal_recognition"
 CONSENT_PURPOSE_CHOICES = [
     (CONSENT_FAMILY_ALERTS, "Email alerts to her family members"),
     (CONSENT_NGO_BAND_PROGRAMME, "NGO health-band programme"),
     (CONSENT_EMERGENCY_LOCATION, "Share her location in an emergency"),
     (CONSENT_DOCUMENT_STORAGE, "Store her documents"),
+    (CONSENT_AI_MEAL_RECOGNITION, "Send her meal photos to an AI model to recognise the food"),
 ]
 
 CONSENT_GRANTED = "granted"

@@ -10,9 +10,12 @@ Mobile (hers; enrolled pregnancy required for anything that logs or scores, D18)
   ``GET|PATCH|DELETE /api/my-nutrition/entries/{id}/`` -- today/yesterday only
   for writes.
 - ``GET /api/my-nutrition/score/?date=`` and ``GET /api/my-nutrition/scores/?from=&to=``.
-- ``POST /api/my-nutrition/photos/`` (multipart), ``GET .../photos/{id}/``,
-  ``POST .../photos/{id}/confirm/``, ``POST .../photos/{id}/discard/``,
-  ``GET .../photos/{id}/file-link/``.
+- ``POST /api/my-nutrition/photos/`` (multipart; the analysis runs inline, or
+  on the ``ai`` queue with a broker -- poll ``GET .../photos/{id}/`` while
+  ``analysis.status`` is ``pending``), ``POST .../photos/{id}/analyse/``
+  (retry after consent or a failure), ``POST .../photos/{id}/estimate/`` (her
+  edited list -> fresh totals, nothing saved), ``POST .../photos/{id}/confirm/``,
+  ``POST .../photos/{id}/discard/``, ``GET .../photos/{id}/file-link/``.
 
 Web (hospital staff, scoped to the caller's hospital before every lookup):
 ``GET /api/pregnancies/{id}/nutrition-log/?from=&to=`` and
@@ -35,11 +38,12 @@ from momcare_platform.core.media import links
 from momcare_platform.core.media.api.views import UPLOAD_THROTTLES, rejected
 from momcare_platform.core.media.validation import UploadRejected
 from momcare_platform.core.patients.models import Pregnancy
-from momcare_platform.modules.pregnancy.nutrition import foods, services
+from momcare_platform.modules.pregnancy.nutrition import foods, photo_analysis, services
 from momcare_platform.modules.pregnancy.nutrition.api.serializers import (
     EntryCreateSerializer,
     EntryUpdateSerializer,
     PhotoConfirmSerializer,
+    PhotoEstimateSerializer,
     PhotoUploadSerializer,
     entry_body,
     photo_body,
@@ -270,7 +274,7 @@ class MyPhotoUploadView(MyNutritionView):
 
     def post(self, request):
         """Upload a meal photo. Stored unattached (it expires in 24 h unless she
-        confirms); a recognition engine may suggest foods -- by default none does."""
+        confirms); the recognition engine's estimate is in ``analysis``."""
         pregnancy = self.her_pregnancy()
         if pregnancy is None:
             return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
@@ -318,7 +322,49 @@ class MyPhotoConfirmView(MyNutritionView):
             return _error(exc)
         body = photo_body(photo)
         body["entries"] = [entry_body(e, editable=True) for e in entries]
+        body["logged_totals"] = _entry_totals(entries)
         return Response(body)
+
+
+def _entry_totals(entries) -> dict:
+    """What was actually logged from this photo, summed the same way as the estimate."""
+    items = [
+        {
+            "status": photo_analysis.ITEM_MATCHED if e.has_nutrients else photo_analysis.ITEM_TYPED,
+            "nutrients": entry_body(e)["nutrients"],
+        }
+        for e in entries
+    ]
+    totals, incomplete = photo_analysis.totals(items)
+    return {"totals": totals, "incomplete": incomplete}
+
+
+class MyPhotoAnalyseView(MyNutritionView):
+    throttle_classes = UPLOAD_THROTTLES
+
+    def post(self, request, photo_id):
+        photo = self.my_photo(photo_id)
+        if photo is None:
+            return Response(PHOTO_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        try:
+            photo = services.rerun_analysis(photo)
+        except services.NutritionError as exc:
+            return _error(exc)
+        return Response(photo_body(photo))
+
+
+class MyPhotoEstimateView(MyNutritionView):
+    def post(self, request, photo_id):
+        photo = self.my_photo(photo_id)
+        if photo is None:
+            return Response(PHOTO_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        serializer = PhotoEstimateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            estimate = services.estimate_items(serializer.validated_data["items"])
+        except services.NutritionError as exc:
+            return _error(exc)
+        return Response({"photo_id": str(photo.pk), **estimate})
 
 
 class MyPhotoDiscardView(MyNutritionView):

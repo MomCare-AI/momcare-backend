@@ -8,6 +8,7 @@ seeing yesterday's cached AISummary beats seeing an error page.
 
 from __future__ import annotations
 
+import base64
 import logging
 from typing import NamedTuple
 
@@ -87,6 +88,58 @@ def generate(prompt: str, *, model: str, max_tokens: int, timeout: float = 10.0)
         return None
     _record_outcome(ok=True, model=model, status_code=200)
     return content
+
+
+def generate_with_image(
+    prompt: str,
+    image_bytes: bytes,
+    *,
+    mime_type: str,
+    model: str,
+    max_tokens: int,
+    timeout: float = 30.0,
+) -> str | None:
+    """One chat-completion call with one image (Phase 14 meal photos).
+
+    The body is exactly the fixed prompt, the image as a ``data:`` URL and a
+    JSON-object response format: no ``user`` field, no metadata, nothing that
+    names whose image it is (tested). Best-effort like ``generate``: logs and
+    returns None on any failure, never the image or the answer in the log."""
+    if not settings.OPENROUTER_API_KEY:
+        logger.warning("OPENROUTER_API_KEY is not set -- skipping generate_with_image() call")
+        return None
+    data_url = f"data:{mime_type};base64,{base64.b64encode(image_bytes).decode('ascii')}"
+    try:
+        response = httpx.post(
+            f"{_BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {settings.OPENROUTER_API_KEY}"},
+            json={
+                "model": model,
+                "max_tokens": max_tokens,
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": data_url}},
+                        ],
+                    }
+                ],
+            },
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        content = response.json()["choices"][0]["message"]["content"]
+    except Exception as exc:
+        # The exception type only: an httpx error's text can carry the request
+        # (and so the image).
+        logger.warning("OpenRouter generate_with_image() call failed (model=%s, %s)", model, type(exc).__name__)
+        _record_outcome(ok=False, model=model, status_code=_status_code_of(exc))
+        return None
+    _record_outcome(ok=True, model=model, status_code=200)
+    return content if isinstance(content, str) else None
 
 
 class Researched(NamedTuple):

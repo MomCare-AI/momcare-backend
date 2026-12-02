@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from momcare_platform.modules.pregnancy.nutrition import photo_analysis
 from momcare_platform.modules.pregnancy.nutrition.models import (
     MEAL_SLOT_CHOICES,
     NUTRIENT_FIELDS,
@@ -25,10 +26,17 @@ class ItemSerializer(serializers.Serializer):
     servings = serializers.DecimalField(
         required=False, max_digits=5, decimal_places=2, min_value=Decimal("0.25"), max_value=Decimal("20")
     )
+    # A portion by weight (the meal-photo estimate she accepted or corrected),
+    # instead of ``servings``: measured against ``serving_id`` or the food's 100 g.
+    # Whole grams: a portion estimate is never finer, and on the 100 g serving a
+    # whole gram is exactly the entry's precision (servings to the cent).
+    grams = serializers.IntegerField(required=False, min_value=1, max_value=3000)
     typed_name = serializers.CharField(required=False, max_length=200, trim_whitespace=True)
     note = serializers.CharField(required=False, allow_blank=True, max_length=300, trim_whitespace=True)
 
     def validate(self, attrs):
+        if attrs.get("grams") is not None and attrs.get("servings") is not None:
+            raise serializers.ValidationError({"grams": ["Send grams or servings, not both."]})
         typed = (attrs.get("typed_name") or "").strip()
         picked = attrs.get("provider") or attrs.get("food_id")
         if typed and picked:
@@ -78,6 +86,17 @@ class PhotoConfirmSerializer(serializers.Serializer):
         return value
 
 
+class PhotoEstimateSerializer(serializers.Serializer):
+    """Her edited list for a fresh total; nothing is saved."""
+
+    items = ItemSerializer(many=True)
+
+    def validate_items(self, value):
+        if len(value) > MAX_ITEMS:
+            raise serializers.ValidationError(f"At most {MAX_ITEMS} foods per meal.")
+        return value
+
+
 def _num(value):
     return float(value) if value is not None else None
 
@@ -107,20 +126,57 @@ def entry_body(entry: MealEntry, *, editable: bool | None = None) -> dict:
     return body
 
 
+_MESSAGES = {
+    MealPhoto.ANALYSIS_NOT_RUN: "We could not recognise this meal. Tell us what you ate.",
+    MealPhoto.ANALYSIS_CONSENT_REQUIRED: (
+        "To recognise the food, your photo would be sent to an AI service. Allow this in your consent "
+        "settings and try again, or tell us what you ate."
+    ),
+    MealPhoto.ANALYSIS_PENDING: "We are looking at your photo.",
+    MealPhoto.ANALYSIS_FAILED: "We could not read this photo right now. Try again, or tell us what you ate.",
+}
+_GUESS = "We think this is the food below. Is this correct? Change anything that is wrong before you save."
+_NO_FOOD = "We could not recognise any food in this photo. Tell us what you ate."
+
+
+def analysis_body(photo: MealPhoto) -> dict:
+    """The estimate as the app shows it: items, totals from the food tables,
+    ``incomplete`` when anything is unknown, and what to tell her."""
+    status = photo.analysis_status
+    analysis = photo.analysis or {}
+    items = analysis.get("items") or []
+    if status == MealPhoto.ANALYSIS_DONE:
+        message = _GUESS if items else _NO_FOOD
+    else:
+        message = _MESSAGES.get(status, _MESSAGES[MealPhoto.ANALYSIS_NOT_RUN])
+    body = {
+        "engine": photo.engine,
+        "status": status,
+        "model": analysis.get("model"),
+        "analysed_at": analysis.get("analysed_at"),
+        "message": message,
+        **photo_analysis.summary(items),
+        "can_retry": status in (MealPhoto.ANALYSIS_CONSENT_REQUIRED, MealPhoto.ANALYSIS_FAILED)
+        and photo.status == MealPhoto.STATUS_AWAITING,
+    }
+    if status == MealPhoto.ANALYSIS_CONSENT_REQUIRED:
+        body["code"] = "consent_required"
+        body["consent_purpose"] = "ai_meal_recognition"
+    return body
+
+
 def photo_body(photo: MealPhoto) -> dict:
-    guess = bool(photo.suggestions)
+    analysis = analysis_body(photo)
     return {
         "id": str(photo.pk),
         "status": photo.status,
         "date": photo.log_date,
         "meal_slot": photo.meal_slot or None,
         "engine": photo.engine,
+        "analysis": analysis,
+        # Kept for the first app build: the matched foods, as names. ``analysis`` replaces it.
         "suggestions": photo.suggestions,
-        "message": (
-            "We think this is the food below. Is this correct? Change anything that is wrong before you save."
-            if guess
-            else "We could not recognise this meal. Tell us what you ate."
-        ),
+        "message": analysis["message"],
         "photo_kept": photo.photo_kept,
         "expires_at": photo.asset.expires_at if photo.status == MealPhoto.STATUS_AWAITING else None,
         "decided_at": photo.decided_at,

@@ -7,32 +7,38 @@ Rules in one place:
   week is not. Older days are read-only.
 - Nutrients are looked up by the server at log time (``foods.provider_named``)
   and multiplied by her portion; nothing the app sends as a number is stored.
-- A meal photo's suggestions are suggestions: entries exist only after she
+- A meal photo's analysis is an estimate: entries exist only after she
   confirms, and the photo itself is kept only with her ``document_storage``
-  consent (D22), otherwise its bytes go at once.
+  consent (D22), otherwise its bytes go at once. An external engine (the AI
+  vision model) sees the photo only with her ``ai_meal_recognition`` consent;
+  its answer is names and grams, the nutrients come from the food tables.
 - ``week_summary`` is what the weekly care plan reads: counts and averages
   only -- no food names, notes or photos leave this module for the AI prompt.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from django.db import transaction
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import calculate_gestational_age, trimester_for
+from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media import services as media_services
 from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.patients.consents import has_consent
-from momcare_platform.core.patients.models import CONSENT_DOCUMENT_STORAGE, Pregnancy
-from momcare_platform.modules.pregnancy.nutrition import foods, recognition, scoring
+from momcare_platform.core.patients.models import CONSENT_AI_MEAL_RECOGNITION, CONSENT_DOCUMENT_STORAGE, Pregnancy
+from momcare_platform.modules.pregnancy.nutrition import foods, photo_analysis, recognition, scoring
 from momcare_platform.modules.pregnancy.nutrition.conditions import conditions_for
 from momcare_platform.modules.pregnancy.nutrition.models import NUTRIENT_FIELDS, MealEntry, MealPhoto
 from momcare_platform.modules.pregnancy.nutrition.requirements import requirements_for
 from momcare_platform.modules.pregnancy.shared import local_today
+
+logger = logging.getLogger(__name__)
 
 SUMMARY_DAYS = 7
 MAX_RANGE_DAYS = 31
@@ -61,10 +67,7 @@ def _check_editable(pregnancy: Pregnancy, day: date) -> None:
         raise NutritionError("Only today or yesterday can be changed.", field="date", code="day_not_editable")
 
 
-def _dec(value: float | None) -> Decimal | None:
-    if value is None:
-        return None
-    return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+_dec = photo_analysis.dec
 
 
 def _lookup(provider_name: str, food_id: str, serving_id: str | None):
@@ -87,28 +90,51 @@ def _lookup(provider_name: str, food_id: str, serving_id: str | None):
     return food, serving
 
 
+def _portion(item: dict):
+    """The food, the serving and how many of it, for a validated provider item.
+
+    ``grams`` (a meal-photo estimate she accepted or corrected) is measured
+    against the serving she named, else the food's 100 g (or first weighed)
+    serving -- the same rule as the photo estimate, so the logged entry and
+    the estimate she saw agree."""
+    if item.get("grams") is None:
+        food, serving = _lookup(item["provider"], item["food_id"], item.get("serving_id"))
+        return food, serving, Decimal(str(item.get("servings") or 1))
+    food, _ = _lookup(item["provider"], item["food_id"], item.get("serving_id"))
+    serving = photo_analysis.gram_serving(food, item.get("serving_id"))
+    count = photo_analysis.servings_for_grams(serving, item["grams"]) if serving is not None else None
+    if serving is None or count is None:
+        raise NutritionError(
+            "This food has no weight in grams for that portion; choose a serving instead.",
+            field="grams",
+            code="no_gram_weight",
+        )
+    return food, serving, count
+
+
 def _apply_item(entry: MealEntry, item: dict) -> None:
     """Fill ``entry`` from a validated item: a food from a provider, or her own words."""
-    servings = Decimal(str(item.get("servings") or 1))
-    entry.servings = servings
     if item.get("typed_name"):
+        grams = item.get("grams")
+        entry.servings = Decimal(str(item.get("servings") or 1))
         entry.provider = MealEntry.PROVIDER_NONE
-        entry.food_ref = entry.serving_ref = entry.serving_description = ""
+        entry.food_ref = entry.serving_ref = ""
         entry.food_name = item["typed_name"]
-        entry.serving_grams = None
+        entry.serving_grams = _dec(grams)
+        entry.serving_description = f"{Decimal(str(grams)).normalize():f} g" if grams is not None else ""
         for field in NUTRIENT_FIELDS:
             setattr(entry, field, None)  # unknown, never 0
         return
-    food, serving = _lookup(item["provider"], item["food_id"], item.get("serving_id"))
+    food, serving, servings = _portion(item)
+    entry.servings = servings
     entry.provider = food.provider
     entry.food_ref = food.food_id
     entry.serving_ref = serving.serving_id
     entry.food_name = food.name[:200]
     entry.serving_description = serving.description[:120]
     entry.serving_grams = _dec(serving.grams)
-    for field in NUTRIENT_FIELDS:
-        per_serving = serving.nutrients.get(field)
-        setattr(entry, field, _dec(per_serving * float(servings)) if per_serving is not None else None)
+    for field, value in photo_analysis.scaled(serving, servings).items():
+        setattr(entry, field, value)
 
 
 def add_entry(
@@ -140,7 +166,14 @@ def update_entry(entry: MealEntry, data: dict) -> MealEntry:
         entry.note = data["note"] or ""
     if "servings" in data or "serving_id" in data:
         if entry.provider == MealEntry.PROVIDER_NONE:
-            _apply_item(entry, {"typed_name": entry.food_name, "servings": data.get("servings", entry.servings)})
+            _apply_item(
+                entry,
+                {
+                    "typed_name": entry.food_name,
+                    "servings": data.get("servings", entry.servings),
+                    "grams": entry.serving_grams,
+                },
+            )
         else:
             _apply_item(
                 entry,
@@ -268,7 +301,7 @@ def summary_lines(summary: dict) -> list[str]:
 
 def store_photo(pregnancy: Pregnancy, upload, *, by, day: date, meal_slot: str = "") -> MealPhoto:
     """Check and store the photo (unattached, expires like a pre-fill upload),
-    then ask the recognition engine. Raises ``UploadRejected`` (a 400)."""
+    then ask for its analysis. Raises ``UploadRejected`` (a 400)."""
     _check_editable(pregnancy, day)
     patient = pregnancy.patient
     engine = recognition.get_engine()
@@ -282,19 +315,130 @@ def store_photo(pregnancy: Pregnancy, upload, *, by, day: date, meal_slot: str =
             owner=by,
             description="Meal photo",
         )
-        with asset.file.open("rb") as handle:
-            guesses = engine.recognise(handle.read())
-        return MealPhoto.objects.create(
+        photo = MealPhoto.objects.create(
             organization_id=patient.organization_id,
             patient=patient,
             pregnancy=pregnancy,
             asset=asset,
             engine=engine.name,
-            suggestions=[g.as_dict() for g in guesses],
             meal_slot=meal_slot,
             log_date=day,
             uploaded_by=by,
         )
+    request_analysis(photo, engine=engine)
+    return photo
+
+
+def _may_send(photo: MealPhoto, engine) -> bool:
+    """An engine that sends the photo out of the platform runs only with her
+    ``ai_meal_recognition`` consent (D22: never asked = no)."""
+    return not engine.external or has_consent(photo.patient, CONSENT_AI_MEAL_RECOGNITION)
+
+
+def _set_analysis(photo: MealPhoto, status: str, analysis: dict | None = None) -> None:
+    photo.analysis_status = status
+    photo.analysis = analysis or {}
+    photo.suggestions = [
+        {
+            "food_code": item["matched_food"]["food_id"] if item["matched_food"]["provider"] == "local" else None,
+            "provider": item["matched_food"]["provider"],
+            "food_id": item["matched_food"]["food_id"],
+            "name": item["matched_food"]["name"],
+            "confidence": item["confidence"],
+        }
+        for item in photo.analysis.get("items", [])
+        if item.get("matched_food")
+    ]
+    photo.save(update_fields=["engine", "analysis_status", "analysis", "suggestions", "updated_at"])
+
+
+def request_analysis(photo: MealPhoto, *, engine=None) -> MealPhoto:
+    """Start the photo's analysis: nothing to do (engine ``none``), wait for
+    her consent, or run it -- on the ``ai`` queue with a broker, inline without
+    (the upload then answers with the result)."""
+    from momcare_platform.modules.pregnancy.nutrition.tasks import analyse_meal_photo_task  # noqa: PLC0415
+
+    engine = engine or recognition.get_engine()
+    photo.engine = engine.name
+    if engine.name == recognition.NoGuessEngine.name:
+        _set_analysis(photo, MealPhoto.ANALYSIS_NOT_RUN)
+        return photo
+    if not _may_send(photo, engine):
+        _set_analysis(photo, MealPhoto.ANALYSIS_CONSENT_REQUIRED)
+        return photo
+    _set_analysis(photo, MealPhoto.ANALYSIS_PENDING)
+    enqueue(analyse_meal_photo_task, str(photo.pk), inline=lambda: analyse_photo(photo))
+    return photo
+
+
+def analyse_photo(photo: MealPhoto) -> MealPhoto:
+    """Run the engine on the stored photo and look every item up in the food
+    tables. Never raises: any failure is ``analysis_status = failed`` with
+    nothing logged and nothing guessed."""
+    if photo.status != MealPhoto.STATUS_AWAITING or photo.analysis_status != MealPhoto.ANALYSIS_PENDING:
+        return photo
+    engine = recognition.get_engine()
+    photo.engine = engine.name
+    # Checked again here: consent may have been withdrawn while it was queued.
+    if not _may_send(photo, engine):
+        _set_analysis(photo, MealPhoto.ANALYSIS_CONSENT_REQUIRED)
+        return photo
+    asset = photo.asset
+    if not _photo_usable(photo) or not asset.mime_type.startswith("image/"):
+        _set_analysis(photo, MealPhoto.ANALYSIS_FAILED, {"failure": "not_a_usable_photo"})
+        return photo
+    try:
+        with asset.file.open("rb") as handle:
+            image = handle.read()
+        detected = engine.recognise(image, asset.mime_type)
+        items = photo_analysis.analyse_items(detected)
+    except recognition.RecognitionFailed as exc:
+        logger.warning("Meal photo %s: recognition failed (%s)", photo.pk, exc)
+        _set_analysis(photo, MealPhoto.ANALYSIS_FAILED, {"failure": "recognition_failed"})
+        return photo
+    except Exception as exc:  # noqa: BLE001 - an estimate must never become a 500
+        logger.warning("Meal photo %s: analysis failed (%s)", photo.pk, type(exc).__name__)
+        _set_analysis(photo, MealPhoto.ANALYSIS_FAILED, {"failure": "error"})
+        return photo
+    analysis = {"items": items, "analysed_at": timezone.now().isoformat()}
+    if engine.external:
+        analysis["model"] = recognition.vision_model()
+    _set_analysis(photo, MealPhoto.ANALYSIS_DONE, analysis)
+    return photo
+
+
+def rerun_analysis(photo: MealPhoto) -> MealPhoto:
+    """Try again after she gave consent, or after a failure."""
+    if photo.status != MealPhoto.STATUS_AWAITING:
+        raise NutritionError("This photo was already answered.", status=409, code="photo_already_decided")
+    if photo.analysis_status not in (MealPhoto.ANALYSIS_CONSENT_REQUIRED, MealPhoto.ANALYSIS_FAILED):
+        raise NutritionError("This photo's analysis cannot be run again.", status=409, code="analysis_not_rerunnable")
+    if not _photo_usable(photo):
+        raise NutritionError("This photo has expired. Take it again.", status=409, code="photo_expired")
+    return request_analysis(photo)
+
+
+def estimate_items(items: list[dict]) -> dict:
+    """Her edited list (swap a food, change grams, remove, add) -> per-item
+    nutrients and totals, computed exactly as confirm will log them. Nothing
+    is saved. A typed food stays without nutrients (the totals say so)."""
+    out = []
+    for item in items:
+        if item.get("typed_name"):
+            out.append(
+                photo_analysis.unmatched_item(
+                    name=item["typed_name"], status=photo_analysis.ITEM_TYPED, grams=item.get("grams")
+                )
+            )
+            continue
+        food, serving, servings = _portion(item)
+        grams = item.get("grams")
+        if grams is None and serving.grams:
+            grams = Decimal(str(serving.grams)) * servings
+        out.append(
+            photo_analysis.matched_item(name=food.name, food=food, serving=serving, grams=grams, servings=servings)
+        )
+    return photo_analysis.summary(out)
 
 
 def _photo_usable(photo: MealPhoto) -> bool:

@@ -301,9 +301,11 @@ from momcare_platform.modules.pregnancy.nutrition.api.views import (
     MyEntryListCreateView,
     MyFoodDetailView,
     MyFoodSearchView,
+    MyPhotoAnalyseView,
     MyPhotoConfirmView,
     MyPhotoDetailView,
     MyPhotoDiscardView,
+    MyPhotoEstimateView,
     MyPhotoFileLinkView,
     MyPhotoUploadView,
     MyScoreHistoryView,
@@ -1358,6 +1360,16 @@ clinical_workflow_urlpatterns = [
         rf"^my-nutrition/photos/{_UUID.format('photo_id')}/?$",
         MyPhotoDetailView.as_view(),
         name="my-nutrition-photo-detail",
+    ),
+    re_path(
+        rf"^my-nutrition/photos/{_UUID.format('photo_id')}/analyse/?$",
+        MyPhotoAnalyseView.as_view(),
+        name="my-nutrition-photo-analyse",
+    ),
+    re_path(
+        rf"^my-nutrition/photos/{_UUID.format('photo_id')}/estimate/?$",
+        MyPhotoEstimateView.as_view(),
+        name="my-nutrition-photo-estimate",
     ),
     re_path(
         rf"^my-nutrition/photos/{_UUID.format('photo_id')}/confirm/?$",

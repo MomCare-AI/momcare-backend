@@ -608,6 +608,7 @@ MOMCARE_CONSENT_TEXT_VERSIONS = {
     "ngo_band_programme": ["2026-12-01"],
     "emergency_location": ["2026-12-01"],
     "document_storage": ["2026-12-01"],
+    "ai_meal_recognition": ["2026-12-02"],
 }
 
 # Frontend origin — used to build links that are opened in the SPA, not the API
@@ -709,9 +710,8 @@ FATSECRET_CLIENT_SECRET = env("DJANGO_FATSECRET_CLIENT_SECRET", default="")
 # answers. Asked after FatSecret, before the local table. Never logged or
 # returned; sent in the X-Api-Key header.
 USDA_FDC_API_KEY = env("DJANGO_USDA_FDC_API_KEY", default="")
-# Meal-photo recognition: "none" (no guess -- she picks what she ate; the only
-# honest default while no real model exists) or "fake" (tests/dev, labelled).
-MOMCARE_MEAL_RECOGNITION_ENGINE = env("DJANGO_MOMCARE_MEAL_RECOGNITION_ENGINE", default="none")
+# Meal-photo recognition engine: see MOMCARE_MEAL_RECOGNITION_ENGINE below the
+# OpenRouter key (its default depends on whether a key is set).
 # Test/dev only: the local food codes the fake engine "recognises".
 MOMCARE_FAKE_MEAL_GUESSES: list[str] | None = None
 
@@ -754,6 +754,18 @@ MOMCARE_AI_SUMMARY_DEFAULT_MAX_WORDS = env.int("DJANGO_MOMCARE_AI_SUMMARY_DEFAUL
 # How stale an AISummary must be before the periodic refresh command touches
 # it. Low-stakes, easy to tune once real cost data exists.
 MOMCARE_AI_SUMMARY_REFRESH_HOURS = env.int("DJANGO_MOMCARE_AI_SUMMARY_REFRESH_HOURS", default=4)
+
+# Meal-photo recognition (Phase 14, MC-020): "ai_vision" (her photo -- only with
+# her ai_meal_recognition consent -- goes to an OpenRouter vision model, which
+# names the foods and estimates portions; nutrients always come from the food
+# tables), "none" (no guess: she says what she ate) or "fake" (tests/dev,
+# labelled). Defaults to ai_vision only when an OpenRouter key exists.
+MOMCARE_MEAL_RECOGNITION_ENGINE = env(
+    "DJANGO_MOMCARE_MEAL_RECOGNITION_ENGINE", default="ai_vision" if OPENROUTER_API_KEY else "none"
+)
+# Its own model setting, not AIProviderConfig.current_model: that one is the
+# platform admin's choice for text summaries and need not accept images.
+MOMCARE_MEAL_VISION_MODEL = env("DJANGO_MOMCARE_MEAL_VISION_MODEL", default="google/gemini-2.5-flash")
 
 # Phase 3 (D20): staff onboarding requires the date of birth and, with a pregnancy,
 # first-visit hemoglobin + glucose -- they are the risk engine's carried-forward
