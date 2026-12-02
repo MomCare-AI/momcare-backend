@@ -147,7 +147,13 @@ def test_with_a_key_search_and_logging_use_fatsecret_and_never_return_the_secret
     assert search.status_code == 200, search.content
     body = search.json()
     assert body["provider"] == "fatsecret" and body["fallback_reason"] is None
-    assert body["results"][0]["food_id"] == "4881"  # a single object, read as a list
+    # The INDB dishes lead; FatSecret's answer follows, asked in English ("daal" -> "lentils").
+    assert body["results"][0]["provider"] == "pk_dishes" and body["dish_source"].startswith("Indian Nutrient Databank")
+    fatsecret = [r for r in body["results"] if r["provider"] == "fatsecret"]
+    assert [r["food_id"] for r in fatsecret] == ["4881"]  # a single object, read as a list
+    assert fatsecret[0]["servings"] is None  # external search results carry no servings
+    assert body["translated_query"] == "lentils"
+    assert get_mock.call_args_list[0].kwargs["params"]["search_expression"] == "lentils"
     assert "super-secret-value" not in search.content.decode() and "tok-abc" not in search.content.decode()
     assert post_mock.call_count == 1  # the token was cached for the second call
     assert get_mock.call_args.kwargs["headers"]["Authorization"] == "Bearer tok-abc"
@@ -401,7 +407,9 @@ def test_the_default_engine_never_guesses(client, clinic):
 def test_a_guess_is_only_a_suggestion_until_she_confirms_and_the_photo_is_kept_with_consent(client, clinic):
     consent(clinic.patient)
     body = send_photo(client, clinic).json()
-    assert body["engine"] == "fake" and body["suggestions"][0]["food_code"] == "lentils_cooked"
+    first = body["suggestions"][0]
+    assert body["engine"] == "fake" and first["provider"] == "pk_dishes" and first["food_id"] == "ASC157"
+    assert first["food_code"] is None  # food_code names the SR28 table only
     assert "Is this correct?" in body["message"]
     assert not MealEntry.objects.exists()
 

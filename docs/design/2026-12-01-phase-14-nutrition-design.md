@@ -420,3 +420,119 @@ Results (2 Dec 2026):
 - `RESTRICTED=1 scripts/api_check/full_local.sh --show-errors` (NOBYPASSRLS role, engine `fake`): **472 ok**; ERR only
   the three known AI-without-key 503s. Upload / Get / Retry Meal Photo Analysis / Estimate Meal Photo Nutrition /
   Confirm / File Link / Discard and Update My Consent all 2xx against the live server.
+
+## Addendum (2 Dec 2026): Pakistani / South Asian dishes and Urdu food words
+
+**Why:** mothers in Pakistan eat biryani, daal chawal, saag, karahi, kheer... and search in roman Urdu (daal, anda,
+murgh, doodh). USDA FDC and the SR28 subset miss most cooked dishes, and the photo engine's "chicken biryani" came back
+`not_found`.
+
+### Source
+
+| | |
+|---|---|
+| Dataset | **Indian Nutrient Databank (INDB)**, recipe file `INDB.xlsx` (1,014 recipes; per 100 g and per serving; 40 nutrients) |
+| Paper | Vijayakumar A, Dubasi HB, Awasthi A, Jaacks LM. *Development of an Indian Food Composition Database.* Current Developments in Nutrition 2024;8(7):103790 (PMID 39071807) |
+| How the values were made (paper/README) | ingredients matched to ICMR-NIN **IFCT 2017** (gaps: NVIF 2004, UK CoFID 2021, USDA FDC), USDA nutrient retention factors Release 6; recipes from *The Art & Science of Cooking* 5th ed. (490), *Basic Food Preparation* 4th ed. (378), 148 web recipes |
+| URL / version | `https://github.com/lindsayjaacks/Indian-Nutrient-Databank-INDB-` (note the trailing dash), branch `main`, file `INDB.xlsx`; downloaded 2 Dec 2026 via raw.githubusercontent.com; SHA-256 `65f91911de09ebdb4b80c4a3dc3ff372a35420e05444239d8df8a42e8b5b9ecf` |
+| Licence | Published as an "open-access" resource with an open-access paper; **the repository carries no LICENSE file**, and the journal page could not be opened from the build sandbox to confirm the article's CC licence. We commit only a derived subset (102 recipes × 8 nutrients, cited per row). **Review item:** confirm reuse terms with the authors (Jaacks lab, Univ. of Edinburgh) before a commercial launch; if refused, delete `dish_table.py` and the provider falls back to "no dishes" with no other change. |
+| Not used | Pakistan Food Composition Table 2001 and IFCT 2017 themselves (ingredient level, PDF/request-only, not reachable here); FAO/INFOODS South Asian tables (ingredient level). |
+
+**Spot-check against the source file** (raw `INDB.xlsx` cells → `dish_table.py`, rounded to 2 decimals):
+
+| INDB code | energy kcal | protein g | carb g | fat g | fibre g | Ca mg | Fe mg | Na mg | serving |
+|---|---|---|---|---|---|---|---|---|---|
+| ASC122 Mutton biryani | 190.7631 → 190.76 | 7.376446 → 7.38 | 22.49508 → 22.5 | 7.724486 → 7.72 | 2.415123 → 2.42 | 68.58154 → 68.58 | 1.294469 → 1.29 | 262.6424 → 262.64 | plate: 396.43 kcal → 208 g |
+| ASC096 Chapati/Roti | 202.3111 → 202.31 | 5.875 → 5.88 | 35.64999 → 35.65 | 3.561111 → 3.56 | 6.311111 → 6.31 | 17.21666 → 17.22 | 2.277777 → 2.28 | 1.161111 → 1.16 | chapati: 72.83 kcal → 36 g |
+| ASC171 Aloo gobhi | 106.1774 → 106.18 | 1.897575 → 1.9 | 5.990505 → 5.99 | 8.125692 → 8.13 | 3.018262 → 3.02 | 22.87238 → 22.87 | 1.065439 → 1.07 | 254.7582 → 254.76 | bowl: 186.61 kcal → 176 g |
+
+### What was built
+
+- `scripts/build_dish_table.py` reads `INDB.xlsx` with the standard library (an .xlsx is zipped XML; no new dependency)
+  and writes `nutrition/dish_table.py` (**generated, never edited by hand**): 102 curated dishes — rice (biryani,
+  pulao, khichdi, zarda-style sweet rice), breads (roti, parathas, naan, makki ki roti), 17 daal/chana/lobia/rajma
+  dishes, 25 sabzi (aloo gobi, saag, bhindi, karela, baingan bharta, palak paneer...), 20 meat/chicken/fish/egg dishes
+  (korma, keema matar, handi chicken, rogan josh, seekh/boti kebab, anda curry...), raita, lassi, chai, kehwa, kheer,
+  halwa, phirni, kulfi, barfi, ladoo. Each row: INDB code + name, source book, our display name, search phrases,
+  nearest-recipe phrases, per-100 g values, servings (`100g` + the INDB serving `s1`, e.g. "1 plate (208 g)").
+- Unit checks in the builder (it stops, never silently drops): the INDB column names carry the units we read
+  (`energy_kcal`, `protein_g`, `carb_g`, `fat_g`, `fibre_g`, `calcium_mg`, `iron_mg`, `sodium_mg` and their
+  `unit_serving_` twins); energy within 12 % of 4P+4C+9F (a kJ or mg/g mix-up cannot pass; the kept rows agree within
+  ~5 %); macros ≤ 100 g, Ca ≤ 1500 mg, Fe ≤ 40 mg, Na ≤ 4000 mg per 100 g; serving weight agrees within 1 % across
+  energy/protein/carbohydrate/fat. A test re-checks the generated rows (guards a hand edit).
+- `urdu_aliases.py`: a reviewed word map (≈140 words + 17 phrases, **no numbers**): daal→lentils, chawal→rice,
+  doodh→milk, palak→spinach, anda→egg, murgh→chicken, gosht→meat, dahi→yogurt, sabzi→vegetables, aloo→potato,
+  chana→chickpeas, roti→chapati, bakra gosht→mutton...; connecting words (ka/ki/ke/aur) dropped.
+- `foods.DishProvider` (provider `pk_dishes`, `MealEntry` choice + migration `nutrition.0005`): matched on dish
+  phrases only. Chain = dish table → FatSecret → USDA FDC → local SR28. The dish table's matches (≤ 10) lead the
+  results; the rest of the chain fills the list below and keeps `provider`/`fallback_reason`/`source` exactly as
+  before. Response adds `dish_source` (the INDB citation when dishes are included) and `translated_query`.
+  External providers get the English (`queries_for`/`ask`); the two local tables get her words first, then the English.
+- Photo analysis (`photo_analysis.match_food`) uses the same chain and `ask()`: "chicken biryani" → INDB ASC122.
+- Get Food `pk_dishes/{INDB code}`; logging snapshots the server's dish values like any provider.
+
+### Builder's calls (addendum 3)
+
+34. **INDB over the Pakistan FCT 2001 / IFCT 2017**: those are ingredient tables (raw foods), PDF or request-only;
+    the INDB is the only machine-readable, cited, cooked-dish table found, and its recipes (North Indian/Punjabi
+    cooking) are the closest available to Pakistani home cooking. Not Pakistani recipes: values are averages of one
+    recipe each; household recipes (oil, salt, meat share) vary a lot.
+35. **Deep-fried recipes left out** (fat > 35 g/100 g): the INDB counts all frying oil as eaten — aloo pakora 677
+    kcal/100 g, shami kebab 73 g fat/100 g. Excluded: every pakora, samosa, puri, kachori, gulab jamun, shami/chicken
+    kebab, mutton chops, dahi bhalla, kadhi pakora, dum aloo, lauki kofta, boondi raita, keema cutlet. Overstated fat
+    and energy would also hide a diabetic carbohydrate share. They stay findable through the other providers.
+36. **Two recipes failed the energy check** (mutton pulao, chicken pulao: energy 20–25 % below 4P+4C+9F) and are left
+    out; "chicken/mutton/yakhni pulao" are served by plain pulao as the nearest recipe (meat protein then
+    understated — the lower-bound direction).
+37. **Nearest recipe, said out loud.** The INDB has no chicken biryani, karahi, beef korma, zarda or sheer khurma.
+    A short reviewed list maps them to the closest recipe it has (chicken/murgh/beef biryani → mutton biryani;
+    chicken/murgh karahi → handi chicken; beef korma → mutton korma; zarda → meethe chawal; sheer khurma → seviyan
+    kheer; chicken seekh kebab → mutton seekh kebab). The result keeps the recipe's own name and its `description`
+    says "closest recipe for 'chicken biryani'". This narrows call 26 ("never mapped to a part of the name"): still
+    never a part of the name ("chicken"), only a whole dish to a named neighbour. **No haleem, nihari, paya, kaleji
+    or jalebi** recipe exists in the INDB: they stay with the other providers / `not_found`.
+38. **The INDB serving only up to 500 g** (derived as `100 × per-serving / per-100 g`); larger ones are a recipe
+    batch divided by its stated servings (a whole tandoori chicken 1,441 g; khichdi 574 g "small bowl") — only `100g`
+    is kept for those (2 rows). Some kept servings are generous (kheer 401 g bowl): the INDB's.
+39. **Dish phrases, not ingredient words**: "egg", "milk", "aloo", "rice" are not phrases, so a bare ingredient still
+    finds the plain SR28/FDC food. A few one-word phrases name the cooked dish in Pakistan (bhindi, karela, saag,
+    chana, keema, daal): those show the dishes first and the plain food below. Prefix matching while typing only on
+    the last word (3+ letters) or one word of 4+ letters.
+40. **Dishes lead, the chain follows** (merged list, ≤ 20) instead of the dish table "winning" outright: "daal" shows
+    INDB daal dishes and SR28's boiled lentils; the chain's `provider`/`fallback_reason` keep their old meaning, so the
+    app's contract is unchanged apart from two new keys.
+41. **Translation only for the external providers**, the local tables get her words first: they already know roman
+    Urdu, and "dal" is a better local match than "lentils". The map holds words only; reviewed by hand.
+
+### Deferred / not built (addendum 3)
+
+- Licence confirmation with the INDB authors (above). Not reviewed by a dietitian; values are one recipe's average.
+- No Pakistani recipe dataset (haleem, nihari, karahi, paya, Sindhi/Pashtun dishes): the Pakistan FCT 2001 is
+  ingredient level and was not reachable; a Pakistani cooked-dish table would need its own source.
+- Urdu script (اردو) queries are not translated (roman Urdu only).
+
+### Verification (addendum 3)
+
+Fault injections (protection removed → its test failed → restored → passes):
+
+| Protection | Test(s) that failed |
+|---|---|
+| a bare ingredient word never matches a dish phrase (`_phrase_score`) | `test_a_bare_ingredient_still_finds_the_plain_food_not_a_dish[egg]`, `[aloo]` |
+| external providers asked in English (`queries_for`) | `test_the_external_provider_is_asked_in_english`, `test_with_a_key_search_and_logging_use_fatsecret_and_never_return_the_secret` |
+
+The builder's own checks were exercised on the real file: its first run stopped on 11 recipes (9 deep-fried, 2
+energy mismatches), which were then removed from `CURATED`.
+
+Results (2 Dec 2026):
+
+- `uv run pytest -q -p no:cacheprovider --create-db`: **2960 passed, 5 skipped** (40 new in
+  `nutrition/tests/test_pk_dishes.py`; the meal-photo and FatSecret tests updated: dishes now lead, "chicken biryani"
+  from a photo is `matched` to INDB ASC122 instead of `not_found`).
+- `ruff check .`: all checks passed; `ruff format` on changed files; `mypy momcare_platform`: no issues (876 files);
+  `lint-imports`: 2 kept, 0 broken; `makemigrations --check`: no changes; `spectacular --validate --fail-on-warn`: 0 warnings.
+- `scripts/build_dish_table.py` re-run on the same `INDB.xlsx` + `ruff format`: byte-identical `dish_table.py`.
+- `RESTRICTED=1 scripts/api_check/full_local.sh --show-errors` (NOBYPASSRLS role): **472 ok**; ERR only the three known
+  AI-without-key 503s. Search Foods (`q=chicken biryani`), Get Food, Create/Get/Update/Delete My Food Entry all 2xx.
+- Against the code directly: `chicken biryani` → `pk_dishes` ASC122 "Mutton biryani" ("closest recipe"), then
+  vegetable biryani; `daal chawal` → boiled rice, moong daal, mixed daal… (`translated_query: "lentils rice"`);
+  `anda` → no dishes, SR28 eggs (`translated_query: "egg"`); `murgh karahi` → handi chicken (nearest).
