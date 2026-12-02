@@ -14,6 +14,7 @@ import json
 import zlib
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Count, ProtectedError, Q
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -25,8 +26,8 @@ from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalStaff, IsPatient, IsPlatformAdmin
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
 from momcare_platform.core.patients.models import Pregnancy
+from momcare_platform.modules.pregnancy.vitals import approvals, ingestion
 from momcare_platform.modules.pregnancy.vitals import devices as device_services
-from momcare_platform.modules.pregnancy.vitals import ingestion
 from momcare_platform.modules.pregnancy.vitals.api.serializers import (
     DeviceEventSerializer,
     DeviceModelBriefSerializer,
@@ -95,7 +96,7 @@ class MyDeviceBase(OrganizationScopedQuerysetMixin, APIView):
             "enrolled": pregnancy is not None,
             "pregnancy_id": str(pregnancy.pk) if pregnancy else None,
             "device": MyDeviceSerializer(device).data if device else None,
-            "warning": (device_services.UNVERIFIED_WARNING if device and not device.is_verified else None),
+            "warning": device_services.unverified_warning(device),
             "notices": DeviceNoticeSerializer(device_services.open_notices(device, pregnancy), many=True).data,
         }
 
@@ -123,6 +124,7 @@ class MyDevicePairView(MyDeviceBase):
                 pregnancy=pregnancy,
                 serial_number=serializer.validated_data["serial_number"],
                 actor=request.user,
+                versions=serializer.versions(),
             )
         except LookupError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_404_NOT_FOUND)
@@ -173,8 +175,9 @@ class MyDeviceStatusView(_PairedDeviceMixin, MyDeviceBase):
         device = device_services.record_status(
             device=device,
             battery_pct=data["battery_pct"],
-            firmware=data.get("firmware"),
             connected=data.get("connected"),
+            versions=serializer.versions(),
+            actor=request.user,
         )
         return Response(self.body(device, pregnancy))
 
@@ -234,13 +237,21 @@ class MyDeviceWindowsView(_PairedDeviceMixin, MyDeviceBase):
             return error
         try:
             windows = ingestion.parse_batch(data)
+            versions = ingestion.parse_device_info(data)
         except ingestion.WindowPayloadError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        if versions:
+            # Phase 15: before the windows, so each stored reading names the
+            # firmware the band reports now and is flagged against it.
+            with transaction.atomic():
+                device_services.record_versions(device, versions, actor=request.user)
         results = ingestion.ingest_windows(device, windows)
         created = sum(1 for r in results if r["status"] == "created")
         body = {
             "device_id": str(device.pk),
             "unverified_device": not device.is_verified,
+            "unverified_reason": device.unverified_reason,
+            "firmware": device.firmware,
             "created": created,
             "duplicates": sum(1 for r in results if r["status"] == "duplicate"),
             "rejected": sum(1 for r in results if r["status"] == "rejected"),
@@ -354,13 +365,22 @@ class DeviceModelCatalogueView(APIView):
 # ── the platform admin ──────────────────────────────────────────────────────
 
 
+def _catalogue():
+    """The catalogue with the console's counts. ``distinct``: two to-many
+    joins in one query would otherwise multiply each other."""
+    return DeviceModel.objects.annotate(
+        device_count=Count("devices", distinct=True),
+        active_validations=Count("validations", filter=Q(validations__revoked_at__isnull=True), distinct=True),
+    )
+
+
 class PlatformDeviceModelListView(APIView):
     """GET/POST /api/platform-admin/device-models/."""
 
     permission_classes = [IsAuthenticated, IsPlatformAdmin]
 
     def get(self, request):
-        models = DeviceModel.objects.annotate(device_count=Count("devices")).order_by("manufacturer", "model_name")
+        models = _catalogue().order_by("manufacturer", "model_name")
         is_active = request.query_params.get("is_active")
         if is_active is not None and is_active != "":
             models = models.filter(is_active=is_active.lower() in ("1", "true", "yes"))
@@ -375,7 +395,8 @@ class PlatformDeviceModelListView(APIView):
         serializer = DeviceModelSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         model = serializer.save()
-        return Response(DeviceModelSerializer(model).data, status=status.HTTP_201_CREATED)
+        approvals.record_catalogue_change(model, "create", by=request.user, request=request)
+        return Response(DeviceModelSerializer(_catalogue().get(pk=model.pk)).data, status=status.HTTP_201_CREATED)
 
 
 class PlatformDeviceModelDetailView(APIView):
@@ -385,7 +406,7 @@ class PlatformDeviceModelDetailView(APIView):
 
     def get_model(self, model_id):
         try:
-            return DeviceModel.objects.annotate(device_count=Count("devices")).get(pk=model_id)
+            return _catalogue().get(pk=model_id)
         except DeviceModel.DoesNotExist, DjangoValidationError, ValueError:
             return None
 
@@ -402,6 +423,9 @@ class PlatformDeviceModelDetailView(APIView):
         serializer = DeviceModelSerializer(model, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        approvals.record_catalogue_change(
+            model, "update", by=request.user, request=request, metadata={"fields": sorted(serializer.validated_data)}
+        )
         return Response(DeviceModelSerializer(self.get_model(model_id)).data)
 
     def delete(self, request, model_id):
@@ -410,11 +434,14 @@ class PlatformDeviceModelDetailView(APIView):
         model = self.get_model(model_id)
         if model is None:
             return Response({"detail": "Device model not found."}, status=status.HTTP_404_NOT_FOUND)
+        label = DeviceModel(pk=model.pk, manufacturer=model.manufacturer, model_name=model.model_name)
         try:
-            model.delete()
+            with transaction.atomic():
+                model.delete()
         except ProtectedError:
             return Response(
                 {"detail": "Bands are registered with this model. Set is_active to false to retire it instead."},
                 status=status.HTTP_409_CONFLICT,
             )
+        approvals.record_catalogue_change(label, "delete", by=request.user, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)

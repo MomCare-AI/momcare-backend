@@ -4,8 +4,10 @@ from momcare_platform.modules.pregnancy.vitals.models import (
     DataBound,
     DataBoundChange,
     Device,
+    DeviceCalibrationCheck,
     DeviceEvent,
     DeviceModel,
+    DeviceModelValidation,
     RiskAssessment,
     VitalReading,
 )
@@ -13,9 +15,39 @@ from momcare_platform.modules.pregnancy.vitals.models import (
 
 @admin.register(DeviceModel)
 class DeviceModelAdmin(admin.ModelAdmin):
-    list_display = ["manufacturer", "model_name", "clinically_validated", "is_active"]
+    list_display = ["manufacturer", "model_name", "clinically_validated", "validated_firmware", "is_active"]
     list_filter = ["clinically_validated", "is_active"]
     search_fields = ["manufacturer", "model_name"]
+    # Phase 15: only an evidence-backed validation (console, approvals.py)
+    # changes these; a checkbox here would bypass the evidence.
+    readonly_fields = ["clinically_validated", "validated_firmware"]
+
+
+class _ReadOnlyAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(DeviceModelValidation)
+class DeviceModelValidationAdmin(_ReadOnlyAdmin):
+    """Granted and revoked through the console only (audit trail, evidence checks)."""
+
+    list_display = ["device_model", "firmware_version", "evidence_kind", "validated_at", "revoked_at"]
+    list_filter = ["evidence_kind"]
+
+
+@admin.register(DeviceCalibrationCheck)
+class DeviceCalibrationCheckAdmin(_ReadOnlyAdmin):
+    """Recorded by clinicians through the API; never typed in or edited here."""
+
+    list_display = ["measured_at", "device", "organization", "match_status", "diff_systolic", "voided_at"]
+    list_filter = ["match_status", "organization"]
 
 
 @admin.register(DeviceEvent)

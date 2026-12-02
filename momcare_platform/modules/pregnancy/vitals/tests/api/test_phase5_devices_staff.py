@@ -233,13 +233,21 @@ def test_registering_a_band_still_works_and_accepts_a_model(client, hospital):
 
 
 def test_platform_admin_runs_the_catalogue(client, platform_admin):
+    # Phase 15: "validated" is never typed in -- it needs linked evidence
+    # (POST .../validations/), so the flag on create/update is refused.
+    refused = client.post(
+        PLATFORM,
+        data={"manufacturer": "Acme Health", "model_name": "Pulse 2", "clinically_validated": True},
+        content_type="application/json",
+        **platform_admin,
+    )
+    assert refused.status_code == 400 and "clinically_validated" in refused.json()
     created = client.post(
         PLATFORM,
         data={
             "manufacturer": "Acme Health",
             "model_name": "Pulse 2",
             "vitals_supported": ["heart_rate", "spo2", "heart_rate"],
-            "clinically_validated": True,
             "notes": "Validation study on file.",
         },
         content_type="application/json",
@@ -247,7 +255,7 @@ def test_platform_admin_runs_the_catalogue(client, platform_admin):
     )
     assert created.status_code == 201, created.content
     body = created.json()
-    assert body["vitals_supported"] == ["heart_rate", "spo2"] and body["is_approved"] is True
+    assert body["vitals_supported"] == ["heart_rate", "spo2"] and body["is_approved"] is False
     url = f"{PLATFORM}{body['id']}/"
 
     assert client.get(PLATFORM, **platform_admin).json()["count"] == 1
@@ -255,7 +263,9 @@ def test_platform_admin_runs_the_catalogue(client, platform_admin):
     patched = client.patch(
         url, data={"clinically_validated": False}, content_type="application/json", **platform_admin
     )
-    assert patched.json()["is_approved"] is False
+    assert patched.status_code == 400
+    patched = client.patch(url, data={"notes": "Retail band."}, content_type="application/json", **platform_admin)
+    assert patched.status_code == 200 and patched.json()["is_approved"] is False
     duplicate = client.post(
         PLATFORM,
         data={"manufacturer": "acme health", "model_name": "PULSE 2"},

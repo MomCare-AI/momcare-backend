@@ -63,6 +63,11 @@ _POSTAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 -]{1,8}[A-Za-z0-9]$")
 _REGISTRATION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ./-]{1,38}[A-Za-z0-9]$")
 _NATIONAL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{3,18}[A-Za-z0-9]$")
 _PHONE_CHARS_RE = re.compile(r"^[\d+\-() ]+$")
+# Phase 15: a firmware / hardware / app version as a band SDK reports it
+# ("2.4.1", "v1.0.3-rc2", "HW rev C (2025)"). ASCII only: it is compared
+# exactly against the approved-model list, where look-alike characters would
+# make two versions that print the same compare different.
+_VERSION_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._+()-]{0,62}[A-Za-z0-9)])?$")
 
 # Proposal P4 (adopted 1 Dec): a strict standard check. Local part is RFC 5322
 # dot-atom (so no dot at either end and never two in a row); the domain is one
@@ -201,6 +206,12 @@ def validate_label(value: Any) -> None:
         _fail("Must contain letters or numbers.")
 
 
+def validate_version(value: Any) -> None:
+    """Firmware, hardware and app versions (Phase 15)."""
+    if not _VERSION_RE.match(_text(value)):
+        _fail("Must be 1 to 64 letters or digits (spaces and . _ + ( ) - allowed inside).")
+
+
 def validate_password_shape(value: Any) -> None:
     """The portal's own rule, on top of Django's configured validators (which
     each password serializer still runs — length, commonness, similarity)."""
@@ -326,6 +337,7 @@ RULE_VALIDATORS: dict[str, Callable[[Any], None]] = {
     "phone": validate_phone,
     "email": validate_email_strict,
     "label": validate_label,
+    "version": validate_version,
     "password": validate_password_shape,
     "date_of_birth": validate_date_of_birth,
     "lmp": validate_lmp,
@@ -442,6 +454,12 @@ def rules_payload() -> dict[str, Any]:
             "plus": "not too common, not too similar to your name or email",
         },
         "label": {"must_contain": "letter or digit", "applies_to": ["tag name", "status name", "template title"]},
+        "version": {
+            "min_length": 1,
+            "max_length": 64,
+            "allowed": "ASCII letters, digits, and inside: space . _ + ( ) -",
+            "applies_to": ["band firmware", "band hardware_version", "app_version"],
+        },
         "date_of_birth": {"not_in_future": True, "max_years_ago": DOB_MAX_YEARS},
         "lmp": {"not_in_future": True, "max_weeks_ago": LMP_MAX_WEEKS},
         "recorded_at": {"not_in_future": True, "clock_skew_allowance_minutes": 5},

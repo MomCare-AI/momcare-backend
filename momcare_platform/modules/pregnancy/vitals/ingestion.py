@@ -35,12 +35,13 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from momcare_platform.core.common.validators import RECORDED_AT_SKEW, VITAL_LIMITS
+from momcare_platform.core.common.validators import RECORDED_AT_SKEW, VITAL_LIMITS, validate_version
 from momcare_platform.modules.pregnancy.vitals.models import Device, DeviceEvent, VitalReading
 
 WINDOW_SECONDS = 300
@@ -146,12 +147,45 @@ class ParsedWindow:
         return self.window_start + WINDOW
 
 
+VERSION_KEYS = ("firmware", "hardware_version", "app_version")
+
+
+def parse_device_info(data: Any) -> dict[str, str]:
+    """The optional ``device`` object of a batch (Phase 15): what the band and
+    the app report about their versions at upload time. Checked like the rest
+    of the batch: a malformed value refuses the whole request."""
+    info = data.get("device") if isinstance(data, dict) else None
+    if info is None:
+        return {}
+    if not isinstance(info, dict):
+        raise WindowPayloadError("device must be an object.")
+    unknown = set(info) - set(VERSION_KEYS)
+    if unknown:
+        raise WindowPayloadError(f"device: unknown field(s) {sorted(unknown)}.")
+    out: dict[str, str] = {}
+    for key in VERSION_KEYS:
+        value = info.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise WindowPayloadError(f"device.{key} must be a string.")
+        try:
+            validate_version(value)
+        except DjangoValidationError as exc:
+            raise WindowPayloadError(f"device.{key}: {exc.messages[0]}") from exc
+        out[key] = value.strip()
+    return out
+
+
 def parse_batch(data: Any) -> list[ParsedWindow]:
     """Check the batch's shape. A malformed batch is a client bug, so it is
     refused whole (400) and nothing is stored; implausible *values* are not
     errors -- they are dropped by the window rule and counted."""
     if not isinstance(data, dict) or not isinstance(data.get("windows"), list):
         raise WindowPayloadError('Send {"windows": [...]} with 1 to 12 windows.')
+    unknown_top = set(data) - {"windows", "device"}
+    if unknown_top:
+        raise WindowPayloadError(f"unknown field(s) {sorted(unknown_top)}.")
     raw_windows = data["windows"]
     if not 1 <= len(raw_windows) <= MAX_WINDOWS_PER_BATCH:
         raise WindowPayloadError(f"Send between 1 and {MAX_WINDOWS_PER_BATCH} windows per request.")
@@ -354,6 +388,7 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
                     sample_counts=summary["sample_counts"],
                     window_quality=summary["window_quality"],
                     unverified_device=unverified,
+                    device_firmware=device.firmware,
                     **summary["values"],
                 )
         except IntegrityError:

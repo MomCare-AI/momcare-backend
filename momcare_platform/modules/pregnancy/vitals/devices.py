@@ -51,6 +51,62 @@ UNVERIFIED_WARNING = (
     "This band model has not been clinically validated. Its readings still reach your care team, "
     "marked as from an unverified device."
 )
+# Phase 15: the model is validated, but not on the firmware this band runs.
+UNVERIFIED_FIRMWARE_WARNING = (
+    "This band's software version has not been validated. Its readings still reach your care team, "
+    "marked as from an unverified device. Updating the band may fix this."
+)
+
+# The version fields her app may report (Phase 15), payload key -> Device column.
+VERSION_FIELDS = ("firmware", "hardware_version", "app_version")
+
+
+def unverified_warning(device: Device | None) -> str | None:
+    """The sentence her app shows under the band, or None when it is verified."""
+    if device is None:
+        return None
+    reason = device.unverified_reason
+    if reason is None:
+        return None
+    if reason == Device.UNVERIFIED_FIRMWARE_NOT_VALIDATED:
+        return UNVERIFIED_FIRMWARE_WARNING
+    return UNVERIFIED_WARNING
+
+
+def record_versions(device: Device, versions: dict, *, actor=None) -> bool:
+    """Store what her app reports about the band's firmware, hardware revision
+    and its own version (Phase 15). Only keys present are changed (a ping
+    that omits ``app_version`` does not blank it). A real change writes one
+    ``version_changed`` DeviceEvent with the old and new values, so the band's
+    firmware history is on record -- the approved-model list is per firmware,
+    and a reading is only as verified as the firmware that produced it.
+
+    Returns True when anything changed. The caller holds the transaction.
+    """
+    reported = {key: (versions[key] or "").strip() for key in VERSION_FIELDS if key in versions}
+    if not reported:
+        return False
+    before = {key: getattr(device, key) for key in VERSION_FIELDS}
+    changed = {key: value for key, value in reported.items() if before[key] != value}
+    device.versions_reported_at = timezone.now()
+    fields = ["versions_reported_at", "updated_at"]
+    for key, value in changed.items():
+        setattr(device, key, value)
+        fields.append(key)
+    device.save(update_fields=fields)
+    if changed:
+        _event(
+            device,
+            DeviceEvent.TYPE_VERSION_CHANGED,
+            pregnancy=device.assigned_pregnancy,
+            detail={
+                "from": {key: before[key] for key in changed},
+                "to": changed,
+                "verified": device.is_verified,
+            },
+            actor=actor,
+        )
+    return bool(changed)
 
 
 def hospital_devices(queryset, organization_id):
@@ -113,7 +169,7 @@ def _event(device: Device, event_type: str, *, pregnancy=None, message="", detai
 
 
 @transaction.atomic
-def pair_device(*, pregnancy: Pregnancy, serial_number: str, actor) -> Device:
+def pair_device(*, pregnancy: Pregnancy, serial_number: str, actor, versions: dict | None = None) -> Device:
     """Her app claims a band by its serial number.
 
     The band must be registered by her own hospital and either already
@@ -153,6 +209,8 @@ def pair_device(*, pregnancy: Pregnancy, serial_number: str, actor) -> Device:
         device.paired_at = timezone.now()
         device.save(update_fields=["paired_at", "updated_at"])
         _event(device, DeviceEvent.TYPE_PAIRED, pregnancy=pregnancy, actor=actor)
+    if versions:
+        record_versions(device, versions, actor=actor)
     return device
 
 
@@ -214,16 +272,26 @@ def _resolve_notices(device: Device, event_type: str | None = None) -> None:
 
 
 @transaction.atomic
-def record_status(*, device: Device, battery_pct: int, firmware: str | None, connected: bool | None) -> Device:
+def record_status(
+    *,
+    device: Device,
+    battery_pct: int,
+    firmware: str | None = None,
+    connected: bool | None,
+    versions: dict | None = None,
+    actor=None,
+) -> Device:
     """A status ping from her phone. Battery below 20% opens one low-battery
-    notice for her (not one per ping); charging past it resolves the notice."""
+    notice for her (not one per ping); charging past it resolves the notice.
+    Versions (Phase 15) go through ``record_versions`` (history on change)."""
     now = timezone.now()
+    versions = dict(versions or {})
+    if firmware is not None:
+        versions.setdefault("firmware", firmware)
+    record_versions(device, versions, actor=actor)
     device.battery_pct = battery_pct
     device.last_seen_at = now
     fields = ["battery_pct", "last_seen_at", "updated_at"]
-    if firmware is not None:
-        device.firmware = firmware
-        fields.append("firmware")
     if connected is not None:
         device.connection_status = Device.CONNECTION_CONNECTED if connected else Device.CONNECTION_DISCONNECTED
         fields.append("connection_status")

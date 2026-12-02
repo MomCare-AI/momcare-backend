@@ -105,6 +105,10 @@ KEPT_WITH_SENDER = {
     ("emergencies", "CoordinationNote"): "belongs to its emergency case",
     ("monitoring", "DeviceEvent"): "the band owner's history; an NGO band she keeps moves its events",
     ("monitoring", "Device"): "hospital inventory: the sender's band is returned to it",
+    # Phase 15: a cuff-vs-band comparison is the measuring hospital's
+    # device-quality record; the band's values are copied onto it, so it never
+    # needs her (moved) readings.
+    ("monitoring", "DeviceCalibrationCheck"): "the measuring hospital's band-calibration record",
     ("notifications", "Notification"): "staff inboxes stay; only her own feed moves",
     ("notifications", "EmailOutbox"): "a delivery log of the sender's emails",
     # Phase 12: its file is a hospital report (no patient on the asset), never

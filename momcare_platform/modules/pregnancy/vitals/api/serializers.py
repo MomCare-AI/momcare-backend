@@ -175,6 +175,7 @@ class DeviceModelSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     )
     is_approved = serializers.BooleanField(read_only=True)
     device_count = serializers.SerializerMethodField()
+    active_validations = serializers.SerializerMethodField()
 
     class Meta:
         model = DeviceModel
@@ -184,6 +185,8 @@ class DeviceModelSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "model_name",
             "vitals_supported",
             "clinically_validated",
+            "validated_firmware",
+            "active_validations",
             "is_approved",
             "notes",
             "is_active",
@@ -191,7 +194,35 @@ class DeviceModelSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "is_approved", "device_count", "created_at", "updated_at"]
+        # Phase 15: ``clinically_validated`` / ``validated_firmware`` follow
+        # the evidence-backed validations (``.../validations/``), never input.
+        read_only_fields = [
+            "id",
+            "clinically_validated",
+            "validated_firmware",
+            "active_validations",
+            "is_approved",
+            "device_count",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_active_validations(self, obj) -> int | None:
+        return getattr(obj, "active_validations", None)
+
+    def to_internal_value(self, data):
+        # A read-only field is silently ignored by DRF; for this one silence
+        # would let a client believe it had approved a band. Say so instead.
+        if isinstance(data, dict) and "clinically_validated" in data:
+            raise serializers.ValidationError(
+                {
+                    "clinically_validated": (
+                        "Set through POST /api/platform-admin/device-models/{id}/validations/ "
+                        "with linked evidence, not directly."
+                    ),
+                },
+            )
+        return super().to_internal_value(data)
 
     def get_device_count(self, obj) -> int | None:
         # Only the platform view annotates it; a hospital never learns how
@@ -215,7 +246,15 @@ class DeviceModelSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
 class DeviceModelBriefSerializer(serializers.ModelSerializer):
     class Meta:
         model = DeviceModel
-        fields = ["id", "manufacturer", "model_name", "vitals_supported", "clinically_validated", "is_active"]
+        fields = [
+            "id",
+            "manufacturer",
+            "model_name",
+            "vitals_supported",
+            "clinically_validated",
+            "validated_firmware",
+            "is_active",
+        ]
         read_only_fields = fields
 
 
@@ -244,6 +283,8 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     # Phase 10A: an NGO's band (lent to this hospital or worn by its patient).
     # The hospital cannot change its status; the NGO manages it.
     is_ngo_owned = serializers.BooleanField(read_only=True)
+    # Phase 15: why its readings are flagged unverified (None = verified).
+    unverified_reason = serializers.CharField(read_only=True, allow_null=True)
 
     class Meta:
         model = Device
@@ -270,6 +311,10 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "last_data_at",
             "battery_pct",
             "firmware",
+            "hardware_version",
+            "app_version",
+            "versions_reported_at",
+            "unverified_reason",
             "connection_status",
             "connection_status_display",
         ]
@@ -290,6 +335,10 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "last_data_at",
             "battery_pct",
             "firmware",
+            "hardware_version",
+            "app_version",
+            "versions_reported_at",
+            "unverified_reason",
             "connection_status",
             "connection_status_display",
         ]
@@ -358,6 +407,7 @@ class MyDeviceSerializer(serializers.ModelSerializer):
 
     model_detail = DeviceModelBriefSerializer(source="model", read_only=True)
     unverified_device = serializers.SerializerMethodField()
+    unverified_reason = serializers.CharField(read_only=True, allow_null=True)
     is_paired = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -374,6 +424,10 @@ class MyDeviceSerializer(serializers.ModelSerializer):
             "last_data_at",
             "battery_pct",
             "firmware",
+            "hardware_version",
+            "app_version",
+            "versions_reported_at",
+            "unverified_reason",
             "connection_status",
         ]
         read_only_fields = fields
@@ -382,13 +436,30 @@ class MyDeviceSerializer(serializers.ModelSerializer):
         return not obj.is_verified
 
 
-class PairDeviceSerializer(serializers.Serializer):
+class DeviceVersionsMixin(ValidatedFieldsMixin, serializers.Serializer):
+    """Phase 15: what her app reports about the band and itself. All optional;
+    a key that is sent is stored (history on change), one that is not is kept."""
+
+    field_rules = {"firmware": "version", "hardware_version": "version", "app_version": "version"}
+
+    firmware = serializers.CharField(max_length=64, required=False, allow_blank=True)
+    hardware_version = serializers.CharField(max_length=64, required=False, allow_blank=True)
+    app_version = serializers.CharField(max_length=64, required=False, allow_blank=True)
+
+    def versions(self) -> dict:
+        return {
+            key: self.validated_data[key]
+            for key in ("firmware", "hardware_version", "app_version")
+            if key in self.validated_data
+        }
+
+
+class PairDeviceSerializer(DeviceVersionsMixin):
     serial_number = serializers.CharField(max_length=64, trim_whitespace=True)
 
 
-class DeviceStatusPingSerializer(serializers.Serializer):
+class DeviceStatusPingSerializer(DeviceVersionsMixin):
     battery_pct = serializers.IntegerField(min_value=0, max_value=100)
-    firmware = serializers.CharField(max_length=64, required=False, allow_blank=True)
     connected = serializers.BooleanField(required=False)
 
 

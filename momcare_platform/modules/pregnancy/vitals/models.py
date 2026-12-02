@@ -59,7 +59,17 @@ class DeviceModel(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
     # A list of VITAL_CHOICES codes. JSON rather than a join table: it is a
     # short, fixed vocabulary read as a whole, never queried by member.
     vitals_supported = models.JSONField(default=list, blank=True)
+    # Phase 15: kept in step by ``vitals/approvals.py`` -- true while at least
+    # one evidence-backed ``DeviceModelValidation`` is active. The API never
+    # takes it as input (a validated flag without linked evidence is what the
+    # approved-model process exists to prevent). Rows marked validated by hand
+    # before Phase 15 keep their meaning (``validated_firmware`` empty = any
+    # firmware) until an admin revokes them.
     clinically_validated = models.BooleanField(default=False)
+    # The exact firmware versions an active validation covers. Exact strings,
+    # not ranges: evidence is about the version that was tested, and a range
+    # would vouch for versions nobody measured.
+    validated_firmware = models.JSONField(default=list, blank=True)
     notes = models.TextField(blank=True)
 
     class Meta:
@@ -77,8 +87,72 @@ class DeviceModel(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
 
     @property
     def is_approved(self) -> bool:
-        """Readings from this model count as verified."""
+        """Readings from this model count as verified (firmware permitting)."""
         return self.is_active and self.clinically_validated
+
+    def firmware_is_validated(self, firmware: str) -> bool:
+        """Phase 15: a model whose validation names firmware versions vouches
+        only for those; a pre-Phase-15 entry with no list vouches for any."""
+        if not self.validated_firmware:
+            return True
+        return (firmware or "").strip() in self.validated_firmware
+
+
+class DeviceModelValidation(UUIDPrimaryKeyModel):
+    """The evidence behind "this band model, on this firmware, is validated"
+    (Phase 15, the approved-model list).
+
+    Platform reference data like ``DeviceModel`` (no hospital, no RLS). Written
+    only by ``vitals/approvals.py``, which refuses a validation without
+    evidence: either the platform's own cuff-calibration report for exactly
+    this model and firmware, frozen here at the moment it passed, or a
+    published validation study named in ``evidence_reference``. Never edited;
+    a validation is *revoked* (with a reason) and a new one created.
+    """
+
+    EVIDENCE_CALIBRATION_REPORT = "calibration_report"
+    EVIDENCE_PUBLISHED_STUDY = "published_study"
+    EVIDENCE_CHOICES = [
+        (EVIDENCE_CALIBRATION_REPORT, "MomCare cuff-calibration report (passed)"),
+        (EVIDENCE_PUBLISHED_STUDY, "Published validation study"),
+    ]
+
+    device_model = models.ForeignKey(DeviceModel, on_delete=models.PROTECT, related_name="validations")
+    firmware_version = models.CharField(max_length=64)
+    evidence_kind = models.CharField(max_length=30, choices=EVIDENCE_CHOICES)
+    # A citation (authors, journal, year, DOI) or the report's identifier.
+    evidence_reference = models.CharField(max_length=500, blank=True)
+    # The calibration report as it stood when the validation was granted:
+    # aggregate statistics and counts only, never a patient or hospital id.
+    evidence_summary = models.JSONField(default=dict, blank=True)
+    vitals_covered = models.JSONField(default=list, blank=True)
+    note = models.TextField(blank=True)
+    validated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    validated_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    revoke_reason = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-validated_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["device_model", "firmware_version"],
+                condition=models.Q(revoked_at__isnull=True),
+                name="one_active_validation_per_model_firmware",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.device_model} firmware {self.firmware_version} ({self.evidence_kind})"
+
+    @property
+    def is_active(self) -> bool:
+        return self.revoked_at is None
 
 
 class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
@@ -172,6 +246,12 @@ class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
     last_data_at = models.DateTimeField(null=True, blank=True)
     battery_pct = models.PositiveSmallIntegerField(null=True, blank=True)
     firmware = models.CharField(max_length=64, blank=True)
+    # Phase 15: what her app reports about the band and itself (on pair,
+    # status pings and window uploads). A change opens a ``version_changed``
+    # DeviceEvent, so "which firmware was this band on, when" is answerable.
+    hardware_version = models.CharField(max_length=64, blank=True)
+    app_version = models.CharField(max_length=64, blank=True)
+    versions_reported_at = models.DateTimeField(null=True, blank=True)
     connection_status = models.CharField(
         max_length=20,
         choices=CONNECTION_CHOICES,
@@ -273,10 +353,29 @@ class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
     def is_assigned(self) -> bool:
         return self.status == self.STATUS_ASSIGNED and self.assigned_pregnancy_id is not None
 
+    UNVERIFIED_NO_MODEL = "no_model"
+    UNVERIFIED_MODEL_RETIRED = "model_retired"
+    UNVERIFIED_MODEL_NOT_VALIDATED = "model_not_validated"
+    UNVERIFIED_FIRMWARE_NOT_VALIDATED = "firmware_not_validated"
+
+    @property
+    def unverified_reason(self) -> str | None:
+        """Why readings from this band carry ``unverified_device`` (None = verified)."""
+        if self.model is None:
+            return self.UNVERIFIED_NO_MODEL
+        if not self.model.is_active:
+            return self.UNVERIFIED_MODEL_RETIRED
+        if not self.model.clinically_validated:
+            return self.UNVERIFIED_MODEL_NOT_VALIDATED
+        if not self.model.firmware_is_validated(self.firmware):
+            return self.UNVERIFIED_FIRMWARE_NOT_VALIDATED
+        return None
+
     @property
     def is_verified(self) -> bool:
-        """False when the model is unknown, retired or not clinically validated."""
-        return self.model is not None and self.model.is_approved
+        """False when the model is unknown, retired or not clinically validated,
+        or (Phase 15) the band runs firmware its model's validation does not cover."""
+        return self.unverified_reason is None
 
     @property
     def is_paired(self) -> bool:
@@ -303,12 +402,15 @@ class DeviceEvent(UUIDPrimaryKeyModel):
     TYPE_STATUS_CHANGED = "status_changed"
     TYPE_LOW_BATTERY = "low_battery"
     TYPE_OFFLINE = "offline"
+    # Phase 15: her app reported a different firmware / hardware / app version.
+    TYPE_VERSION_CHANGED = "version_changed"
     TYPE_CHOICES = [
         (TYPE_PAIRED, "Paired"),
         (TYPE_UNPAIRED, "Unpaired"),
         (TYPE_STATUS_CHANGED, "Status changed"),
         (TYPE_LOW_BATTERY, "Low battery"),
         (TYPE_OFFLINE, "No data"),
+        (TYPE_VERSION_CHANGED, "Version changed"),
     ]
     NOTICE_TYPES = (TYPE_LOW_BATTERY, TYPE_OFFLINE)
 
@@ -471,6 +573,9 @@ class VitalReading(UUIDPrimaryKeyModel):
     window_quality = models.CharField(max_length=20, choices=QUALITY_CHOICES, blank=True)
     # The band's model is unknown, retired or not clinically validated (MC-005).
     unverified_device = models.BooleanField(default=False)
+    # Phase 15: the firmware the band reported when this window arrived, so a
+    # calibration or a window-rule measurement can be grouped by version.
+    device_firmware = models.CharField(max_length=64, blank=True)
     # Shown to her and the care team; not risk inputs (MC-006).
     steps = models.PositiveIntegerField(null=True, blank=True)
     sleep_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
@@ -861,3 +966,112 @@ class DataBoundChange(UUIDPrimaryKeyModel):
 
     def __str__(self) -> str:
         return f"{self.level} {self.metric} changed at {self.changed_at:%Y-%m-%d %H:%M}"
+
+
+class DeviceCalibrationCheck(UUIDPrimaryKeyModel):
+    """A cuff measurement taken beside the band, and how the band compared
+    (Phase 15, "calibrate against a cuff").
+
+    A clinician measures her blood pressure (and pulse) with a reference cuff
+    during a visit while she wears the band. The server finds the band's
+    5-minute window covering that moment and keeps both sides and their
+    differences (band minus reference, the Bland-Altman convention). The
+    per-model report (``vitals/calibration.py``) is plain statistics over
+    these rows.
+
+    Tenant data: ``organization`` is the hospital that took the measurement
+    (RLS, ``monitoring/0027``). The band's values, the model and the firmware
+    are *copied* onto the row, so the report never joins a reading -- after a
+    transfer her readings move to the receiving hospital, while the check stays
+    the measuring hospital's device-quality record (``KEPT_WITH_SENDER``).
+
+    Never edited: a check taken wrongly (cuff on the wrong arm, she had just
+    climbed stairs) is *voided* with a reason and drops out of every report.
+    """
+
+    MATCH_MATCHED = "matched"
+    MATCH_NO_WINDOW = "no_window"
+    MATCH_CHOICES = [
+        (MATCH_MATCHED, "Matched to a band window"),
+        (MATCH_NO_WINDOW, "No band window covers this time (yet)"),
+    ]
+    METHOD_AUTOMATED_CUFF = "automated_cuff"
+    METHOD_AUSCULTATION = "auscultation"
+    METHOD_CHOICES = [
+        (METHOD_AUTOMATED_CUFF, "Automated upper-arm cuff"),
+        (METHOD_AUSCULTATION, "Auscultation (manual cuff and stethoscope)"),
+    ]
+
+    organization = models.ForeignKey(
+        "organization.Organization", on_delete=models.PROTECT, related_name="device_calibration_checks"
+    )
+    device = models.ForeignKey(Device, on_delete=models.PROTECT, related_name="calibration_checks")
+    # Whose wrist it was on. Kept as plain FKs and read by id: after a
+    # transfer the measuring hospital can no longer see her rows.
+    pregnancy = models.ForeignKey(
+        "patients.Pregnancy", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    # Snapshots at match time: the report groups by these.
+    device_model = models.ForeignKey(
+        DeviceModel, on_delete=models.PROTECT, null=True, blank=True, related_name="calibration_checks"
+    )
+    firmware = models.CharField(max_length=64, blank=True)
+
+    measured_at = models.DateTimeField()
+    reference_method = models.CharField(max_length=20, choices=METHOD_CHOICES, default=METHOD_AUTOMATED_CUFF)
+    # Make and model of the reference cuff (ideally one on a validated list).
+    reference_device = models.CharField(max_length=120)
+    reference_systolic = models.PositiveSmallIntegerField(null=True, blank=True)
+    reference_diastolic = models.PositiveSmallIntegerField(null=True, blank=True)
+    reference_heart_rate = models.PositiveSmallIntegerField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+
+    match_status = models.CharField(max_length=20, choices=MATCH_CHOICES, default=MATCH_NO_WINDOW)
+    # No database FK constraint on purpose: inbound FKs are what block
+    # partitioning the readings table (Phase 13 ``partition_plan``); the band's
+    # values are copied below, so this link is only for tracing.
+    band_reading = models.ForeignKey(
+        VitalReading, on_delete=models.SET_NULL, null=True, blank=True, related_name="+", db_constraint=False
+    )
+    window_start = models.DateTimeField(null=True, blank=True)
+    band_systolic = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    band_diastolic = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    band_heart_rate = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    # When the band's own BP pair was measured (a spot value inside the window)
+    # and how far that is from the cuff, in seconds (band minus cuff).
+    band_bp_measured_at = models.DateTimeField(null=True, blank=True)
+    bp_gap_seconds = models.IntegerField(null=True, blank=True)
+    diff_systolic = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    diff_diastolic = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    diff_heart_rate = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    matched_at = models.DateTimeField(null=True, blank=True)
+
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    void_reason = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-measured_at"]
+        indexes = [
+            models.Index(fields=["organization", "-measured_at"]),
+            models.Index(fields=["device_model", "firmware"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(reference_systolic__isnull=False, reference_diastolic__isnull=False)
+                    | models.Q(reference_heart_rate__isnull=False)
+                ),
+                name="calibration_check_has_reference",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Calibration of {self.device_id} at {self.measured_at:%Y-%m-%d %H:%M}"

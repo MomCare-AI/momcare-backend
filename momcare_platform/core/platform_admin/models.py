@@ -29,12 +29,15 @@ class PlatformAuditLog(UUIDPrimaryKeyModel, AppendOnlyModel):
     # Phase 10A: an NGO application / tenant (``target_id`` is the Ngo's id;
     # ``organization`` stays null -- it names hospitals only).
     TARGET_NGO = "ngo"
+    # Phase 15: a band model in the catalogue (``target_id`` is its id).
+    TARGET_DEVICE_MODEL = "device_model"
     TARGET_CHOICES = [
         (TARGET_ORGANIZATION, "Hospital"),
         (TARGET_DEACTIVATION_REQUEST, "Deactivation request"),
         (TARGET_USER, "User account"),
         (TARGET_PLATFORM, "Platform setting"),
         (TARGET_NGO, "NGO"),
+        (TARGET_DEVICE_MODEL, "Band model"),
     ]
 
     actor = models.ForeignKey(

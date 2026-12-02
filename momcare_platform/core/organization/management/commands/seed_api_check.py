@@ -10,7 +10,7 @@ hospital (looked up by its admin's email) and adds nothing twice.
 """
 
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.apps import apps
@@ -206,6 +206,7 @@ class Command(BaseCommand):
         phase11 = self._seed_phase11(org, admin)
         phase13 = self._seed_phase13(org)
         phase14 = self._seed_phase14(pregnancy, patient_user)
+        phase15 = self._seed_phase15(org)
 
         return {
             "password": PASSWORD,
@@ -243,6 +244,7 @@ class Command(BaseCommand):
                 **phase11,
                 **phase13,
                 **phase14,
+                **phase15,
             },
         }
 
@@ -796,3 +798,61 @@ class Command(BaseCommand):
                 meal_slot="snack",
             )
         return {"discard_meal_photo_id": str(waiting.pk)}
+
+    def _seed_phase15(self, org) -> dict:
+        """Phase 15 (band calibration): a catalogue model, and a second band of
+        the API Check Hospital on a woman kept for it (never the run's main
+        mother, whose band the Devices and My Device folders move around), paired,
+        on firmware 2.4.1, with one stored 5-minute window carrying a blood
+        pressure. ``calibration_measured_at`` falls inside that window, so the
+        web Device Calibration folder's Create matches it. The model also serves
+        the console's calibration report and validation requests
+        (``calibration_model_id``); the folder's own validation is revoked, so
+        nothing is left marked validated. Module code through importlib."""
+        import importlib  # noqa: PLC0415
+
+        ingestion = importlib.import_module("momcare_platform.modules.pregnancy.vitals.ingestion")
+        vitals_services = importlib.import_module("momcare_platform.modules.pregnancy.vitals.services")
+        DeviceModel = apps.get_model("monitoring", "DeviceModel")
+        Device = apps.get_model("monitoring", "Device")
+        Patient = apps.get_model("patients", "Patient")
+
+        model, _ = DeviceModel.objects.get_or_create(
+            manufacturer="API Check Wearables",
+            model_name="Pulse Band (simulated)",
+            defaults={"vitals_supported": ["heart_rate", "spo2", "temperature", "respiratory_rate", "blood_pressure"]},
+        )
+        patient = Patient.objects.filter(organization=org, first_name="Rabia", last_name="Calibration").first()
+        if patient is None:
+            patient = onboard_patient(
+                organization=org,
+                patient_data={"first_name": "Rabia", "last_name": "Calibration", "date_of_birth": date(1995, 3, 14)},
+                pregnancy_data={"lmp": timezone.now().date() - timedelta(weeks=28)},
+            )
+        pregnancy = patient.current_pregnancy
+        band = Device.objects.filter(serial_number="API-BAND-CAL-01").first()
+        if band is None:
+            band = Device.objects.create(organization=org, serial_number="API-BAND-CAL-01", model=model)
+        now = timezone.now()
+        start = now.replace(second=0, microsecond=0) - timedelta(minutes=30 + now.minute % 5)
+        if band.assigned_pregnancy_id != pregnancy.id:
+            vitals_services.assign_device(device=band, pregnancy=pregnancy)
+            Device.objects.filter(pk=band.pk).update(
+                assigned_at=now - timedelta(days=1), paired_at=now - timedelta(days=1), firmware="2.4.1"
+            )
+            band.refresh_from_db()
+        existing = band.readings.filter(window_start__isnull=False).order_by("-window_start").first()
+        if existing is None:
+            window = {
+                "window_start": start.isoformat(),
+                "samples": {"heart_rate": [82] * 300, "spo2": [98] * 300, "temperature": [36.8] * 300},
+                "bp": [{"systolic": 128, "diastolic": 84, "measured_at": (start + timedelta(seconds=60)).isoformat()}],
+            }
+            ingestion.ingest_windows(band, ingestion.parse_batch({"windows": [window]}))
+        else:
+            start = existing.window_start
+        return {
+            "calibration_device_id": str(band.pk),
+            "calibration_model_id": str(model.pk),
+            "calibration_measured_at": (start + timedelta(seconds=90)).isoformat(),
+        }

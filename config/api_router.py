@@ -373,6 +373,16 @@ from momcare_platform.modules.pregnancy.vitals.api.bound_views import (
     PatientBoundsUpdateView,
     SafetyThresholdsView,
 )
+from momcare_platform.modules.pregnancy.vitals.api.calibration_views import (
+    CalibrationCheckDetailView,
+    CalibrationCheckListView,
+    CalibrationCheckMatchView,
+    CalibrationCheckVoidView,
+    CalibrationReportView,
+    PlatformCalibrationReportView,
+    PlatformDeviceModelValidationListView,
+    PlatformDeviceModelValidationRevokeView,
+)
 from momcare_platform.modules.pregnancy.vitals.api.device_views import (
     DeviceCoverageView,
     DeviceDetailView,
@@ -818,6 +828,28 @@ core_urlpatterns = [
         name="device-coverage",
     ),
     re_path(r"^device-models/?$", DeviceModelCatalogueView.as_view(), name="device-model-catalogue"),
+    # Phase 15: cuff calibration checks of the band (clinicians record).
+    re_path(r"^device-calibration-checks/?$", CalibrationCheckListView.as_view(), name="device-calibration-checks"),
+    re_path(
+        r"^device-calibration-checks/report/?$",
+        CalibrationReportView.as_view(),
+        name="device-calibration-report",
+    ),
+    re_path(
+        r"^device-calibration-checks/(?P<check_id>[0-9a-f-]{36})/?$",
+        CalibrationCheckDetailView.as_view(),
+        name="device-calibration-check-detail",
+    ),
+    re_path(
+        r"^device-calibration-checks/(?P<check_id>[0-9a-f-]{36})/match/?$",
+        CalibrationCheckMatchView.as_view(),
+        name="device-calibration-check-match",
+    ),
+    re_path(
+        r"^device-calibration-checks/(?P<check_id>[0-9a-f-]{36})/void/?$",
+        CalibrationCheckVoidView.as_view(),
+        name="device-calibration-check-void",
+    ),
     # Her band (patient app). No ids in these URLs: everything resolves
     # through her own active pregnancy, so there is nothing to probe with.
     re_path(r"^my-device/?$", MyDeviceView.as_view(), name="my-device"),
@@ -1071,6 +1103,23 @@ core_urlpatterns = [
         r"^platform-admin/device-models/(?P<model_id>[0-9a-f-]{36})/?$",
         PlatformDeviceModelDetailView.as_view(),
         name="platform-admin-device-model-detail",
+    ),
+    # Phase 15: the calibration evidence and the approved-model list.
+    re_path(
+        r"^platform-admin/device-models/(?P<model_id>[0-9a-f-]{36})/calibration-report/?$",
+        PlatformCalibrationReportView.as_view(),
+        name="platform-admin-device-model-calibration-report",
+    ),
+    re_path(
+        r"^platform-admin/device-models/(?P<model_id>[0-9a-f-]{36})/validations/?$",
+        PlatformDeviceModelValidationListView.as_view(),
+        name="platform-admin-device-model-validations",
+    ),
+    re_path(
+        r"^platform-admin/device-models/(?P<model_id>[0-9a-f-]{36})/validations/"
+        r"(?P<validation_id>[0-9a-f-]{36})/revoke/?$",
+        PlatformDeviceModelValidationRevokeView.as_view(),
+        name="platform-admin-device-model-validation-revoke",
     ),
     re_path(
         r"^platform-admin/ai-config/?$",

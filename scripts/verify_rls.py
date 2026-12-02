@@ -303,6 +303,22 @@ def main() -> int:
                         organization_id=org_id, serial_number=f"VERIFY-{str(org_id)[:8]}", model=band_model
                     )
                     DeviceEvent.objects.create(organization_id=org_id, device=band, event_type="status_changed")
+                    # Phase 15: one cuff calibration check per hospital.
+                    from momcare_platform.modules.pregnancy.vitals.models import (  # noqa: PLC0415
+                        DeviceCalibrationCheck,
+                    )
+
+                    calibrated = Patient.objects.get(organization_id=org_id)
+                    DeviceCalibrationCheck.objects.create(
+                        organization_id=org_id,
+                        device=band,
+                        patient=calibrated,
+                        pregnancy=Pregnancy.objects.filter(patient=calibrated).first(),
+                        measured_at=datetime.datetime.now(datetime.UTC),
+                        reference_device="Verify cuff",
+                        reference_systolic=120,
+                        reference_diastolic=80,
+                    )
 
                 # Phase 6: one document, OCR job, lab review and lab result per
                 # hospital, plus her own pre-hospital ID upload (no hospital)
@@ -774,6 +790,8 @@ def main() -> int:
                         # monitoring_device: checked on its own below (Phase 10A
                         # lends hospital A an NGO band, so it sees two rows).
                         "monitoring_deviceevent",
+                        # Phase 15: cuff calibration checks.
+                        "monitoring_devicecalibrationcheck",
                         # Phase 6: the hospital-less ID upload is in neither count.
                         "media_mediaasset",
                         "media_documentextraction",
@@ -892,6 +910,13 @@ def main() -> int:
                     )
                     check(
                         "users_authsession has no RLS by design (user-scoped in the app)",
+                        cur.fetchone()[0] is False,
+                    )
+                    cur.execute(
+                        "SELECT relrowsecurity FROM pg_class WHERE relname = 'monitoring_devicemodelvalidation'"
+                    )
+                    check(
+                        "monitoring_devicemodelvalidation has no RLS by design (platform reference data, aggregates)",
                         cur.fetchone()[0] is False,
                     )
                     cur.execute("SELECT relrowsecurity FROM pg_class WHERE relname = 'guidance_pregnancytip'")
