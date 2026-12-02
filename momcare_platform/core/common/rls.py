@@ -1,8 +1,9 @@
 """Telling Postgres which hospital is asking.
 
 The RLS policies in ``organization.0006_row_level_security`` read two session
-variables: ``app.current_org_id`` and ``app.rls_bypass``. This module is the
-only place either is ever set. Nothing else in the codebase should call
+variables: ``app.current_org_id`` and ``app.rls_bypass``; since Phase 10A the
+NGO tables read a third, ``app.current_ngo_id``. This module is the only place
+any of them is ever set. Nothing else in the codebase should call
 ``SET`` on them directly -- a second call site is a second place the fail-closed
 guarantee could be gotten wrong.
 
@@ -40,6 +41,23 @@ def set_current_organization(organization_id) -> None:
         cursor.execute(
             "SELECT set_config('app.current_org_id', %s, true)",
             [str(organization_id)],
+        )
+
+
+def set_current_ngo(ngo_id) -> None:
+    """The NGO tenant's equivalent of ``set_current_organization`` (Phase 10A).
+
+    A separate variable, ``app.current_ngo_id``, on purpose: every hospital
+    policy compares against ``app.current_org_id`` only, so a session that set
+    just this one matches no hospital row at all -- an NGO user cannot read a
+    patient, a reading or an alert even if an application-level filter were
+    forgotten. NGO tables compare against this variable (and the band table
+    against either), with the same NULLIF fail-closed form.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config('app.current_ngo_id', %s, true)",
+            [str(ngo_id)],
         )
 
 

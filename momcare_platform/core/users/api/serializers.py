@@ -124,6 +124,10 @@ class UserMeSerializer(serializers.ModelSerializer):
     # row's staff id, e.g. to decide whether to show that pregnancy's write
     # controls without a second round-trip.
     staff_id = serializers.SerializerMethodField()
+    # Phase 10A: which frontend this account belongs in, so one login screen
+    # can route by role: "platform" (the console), "hospital" (the clinical
+    # portal), "ngo" (the NGO portal) or "patient_app" (the mobile app).
+    portal = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -135,6 +139,7 @@ class UserMeSerializer(serializers.ModelSerializer):
             "phone",
             "gender",
             "role_code",
+            "portal",
             "organization_id",
             "organization_name",
             "staff_id",
@@ -150,6 +155,35 @@ class UserMeSerializer(serializers.ModelSerializer):
     def get_staff_id(self, obj):
         staff = getattr(obj, "staff", None)
         return str(staff.id) if staff else None
+
+    def get_portal(self, obj) -> str:
+        from momcare_platform.core.common.permissions import NGO_ROLE_CODES  # noqa: PLC0415
+
+        code = obj.role_code
+        if code == settings.ROLE_PLATFORM_ADMIN or (obj.is_superuser and not obj.organization_id):
+            return "platform"
+        if code in NGO_ROLE_CODES:
+            return "ngo"
+        if code == settings.ROLE_PATIENT:
+            return "patient_app"
+        return "hospital"
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Only an NGO account gets its NGO's id and name (as only a patient
+        # gets her patient ids): every other account's response is unchanged
+        # but for ``portal``.
+        if getattr(instance, "ngo_id", None):
+            from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
+
+            # The account's own NGO only, read through the bypass: the login
+            # response is built before any tenant variable is set.
+            with bypass_rls():
+                row = Ngo.objects.filter(pk=instance.ngo_id).values_list("name", "status").first()
+            data["ngo_id"] = str(instance.ngo_id)
+            data["ngo_name"] = row[0] if row else None
+            data["ngo_badge"] = "Verified by MomCare" if row and row[1] == "verified" else None
+        return data
 
 
 class UserPreferencesSerializer(serializers.ModelSerializer):

@@ -262,7 +262,9 @@ class StaffDeviceBase(OrganizationScopedQuerysetMixin, APIView):
     def get_device(self, device_id):
         try:
             return (
-                self.scope_to_organization(Device.objects.all())
+                # Scoped before the lookup: its own bands, plus NGO bands lent
+                # to it or worn by its patients (Phase 10A).
+                device_services.hospital_devices(Device.objects.all(), self.request.user.organization_id)
                 .select_related("model", "assigned_pregnancy__patient__location")
                 .get(pk=device_id)
             )

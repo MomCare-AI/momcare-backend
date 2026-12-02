@@ -30,9 +30,13 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from momcare_platform.core.common.rls import bypass_rls, set_current_organization
+from momcare_platform.core.common.rls import bypass_rls, set_current_ngo, set_current_organization
 
 ORG_CLAIM = "org_id"
+# Phase 10A: the NGO an NGO user belongs to. Mutually exclusive with org_id (an
+# NGO user has no hospital); sets app.current_ngo_id instead, so every hospital
+# table stays fail-closed for the whole request.
+NGO_CLAIM = "ngo_id"
 # The sign-in session (refresh-token family) a token belongs to (Phase 4). See
 # core/users/sessions.py. Copied from the refresh token onto every access token
 # it mints, so a revoked session's access tokens stop working too.
@@ -42,6 +46,9 @@ SESSION_CLAIM = "sid"
 class TenantAwareJWTAuthentication(JWTAuthentication):
     def get_user(self, validated_token):
         org_id = validated_token.get(ORG_CLAIM)
+        ngo_id = validated_token.get(NGO_CLAIM)
+        if ngo_id and not org_id:
+            return self._get_ngo_user(validated_token, ngo_id)
         if org_id:
             set_current_organization(org_id)
             user = super().get_user(validated_token)
@@ -59,6 +66,28 @@ class TenantAwareJWTAuthentication(JWTAuthentication):
         error = access_error_for_organization_id(org_id)
         if error is not None:
             raise AuthenticationFailed({**error, "code": "organization_access_denied"})
+        return user
+
+    def _get_ngo_user(self, validated_token, ngo_id):
+        """An NGO user: only the NGO variable is set, never the hospital one.
+        The identity lookup itself runs under it (``users_user``'s policy
+        admits the NGO's own members), and the NGO's status is checked on every
+        request like a hospital's, so a suspension locks its members out on
+        their next call."""
+        set_current_ngo(ngo_id)
+        user = super().get_user(validated_token)
+        if str(getattr(user, "ngo_id", "") or "") != str(ngo_id):
+            # Moved to another NGO (or removed from one) since the token was
+            # issued: the token no longer describes this account.
+            raise AuthenticationFailed(
+                {"detail": "This account's NGO has changed. Sign in again.", "code": "ngo_changed"}
+            )
+
+        from momcare_platform.core.ngo.access import access_error_for_ngo_id  # noqa: PLC0415
+
+        error = access_error_for_ngo_id(ngo_id)
+        if error is not None:
+            raise AuthenticationFailed({**error, "code": "ngo_access_denied"})
         return user
 
     def authenticate(self, request):
@@ -109,6 +138,8 @@ def issue_tokens_for(user, *, session_id=None, lifetime: timedelta | None = None
     refresh = RefreshToken.for_user(user)
     if user.organization_id:
         refresh[ORG_CLAIM] = str(user.organization_id)
+    elif getattr(user, "ngo_id", None):
+        refresh[NGO_CLAIM] = str(user.ngo_id)
     if session_id is not None:
         refresh[SESSION_CLAIM] = str(session_id)
     if lifetime is not None:

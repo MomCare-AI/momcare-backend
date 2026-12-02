@@ -122,6 +122,12 @@ LOCAL_APPS = [
     # own (the platform admin's append-only audit trail); its API existed before
     # as plain views without one.
     "momcare_platform.core.platform_admin",
+    # Phase 10A: the NGO tenant (its own RLS on app.current_ngo_id), its
+    # application and documents, members and service areas -- and, as a
+    # module, the band programme on top of it (inventory, loans, applications,
+    # field tasks), which needs Device from modules/pregnancy/vitals.
+    "momcare_platform.core.ngo",
+    "momcare_platform.modules.pregnancy.bands",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -140,6 +146,11 @@ ROLE_PROVIDER = "provider"
 ROLE_NURSE = "nurse"
 ROLE_CARE_MANAGER = "care_manager"
 ROLE_PATIENT = "patient"
+# Phase 10A (decision D14): the NGO tenant's two roles. An NGO user belongs to
+# one ``ngo.Ngo`` (``User.ngo``) and never to a hospital (``User.organization``
+# stays null), so every hospital table is fail-closed for them.
+ROLE_NGO_ADMIN = "ngo_admin"
+ROLE_NGO_COORDINATOR = "ngo_coordinator"
 # API-only backend: only the Django admin / Swagger use a browser login, and the
 # admin ships its own login view. Point LOGIN_URL at it for any login_required.
 LOGIN_URL = "admin:login"
@@ -384,6 +395,8 @@ CELERY_BEAT_SCHEDULE = {
     # Phase 5: a paired band silent for 4 hours tells her and the care team.
     # Every 15 minutes is ample for a 4-hour threshold.
     "check-device-offline": {"task": "monitoring.check_device_offline", "schedule": 15 * 60.0},
+    # Phase 10A: NGO coordinator tasks (offline bands, low battery, returns due).
+    "generate-ngo-tasks": {"task": "bands.generate_ngo_tasks", "schedule": 15 * 60.0},
     # Phase 6: expired unattached uploads and soft-deleted blobs past their grace.
     "cleanup-media": {"task": "media.cleanup", "schedule": 60 * 60.0},
     # Phase 8: the 24-hour appointment reminder (once per appointment) and the

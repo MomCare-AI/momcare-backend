@@ -153,3 +153,30 @@ class IsHospitalStaff(HasRole):
             settings.ROLE_NURSE,
         },
     )
+
+
+# ── NGO tenant (Phase 10A, decision D14) ─────────────────────────────────────
+
+NGO_ROLE_CODES = frozenset({settings.ROLE_NGO_ADMIN, settings.ROLE_NGO_COORDINATOR})
+
+
+class IsNgoMember(BasePermission):
+    """An NGO admin or coordinator who belongs to an NGO.
+
+    No superuser bypass, unlike ``HasRole``: a superuser has no NGO, and the
+    NGO portal is one NGO's own data -- there is nothing for a cross-tenant
+    account to see here (the platform console has its own NGO screens)."""
+
+    roles: frozenset[str] = NGO_ROLE_CODES
+
+    def has_permission(self, request, view) -> bool:
+        user = request.user
+        if not (user and user.is_authenticated):
+            return False
+        return user_role_code(user) in self.roles and getattr(user, "ngo_id", None) is not None
+
+
+class IsNgoAdmin(IsNgoMember):
+    """The NGO's administrator: members and service areas."""
+
+    roles = frozenset({settings.ROLE_NGO_ADMIN})

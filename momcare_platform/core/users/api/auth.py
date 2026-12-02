@@ -75,6 +75,17 @@ def _tenant_access_error(user) -> dict | None:
 
     org = user.organization
     if org is None:
+        # Phase 10A: an NGO user is gated by their NGO's review status the same
+        # way (only a verified NGO signs in; a suspension locks it out).
+        if getattr(user, "ngo_id", None):
+            from momcare_platform.core.ngo.access import access_error_for_ngo  # noqa: PLC0415
+            from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
+
+            # Read through the bypass: at sign-in no tenant variable is set yet,
+            # and this reads only the account's own NGO.
+            with bypass_rls():
+                ngo = Ngo.objects.filter(pk=user.ngo_id).first()
+            return access_error_for_ngo(ngo)
         return None
     return access_error_for_organization(org)
 

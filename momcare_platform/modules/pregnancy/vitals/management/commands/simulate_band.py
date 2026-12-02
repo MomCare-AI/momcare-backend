@@ -70,7 +70,9 @@ class Command(BaseCommand):
             serial_number=serial,
             defaults={"organization_id": patient.location.organization_id, "notes": "Simulated band"},
         )
-        if device.organization_id != patient.location.organization_id:
+        hospital_id = patient.location.organization_id
+        # An NGO band (Phase 10A) is simulated only once it is on her pregnancy.
+        if device.organization_id != hospital_id and device.wearer_organization_id != hospital_id:
             raise CommandError(f"Band {serial} belongs to another hospital.")
         current = devices.device_for_pregnancy(pregnancy)
         if current is not None and current.pk != device.pk:

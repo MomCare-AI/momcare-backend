@@ -200,6 +200,7 @@ class Command(BaseCommand):
 
         phase8 = self._seed_phase8(org, location, staff, patient, pregnancy, admin)
         phase9 = self._seed_phase9(org)
+        phase10a = self._seed_phase10a(org, patient, admin)
 
         return {
             "password": PASSWORD,
@@ -210,6 +211,8 @@ class Command(BaseCommand):
                 "care_manager": staff["care_manager"].user.email,
                 "platform_admin": platform.email,
                 "patient": patient_user.email,
+                "ngo_admin": phase10a.pop("_ngo_admin_email"),
+                "ngo_coordinator": phase10a.pop("_ngo_coordinator_email"),
             },
             "vars": {
                 "organization_id": str(org.id),
@@ -229,6 +232,7 @@ class Command(BaseCommand):
                 "presence_token": presence_token(family_email) if family_email else "",
                 **phase8,
                 **phase9,
+                **phase10a,
             },
         }
 
@@ -379,4 +383,162 @@ class Command(BaseCommand):
             "reject_hospital_id": str(reject.id),
             "governed_user_id": str(governed.id),
             **requests,
+        }
+
+    def _seed_phase10a(self, org, patient, admin) -> dict:
+        """Phase 10A (NGO portal): a verified NGO covering Punjab with an
+        ngo_admin and an ngo_coordinator login, four bands in stock and one
+        lent to the API Check Hospital and silent for a day (so a field task
+        exists), a pending band application from a woman not yet enrolled
+        anywhere, and two NGO applications for the console: one pending (to
+        review and approve) and one already under review (to reject)."""
+        import io  # noqa: PLC0415
+        from datetime import date  # noqa: PLC0415
+
+        from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: PLC0415
+        from PIL import Image  # noqa: PLC0415
+
+        from momcare_platform.core.geo.models import AdminArea  # noqa: PLC0415
+        from momcare_platform.core.ngo import services as ngo_services  # noqa: PLC0415
+        from momcare_platform.core.ngo.models import Ngo, NgoServiceArea  # noqa: PLC0415
+
+        band_services = __import__("momcare_platform.modules.pregnancy.bands.services", fromlist=["services"])
+        Device = apps.get_model("monitoring", "Device")
+        BandApplication = apps.get_model("bands", "BandApplication")
+        NgoTask = apps.get_model("bands", "NgoTask")
+
+        punjab = AdminArea.objects.get(code="PK-PB")
+        sindh = AdminArea.objects.get(code="PK-SD")
+
+        def png(name: str):
+            buffer = io.BytesIO()
+            Image.new("RGB", (160, 100), "white").save(buffer, format="PNG")
+            return SimpleUploadedFile(name, buffer.getvalue(), content_type="image/png")
+
+        def application(slug: str, name: str, status: str, with_optional: bool = False) -> Ngo:
+            found = Ngo.objects.filter(rep_email=f"rep-{slug}@{DOMAIN}").first()
+            if found is not None:
+                return found
+            documents = {
+                "registration_certificate": png("registration.png"),
+                "authorization_letter": png("authorisation.png"),
+            }
+            if with_optional:
+                documents["ntn_document"] = png("ntn.png")
+            ngo = ngo_services.submit_application(
+                {
+                    "name": name,
+                    "email": f"info-{slug}@{DOMAIN}",
+                    "phone": "0421234567",
+                    "website": "",
+                    "country_code": "PK",
+                    "country": "Pakistan",
+                    "admin1": punjab,
+                    "admin2": None,
+                    "address": "12 Mall Road, Lahore",
+                    "registration_authority": "Registrar of Societies",
+                    "registration_type": "Registered Society",
+                    "registration_number": f"RS-{slug.upper()}-2015",
+                    "registration_date": date(2015, 3, 1),
+                    "registration_expiry_date": None,
+                    "ntn": "",
+                    "rep_name": "Zara Ahmed",
+                    "rep_national_id": "35202-1234567-1",
+                    "rep_designation": "Director",
+                    "rep_email": f"rep-{slug}@{DOMAIN}",
+                    "rep_phone": "03001234567",
+                    "declaration_accepted_at": timezone.now(),
+                },
+                documents,
+                [{"country_code": "PK", "admin1": punjab, "admin2": None}],
+            )
+            if status != ngo.status:
+                Ngo.objects.filter(pk=ngo.pk).update(status=status)
+                ngo.refresh_from_db()
+            return ngo
+
+        review = application("review", "API Check Applicant NGO", Ngo.STATUS_PENDING, with_optional=True)
+        reject = application("rejectngo", "API Check Unverified NGO", Ngo.STATUS_UNDER_REVIEW)
+        documents = {d.doc_type: str(d.pk) for d in review.documents.all()}
+
+        # The verified NGO the portal folders run against.
+        ngo = application("bands", "API Check Bands NGO", Ngo.STATUS_VERIFIED)
+        ngo_admin = _user(f"ngo-admin@{DOMAIN}", settings.ROLE_NGO_ADMIN, None, first="Zara", last="Ahmed")
+        coordinator = _user(
+            f"ngo-coordinator@{DOMAIN}", settings.ROLE_NGO_COORDINATOR, None, first="Sana", last="Iqbal"
+        )
+        for member in (ngo_admin, coordinator):
+            member.ngo = ngo
+            member.save(update_fields=["ngo", "updated_at"])
+        if ngo.admin_user_id is None:
+            Ngo.objects.filter(pk=ngo.pk).update(admin_user=ngo_admin, verified_at=timezone.now())
+        NgoServiceArea.objects.get_or_create(
+            ngo=ngo, admin1=punjab, admin2=None, is_active=True, defaults={"country_code": "PK"}
+        )
+
+        if not Device.objects.filter(owner_ngo=ngo).exists():
+            band_services.add_bands(ngo, batch="2026-A", by=ngo_admin, quantity=5)
+        stock = list(Device.objects.filter(owner_ngo=ngo).order_by("serial_number"))
+        # The fifth band is lent to the API Check Hospital and silent for a
+        # day, so "generate tasks" has a band_offline task for the Tasks folder.
+        lent = stock[-1]
+        if lent.ngo_status == Device.NGO_IN_STOCK:
+            band_services.lend_to_hospital(lent, organization_id=org.pk, by=ngo_admin, subsidy_level="partial")
+            Device.objects.filter(pk=lent.pk).update(last_seen_at=timezone.now() - timedelta(days=1), battery_pct=40)
+            band_services.generate_tasks()
+        task = NgoTask.objects.filter(ngo=ngo).order_by("created_at").first()
+
+        applicant = _user(f"band-applicant@{DOMAIN}", settings.ROLE_PATIENT, None, first="Mariam", last="Bibi")
+        band_application = BandApplication.objects.filter(applicant_user=applicant, ngo=ngo).first()
+        if band_application is None:
+            band_application = band_services.submit_mother_application(
+                applicant,
+                ngo=ngo,
+                admin1=punjab,
+                admin2=None,
+                country_code="PK",
+                note="I live 30 km from the nearest clinic.",
+                consent=True,
+            )
+        # A second pending application (Reject Band Application) and a patient
+        # with no app account for the hospital's own application.
+        second = _user(f"band-applicant-2@{DOMAIN}", settings.ROLE_PATIENT, None, first="Rabia", last="Khan")
+        reject_application = BandApplication.objects.filter(applicant_user=second, ngo=ngo).first()
+        if reject_application is None:
+            reject_application = band_services.submit_mother_application(
+                second, ngo=ngo, admin1=punjab, admin2=None, country_code="PK", note="", consent=True
+            )
+        Patient = apps.get_model("patients", "Patient")
+        band_patient = Patient.objects.filter(organization=org, first_name="Hina", last_name="Bibi").first()
+        if band_patient is None:
+            band_patient = onboard_patient(
+                organization=org,
+                patient_data={
+                    "first_name": "Hina",
+                    "last_name": "Bibi",
+                    "date_of_birth": timezone.now().date() - timedelta(days=365 * 24),
+                },
+                pregnancy_data={"lmp": timezone.now().date() - timedelta(weeks=20)},
+            )
+        if band_patient.admin1_id is None:
+            band_patient.admin1 = punjab
+            band_patient.save(update_fields=["admin1", "updated_at"])
+        return {
+            "band_reject_application_id": str(reject_application.pk),
+            "band_patient_id": str(band_patient.pk),
+            "_ngo_admin_email": ngo_admin.email,
+            "_ngo_coordinator_email": coordinator.email,
+            "band_ngo_id": str(ngo.pk),
+            "ngo_review_id": str(review.pk),
+            "ngo_reject_id": str(reject.pk),
+            "ngo_document_id": documents.get("registration_certificate", ""),
+            "ngo_document_2_id": documents.get("authorization_letter", ""),
+            "ngo_optional_document_id": documents.get("ntn_document", ""),
+            "ngo_band_id": str(stock[0].pk),
+            "ngo_retire_band_id": str(stock[1].pk),
+            "band_application_id": str(band_application.pk),
+            "ngo_task_id": str(task.pk) if task else "",
+            "ngo_coordinator_id": str(coordinator.pk),
+            "punjab_admin1_id": str(punjab.pk),
+            "sindh_admin1_id": str(sindh.pk),
         }

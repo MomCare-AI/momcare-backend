@@ -1,9 +1,12 @@
 """Band lifecycle: pairing from her app, status pings, staff status changes,
 the "no data" check and coverage (Phase 5).
 
-Ownership (D18): a band has exactly one owner. Today that is always the
-hospital that registered it (``Device.organization``), which is also the RLS
-path. Phase 10A adds NGO-owned bands; the design doc records how.
+Ownership (D18): a band has exactly one owner -- the hospital that registered
+it (``Device.organization``) or, since Phase 10A, an NGO (``Device.owner_ngo``).
+An NGO band on loan to her is paired here like any other, once she is enrolled
+at a hospital (D18: the band sends data only after enrolment); her hospital
+then sees it through its pregnancy (the ``monitoring_device`` policy's wearer
+clause), and the NGO sees only its battery and last sync.
 """
 
 from __future__ import annotations
@@ -11,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.db.models.functions import Coalesce, TruncDate, TruncMonth
 from django.utils import timezone
 
@@ -50,6 +53,19 @@ UNVERIFIED_WARNING = (
 )
 
 
+def hospital_devices(queryset, organization_id):
+    """The bands a hospital works with: its own, NGO bands lent to it, and an
+    NGO band on one of its pregnancies (Phase 10A). The same three clauses as
+    the ``monitoring_device`` RLS policy, applied first in the application."""
+    if organization_id is None:
+        return queryset.none()
+    return queryset.filter(
+        Q(organization_id=organization_id)
+        | Q(loaned_organization_id=organization_id)
+        | Q(assigned_pregnancy__patient__location__organization_id=organization_id)
+    )
+
+
 def active_pregnancy_for(user, *, queryset) -> Pregnancy | None:
     """Her active pregnancy at her hospital (D18: enrolment required).
 
@@ -77,8 +93,16 @@ def device_for_pregnancy(pregnancy: Pregnancy) -> Device | None:
 
 
 def _event(device: Device, event_type: str, *, pregnancy=None, message="", detail=None, actor=None) -> DeviceEvent:
+    organization_id = device.organization_id
+    if organization_id is None:
+        # An NGO band: the event belongs to the hospital it is on (her
+        # pregnancy's), else the hospital it is lent to. Never the NGO's: these
+        # are her app's notices and her care team's history.
+        organization_id = (
+            pregnancy.patient.location.organization_id if pregnancy is not None else device.event_organization_id
+        )
     return DeviceEvent.objects.create(
-        organization_id=device.organization_id,
+        organization_id=organization_id,
         device=device,
         pregnancy=pregnancy,
         event_type=event_type,
@@ -102,9 +126,15 @@ def pair_device(*, pregnancy: Pregnancy, serial_number: str, actor) -> Device:
     organization_id = pregnancy.patient.location.organization_id
     device = (
         Device.objects.select_for_update()
-        .filter(organization_id=organization_id, serial_number__iexact=serial, is_active=True)
+        .filter(
+            Q(organization_id=organization_id) | Q(loaned_organization_id=organization_id),
+            serial_number__iexact=serial,
+            is_active=True,
+        )
         .first()
     )
+    if device is None:
+        device = _ngo_band_on_loan_to(pregnancy, serial)
     if device is None or not (
         device.assigned_pregnancy_id == pregnancy.id
         if device.status == Device.STATUS_ASSIGNED
@@ -123,6 +153,42 @@ def pair_device(*, pregnancy: Pregnancy, serial_number: str, actor) -> Device:
         device.paired_at = timezone.now()
         device.save(update_fields=["paired_at", "updated_at"])
         _event(device, DeviceEvent.TYPE_PAIRED, pregnancy=pregnancy, actor=actor)
+    return device
+
+
+def _ngo_band_on_loan_to(pregnancy: Pregnancy, serial: str) -> Device | None:
+    """An NGO band the NGO lent to *her* (an open loan to her account), out of
+    the box: still unassigned, so no hospital session can see it yet. Looked up
+    under the bypass by its serial *and* her own account, so it can never reach
+    another woman's band or one the NGO has not lent to her (Phase 10A)."""
+    from django.apps import apps  # noqa: PLC0415
+
+    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+
+    if pregnancy.patient.user_id is None:
+        return None
+    band_loan = apps.get_model("bands", "BandLoan")
+    with bypass_rls():
+        loan = (
+            band_loan.objects.select_related("device")
+            .filter(
+                device__serial_number__iexact=serial,
+                device__owner_ngo__isnull=False,
+                device__is_active=True,
+                device__ngo_status=Device.NGO_DEPLOYED,
+                borrower_user_id=pregnancy.patient.user_id,
+                returned_at__isnull=True,
+            )
+            .first()
+        )
+        if loan is None:
+            return None
+        device = Device.objects.select_for_update().get(pk=loan.device_id)
+        if device.status not in PAIRABLE_STATUSES:
+            return None
+        # Assigned under the same bypass: until it is on her pregnancy, her
+        # hospital's session cannot see (and so cannot update) the row.
+        assign_device(device=device, pregnancy=pregnancy)
     return device
 
 
@@ -198,6 +264,10 @@ def set_device_status(*, device: Device, status: str, actor, reason: str = "") -
     A worn band marked faulty/lost/returned comes off the pregnancy at once
     (its pairing ends with it); readings already stored are untouched.
     """
+    if device.owner_ngo_id is not None:
+        # The NGO runs an NGO band's lifecycle (Phase 10A); the hospital can
+        # still take it off a pregnancy (unassign), which ends her pairing.
+        raise MonitoringError("This band belongs to an NGO, which manages its status. Unassign it instead.")
     if status not in STAFF_SETTABLE_STATUSES:
         raise MonitoringError(
             f"status must be one of {list(STAFF_SETTABLE_STATUSES)}. Assign a band through the pregnancy.",
@@ -327,7 +397,7 @@ def device_timezone(device: Device):
 
     if device.assigned_pregnancy is not None:
         return device.assigned_pregnancy.patient.location.timezone
-    location = Location.objects.filter(organization_id=device.organization_id).order_by("created_at").first()
+    location = Location.objects.filter(organization_id=device.event_organization_id).order_by("created_at").first()
     if location is not None:
         return location.timezone
     return timezone.get_default_timezone()

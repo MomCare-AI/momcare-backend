@@ -97,6 +97,17 @@ class User(UUIDPrimaryKeyModel, AbstractBaseUser, PermissionsMixin, AddressMixin
         related_name="users",
     )
 
+    # Phase 10A: the NGO an NGO admin/coordinator belongs to. Mutually
+    # exclusive with ``organization`` (an NGO user never belongs to a
+    # hospital), which keeps every hospital table fail-closed for them.
+    ngo = models.ForeignKey(
+        "ngo.Ngo",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="members",
+    )
+
     # Authorization
     role = models.ForeignKey(
         "users.Role",
@@ -133,6 +144,11 @@ class User(UUIDPrimaryKeyModel, AbstractBaseUser, PermissionsMixin, AddressMixin
             # Case-insensitive uniqueness at the DB layer (guards direct ORM writes
             # that bypass the manager's normalization).
             models.UniqueConstraint(Lower("email"), name="user_email_ci_unique"),
+            # Phase 10A: one tenant per account -- a hospital or an NGO, never both.
+            models.CheckConstraint(
+                condition=models.Q(organization__isnull=True) | models.Q(ngo__isnull=True),
+                name="user_one_tenant_only",
+            ),
         ]
         indexes = [models.Index(fields=["last_name"])]
 

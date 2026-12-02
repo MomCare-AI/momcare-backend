@@ -190,3 +190,44 @@ class LocationScopedQuerysetMixin(OrganizationScopedQuerysetMixin):
         if user_role_code(user) in LOCATION_SCOPED_ROLE_CODES:
             return queryset.filter(**{f"{self.location_lookup}__in": user_location_ids(user)})
         return queryset.none()
+
+
+# ---------------------------------------------------------------------------
+# NGO scoping (Phase 10A) -- the NGO tenant's own first layer. An NGO is not a
+# hospital: its users have ``User.ngo`` set and ``User.organization`` null, and
+# its rows carry an ``ngo`` column (``Device.owner_ngo`` for bands). Postgres
+# RLS on ``app.current_ngo_id`` (set from the token's ``ngo_id`` claim by
+# ``TenantAwareJWTAuthentication``) is the second, independent layer.
+# ---------------------------------------------------------------------------
+
+
+def user_ngo_id(user):
+    if not (user and user.is_authenticated):
+        return None
+    return getattr(user, "ngo_id", None)
+
+
+class NgoScopedQuerysetMixin:
+    """Filter a queryset to the requesting user's NGO; nobody else sees rows.
+
+    Unlike ``OrganizationScopedQuerysetMixin`` there is no unrestricted branch:
+    platform admins review NGOs through the console (its own bypass path), so
+    an account without an NGO gets an empty queryset, never every NGO's rows.
+    Lookups are scoped first and then fetched, so another NGO's id is a 404.
+    """
+
+    ngo_lookup = "ngo"
+
+    if TYPE_CHECKING:
+        request: Request
+
+    def dispatch(self, request, *args, **kwargs):
+        # SET LOCAL needs an open transaction; see OrganizationScopedQuerysetMixin.
+        with transaction.atomic():
+            return super().dispatch(request, *args, **kwargs)  # type: ignore[misc]
+
+    def scope_to_ngo(self, queryset):
+        ngo_id = user_ngo_id(self.request.user)
+        if ngo_id is None:
+            return queryset.none()
+        return queryset.filter(**{self.ngo_lookup: ngo_id})

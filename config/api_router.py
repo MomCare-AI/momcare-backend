@@ -39,6 +39,24 @@ from momcare_platform.core.monitoring.api.views import (
     StatusLabelDetailView,
     StatusLabelListCreateView,
 )
+from momcare_platform.core.ngo.api.console_views import (
+    NgoDecisionView,
+    NgoDetailView,
+    NgoDocumentDecisionView,
+    NgoDocumentFileLinkView,
+    NgoInfoRequestView,
+    NgoListView,
+)
+from momcare_platform.core.ngo.api.views import (
+    MemberActionView,
+    MemberDetailView,
+    MemberListView,
+    NgoApplicationView,
+    NgoDirectoryView,
+    NgoProfileView,
+    ServiceAreaDetailView,
+    ServiceAreaListView,
+)
 from momcare_platform.core.notifications.api.views import (
     MyNotificationListView,
     MyNotificationMarkAllReadView,
@@ -191,6 +209,21 @@ from momcare_platform.modules.pregnancy.appointments.api.views import (
 # after alerts/monitoring moved out of core (see CLAUDE.md's "structural
 # divergence" section and the `project wiring must not hard-import modules`
 # entry in pyproject.toml, updated the same day this moved).
+from momcare_platform.modules.pregnancy.bands.api.views import (
+    HospitalBandApplicationView,
+    MyBandApplicationView,
+    NgoApplicationActionView,
+    NgoApplicationDetailView,
+    NgoApplicationListView,
+    NgoBandActionView,
+    NgoBandDetailView,
+    NgoBandListView,
+    NgoDashboardView,
+    NgoHospitalPickerView,
+    NgoTaskCompleteView,
+    NgoTaskDetailView,
+    NgoTaskListView,
+)
 from momcare_platform.modules.pregnancy.care_plans.api.views import (
     AdjustmentCreateView,
     AdjustmentDetailView,
@@ -849,7 +882,7 @@ core_urlpatterns = [
     # services (organization/review.py, platform_admin/services.py).
     re_path(r"^platform-admin/overview/?$", OverviewView.as_view(), name="platform-admin-overview"),
     re_path(r"^platform-admin/applications/?$", ApplicationListView.as_view(), name="platform-admin-applications"),
-    # Phase 10A adds platform-admin/ngos/... (NGO applications are their own
+    # Phase 10A: platform-admin/ngos/... lives in ngo_urlpatterns below (NGO applications are their own
     # model) and merges them into applications/ above.
     re_path(r"^platform-admin/hospitals/?$", HospitalListView.as_view(), name="platform-admin-hospitals"),
     re_path(
@@ -1233,4 +1266,106 @@ clinical_workflow_urlpatterns = [
     re_path(r"^my-home/?$", MyHomeView.as_view(), name="my-home"),
 ]
 
-urlpatterns = router.urls + auth_urlpatterns + core_urlpatterns + document_urlpatterns + clinical_workflow_urlpatterns
+# Phase 10A: the NGO portal, its public application, the console's NGO review,
+# her "Apply for a Band", and a hospital applying for a patient.
+_ID = r"[0-9a-f-]{36}"
+ngo_urlpatterns = [
+    # Public (no sign-in): the multipart application form.
+    re_path(r"^ngo-applications/?$", NgoApplicationView.as_view(), name="ngo-applications"),
+    # Her app: NGOs running a band programme in her area, and her applications.
+    re_path(r"^ngos/?$", NgoDirectoryView.as_view(), name="ngo-directory"),
+    re_path(r"^my-band-applications/?$", MyBandApplicationView.as_view(), name="my-band-applications"),
+    # The hospital: apply for one of its patients.
+    re_path(r"^band-applications/?$", HospitalBandApplicationView.as_view(), name="hospital-band-applications"),
+    # Platform Admin -- NGO Applications.
+    re_path(r"^platform-admin/ngos/?$", NgoListView.as_view(), name="platform-admin-ngos"),
+    re_path(rf"^platform-admin/ngos/(?P<ngo_id>{_ID})/?$", NgoDetailView.as_view(), name="platform-admin-ngo-detail"),
+    *[
+        re_path(
+            rf"^platform-admin/ngos/(?P<ngo_id>{_ID})/{slug}/?$",
+            NgoDecisionView.as_view(decision_action=action),
+            name=f"platform-admin-ngo-{slug}",
+        )
+        for slug, action in (
+            ("start-review", "start_review"),
+            ("approve", "approve"),
+            ("reject", "reject"),
+            ("suspend", "suspend"),
+            ("reactivate", "reactivate"),
+        )
+    ],
+    re_path(
+        rf"^platform-admin/ngos/(?P<ngo_id>{_ID})/request-info/?$",
+        NgoInfoRequestView.as_view(),
+        name="platform-admin-ngo-request-info",
+    ),
+    re_path(
+        rf"^platform-admin/ngos/(?P<ngo_id>{_ID})/documents/(?P<document_id>{_ID})/verify/?$",
+        NgoDocumentDecisionView.as_view(verify=True),
+        name="platform-admin-ngo-document-verify",
+    ),
+    re_path(
+        rf"^platform-admin/ngos/(?P<ngo_id>{_ID})/documents/(?P<document_id>{_ID})/reject/?$",
+        NgoDocumentDecisionView.as_view(verify=False),
+        name="platform-admin-ngo-document-reject",
+    ),
+    re_path(
+        rf"^platform-admin/ngos/(?P<ngo_id>{_ID})/documents/(?P<document_id>{_ID})/file-link/?$",
+        NgoDocumentFileLinkView.as_view(),
+        name="platform-admin-ngo-document-file-link",
+    ),
+    # The NGO portal (ngo_admin / ngo_coordinator).
+    re_path(r"^ngo/profile/?$", NgoProfileView.as_view(), name="ngo-profile"),
+    re_path(r"^ngo/dashboard/?$", NgoDashboardView.as_view(), name="ngo-dashboard"),
+    re_path(r"^ngo/members/?$", MemberListView.as_view(), name="ngo-members"),
+    re_path(rf"^ngo/members/(?P<member_id>{_ID})/?$", MemberDetailView.as_view(), name="ngo-member-detail"),
+    *[
+        re_path(
+            rf"^ngo/members/(?P<member_id>{_ID})/{action}/?$",
+            MemberActionView.as_view(member_action=action),
+            name=f"ngo-member-{action}",
+        )
+        for action in ("resend-invite", "deactivate", "reactivate")
+    ],
+    re_path(r"^ngo/service-areas/?$", ServiceAreaListView.as_view(), name="ngo-service-areas"),
+    re_path(
+        rf"^ngo/service-areas/(?P<area_id>{_ID})/?$", ServiceAreaDetailView.as_view(), name="ngo-service-area-detail"
+    ),
+    re_path(r"^ngo/hospitals/?$", NgoHospitalPickerView.as_view(), name="ngo-hospitals"),
+    re_path(r"^ngo/bands/?$", NgoBandListView.as_view(), name="ngo-bands"),
+    re_path(rf"^ngo/bands/(?P<band_id>{_ID})/?$", NgoBandDetailView.as_view(), name="ngo-band-detail"),
+    *[
+        re_path(
+            rf"^ngo/bands/(?P<band_id>{_ID})/{action}/?$",
+            NgoBandActionView.as_view(band_action=action),
+            name=f"ngo-band-{action}",
+        )
+        for action in ("lend", "recall", "return", "restock", "retire")
+    ],
+    re_path(r"^ngo/band-applications/?$", NgoApplicationListView.as_view(), name="ngo-band-applications"),
+    re_path(
+        rf"^ngo/band-applications/(?P<application_id>{_ID})/?$",
+        NgoApplicationDetailView.as_view(),
+        name="ngo-band-application-detail",
+    ),
+    *[
+        re_path(
+            rf"^ngo/band-applications/(?P<application_id>{_ID})/{action}/?$",
+            NgoApplicationActionView.as_view(application_action=action),
+            name=f"ngo-band-application-{action}",
+        )
+        for action in ("approve", "reject", "allocate")
+    ],
+    re_path(r"^ngo/tasks/?$", NgoTaskListView.as_view(), name="ngo-tasks"),
+    re_path(rf"^ngo/tasks/(?P<task_id>{_ID})/?$", NgoTaskDetailView.as_view(), name="ngo-task-detail"),
+    re_path(rf"^ngo/tasks/(?P<task_id>{_ID})/complete/?$", NgoTaskCompleteView.as_view(), name="ngo-task-complete"),
+]
+
+urlpatterns = (
+    router.urls
+    + auth_urlpatterns
+    + core_urlpatterns
+    + document_urlpatterns
+    + clinical_workflow_urlpatterns
+    + ngo_urlpatterns
+)

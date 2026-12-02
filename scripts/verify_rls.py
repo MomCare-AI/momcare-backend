@@ -488,6 +488,89 @@ def main() -> int:
                 totp_owner = User.objects.create_user(email="totp@rls-verify.test", password=PASSWORD)
                 TOTPDevice.objects.create(user=totp_owner, secret="JBSWY3DPEHPK3PXP")
                 MFARecoveryCode.objects.create(user=totp_owner, code_hash="0" * 64)
+
+                # Phase 10A: two NGOs, each with one row in every NGO table and
+                # one NGO-owned band; NGO A's band is lent to hospital A.
+                from momcare_platform.core.geo.models import AdminArea  # noqa: PLC0415
+                from momcare_platform.core.ngo.models import (  # noqa: PLC0415
+                    Ngo,
+                    NgoDocument,
+                    NgoInfoRequest,
+                    NgoServiceArea,
+                )
+                from momcare_platform.modules.pregnancy.bands.models import (  # noqa: PLC0415
+                    BandApplication,
+                    BandEvent,
+                    BandLoan,
+                    NgoTask,
+                )
+
+                province = AdminArea.objects.filter(country_id="PK", level=1).first()
+
+                def make_ngo(tag: str):
+                    ngo = Ngo.objects.create(
+                        name=f"Verify NGO {tag}",
+                        email=f"ngo-{tag}@rls-verify.test",
+                        phone="0421234567",
+                        admin1=province,
+                        address="1 Road",
+                        registration_authority="Other",
+                        registration_type="Other",
+                        registration_number=f"V-{tag}",
+                        registration_date=datetime.date(2015, 1, 1),
+                        rep_name="Rep",
+                        rep_national_id="35202-1234567-1",
+                        rep_designation="Director",
+                        rep_email=f"rep-{tag}@rls-verify.test",
+                        rep_phone="03001234567",
+                        status="verified",
+                        band_code=f"V{tag}{SCRATCH_DB[-4:]}",
+                    )
+                    member = User.objects.create_user(
+                        email=f"member-{tag}@rls-verify.test", password=PASSWORD, ngo=ngo
+                    )
+                    asset = MediaAsset.objects.create(
+                        category="ngo_document",
+                        purpose="record",
+                        file="documents/verify-ngo.png",
+                        mime_type="image/png",
+                        size_bytes=1,
+                        sha256="0" * 64,
+                    )
+                    NgoDocument.objects.create(ngo=ngo, doc_type="registration_certificate", asset=asset)
+                    NgoInfoRequest.objects.create(ngo=ngo, message="x")
+                    NgoServiceArea.objects.create(ngo=ngo, country_code="PK", admin1=province)
+                    band = Device.objects.create(
+                        owner_ngo=ngo, serial_number=f"VERIFY-NGO-{tag}-{SCRATCH_DB[-4:]}", ngo_status="in_stock"
+                    )
+                    BandEvent.objects.create(ngo=ngo, device=band, event_type="added")
+                    application = BandApplication.objects.create(
+                        ngo=ngo,
+                        source="mother_app",
+                        applicant_user=unenrolled,
+                        applicant_name="Verify Mother",
+                        country_code="PK",
+                        admin1=province,
+                    )
+                    BandLoan.objects.create(
+                        ngo=ngo,
+                        device=band,
+                        application=application,
+                        borrower_kind="hospital",
+                        borrower_organization_id=ours,
+                    )
+                    NgoTask.objects.create(
+                        ngo=ngo,
+                        task_type="band_offline",
+                        device=band,
+                        title="x",
+                        due_at=datetime.datetime.now(datetime.UTC),
+                    )
+                    return ngo.id, band, member
+
+                ngo_a, ngo_band_a, _member_a = make_ngo("A")
+                ngo_b, _ngo_band_b, _member_b = make_ngo("B")
+                Device.objects.filter(pk=ngo_band_a.pk).update(loaned_organization_id=ours)
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -522,7 +605,8 @@ def main() -> int:
                         "patients_patientconsentevent",
                         "monitoring_databound",
                         "monitoring_databoundchange",
-                        "monitoring_device",
+                        # monitoring_device: checked on its own below (Phase 10A
+                        # lends hospital A an NGO band, so it sees two rows).
                         "monitoring_deviceevent",
                         # Phase 6: the hospital-less ID upload is in neither count.
                         "media_mediaasset",
@@ -704,6 +788,82 @@ def main() -> int:
                             refused = True
                         conn.rollback()
                         check(f"{table}: append-only, an UPDATE is refused even through the bypass", refused)
+
+                # Phase 10A: the NGO tenant on its own variable, app.current_ngo_id.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+                    ngo_tables = [
+                        "ngo_ngo",
+                        "ngo_ngodocument",
+                        "ngo_ngoinforequest",
+                        "ngo_ngoservicearea",
+                        "bands_bandapplication",
+                        "bands_bandloan",
+                        "bands_bandevent",
+                        "bands_ngotask",
+                    ]
+                    for table in ngo_tables:
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT count(*) FROM " + table)
+                        unscoped = cur.fetchone()[0]
+                        cur.execute("SELECT set_config('app.current_ngo_id', %s, true)", [str(ngo_a)])
+                        cur.execute("SELECT count(*) FROM " + table)
+                        scoped = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(ours)])
+                        cur.execute("SELECT count(*) FROM " + table)
+                        as_hospital = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        check(
+                            f"{table}: unscoped 0, NGO A sees only its own 1, a hospital session 0",
+                            (unscoped, scoped, as_hospital) == (0, 1, 0),
+                        )
+                    # The hard data rule: an NGO session reads zero rows of every
+                    # hospital-only table (every policy on app.current_org_id).
+                    cur.execute(
+                        "SELECT DISTINCT tablename FROM pg_policies WHERE schemaname = 'public' "
+                        "AND qual LIKE '%current_org_id%' AND qual NOT LIKE '%current_ngo_id%' "
+                        "AND tablename <> 'ai_aisummarytemplate'"
+                    )
+                    hospital_tables = [row[0] for row in cur.fetchall()]
+                    leaked = []
+                    for table in hospital_tables:
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT set_config('app.current_ngo_id', %s, true)", [str(ngo_a)])
+                        cur.execute("SELECT count(*) FROM " + table)
+                        if cur.fetchone()[0]:
+                            leaked.append(table)
+                        cur.execute("COMMIT")
+                    check(
+                        f"an NGO session reads zero rows of all {len(hospital_tables)} hospital tables",
+                        leaked == [] and "patients_patient" in hospital_tables,
+                    )
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.current_ngo_id', %s, true)", [str(ngo_a)])
+                    cur.execute("SELECT count(*) FROM monitoring_device")
+                    ngo_bands = cur.fetchone()[0]
+                    cur.execute("SELECT count(*) FROM users_user")
+                    ngo_users = cur.fetchone()[0]
+                    cur.execute("COMMIT")
+                    check("monitoring_device: NGO A sees exactly its own band", ngo_bands == 1)
+                    check("users_user: NGO A sees exactly its own member", ngo_users == 1)
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(ours)])
+                    cur.execute("SELECT count(*) FROM monitoring_device WHERE owner_ngo_id IS NOT NULL")
+                    lent_to_us = cur.fetchone()[0]
+                    cur.execute("COMMIT")
+                    check("monitoring_device: hospital A sees the one NGO band lent to it", lent_to_us == 1)
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT count(*) FROM monitoring_device")
+                    unscoped_devices = cur.fetchone()[0]
+                    cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(ours)])
+                    cur.execute("SELECT count(*) FROM monitoring_device WHERE owner_ngo_id IS NULL")
+                    own_devices = cur.fetchone()[0]
+                    cur.execute("COMMIT")
+                    check(
+                        "monitoring_device: unscoped sees 0, hospital A sees only its own hospital band",
+                        (unscoped_devices, own_devices) == (0, 1),
+                    )
 
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
                     cur.execute("BEGIN")

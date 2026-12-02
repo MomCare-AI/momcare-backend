@@ -55,6 +55,9 @@ STAFF_ME_KEYS = {
     # Phase 4: her (or his) language preference, en/ur -- one key added on
     # purpose for every role; nothing patient-specific.
     "language",
+    # Phase 10A: which frontend the account belongs in (one login screen
+    # routes by it) -- one routing key added on purpose for every role.
+    "portal",
 }
 
 

@@ -60,7 +60,6 @@ from momcare_platform.core.users.models import AuthSession, TOTPDevice, User
 HOSPITAL_NOT_FOUND = {"detail": "Hospital not found."}
 REQUEST_NOT_FOUND = {"detail": "Deactivation request not found."}
 USER_NOT_FOUND = {"detail": "Account not found."}
-NGO_NOTE = "NGOs join the console in Phase 10A; until then NGO figures are null."
 
 
 def as_uuid(value) -> uuid.UUID | None:
@@ -215,29 +214,58 @@ class ApplicationListView(PlatformConsoleView):
     """``GET /api/platform-admin/applications/`` -- the unified inbox the
     frontend's Applications page reads: one row shape for every kind of
     organisation. ``?type=all|hospital|ngo``, ``?group=pending|approved|
-    rejected|suspended``, ``?search=``.
+    rejected|suspended``, ``?search=``, ``?ordering=`` (``submitted_at``,
+    ``name``, ``reviewed_at``; ``-`` for descending; newest first by default).
 
-    The hook for Phase 10A: NGO applications are their own model (contract
-    section 3) and will be merged into these rows there. Until then
-    ``type=ngo`` returns an empty page."""
-
-    ordering_fields = ("name", "created_at", "reviewed_at")
-    ordering = ("-created_at",)
+    Phase 10A merged NGO applications in (their own model): an NGO that is
+    pending *or* under review is in the ``pending`` group, a verified one in
+    ``approved``, as the frontend's ``NGO_GROUP`` maps them. Two tables, so the
+    rows are merged and sorted here before paging (an inbox, not a feed)."""
 
     def get(self, request):
-        kind = (request.query_params.get("type") or "all").strip().lower()
-        queryset = _hospitals()
-        if kind == "ngo":
-            queryset = queryset.none()
-        group = (request.query_params.get("group") or "").strip()
-        if group in dict(Organization.STATUS_CHOICES):
-            queryset = queryset.filter(status=group)
-        search = (request.query_params.get("search") or "").strip()
-        if search:
-            queryset = _filter_hospitals(queryset, {"search": search})
+        from momcare_platform.core.ngo.api.console_views import filter_ngos  # noqa: PLC0415
+        from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
+
+        params = request.query_params
+        kind = (params.get("type") or "all").strip().lower()
+        group = (params.get("group") or "").strip()
+        search = (params.get("search") or "").strip()
+        rows: list[dict] = []
+        if kind in ("all", "hospital"):
+            queryset = _hospitals()
+            if group in dict(Organization.STATUS_CHOICES):
+                queryset = queryset.filter(status=group)
+            if search:
+                queryset = _filter_hospitals(queryset, {"search": search})
+            rows += [application_row(org) for org in queryset]
+        if kind in ("all", "ngo"):
+            ngos = Ngo.objects.select_related("admin1", "admin2")
+            if group in NGO_GROUP_STATUSES:
+                ngos = ngos.filter(status__in=NGO_GROUP_STATUSES[group])
+            if search:
+                ngos = filter_ngos(ngos, {"search": search})
+            rows += [ngo_application_row(ngo) for ngo in ngos]
+        ordering = (params.get("ordering") or "-submitted_at").strip()
+        key = ordering.lstrip("-")
+        if key not in ("submitted_at", "name", "reviewed_at"):
+            key, ordering = "submitted_at", "-submitted_at"
+        far_past = datetime(1970, 1, 1, tzinfo=UTC)
+        rows.sort(
+            key=lambda r: (r[key] or far_past) if key != "name" else r["name"].lower(),
+            reverse=ordering.startswith("-"),
+        )
         paginator = DefaultPagination()
-        page = paginator.paginate_queryset(self.order(queryset), request, view=self)
-        return paginator.get_paginated_response([application_row(org) for org in page])
+        page = paginator.paginate_queryset(rows, request, view=self)
+        return paginator.get_paginated_response(page)
+
+
+# The frontend's NGO_GROUP: inbox group -> NGO statuses.
+NGO_GROUP_STATUSES = {
+    "pending": ("pending", "under_review"),
+    "approved": ("verified",),
+    "rejected": ("rejected",),
+    "suspended": ("suspended",),
+}
 
 
 def application_row(org: Organization) -> dict:
@@ -254,6 +282,24 @@ def application_row(org: Organization) -> dict:
         "status": org.status,
         "status_label": org.get_status_display(),
         "group": org.status,
+    }
+
+
+def ngo_application_row(ngo) -> dict:
+    location = ", ".join(a.name for a in (ngo.admin2, ngo.admin1) if a is not None)
+    group = next(g for g, statuses in NGO_GROUP_STATUSES.items() if ngo.status in statuses)
+    return {
+        "key": f"ngo:{ngo.pk}",
+        "type": "ngo",
+        "id": str(ngo.pk),
+        "name": ngo.name,
+        "location": location,
+        "identifier": ngo.registration_number,
+        "submitted_at": ngo.created_at,
+        "reviewed_at": ngo.reviewed_at,
+        "status": ngo.status,
+        "status_label": ngo.get_status_display(),
+        "group": group,
     }
 
 
@@ -439,7 +485,8 @@ class OverviewView(PlatformConsoleView):
     "Today" is the UTC day (the platform spans time zones; one fixed boundary
     keeps the figure comparable day to day). ``readings_today`` counts readings
     received since 00:00 UTC; ``alerts_today`` alerts raised since then.
-    NGO figures are null until Phase 10A."""
+    ``ngos`` counts NGO applications by status (Phase 10A); ``pending_applications``
+    stays hospitals only, ``pending_ngo_applications`` is pending + under review."""
 
     def get(self, request):
         now = timezone.now()
@@ -475,6 +522,15 @@ class OverviewView(PlatformConsoleView):
             )
             cursor = (cursor + timedelta(days=32)).replace(day=1)
 
+        from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
+
+        ngo_by_status = dict(Ngo.objects.values_list("status").annotate(n=Count("pk")).order_by())
+        ngo_counts = {code: ngo_by_status.get(code, 0) for code, _ in Ngo.STATUS_CHOICES}
+        ngo_counts["total"] = sum(ngo_by_status.values())
+        recent = [application_row(org) for org in _hospitals().order_by("-created_at", "-id")[:5]]
+        recent += [ngo_application_row(n) for n in Ngo.objects.select_related("admin1", "admin2")[:5]]
+        recent.sort(key=lambda r: r["submitted_at"], reverse=True)
+
         vital_reading = apps.get_model("monitoring", "VitalReading")
         alert = apps.get_model("alerts", "Alert")
         users = User.objects.all()
@@ -487,8 +543,8 @@ class OverviewView(PlatformConsoleView):
             "pending_deactivation_requests": OrganizationDeactivationRequest.objects.filter(
                 status=OrganizationDeactivationRequest.STATUS_PENDING
             ).count(),
-            "ngos": None,
-            "ngos_note": NGO_NOTE,
+            "ngos": ngo_counts,
+            "pending_ngo_applications": ngo_counts["pending"] + ngo_counts["under_review"],
             "growth": growth,
             "activity": {
                 "active_patients": Patient.objects.filter(is_active=True).count(),
@@ -501,7 +557,7 @@ class OverviewView(PlatformConsoleView):
                 "active": users.filter(is_active=True).count(),
                 "active_by_role": {code or "none": n for code, n in role_counts.items()},
             },
-            "recent_applications": [application_row(org) for org in _hospitals().order_by("-created_at", "-id")[:5]],
+            "recent_applications": recent[:5],
             "recent_activity": ActivitySerializer(
                 PlatformAuditLog.objects.select_related("actor", "organization").order_by("-created_at", "-id")[:5],
                 many=True,

@@ -314,7 +314,8 @@ def test_overview_counts_hospitals_by_status_and_growth(client, root, make_hospi
     assert body["hospitals"]["rejected"] == 1
     assert body["hospitals"]["total"] == 3
     assert body["pending_applications"] == 1
-    assert body["ngos"] is None
+    # Phase 10A: NGO applications by status (none in this test).
+    assert body["ngos"]["total"] == 0
     assert len(body["growth"]) == 12
     assert body["growth"][-1]["month"] == timezone.now().strftime("%Y-%m")
     assert body["growth"][-1]["hospitals_registered"] == 3

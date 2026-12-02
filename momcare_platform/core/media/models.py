@@ -58,12 +58,17 @@ class MediaAsset(UUIDPrimaryKeyModel, TimeStampedModel):
     # Phase 9: a hospital's licence scan, the evidence a platform admin checks
     # before approving it. Hospital-owned, never on a patient record.
     CATEGORY_HOSPITAL_LICENCE = "hospital_licence"
+    # Phase 10A: a document of an NGO's application (registration certificate,
+    # authorisation letter...). No hospital and no owner, so only the platform
+    # admin's bypass path ever reaches it.
+    CATEGORY_NGO_DOCUMENT = "ngo_document"
     CATEGORY_CHOICES = [
         (CATEGORY_ID_DOCUMENT, "Identity document"),
         (CATEGORY_PREGNANCY_RECORD, "Previous pregnancy record"),
         (CATEGORY_LAB_REPORT, "Lab report"),
         (CATEGORY_OTHER, "Other document"),
         (CATEGORY_HOSPITAL_LICENCE, "Hospital licence"),
+        (CATEGORY_NGO_DOCUMENT, "NGO application document"),
     ]
 
     # Why it was uploaded, which decides its lifecycle.

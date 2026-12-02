@@ -26,6 +26,7 @@ from momcare_platform.modules.pregnancy.vitals.api.serializers import (
     VitalReadingCreateSerializer,
     VitalReadingSerializer,
 )
+from momcare_platform.modules.pregnancy.vitals.devices import hospital_devices
 from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment, VitalReading
 from momcare_platform.modules.pregnancy.vitals.services import (
     MonitoringError,
@@ -428,8 +429,10 @@ class DeviceListCreateView(MonitoringView):
         org, error = self.hospital_or_error(request)
         if error:
             return error
+        # Its own bands, plus NGO bands lent to it or worn by its patients
+        # (Phase 10A) -- the same clauses as the table's RLS policy.
         devices = (
-            self.scope_to_organization(Device.objects.all())
+            hospital_devices(Device.objects.all(), org.pk)
             .select_related("assigned_pregnancy__patient")
             .order_by("serial_number")
         )
@@ -462,10 +465,11 @@ class DeviceAssignView(MonitoringView):
         serializer = DeviceAssignSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        device = Device.objects.filter(
-            organization=request.user.organization,
-            pk=serializer.validated_data["device_id"],
-        ).first()
+        device = (
+            hospital_devices(Device.objects.all(), request.user.organization_id)
+            .filter(pk=serializer.validated_data["device_id"])
+            .first()
+        )
         if device is None:
             return Response({"detail": "Device not found."}, status=status.HTTP_404_NOT_FOUND)
 

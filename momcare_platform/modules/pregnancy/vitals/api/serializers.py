@@ -241,12 +241,16 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     is_verified = serializers.BooleanField(read_only=True)
     is_paired = serializers.BooleanField(read_only=True)
     connection_status_display = serializers.CharField(source="get_connection_status_display", read_only=True)
+    # Phase 10A: an NGO's band (lent to this hospital or worn by its patient).
+    # The hospital cannot change its status; the NGO manages it.
+    is_ngo_owned = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Device
         fields = [
             "id",
             "serial_number",
+            "is_ngo_owned",
             "status",
             "status_display",
             "acquisition",

@@ -54,6 +54,10 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TYPE_APPOINTMENT_RESCHEDULED = "appointment_rescheduled"
     TYPE_APPOINTMENT_CANCELLED = "appointment_cancelled"
     TYPE_INSTRUCTION_RECEIVED = "instruction_received"
+    # Phase 10A: her NGO band application was decided / a band allocated, or
+    # the NGO asked for its band back.
+    TYPE_BAND_APPLICATION_UPDATED = "band_application_updated"
+    TYPE_BAND_RECALL_REQUESTED = "band_recall_requested"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -75,6 +79,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_APPOINTMENT_RESCHEDULED, "Appointment rescheduled"),
         (TYPE_APPOINTMENT_CANCELLED, "Appointment cancelled"),
         (TYPE_INSTRUCTION_RECEIVED, "New instruction from your care team"),
+        (TYPE_BAND_APPLICATION_UPDATED, "Band application updated"),
+        (TYPE_BAND_RECALL_REQUESTED, "NGO asked for its band back"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -90,6 +96,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_SYMPTOM_REPORT = "symptom_report"
     TARGET_INSTRUCTION = "instruction"
     TARGET_PREGNANCY = "pregnancy"
+    TARGET_BAND_APPLICATION = "band_application"
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -103,6 +110,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_SYMPTOM_REPORT, "Symptom report"),
         (TARGET_INSTRUCTION, "Instruction"),
         (TARGET_PREGNANCY, "Pregnancy"),
+        (TARGET_BAND_APPLICATION, "Band application"),
     ]
 
     organization = models.ForeignKey(

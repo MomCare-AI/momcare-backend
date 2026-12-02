@@ -32,7 +32,16 @@ def assign_device(*, device: Device, pregnancy, acquisition: str = "") -> Device
     """
     if device.status == Device.STATUS_ASSIGNED and device.assigned_pregnancy_id != pregnancy.id:
         raise MonitoringError("This device is already assigned to another patient.")
-    if device.organization_id != pregnancy.patient.location.organization_id:
+    hospital_id = pregnancy.patient.location.organization_id
+    if device.owner_ngo_id is not None:
+        # Phase 10A: an NGO band goes on a pregnancy only at the hospital it
+        # is lent to, or on the mother it is lent to (her open loan; checked
+        # by the caller, devices._ngo_band_on_loan_to).
+        if device.ngo_status != Device.NGO_DEPLOYED:
+            raise MonitoringError("This NGO band is not on loan.")
+        if device.loaned_organization_id not in (None, hospital_id):
+            raise MonitoringError("This device belongs to a different hospital.")
+    elif device.organization_id != hospital_id:
         # Belt and braces: the API scopes the queryset, but a device crossing
         # hospitals would attach one hospital's readings to another's patient.
         raise MonitoringError("This device belongs to a different hospital.")

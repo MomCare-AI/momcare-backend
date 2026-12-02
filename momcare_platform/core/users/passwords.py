@@ -26,8 +26,16 @@ def send_reset_link(user) -> EmailOutcome:
     app_url = (
         mobile_app_link("reset-password", uid=uid, token=token) if user.role_code == settings.ROLE_PATIENT else None
     )
-    return send_password_reset(
-        user,
-        f"{settings.FRONTEND_URL.rstrip('/')}/reset-password/{uid}/{token}",
-        app_url=app_url,
-    )
+    return send_password_reset(user, reset_page_url(user, uid, token), app_url=app_url)
+
+
+def reset_page_url(user, uid: str, token: str) -> str:
+    """The web page that sets a password. NGO users have their own page in
+    the NGO portal (``/reset-password/ngo/<uid>/<token>``, Phase 10A); every
+    other account uses the hospital portal's. Both post to the same API."""
+    from momcare_platform.core.common.permissions import NGO_ROLE_CODES  # noqa: PLC0415
+
+    base = settings.FRONTEND_URL.rstrip("/")
+    if user.role_code in NGO_ROLE_CODES:
+        return f"{base}/reset-password/ngo/{uid}/{token}"
+    return f"{base}/reset-password/{uid}/{token}"

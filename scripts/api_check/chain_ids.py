@@ -66,6 +66,9 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Create Symptom Report": [("my_symptom_report_id", "b.id")],
     "Book Appointment": [("my_appointment_id", "b.id")],
     "Reschedule My Appointment": [("my_appointment_id", "b.id")],
+    # Phase 10A: the NGO portal's members and service areas.
+    "Invite Member": [("ngo_member_id", "b.id")],
+    "Add Service Area": [("ngo_service_area_id", "b.id")],
     # Phase 9: a two-factor login hands back an mfa_token for Verify Two-Factor Code.
     "Login": [("mfa_token", "b.mfa_token")],
     # Always overwritten (a session id from another account would only be a
@@ -91,6 +94,10 @@ LISTS: dict[str, list[tuple[str, str]]] = {
     "List Today's Doses": [("dose_id", "b.doses && b.doses[0] && b.doses[0].id")],
     "Get My Exercise": [("exercise_item_key", "b.items && b.items[0] && b.items[0].item_key")],
     "List My Instructions": [("my_instruction_id", "b.results && b.results[0] && b.results[0].id")],
+    # Phase 10A: ids the seed did not provide.
+    "List NGO Applications": [("ngo_review_id", "b.results && b.results[0] && b.results[0].id")],
+    "List Band Applications": [("band_application_id", "b.results && b.results[0] && b.results[0].id")],
+    "List Tasks": [("ngo_task_id", "b.results && b.results[0] && b.results[0].id")],
     # Phase 9: the console's ids, when the seed did not provide them.
     "List Hospitals": [("pending_hospital_id", "b.results && b.results[0] && b.results[0].id")],
     "List Deactivation Requests": [

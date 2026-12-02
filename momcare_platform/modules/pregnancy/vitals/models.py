@@ -117,9 +117,13 @@ class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
     ]
 
     serial_number = models.CharField(max_length=64, unique=True, db_index=True)
+    # The owning hospital. Null only for an NGO-owned band (Phase 10A): exactly
+    # one of ``organization`` / ``owner_ngo`` is set (check constraint below).
     organization = models.ForeignKey(
         "organization.Organization",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="devices",
     )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_IN_STOCK, db_index=True)
@@ -173,9 +177,50 @@ class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
         default=CONNECTION_UNKNOWN,
     )
 
+    # ── Phase 10A: NGO-owned bands (D18: one owner, a hospital or an NGO) ──
+    # ``status`` above stays the *clinical* state (on a pregnancy or not); an
+    # NGO band also has its programme state, ``ngo_status``, which the NGO
+    # manages (stock, on loan, recall, return, retirement). The NGO sees only
+    # battery and last sync -- never a reading: readings, risk and alerts keep
+    # their hospital-only policies, and the NGO session never sets the
+    # hospital variable.
+    NGO_IN_STOCK = "in_stock"
+    NGO_DEPLOYED = "deployed"
+    NGO_RECALL_PENDING = "recall_pending"
+    NGO_RETURNED = "returned"
+    NGO_RETIRED = "retired"
+    NGO_STATUS_CHOICES = [
+        (NGO_IN_STOCK, "In stock"),
+        (NGO_DEPLOYED, "Deployed (on loan)"),
+        (NGO_RECALL_PENDING, "Recall requested"),
+        (NGO_RETURNED, "Returned"),
+        (NGO_RETIRED, "Retired"),
+    ]
+    owner_ngo = models.ForeignKey(
+        "ngo.Ngo",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="bands",
+    )
+    ngo_batch = models.CharField(max_length=40, blank=True)
+    ngo_status = models.CharField(max_length=20, choices=NGO_STATUS_CHOICES, blank=True, db_index=True)
+    # A hospital an NGO band is lent to (a hospital loan): that hospital sees
+    # the band and may put it on its own patients' pregnancies.
+    loaned_organization = models.ForeignKey(
+        "organization.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="borrowed_devices",
+    )
+
     class Meta:
         ordering = ["serial_number"]
-        indexes = [models.Index(fields=["organization", "status"])]
+        indexes = [
+            models.Index(fields=["organization", "status"]),
+            models.Index(fields=["owner_ngo", "ngo_status"]),
+        ]
         constraints = [
             # A band cannot be on two wrists. Only assigned devices are
             # constrained; many can sit in stock unassigned.
@@ -184,7 +229,39 @@ class Device(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
                 condition=models.Q(status="assigned"),
                 name="one_active_device_per_pregnancy",
             ),
+            # Phase 10A (D18): exactly one owner -- a hospital or an NGO.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(organization__isnull=False, owner_ngo__isnull=True)
+                    | models.Q(organization__isnull=True, owner_ngo__isnull=False)
+                ),
+                name="device_one_owner",
+            ),
+            # The programme state belongs to NGO bands only, and every NGO band has one.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(owner_ngo__isnull=True, ngo_status="")
+                    | (models.Q(owner_ngo__isnull=False) & ~models.Q(ngo_status=""))
+                ),
+                name="device_ngo_status_for_ngo_bands",
+            ),
         ]
+
+    @property
+    def is_ngo_owned(self) -> bool:
+        return self.owner_ngo_id is not None
+
+    @property
+    def wearer_organization_id(self):
+        """The hospital whose pregnancy wears this band, if any."""
+        pregnancy = self.assigned_pregnancy
+        return pregnancy.patient.location.organization_id if pregnancy is not None else None
+
+    @property
+    def event_organization_id(self):
+        """Which hospital a DeviceEvent of this band belongs to: the owner, or
+        for an NGO band the wearer's (else the borrowing) hospital."""
+        return self.organization_id or self.wearer_organization_id or self.loaned_organization_id
 
     def __str__(self) -> str:
         if self.assigned_pregnancy:

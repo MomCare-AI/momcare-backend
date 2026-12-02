@@ -26,11 +26,15 @@ class PlatformAuditLog(UUIDPrimaryKeyModel, AppendOnlyModel):
     TARGET_DEACTIVATION_REQUEST = "deactivation_request"
     TARGET_USER = "user"
     TARGET_PLATFORM = "platform"
+    # Phase 10A: an NGO application / tenant (``target_id`` is the Ngo's id;
+    # ``organization`` stays null -- it names hospitals only).
+    TARGET_NGO = "ngo"
     TARGET_CHOICES = [
         (TARGET_ORGANIZATION, "Hospital"),
         (TARGET_DEACTIVATION_REQUEST, "Deactivation request"),
         (TARGET_USER, "User account"),
         (TARGET_PLATFORM, "Platform setting"),
+        (TARGET_NGO, "NGO"),
     ]
 
     actor = models.ForeignKey(

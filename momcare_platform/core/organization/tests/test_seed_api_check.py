@@ -24,4 +24,18 @@ def test_seeds_once_and_is_idempotent(settings):
     a, b = json.loads(first.getvalue()), json.loads(second.getvalue())
     assert a["vars"]["patient_id"] == b["vars"]["patient_id"]
     assert a["vars"]["pregnancy_id"] and a["vars"]["alert_id"]
-    assert set(a["logins"]) == {"hospital_admin", "provider", "nurse", "care_manager", "platform_admin", "patient"}
+    assert set(a["logins"]) == {
+        "hospital_admin",
+        "provider",
+        "nurse",
+        "care_manager",
+        "platform_admin",
+        "patient",
+        # Phase 10A: the NGO portal's two roles.
+        "ngo_admin",
+        "ngo_coordinator",
+    }
+    # Phase 10A: the second run adds no second NGO, band or application.
+    assert a["vars"]["band_ngo_id"] == b["vars"]["band_ngo_id"]
+    assert a["vars"]["band_application_id"] == b["vars"]["band_application_id"]
+    assert a["vars"]["ngo_review_id"] == b["vars"]["ngo_review_id"]
