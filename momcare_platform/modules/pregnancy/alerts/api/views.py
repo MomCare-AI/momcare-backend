@@ -51,11 +51,18 @@ class AlertScopedView(OrganizationScopedQuerysetMixin, APIView):
         return org, None
 
     def alerts(self):
-        return self.scope_to_organization(Alert.objects.all()).select_related(
-            "pregnancy__patient",
-            "pregnancy__provider__user",
-            "assessment",
-            "acknowledged_by",
+        from momcare_platform.modules.pregnancy.emergencies.services import open_case_exists  # noqa: PLC0415
+
+        return (
+            self.scope_to_organization(Alert.objects.all())
+            .select_related(
+                "pregnancy__patient",
+                "pregnancy__provider__user",
+                "assessment",
+                "acknowledged_by",
+            )
+            # Phase 10B: one subquery for ambulance_suggested, not one per row.
+            .annotate(has_open_emergency=open_case_exists())
         )
 
     def get_alert_or_404(self, alert_id):

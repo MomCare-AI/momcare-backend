@@ -568,9 +568,81 @@ def main() -> int:
                     )
                     return ngo.id, band, member
 
-                ngo_a, ngo_band_a, _member_a = make_ngo("A")
+                ngo_a, ngo_band_a, member_a = make_ngo("A")
                 ngo_b, _ngo_band_b, _member_b = make_ngo("B")
                 Device.objects.filter(pk=ngo_band_a.pk).update(loaned_organization_id=ours)
+
+                # Phase 10B: emergency cases in three states, each NGO's fleet
+                # and outreach rows, a coordination note and an NGO member's
+                # notification.
+                from momcare_platform.modules.pregnancy.emergencies.models import (  # noqa: PLC0415
+                    Ambulance,
+                    CoordinationNote,
+                    EmergencyAccessGrant,
+                    EmergencyCase,
+                    EmergencyContact,
+                    EmergencyEvent,
+                    EmergencyOffer,
+                )
+                from momcare_platform.modules.pregnancy.outreach.models import (  # noqa: PLC0415
+                    HealthCamp,
+                    Programme,
+                )
+
+                now = datetime.datetime.now(datetime.UTC)
+                for ngo_id in (ngo_a, ngo_b):
+                    Ambulance.objects.create(ngo_id=ngo_id, registration_number="VERIFY-1")
+                    HealthCamp.objects.create(
+                        ngo_id=ngo_id,
+                        title="Verify camp",
+                        starts_at=now,
+                        ends_at=now + datetime.timedelta(hours=2),
+                        admin1=province,
+                        address="x",
+                    )
+                    Programme.objects.create(ngo_id=ngo_id, name="Verify programme", starts_on=now.date())
+
+                def make_case(status: str, *, org, owner, grant: str | None):
+                    case = EmergencyCase.objects.create(
+                        source="sos",
+                        severity="critical",
+                        status=status,
+                        organization_id=org,
+                        owner_ngo_id=owner,
+                        location_consent_basis="sos_press",
+                    )
+                    EmergencyContact.objects.create(case=case, latitude=31.5, longitude=74.3, callback_phone="0300")
+                    for ngo_id in (ngo_a, ngo_b):
+                        EmergencyOffer.objects.create(case=case, ngo_id=ngo_id)
+                    EmergencyEvent.objects.create(case=case, event_type="requested", side="mother")
+                    if grant is not None:
+                        EmergencyAccessGrant.objects.create(
+                            case=case,
+                            ngo_id=owner,
+                            expires_at=now + datetime.timedelta(hours=1),
+                            revoked_at=now if grant == "revoked" else None,
+                        )
+                    return case
+
+                open_case = make_case("accepted", org=ours, owner=ngo_a, grant="active")
+                make_case("requested", org=None, owner=None, grant=None)
+                make_case("closed", org=ours, owner=ngo_a, grant="revoked")
+                CoordinationNote.objects.create(
+                    ngo_id=ngo_a,
+                    organization_id=ours,
+                    case=open_case,
+                    author=member_a,
+                    author_name="Member",
+                    side="ngo",
+                    body="Verify note",
+                )
+                Notification.objects.create(
+                    organization=None,
+                    ngo_id=ngo_a,
+                    recipient=member_a,
+                    notification_type="emergency_requested",
+                    message="x",
+                )
                 connections["default"].close()
 
                 # The scratch database is a full TEMPLATE clone, so it carries
@@ -863,6 +935,77 @@ def main() -> int:
                     check(
                         "monitoring_device: unscoped sees 0, hospital A sees only its own hospital band",
                         (unscoped_devices, own_devices) == (0, 1),
+                    )
+
+                # Phase 10B: routing, the access grant, coordination notes.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+
+                    def seen(table: str, *, org=None, ngo=None, where: str = "") -> int:
+                        cur.execute("BEGIN")
+                        if org is not None:
+                            cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(org)])
+                        if ngo is not None:
+                            cur.execute("SELECT set_config('app.current_ngo_id', %s, true)", [str(ngo)])
+                        cur.execute("SELECT count(*) FROM " + table + " " + where)
+                        n = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        return n
+
+                    contact = "emergencies_emergencycontact"
+                    check(
+                        f"{contact}: only the owner's active grant opens it (NGO A 1, NGO B 0, unscoped 0); "
+                        "the closed case's location is gone",
+                        (seen(contact, ngo=ngo_a), seen(contact, ngo=ngo_b), seen(contact)) == (1, 0, 0),
+                    )
+                    check(f"{contact}: hospital A sees its two cases' rows", seen(contact, org=ours) == 2)
+                    case_table = "emergencies_emergencycase"
+                    check(
+                        f"{case_table}: NGO A owns two + one offered; NGO B only the still-requested one; "
+                        "hospital A its two; hospital B none; unscoped none",
+                        (
+                            seen(case_table, ngo=ngo_a),
+                            seen(case_table, ngo=ngo_b),
+                            seen(case_table, org=ours),
+                            seen(case_table, org=theirs),
+                            seen(case_table),
+                        )
+                        == (3, 1, 2, 0, 0),
+                    )
+                    check(
+                        "emergencies_emergencyevent: follows its case (NGO B sees one, NGO A three)",
+                        (seen("emergencies_emergencyevent", ngo=ngo_b), seen("emergencies_emergencyevent", ngo=ngo_a))
+                        == (1, 3),
+                    )
+                    for table in (
+                        "emergencies_ambulance",
+                        "outreach_healthcamp",
+                        "outreach_programme",
+                    ):
+                        check(
+                            f"{table}: unscoped 0, NGO A only its own 1, a hospital session 0",
+                            (seen(table), seen(table, ngo=ngo_a), seen(table, org=ours)) == (0, 1, 0),
+                        )
+                    note = "emergencies_coordinationnote"
+                    check(
+                        f"{note}: exactly its two tenants (NGO A 1, hospital A 1, NGO B 0, hospital B 0, unscoped 0)",
+                        (
+                            seen(note, ngo=ngo_a),
+                            seen(note, org=ours),
+                            seen(note, ngo=ngo_b),
+                            seen(note, org=theirs),
+                            seen(note),
+                        )
+                        == (1, 1, 0, 0, 0),
+                    )
+                    notification = "organization_notification"
+                    check(
+                        f"{notification}: an NGO member's row is its NGO's only, never a hospital's",
+                        (
+                            seen(notification, ngo=ngo_a, where="WHERE ngo_id IS NOT NULL"),
+                            seen(notification, ngo=ngo_b, where="WHERE ngo_id IS NOT NULL"),
+                            seen(notification, org=ours, where="WHERE ngo_id IS NOT NULL"),
+                        )
+                        == (1, 0, 0),
                     )
 
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:

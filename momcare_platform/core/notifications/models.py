@@ -58,6 +58,14 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     # the NGO asked for its band back.
     TYPE_BAND_APPLICATION_UPDATED = "band_application_updated"
     TYPE_BAND_RECALL_REQUESTED = "band_recall_requested"
+    # Phase 10B: emergencies (an NGO is asked to respond; her case moves; the
+    # hospital is asked to arrange transport), coordination notes between an
+    # NGO and a hospital, and a new band application in an NGO's queue.
+    TYPE_EMERGENCY_REQUESTED = "emergency_requested"
+    TYPE_EMERGENCY_UPDATED = "emergency_updated"
+    TYPE_EMERGENCY_UNACCEPTED = "emergency_unaccepted"
+    TYPE_COORDINATION_NOTE = "coordination_note_added"
+    TYPE_BAND_APPLICATION_RECEIVED = "band_application_received"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -81,6 +89,11 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_INSTRUCTION_RECEIVED, "New instruction from your care team"),
         (TYPE_BAND_APPLICATION_UPDATED, "Band application updated"),
         (TYPE_BAND_RECALL_REQUESTED, "NGO asked for its band back"),
+        (TYPE_EMERGENCY_REQUESTED, "Emergency transport requested"),
+        (TYPE_EMERGENCY_UPDATED, "Emergency case updated"),
+        (TYPE_EMERGENCY_UNACCEPTED, "No NGO accepted: arrange transport"),
+        (TYPE_COORDINATION_NOTE, "New coordination note"),
+        (TYPE_BAND_APPLICATION_RECEIVED, "New band application"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -97,6 +110,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_INSTRUCTION = "instruction"
     TARGET_PREGNANCY = "pregnancy"
     TARGET_BAND_APPLICATION = "band_application"
+    TARGET_EMERGENCY = "emergency"
+    TARGET_BAND_LOAN = "band_loan"
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -111,10 +126,25 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_INSTRUCTION, "Instruction"),
         (TARGET_PREGNANCY, "Pregnancy"),
         (TARGET_BAND_APPLICATION, "Band application"),
+        (TARGET_EMERGENCY, "Emergency case"),
+        (TARGET_BAND_LOAN, "Band loan"),
     ]
+
+    # In-app types a person may mute (Phase 10B NGO settings). Emergencies and
+    # alerts are never mutable: the point of them is that somebody is told.
+    MUTABLE_IN_APP_TYPES = (TYPE_COORDINATION_NOTE, TYPE_BAND_APPLICATION_RECEIVED)
 
     organization = models.ForeignKey(
         "organization.Organization",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="notifications",
+    )
+    # Phase 10B: an NGO member's notification carries their NGO (never a
+    # hospital); RLS admits it on ``app.current_ngo_id``.
+    ngo = models.ForeignKey(
+        "ngo.Ngo",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -182,6 +212,9 @@ class NotificationPreference(UUIDPrimaryKeyModel, TimeStampedModel):
     )
     # Medium-alert escalation emails, and any future non-critical email.
     email_non_critical = models.BooleanField(default=True)
+    # Phase 10B: in-app types this person muted, from
+    # ``Notification.MUTABLE_IN_APP_TYPES`` only (the API refuses any other).
+    muted_in_app_types = models.JSONField(default=list, blank=True)
 
     def __str__(self) -> str:
         return f"Notification preferences of {self.user_id}"

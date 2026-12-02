@@ -82,16 +82,22 @@ class InAppChannel:
     name = IN_APP
 
     def deliver(self, message: Message) -> list[Notification]:
+        recipients = _unique(message.recipients)
+        if message.notification_type in Notification.MUTABLE_IN_APP_TYPES:
+            recipients = _not_muted(recipients, message.notification_type)
         rows = [
             Notification(
                 organization_id=recipient.organization_id,
+                # Phase 10B: an NGO member's row is their NGO's (RLS on
+                # app.current_ngo_id); a hospital user's stays on the org.
+                ngo_id=getattr(recipient, "ngo_id", None),
                 recipient=recipient,
                 notification_type=message.notification_type,
                 message=message.text[:255],
                 target_kind=message.target_kind,
                 related_object_id=message.target_id,
             )
-            for recipient in _unique(message.recipients)
+            for recipient in recipients
         ]
         if not rows:
             return []
@@ -153,6 +159,21 @@ REGISTRY: dict[str, Channel] = {
     IN_APP: InAppChannel(),
     EMAIL: EmailChannel(),
 }
+
+
+def _not_muted(recipients: list, notification_type: str) -> list:
+    """Drop the people who muted this (mutable) in-app type. Preferences are
+    not tenant data (no RLS); one query for the whole list."""
+    from momcare_platform.core.notifications.models import NotificationPreference  # noqa: PLC0415
+
+    muted = {
+        user_id
+        for user_id, types in NotificationPreference.objects.filter(
+            user_id__in=[r.pk for r in recipients]
+        ).values_list("user_id", "muted_in_app_types")
+        if notification_type in (types or [])
+    }
+    return [r for r in recipients if r.pk not in muted]
 
 
 def _unique(recipients: Iterable) -> list:

@@ -60,3 +60,30 @@ class NotificationPreferenceSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("email_critical_alerts", None)
         return super().update(instance, validated_data)
+
+
+class NgoNotificationPreferenceSerializer(serializers.ModelSerializer):
+    """An NGO member's own in-app choices (Phase 10B). Only the types in
+    ``Notification.MUTABLE_IN_APP_TYPES`` can be muted; emergency requests
+    and updates always arrive -- the point of them is that somebody is told."""
+
+    muted_in_app_types = serializers.ListField(child=serializers.CharField(max_length=50), required=False)
+    mutable_types = serializers.SerializerMethodField()
+
+    class Meta:
+        model = NotificationPreference
+        fields = ["muted_in_app_types", "mutable_types", "updated_at"]
+        read_only_fields = ["mutable_types", "updated_at"]
+
+    def get_mutable_types(self, obj) -> list[dict]:
+        labels = dict(Notification.TYPE_CHOICES)
+        return [{"type": t, "label": labels[t]} for t in Notification.MUTABLE_IN_APP_TYPES]
+
+    def validate_muted_in_app_types(self, value):
+        refused = [t for t in value if t not in Notification.MUTABLE_IN_APP_TYPES]
+        if refused:
+            raise serializers.ValidationError(
+                f"These cannot be muted: {', '.join(sorted(set(refused)))}. "
+                f"Only {', '.join(Notification.MUTABLE_IN_APP_TYPES)} can."
+            )
+        return sorted(set(value))

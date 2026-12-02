@@ -498,10 +498,56 @@ class NgoDashboardView(NgoView):
                     ).count(),
                 },
                 "service_areas": NgoServiceArea.objects.filter(ngo_id=ngo_id, is_active=True).count(),
-                # Programmes, beneficiaries, reports and messages are Phase 10B.
-                "phase_10b": {"programmes": None, "beneficiaries": None, "reports": None},
+                **_phase_10b_counts(request.user, now),
             }
         )
+
+
+def _phase_10b_counts(user, now) -> dict:
+    """Emergencies, ambulances, camps, programmes and the frontend's
+    ``NgoDashboardSummary`` (activePrograms, registeredBeneficiaries,
+    reportsAvailable, unreadMessages). Imported here, not at the top: the
+    outreach and emergency modules import this one."""
+    from momcare_platform.core.notifications.models import Notification  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.emergencies import services as emergency_services  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.emergencies.models import Ambulance, EmergencyCase  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.outreach.services import active_counts  # noqa: PLC0415
+
+    ngo_id = user.ngo_id
+    incoming = (
+        EmergencyCase.objects.filter(
+            status=EmergencyCase.STATUS_REQUESTED, offers__ngo_id=ngo_id, offers__declined_at__isnull=True
+        )
+        .distinct()
+        .count()
+    )
+    owned_open = EmergencyCase.objects.filter(owner_ngo_id=ngo_id, status__in=EmergencyCase.OPEN_STATUSES).count()
+    busy = emergency_services.busy_ambulance_ids(ngo_id)
+    fleet = dict.fromkeys(Ambulance.DISPLAY_STATUSES, 0)
+    for ambulance in Ambulance.objects.filter(ngo_id=ngo_id, is_active=True):
+        fleet[emergency_services.ambulance_display_status(ambulance, busy_ids=busy)] += 1
+    outreach = active_counts(ngo_id)
+    unread_messages = Notification.objects.filter(
+        recipient=user, ngo_id=ngo_id, is_read=False, notification_type=Notification.TYPE_COORDINATION_NOTE
+    ).count()
+    verified = Ngo.objects.filter(pk=ngo_id).values_list("verified_at", flat=True).first()
+    # One monthly report per calendar month since verification (the current
+    # month included): what the Reports page can generate.
+    months = ((now.year - verified.year) * 12 + now.month - verified.month + 1) if verified else 1
+    return {
+        "emergencies": {"incoming": incoming, "open": owned_open},
+        "ambulances": fleet,
+        "camps": {"upcoming": outreach["upcoming_camps"]},
+        "programmes": {"active": outreach["active_programmes"]},
+        "beneficiaries": {"active": outreach["registered_beneficiaries"]},
+        # The frontend's NgoDashboardSummary, in snake case.
+        "summary": {
+            "active_programs": outreach["active_programmes"],
+            "registered_beneficiaries": outreach["registered_beneficiaries"],
+            "reports_available": max(months, 1),
+            "unread_messages": unread_messages,
+        },
+    }
 
 
 # ── Her app ─────────────────────────────────────────────────────────────────

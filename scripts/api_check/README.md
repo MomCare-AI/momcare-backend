@@ -22,7 +22,7 @@ API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \
 ## Reading the result
 
 `ok` is a 2xx, `ERR` a 5xx or no response (the run exits non-zero), `4xx` is printed for a human to
-judge. On a fresh database (2 Dec 2026, Phase 10A: 347 ok across both collections) the 4xx that remain are correct answers, not bugs:
+judge. On a fresh database (2 Dec 2026, Phase 10B: 411 ok across both collections) the 4xx that remain are correct answers, not bugs:
 
 - **Business rules the folder order runs into on purpose:** Delete Location/Staff before they are
   deactivated, Open New Pregnancy while one is active, Escalate/Bulk Review of an already-reviewed
@@ -70,4 +70,12 @@ judge. On a fresh database (2 Dec 2026, Phase 10A: 347 ok across both collection
   app account for the hospital's own application (`band_patient_id`), and two NGO applications for the console
   (`ngo_review_id` pending with an optional document to reject; `ngo_reject_id` already under review). Update My
   Profile's 400 ("phone already registered") predates this phase: the web onboarding example uses the same number.
-
+- **NGO emergencies and outreach (Phase 10B):** every request in the eight new `NGO — …` folders (as the seed's
+  `ngo_admin`), the hospital's `Emergencies` folder and the mobile `Emergency` and `Health Camps` folders answers 2xx
+  on a fresh database. The seed adds an ambulance of the seed NGO (`ngo_ambulance_id`), four SOS cases from women
+  enrolled nowhere in Punjab (`emergency_case_id` waiting, run to close by the NGO folder; `emergency_decline_case_id`
+  to decline; `emergency_cancel_case_id` already accepted, to cancel; `hospital_handover_case_id` already handed over
+  at the API Check Hospital, closed by the hospital folder), a camp that has started (`held_camp_id`), an upcoming
+  camp near the mobile folder's location, a programme to close (`closable_programme_id`), and the ids for the
+  band-loan coordination notes (`ngo_band_loan_id`, `hospital_loaned_band_id`). The hospital `Emergencies` and the
+  mobile `Emergency` / `Health Camps` folders sit before the Sessions folders, which sign their accounts out.

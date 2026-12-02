@@ -513,7 +513,7 @@ def submit_mother_application(
             user=user,
             note="Apply for a Band",
         )
-        return BandApplication.objects.create(
+        application = BandApplication.objects.create(
             ngo=ngo,
             consent_record=consent_row,
             source=BandApplication.SOURCE_MOTHER_APP,
@@ -525,6 +525,32 @@ def submit_mother_application(
             admin2=admin2,
             applicant_note=(note or "").strip()[:500],
         )
+    _notify_ngo_of_application(application)
+    return application
+
+
+def _notify_ngo_of_application(application: BandApplication) -> None:
+    """Phase 10B: the NGO's members hear about a new application in the
+    portal (a mutable type: a member may mute it in their settings). No name
+    in the text -- the list shows it, consent permitting."""
+    from momcare_platform.core.users.models import User  # noqa: PLC0415
+
+    with bypass_rls():
+        members = list(
+            User.objects.filter(
+                ngo_id=application.ngo_id,
+                is_active=True,
+                role__code__in=(settings.ROLE_NGO_ADMIN, settings.ROLE_NGO_COORDINATOR),
+            )
+        )
+    source = "a hospital" if application.source == BandApplication.SOURCE_HOSPITAL else "a mother's app"
+    notify(
+        members,
+        notification_type=Notification.TYPE_BAND_APPLICATION_RECEIVED,
+        text=f"New band application from {source}.",
+        target_kind=Notification.TARGET_BAND_APPLICATION,
+        target_id=application.pk,
+    )
 
 
 def submit_hospital_application(
@@ -567,7 +593,7 @@ def submit_hospital_application(
         if waiting.exists():
             raise BandError("An application for her is already waiting with this NGO.", "already_applied", status=409)
     consent_row = current_state(patient)[CONSENT_NGO_BAND_PROGRAMME]
-    return BandApplication.objects.create(
+    application = BandApplication.objects.create(
         ngo=ngo,
         consent_record=consent_row,
         source=BandApplication.SOURCE_HOSPITAL,
@@ -581,6 +607,8 @@ def submit_hospital_application(
         admin2=admin2,
         applicant_note=(note or "").strip()[:500],
     )
+    _notify_ngo_of_application(application)
+    return application
 
 
 def applicant_visible(application: BandApplication) -> bool:

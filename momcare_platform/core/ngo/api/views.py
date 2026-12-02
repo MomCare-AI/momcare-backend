@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
@@ -33,6 +34,7 @@ from momcare_platform.core.ngo.api.serializers import (
     MemberSerializer,
     NgoApplicationSerializer,
     NgoProfileSerializer,
+    NgoProfileUpdateSerializer,
     ServiceAreaCreateSerializer,
     ServiceAreaSerializer,
 )
@@ -138,10 +140,58 @@ class NgoPortalView(NgoScopedQuerysetMixin, APIView):
 
 
 class NgoProfileView(NgoPortalView):
-    """``GET /api/ngo/profile/`` -- the NGO's own card: name, badge, status."""
+    """``GET /api/ngo/profile/`` -- the NGO's own card: name, badge, status.
+    ``PATCH {email?, phone?, website?, address?}`` (NGO admin, Phase 10B):
+    contact details only. The name, registration and representative are what
+    MomCare verified, so they change only through the platform team."""
+
+    def get_permissions(self):
+        if self.request.method == "PATCH":
+            return [IsAuthenticated(), IsNgoAdmin()]
+        return super().get_permissions()
 
     def get(self, request):
         return Response(NgoProfileSerializer(self.my_ngo()).data)
+
+    def patch(self, request):
+        ngo = self.my_ngo()
+        serializer = NgoProfileUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        fields = []
+        for field, value in serializer.validated_data.items():
+            setattr(ngo, field, value.strip() if isinstance(value, str) else value)
+            fields.append(field)
+        if fields:
+            ngo.save(update_fields=[*fields, "updated_at"])
+        return Response(NgoProfileSerializer(ngo).data)
+
+
+class NgoSettingsView(NgoPortalView):
+    """``GET /api/ngo/settings/`` -- the settings page in one call: the
+    profile, the caller's own notification preferences, and the members
+    summary with the link to manage them (Phase 10B)."""
+
+    def get(self, request):
+        from momcare_platform.core.notifications.api.serializers import (  # noqa: PLC0415
+            NgoNotificationPreferenceSerializer,
+        )
+        from momcare_platform.core.notifications.models import NotificationPreference  # noqa: PLC0415
+
+        preference, _ = NotificationPreference.objects.get_or_create(user=request.user)
+        members = self.scope_to_ngo(User.objects.all())
+        return Response(
+            {
+                "profile": NgoProfileSerializer(self.my_ngo()).data,
+                "profile_editable": request.user.role_code == settings.ROLE_NGO_ADMIN,
+                "notification_preferences": NgoNotificationPreferenceSerializer(preference).data,
+                "members": {
+                    "active": members.filter(is_active=True).count(),
+                    "deactivated": members.filter(is_active=False).count(),
+                    "manage_url": "/api/ngo/members/",
+                    "can_manage": request.user.role_code == settings.ROLE_NGO_ADMIN,
+                },
+            }
+        )
 
 
 class NgoMemberBase(NgoPortalView):

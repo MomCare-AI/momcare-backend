@@ -438,6 +438,17 @@ class NgoProfileSerializer(serializers.ModelSerializer):
         return area_label(obj.admin2)
 
 
+class NgoProfileUpdateSerializer(ValidatedFieldsMixin, serializers.Serializer):
+    """The contact details an NGO admin may change themselves (Phase 10B)."""
+
+    field_rules = {"email": "email", "phone": "phone", "address": "address_line"}
+
+    email = serializers.EmailField(max_length=254, required=False)
+    phone = serializers.CharField(max_length=20, required=False)
+    website = serializers.URLField(max_length=200, required=False, allow_blank=True)
+    address = serializers.CharField(max_length=255, required=False)
+
+
 class DecisionInputSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True, default="", max_length=review.NOTE_MAX_LENGTH)
 

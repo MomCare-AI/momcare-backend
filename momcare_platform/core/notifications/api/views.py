@@ -28,10 +28,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.pagination import DefaultPagination
-from momcare_platform.core.common.permissions import IsHospitalStaff, IsPatient
+from momcare_platform.core.common.permissions import IsHospitalStaff, IsNgoMember, IsPatient
 from momcare_platform.core.common.rls import bypass_rls
-from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
+from momcare_platform.core.common.scoping import NgoScopedQuerysetMixin, OrganizationScopedQuerysetMixin
 from momcare_platform.core.notifications.api.serializers import (
+    NgoNotificationPreferenceSerializer,
     NotificationPreferenceSerializer,
     NotificationSerializer,
 )
@@ -178,3 +179,59 @@ class MyNotificationMarkReadView(MyFeedView):
 class MyNotificationMarkAllReadView(MyFeedView):
     def post(self, request):
         return self.mark_all_response()
+
+
+# ── NGO members (Phase 10B) ───────────────────────────────────────────────────
+
+
+class NgoFeedView(_FeedMixin, NgoScopedQuerysetMixin, APIView):
+    """``/api/ngo/notifications/``: the member's own rows, scoped to their NGO
+    (mixin + RLS on ``app.current_ngo_id``)."""
+
+    permission_classes = [IsAuthenticated, IsNgoMember]
+    ngo_lookup = "ngo"
+
+    def mine(self):
+        return self.scope_to_ngo(Notification.objects.filter(recipient=self.request.user))
+
+
+class NgoNotificationListView(NgoFeedView):
+    def get(self, request):
+        return self.list_response(request)
+
+
+class NgoNotificationUnreadCountView(NgoFeedView):
+    def get(self, request):
+        return self.unread_response()
+
+
+class NgoNotificationMarkReadView(NgoFeedView):
+    def post(self, request, notification_id):
+        return self.mark_read_response(notification_id)
+
+
+class NgoNotificationMarkAllReadView(NgoFeedView):
+    def post(self, request):
+        return self.mark_all_response()
+
+
+class NgoNotificationPreferenceView(APIView):
+    """``GET/PATCH /api/ngo/notification-preferences/`` -- the member's own
+    muted in-app types (not tenant data: about one person)."""
+
+    permission_classes = [IsAuthenticated, IsNgoMember]
+
+    def _preference(self, request):
+        preference, _ = NotificationPreference.objects.get_or_create(user=request.user)
+        return preference
+
+    def get(self, request):
+        return Response(NgoNotificationPreferenceSerializer(self._preference(request)).data)
+
+    def patch(self, request):
+        serializer = NgoNotificationPreferenceSerializer(self._preference(request), data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    put = patch

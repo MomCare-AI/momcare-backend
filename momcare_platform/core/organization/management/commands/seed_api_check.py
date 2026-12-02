@@ -11,6 +11,7 @@ hospital (looked up by its admin's email) and adds nothing twice.
 
 import json
 from datetime import timedelta
+from decimal import Decimal
 
 from django.apps import apps
 from django.conf import settings
@@ -201,6 +202,7 @@ class Command(BaseCommand):
         phase8 = self._seed_phase8(org, location, staff, patient, pregnancy, admin)
         phase9 = self._seed_phase9(org)
         phase10a = self._seed_phase10a(org, patient, admin)
+        phase10b = self._seed_phase10b(org)
 
         return {
             "password": PASSWORD,
@@ -233,6 +235,7 @@ class Command(BaseCommand):
                 **phase8,
                 **phase9,
                 **phase10a,
+                **phase10b,
             },
         }
 
@@ -541,4 +544,120 @@ class Command(BaseCommand):
             "ngo_coordinator_id": str(coordinator.pk),
             "punjab_admin1_id": str(punjab.pk),
             "sindh_admin1_id": str(sindh.pk),
+        }
+
+    def _seed_phase10b(self, org) -> dict:
+        """Phase 10B (emergencies, fleet, camps, programmes): an ambulance of
+        the seed NGO (Punjab), four SOS cases from women enrolled nowhere --
+        one waiting (the NGO folder accepts it and runs it to close), one to
+        decline, one already accepted (to cancel), one already handed over at
+        the API Check Hospital (the hospital folder closes it) -- a camp that
+        has started (to complete), an upcoming camp near the mobile folder's
+        location, a programme to close, and the open hospital loan for the
+        band-loan coordination note. Core may not import modules, so they are
+        reached through importlib, as elsewhere."""
+        import importlib  # noqa: PLC0415
+
+        from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
+
+        emergency_services = importlib.import_module("momcare_platform.modules.pregnancy.emergencies.services")
+        Ambulance = apps.get_model("emergencies", "Ambulance")
+        EmergencyCase = apps.get_model("emergencies", "EmergencyCase")
+        HealthCamp = apps.get_model("outreach", "HealthCamp")
+        Programme = apps.get_model("outreach", "Programme")
+        BandLoan = apps.get_model("bands", "BandLoan")
+        AdminArea = apps.get_model("geo", "AdminArea")
+
+        ngo = Ngo.objects.get(name="API Check Bands NGO")
+        ngo_admin = ngo.admin_user
+        punjab = AdminArea.objects.get(code="PK-PB")
+        ambulance, _ = Ambulance.objects.get_or_create(
+            ngo=ngo,
+            registration_number="API-AMB-01",
+            is_active=True,
+            defaults={"vehicle_type": "bls", "capacity": 2, "base_admin1": punjab, "base_address": "Rescue station"},
+        )
+
+        def case_for(slug: str, first: str):
+            mother = _user(f"sos-{slug}@{DOMAIN}", settings.ROLE_PATIENT, None, first=first, last="Bibi")
+            existing = EmergencyCase.objects.filter(patient_user=mother).order_by("-requested_at").first()
+            if existing is not None:
+                return existing
+            case, _created = emergency_services.send_sos(
+                mother,
+                acknowledged=True,
+                latitude=Decimal("31.520400"),
+                longitude=Decimal("74.358700"),
+                accuracy_m=30,
+                address="House 12, Street 4, Model Town, Lahore",
+                callback_phone="03001234567",
+                country_code="PK",
+                admin1=punjab,
+            )
+            return case
+
+        waiting = case_for("waiting", "Nadia")
+        declined = case_for("decline", "Saima")
+        to_cancel = case_for("cancel", "Kiran")
+        if to_cancel.status == EmergencyCase.STATUS_REQUESTED:
+            emergency_services.accept(to_cancel, ngo_id=ngo.pk, by=ngo_admin)
+        handover = case_for("handover", "Uzma")
+        if handover.status == EmergencyCase.STATUS_REQUESTED:
+            emergency_services.accept(handover, ngo_id=ngo.pk, by=ngo_admin)
+            emergency_services.set_destination(handover, ngo_id=ngo.pk, by=ngo_admin, organization_id=org.pk)
+            for action in ("dispatch", "en_route", "arrive", "hand_over"):
+                emergency_services.advance(
+                    handover, action=action, ngo_id=ngo.pk, by=ngo_admin, ambulance_id=ambulance.pk
+                )
+
+        now = timezone.now()
+        held, _ = HealthCamp.objects.get_or_create(
+            ngo=ngo,
+            title="API Check camp (today)",
+            defaults={
+                "starts_at": now - timedelta(hours=2),
+                "ends_at": now + timedelta(hours=4),
+                "admin1": punjab,
+                "address": "Community hall, Township, Lahore",
+                "expected_attendance": 60,
+            },
+        )
+        HealthCamp.objects.get_or_create(
+            ngo=ngo,
+            title="API Check camp (next week)",
+            defaults={
+                "starts_at": now + timedelta(days=7),
+                "ends_at": now + timedelta(days=7, hours=6),
+                "admin1": punjab,
+                "address": "Government Girls School, Model Town, Lahore",
+                "latitude": Decimal("31.483000"),
+                "longitude": Decimal("74.325000"),
+                "services": ["Antenatal check-up", "Iron supplements"],
+                "expected_attendance": 80,
+            },
+        )
+        closable, _ = Programme.objects.get_or_create(
+            ngo=ngo,
+            name="API Check pilot programme",
+            status="active",
+            defaults={"starts_on": now.date() - timedelta(days=90), "funder": "Pilot donor"},
+        )
+        hospital_loan = (
+            BandLoan.objects.filter(
+                ngo=ngo, borrower_kind="hospital", borrower_organization=org, returned_at__isnull=True
+            )
+            .order_by("-loaned_at")
+            .first()
+        )
+        return {
+            "emergency_case_id": str(waiting.pk),
+            "emergency_decline_case_id": str(declined.pk),
+            "emergency_cancel_case_id": str(to_cancel.pk),
+            "hospital_handover_case_id": str(handover.pk),
+            "ngo_ambulance_id": str(ambulance.pk),
+            "destination_hospital_id": str(org.pk),
+            "ngo_band_loan_id": str(hospital_loan.pk) if hospital_loan else "",
+            "hospital_loaned_band_id": str(hospital_loan.device_id) if hospital_loan else "",
+            "held_camp_id": str(held.pk),
+            "closable_programme_id": str(closable.pk),
         }

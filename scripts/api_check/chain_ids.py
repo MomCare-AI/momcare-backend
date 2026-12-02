@@ -69,6 +69,13 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     # Phase 10A: the NGO portal's members and service areas.
     "Invite Member": [("ngo_member_id", "b.id")],
     "Add Service Area": [("ngo_service_area_id", "b.id")],
+    # Phase 10B: fleet, camps, programmes, beneficiaries, the hospital's own request.
+    "Create Ambulance": [("ambulance_id", "b.id")],
+    "Create Crew Member": [("crew_member_id", "b.id")],
+    "Create Camp": [("camp_id", "b.id")],
+    "Create Programme": [("programme_id", "b.id")],
+    "Enrol Beneficiary": [("beneficiary_id", "b.id")],
+    "Request Ambulance for Patient": [("hospital_emergency_case_id", "b.id")],
     # Phase 9: a two-factor login hands back an mfa_token for Verify Two-Factor Code.
     "Login": [("mfa_token", "b.mfa_token")],
     # Always overwritten (a session id from another account would only be a
@@ -98,6 +105,8 @@ LISTS: dict[str, list[tuple[str, str]]] = {
     "List NGO Applications": [("ngo_review_id", "b.results && b.results[0] && b.results[0].id")],
     "List Band Applications": [("band_application_id", "b.results && b.results[0] && b.results[0].id")],
     "List Tasks": [("ngo_task_id", "b.results && b.results[0] && b.results[0].id")],
+    # Phase 10B: the NGO member's own feed.
+    "List NGO Notifications": [("ngo_notification_id", "b.results && b.results[0] && b.results[0].id")],
     # Phase 9: the console's ids, when the seed did not provide them.
     "List Hospitals": [("pending_hospital_id", "b.results && b.results[0] && b.results[0].id")],
     "List Deactivation Requests": [

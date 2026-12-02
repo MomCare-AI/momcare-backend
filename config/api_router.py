@@ -54,6 +54,7 @@ from momcare_platform.core.ngo.api.views import (
     NgoApplicationView,
     NgoDirectoryView,
     NgoProfileView,
+    NgoSettingsView,
     ServiceAreaDetailView,
     ServiceAreaListView,
 )
@@ -62,6 +63,11 @@ from momcare_platform.core.notifications.api.views import (
     MyNotificationMarkAllReadView,
     MyNotificationMarkReadView,
     MyNotificationUnreadCountView,
+    NgoNotificationListView,
+    NgoNotificationMarkAllReadView,
+    NgoNotificationMarkReadView,
+    NgoNotificationPreferenceView,
+    NgoNotificationUnreadCountView,
     NotificationListView,
     NotificationMarkAllReadView,
     NotificationMarkReadView,
@@ -250,6 +256,25 @@ from momcare_platform.modules.pregnancy.care_plans.api.views import (
     ReopenView,
     ReviewView,
 )
+from momcare_platform.modules.pregnancy.emergencies.api.views import (
+    AmbulanceDeactivateView,
+    AmbulanceDetailView,
+    AmbulanceListView,
+    CrewDeactivateView,
+    CrewDetailView,
+    CrewListView,
+    HospitalCoordinationNoteView,
+    HospitalEmergencyActionView,
+    HospitalEmergencyDetailView,
+    HospitalEmergencyListView,
+    MyEmergencyView,
+    MySosCancelView,
+    MySosView,
+    NgoCoordinationNoteView,
+    NgoEmergencyActionView,
+    NgoEmergencyDetailView,
+    NgoEmergencyListView,
+)
 from momcare_platform.modules.pregnancy.guidance.api.views import (
     InstructionDetailView,
     InstructionListCreateView,
@@ -270,6 +295,20 @@ from momcare_platform.modules.pregnancy.labs.api.views import (
     MyDocumentListCreateView,
     MyLabResultListView,
     MyLabTrendView,
+)
+from momcare_platform.modules.pregnancy.outreach.api.views import (
+    BeneficiaryDetailView,
+    BeneficiaryExitView,
+    BeneficiaryListView,
+    CampActionView,
+    CampDetailView,
+    CampListView,
+    NearbyCampListView,
+    ProgrammeCloseView,
+    ProgrammeDetailView,
+    ProgrammeListView,
+    ReportExportView,
+    ReportView,
 )
 from momcare_platform.modules.pregnancy.symptoms.api.views import (
     DangerSignCatalogueView,
@@ -1361,6 +1400,118 @@ ngo_urlpatterns = [
     re_path(rf"^ngo/tasks/(?P<task_id>{_ID})/complete/?$", NgoTaskCompleteView.as_view(), name="ngo-task-complete"),
 ]
 
+# Phase 10B: emergencies (her SOS, a hospital's request, the NGO's response),
+# ambulances and crews, camps, programmes, beneficiaries, reports, coordination
+# notes, NGO settings and NGO members' notifications.
+phase_10b_urlpatterns = [
+    # Her app.
+    re_path(r"^my-emergency/?$", MyEmergencyView.as_view(), name="my-emergency"),
+    re_path(r"^my-emergency/sos/?$", MySosView.as_view(), name="my-emergency-sos"),
+    re_path(r"^my-emergency/cancel/?$", MySosCancelView.as_view(), name="my-emergency-cancel"),
+    re_path(r"^health-camps/?$", NearbyCampListView.as_view(), name="health-camps"),
+    # The hospital.
+    re_path(r"^emergencies/?$", HospitalEmergencyListView.as_view(), name="emergencies"),
+    re_path(rf"^emergencies/(?P<case_id>{_ID})/?$", HospitalEmergencyDetailView.as_view(), name="emergency-detail"),
+    *[
+        re_path(
+            rf"^emergencies/(?P<case_id>{_ID})/{action}/?$",
+            HospitalEmergencyActionView.as_view(case_action=action),
+            name=f"emergency-{action}",
+        )
+        for action in ("cancel", "close")
+    ],
+    re_path(r"^coordination-notes/?$", HospitalCoordinationNoteView.as_view(), name="coordination-notes"),
+    # The NGO portal.
+    re_path(r"^ngo/settings/?$", NgoSettingsView.as_view(), name="ngo-settings"),
+    re_path(r"^ngo/notifications/?$", NgoNotificationListView.as_view(), name="ngo-notifications"),
+    re_path(
+        r"^ngo/notifications/unread-count/?$",
+        NgoNotificationUnreadCountView.as_view(),
+        name="ngo-notification-unread-count",
+    ),
+    re_path(
+        r"^ngo/notifications/mark-all-read/?$",
+        NgoNotificationMarkAllReadView.as_view(),
+        name="ngo-notification-mark-all-read",
+    ),
+    re_path(
+        rf"^ngo/notifications/(?P<notification_id>{_ID})/mark-read/?$",
+        NgoNotificationMarkReadView.as_view(),
+        name="ngo-notification-mark-read",
+    ),
+    re_path(
+        r"^ngo/notification-preferences/?$",
+        NgoNotificationPreferenceView.as_view(),
+        name="ngo-notification-preferences",
+    ),
+    re_path(r"^ngo/emergencies/?$", NgoEmergencyListView.as_view(), name="ngo-emergencies"),
+    re_path(rf"^ngo/emergencies/(?P<case_id>{_ID})/?$", NgoEmergencyDetailView.as_view(), name="ngo-emergency-detail"),
+    *[
+        re_path(
+            rf"^ngo/emergencies/(?P<case_id>{_ID})/{slug}/?$",
+            NgoEmergencyActionView.as_view(case_action=action),
+            name=f"ngo-emergency-{slug}",
+        )
+        for slug, action in (
+            ("accept", "accept"),
+            ("decline", "decline"),
+            ("dispatch", "dispatch"),
+            ("en-route", "en_route"),
+            ("arrive", "arrive"),
+            ("hand-over", "hand_over"),
+            ("eta", "eta"),
+            ("destination", "destination"),
+            ("close", "close"),
+            ("cancel", "cancel"),
+        )
+    ],
+    re_path(r"^ngo/coordination-notes/?$", NgoCoordinationNoteView.as_view(), name="ngo-coordination-notes"),
+    re_path(r"^ngo/ambulances/?$", AmbulanceListView.as_view(), name="ngo-ambulances"),
+    re_path(
+        rf"^ngo/ambulances/(?P<ambulance_id>{_ID})/?$", AmbulanceDetailView.as_view(), name="ngo-ambulance-detail"
+    ),
+    re_path(
+        rf"^ngo/ambulances/(?P<ambulance_id>{_ID})/deactivate/?$",
+        AmbulanceDeactivateView.as_view(),
+        name="ngo-ambulance-deactivate",
+    ),
+    re_path(r"^ngo/crew/?$", CrewListView.as_view(), name="ngo-crew"),
+    re_path(rf"^ngo/crew/(?P<crew_id>{_ID})/?$", CrewDetailView.as_view(), name="ngo-crew-detail"),
+    re_path(rf"^ngo/crew/(?P<crew_id>{_ID})/deactivate/?$", CrewDeactivateView.as_view(), name="ngo-crew-deactivate"),
+    re_path(r"^ngo/camps/?$", CampListView.as_view(), name="ngo-camps"),
+    re_path(rf"^ngo/camps/(?P<camp_id>{_ID})/?$", CampDetailView.as_view(), name="ngo-camp-detail"),
+    *[
+        re_path(
+            rf"^ngo/camps/(?P<camp_id>{_ID})/{action}/?$",
+            CampActionView.as_view(camp_action=action),
+            name=f"ngo-camp-{action}",
+        )
+        for action in ("complete", "cancel")
+    ],
+    re_path(r"^ngo/programmes/?$", ProgrammeListView.as_view(), name="ngo-programmes"),
+    re_path(
+        rf"^ngo/programmes/(?P<programme_id>{_ID})/?$", ProgrammeDetailView.as_view(), name="ngo-programme-detail"
+    ),
+    re_path(
+        rf"^ngo/programmes/(?P<programme_id>{_ID})/close/?$",
+        ProgrammeCloseView.as_view(),
+        name="ngo-programme-close",
+    ),
+    re_path(r"^ngo/beneficiaries/?$", BeneficiaryListView.as_view(), name="ngo-beneficiaries"),
+    re_path(
+        rf"^ngo/beneficiaries/(?P<beneficiary_id>{_ID})/?$",
+        BeneficiaryDetailView.as_view(),
+        name="ngo-beneficiary-detail",
+    ),
+    re_path(
+        rf"^ngo/beneficiaries/(?P<beneficiary_id>{_ID})/exit/?$",
+        BeneficiaryExitView.as_view(),
+        name="ngo-beneficiary-exit",
+    ),
+    re_path(r"^ngo/reports/?$", ReportView.as_view(), name="ngo-reports"),
+    re_path(r"^ngo/reports/export/?$", ReportExportView.as_view(), name="ngo-reports-export"),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
@@ -1368,4 +1519,5 @@ urlpatterns = (
     + document_urlpatterns
     + clinical_workflow_urlpatterns
     + ngo_urlpatterns
+    + phase_10b_urlpatterns
 )

@@ -61,6 +61,9 @@ class AlertSerializer(serializers.ModelSerializer):
         read_only=True,
         default="",
     )
+    # Phase 10B: a live High alert at the top of the ladder *suggests*
+    # "Request Ambulance for Patient". Only a suggestion: a person decides.
+    ambulance_suggested = serializers.SerializerMethodField()
 
     class Meta:
         model = Alert
@@ -90,8 +93,14 @@ class AlertSerializer(serializers.ModelSerializer):
             "mrn",
             "gestational_age",
             "provider_name",
+            "ambulance_suggested",
         ]
         read_only_fields = fields
+
+    def get_ambulance_suggested(self, obj) -> bool:
+        from momcare_platform.modules.pregnancy.emergencies.services import ambulance_suggested  # noqa: PLC0415
+
+        return ambulance_suggested(obj)
 
     def get_provider_name(self, obj) -> str:
         """Empty when nobody is responsible — which the interface must show.

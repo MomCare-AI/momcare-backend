@@ -128,6 +128,11 @@ LOCAL_APPS = [
     # field tasks), which needs Device from modules/pregnancy/vitals.
     "momcare_platform.core.ngo",
     "momcare_platform.modules.pregnancy.bands",
+    # Phase 10B: emergency transport (ambulances, cases, routing, the access
+    # grant, coordination notes) and outreach (camps, programmes,
+    # beneficiaries, reports).
+    "momcare_platform.modules.pregnancy.emergencies",
+    "momcare_platform.modules.pregnancy.outreach",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -171,6 +176,13 @@ LOGIN_URL = "admin:login"
 # a specific, real failure mode found in the trained model. Revisit whenever
 # the model is retrained, against that version's own evaluate.py output.
 MOMCARE_DEFAULT_CONFIDENCE_THRESHOLD = Decimal("0.800")
+# Phase 10B (D15): minutes an emergency request waits for an NGO to accept
+# before her hospital is told to arrange transport. A product number, not a
+# clinical one; to be confirmed with the NGOs and an obstetrician.
+MOMCARE_EMERGENCY_ACCEPT_MINUTES = env.int("DJANGO_MOMCARE_EMERGENCY_ACCEPT_MINUTES", default=10)
+# Hard cap on the owning NGO's access to her location and callback number,
+# even if the case is never closed (it normally ends at close / cancel).
+MOMCARE_EMERGENCY_GRANT_MAX_HOURS = env.int("DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_HOURS", default=12)
 
 # PASSWORDS
 # ------------------------------------------------------------------------------
@@ -397,6 +409,9 @@ CELERY_BEAT_SCHEDULE = {
     "check-device-offline": {"task": "monitoring.check_device_offline", "schedule": 15 * 60.0},
     # Phase 10A: NGO coordinator tasks (offline bands, low battery, returns due).
     "generate-ngo-tasks": {"task": "bands.generate_ngo_tasks", "schedule": 15 * 60.0},
+    # Phase 10B: an emergency no NGO accepted within N minutes goes back to the
+    # hospital to arrange transport (D15). Every minute, like alert escalation.
+    "escalate-unaccepted-emergencies": {"task": "emergencies.escalate_unaccepted", "schedule": 60.0},
     # Phase 6: expired unattached uploads and soft-deleted blobs past their grace.
     "cleanup-media": {"task": "media.cleanup", "schedule": 60 * 60.0},
     # Phase 8: the 24-hour appointment reminder (once per appointment) and the
