@@ -19,6 +19,7 @@ job with a reason the client can show.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import time
@@ -80,6 +81,42 @@ def store_upload(
         expires_at=None if attached else now + timedelta(hours=settings.MOMCARE_MEDIA_UNATTACHED_HOURS),
     )
     asset.file.save(f"upload.{clean.extension}", ContentFile(clean.data), save=False)
+    asset.save()
+    return asset
+
+
+def store_generated(
+    data: bytes,
+    *,
+    filename: str,
+    mime_type: str,
+    extension: str,
+    organization,
+    created_by,
+    category: str,
+    purpose: str,
+    expires_at,
+) -> MediaAsset:
+    """Store a file the server made itself (Phase 12 report exports).
+
+    Not an upload, so ``check_upload`` does not apply (there are no foreign
+    bytes to sniff), but it lands in the same private storage under a random
+    key and leaves only through a signed link. It stays *unattached* with an
+    ``expires_at``, so ``cleanup`` removes it like any expired upload."""
+    asset = MediaAsset(
+        organization=organization,
+        uploaded_by=created_by,
+        category=category,
+        purpose=purpose,
+        mime_type=mime_type,
+        size_bytes=len(data),
+        page_count=1,
+        sha256=hashlib.sha256(data).hexdigest(),
+        original_filename=filename[:120],
+        attached_at=None,
+        expires_at=expires_at,
+    )
+    asset.file.save(f"export.{extension}", ContentFile(data), save=False)
     asset.save()
     return asset
 

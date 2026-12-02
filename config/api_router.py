@@ -310,6 +310,13 @@ from momcare_platform.modules.pregnancy.outreach.api.views import (
     ReportExportView,
     ReportView,
 )
+from momcare_platform.modules.pregnancy.reports.api.views import (
+    AncIndicatorsView,
+    ExecutiveReportView,
+    ExportDetailView,
+    ExportListCreateView,
+    PopulationInsightView,
+)
 from momcare_platform.modules.pregnancy.symptoms.api.views import (
     DangerSignCatalogueView,
     MySymptomDetailView,
@@ -1561,6 +1568,17 @@ phase_11_urlpatterns = [
     re_path(r"^my-hospital/?$", MyHospitalView.as_view(), name="my-hospital"),
 ]
 
+# Phase 12: the hospital's reports, exports and the clinician's population
+# insight. Under /api/reports, on AuditLogMiddleware's PHI prefixes (the
+# patient-list export names every patient).
+phase_12_urlpatterns = [
+    re_path(r"^reports/executive/?$", ExecutiveReportView.as_view(), name="report-executive"),
+    re_path(r"^reports/anc-indicators/?$", AncIndicatorsView.as_view(), name="report-anc-indicators"),
+    re_path(r"^reports/exports/?$", ExportListCreateView.as_view(), name="report-exports"),
+    re_path(rf"^reports/exports/(?P<export_id>{_ID})/?$", ExportDetailView.as_view(), name="report-export"),
+    re_path(r"^reports/population-insight/?$", PopulationInsightView.as_view(), name="report-population-insight"),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
@@ -1570,4 +1588,5 @@ urlpatterns = (
     + ngo_urlpatterns
     + phase_10b_urlpatterns
     + phase_11_urlpatterns
+    + phase_12_urlpatterns
 )

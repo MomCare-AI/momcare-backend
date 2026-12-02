@@ -137,6 +137,10 @@ LOCAL_APPS = [
     # modules, not core: accepting a transfer moves rows of every pregnancy
     # app (readings' alerts, devices, labs, appointments...).
     "momcare_platform.modules.pregnancy.transfers",
+    # Phase 12: the hospital's executive report and WHO ANC indicators
+    # (computed on request), report exports and the clinician's daily
+    # population insight. In modules: it reads every pregnancy app's tables.
+    "momcare_platform.modules.pregnancy.reports",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -491,6 +495,9 @@ REST_FRAMEWORK = {
         # must not fill the disk or the ocr queue. A busy clinic uploads a few
         # documents per patient, not hundreds an hour.
         "document_upload": env("DJANGO_THROTTLE_DOCUMENT_UPLOAD", default="60/hour"),
+        # Per user (Phase 12): each export runs every report query and stores a
+        # file; a few an hour is a busy administrator, hundreds is a loop.
+        "report_export": env("DJANGO_THROTTLE_REPORT_EXPORT", default="30/hour"),
     },
     "EXCEPTION_HANDLER": "momcare_platform.core.common.exceptions.drf_exception_handler",
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
@@ -620,6 +627,12 @@ MOMCARE_MEDIA_LINK_MAX_AGE = env.int("DJANGO_MOMCARE_MEDIA_LINK_MAX_AGE_SECONDS"
 MOMCARE_MEDIA_UNATTACHED_HOURS = env.int("DJANGO_MOMCARE_MEDIA_UNATTACHED_HOURS", default=24)
 # A soft-deleted document's bytes are kept this long (an undo window), then removed.
 MOMCARE_MEDIA_DELETE_GRACE_DAYS = env.int("DJANGO_MOMCARE_MEDIA_DELETE_GRACE_DAYS", default=30)
+# Phase 12: a report export (CSV/PDF) can be downloaded for this long, then
+# cleanup_media removes its bytes (the export row stays, marked expired).
+MOMCARE_REPORT_EXPORT_HOURS = env.int("DJANGO_MOMCARE_REPORT_EXPORT_HOURS", default=24)
+# Phase 12: a pending population insight older than this is started again
+# (its worker job was lost).
+MOMCARE_POPULATION_INSIGHT_RETRY_MINUTES = env.int("DJANGO_MOMCARE_POPULATION_INSIGHT_RETRY_MINUTES", default=15)
 MOMCARE_MEDIA_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MOMCARE_MEDIA_MAX_PDF_BYTES = 20 * 1024 * 1024
 MOMCARE_MEDIA_MAX_PDF_PAGES = 10

@@ -98,7 +98,9 @@ def download(request, asset_id):
             raise Http404("No such document.") from None
     audit(user=user, asset_id=asset.pk, request=request)
     response = FileResponse(handle, content_type=asset.mime_type)
-    response["Content-Disposition"] = f'inline; filename="{asset.original_filename or "document"}"'
+    # A report export is a file to save (Phase 12); a document is shown in place.
+    disposition = "attachment" if asset.category == MediaAsset.CATEGORY_REPORT_EXPORT else "inline"
+    response["Content-Disposition"] = f'{disposition}; filename="{asset.original_filename or "document"}"'
     response["Content-Length"] = str(asset.size_bytes)
     response["Cache-Control"] = f"private, max-age={settings.MOMCARE_MEDIA_LINK_MAX_AGE}"
     response["X-Content-Type-Options"] = "nosniff"

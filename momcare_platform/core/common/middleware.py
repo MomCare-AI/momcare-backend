@@ -66,6 +66,9 @@ _PHI_PREFIXES = (
     # Phase 11: a transfer names her and its acceptance moves her record.
     "/api/patient-transfers",
     "/api/transferred-patients",
+    # Phase 12: reports are aggregates, but the patient-list export names every
+    # patient, and asking for or fetching any export is worth a trail.
+    "/api/reports",
 )
 
 _METHOD_TO_ACTION = {

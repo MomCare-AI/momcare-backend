@@ -90,6 +90,9 @@ KEPT_WITH_SENDER = {
     ("monitoring", "Device"): "hospital inventory: the sender's band is returned to it",
     ("notifications", "Notification"): "staff inboxes stay; only her own feed moves",
     ("notifications", "EmailOutbox"): "a delivery log of the sender's emails",
+    # Phase 12: its file is a hospital report (no patient on the asset), never
+    # part of her record; a patient-list export the sender made stays its own.
+    ("reports", "ReportExport"): "a hospital's own report file; never on her record",
 }
 
 

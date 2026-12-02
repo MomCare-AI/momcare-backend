@@ -644,6 +644,22 @@ def main() -> int:
                     message="x",
                 )
 
+                # Phase 12: one report export and one population insight per
+                # hospital (A and B), each belonging to that hospital's user.
+                from momcare_platform.modules.pregnancy.reports.models import (  # noqa: PLC0415
+                    PopulationInsight,
+                    ReportExport,
+                )
+
+                their_user_id = _User.objects.create_user(
+                    email=f"verify-{uuid.uuid4().hex[:6]}@example.test", password=None, organization_id=theirs
+                ).id
+                for org_id, owner_id in ((ours, our_user_id), (theirs, their_user_id)):
+                    ReportExport.objects.create(
+                        organization_id=org_id, requested_by_id=owner_id, report="executive", format="csv"
+                    )
+                    PopulationInsight.objects.create(organization_id=org_id, user_id=owner_id, day=now.date())
+
                 # Phase 11: a transfer between two further hospitals (so the
                 # counts above for A and B are untouched), accepted, then a
                 # reading recorded after it. bulk_create: no scoring signal, so
@@ -1053,6 +1069,24 @@ def main() -> int:
                         )
                         == (1, 0, 0),
                     )
+
+                # Phase 12: an export or an insight is its hospital's only.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+
+                    def seen12(table: str, *, org=None) -> int:
+                        cur.execute("BEGIN")
+                        if org is not None:
+                            cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(org)])
+                        cur.execute("SELECT count(*) FROM " + table)
+                        n = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        return n
+
+                    for table in ("reports_reportexport", "reports_populationinsight"):
+                        check(
+                            f"{table}: A sees its 1, B its 1, unscoped 0 (fail closed)",
+                            (seen12(table, org=ours), seen12(table, org=theirs), seen12(table)) == (1, 1, 0),
+                        )
 
                 # Phase 11: the transfer is the two hospitals'; the sender keeps
                 # only its frozen copy and sees nothing of her live record --
