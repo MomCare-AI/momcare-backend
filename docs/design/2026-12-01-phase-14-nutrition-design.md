@@ -360,7 +360,7 @@ estimates, numbers from food tables, her consent before her photo leaves.
 - `MealPhoto.analysis_status` + `analysis` (JSON: items, model, analysed_at, failure), `nutrition.0004`; totals are
   computed on read. `photo_body` gains `analysis`; `suggestions` stays (now the matched foods) for the first app build.
 - Settings: `DJANGO_MOMCARE_MEAL_RECOGNITION_ENGINE` defaults to `ai_vision` when `DJANGO_OPENROUTER_API_KEY` is set,
-  else `none`; `DJANGO_MOMCARE_MEAL_VISION_MODEL` (default `google/gemini-2.5-flash`). Tests force `none` and no key.
+  else `none`; `DJANGO_MOMCARE_MEAL_VISION_MODEL` (default `google/gemini-3.8-flash`; the first default, `gemini-2.5-flash`, was retired by OpenRouter -- found by the live check on 2 Dec 2026). Tests force `none` and no key.
   `scripts/api_check/full_local.sh` runs the server with `fake`.
 
 ### Builder's calls (addendum 2)

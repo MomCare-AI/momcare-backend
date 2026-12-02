@@ -119,7 +119,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
 - `momcare_platform/core/` — `common` (no models: base classes, permissions, scoping, gating,
   middleware, validators), `geo` (countries/admin areas reference data, Phase 1), `users`, `organization`, `locations`, `staff`, `patients`, `notifications` (Phase 7: per-person `Notification` — table still `organization_notification` —, `EmailOutbox`, `NotificationPreference`, the `channels.notify()` seam), `monitoring`
   (app_label **`clinical_notes`**), `analytics`, `ai` (OpenRouter client, patient AI summary,
-  summary templates, provider config; default model `google/gemini-2.5-flash`), `platform_admin`
+  summary templates, provider config; default model `google/gemini-2.5-flash-lite`; `gemini-2.5-flash` is retired on OpenRouter), `platform_admin`
   (Phase 9 super-admin console: `PlatformAuditLog`, `services.py`, `/api/platform-admin/{overview,applications,
   hospitals,organizations,deactivation-requests,activity,users,system-health,settings}/` + AI config + device
   models; see `docs/design/2026-12-01-phase-9-super-admin-design.md`). Platform admins are created with
@@ -487,7 +487,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `fallback_reason` (`no_api_key|provider_unavailable|no_results`). Meal photo = Phase 6 upload checks, unattached `MediaAsset(category=
   meal_photo)`; engine `recognition.py`: `ai_vision` (default when `DJANGO_OPENROUTER_API_KEY` is set, else `none` =
   no guess; `fake` for tests/api_check) sends **only the fixed prompt + the image** to OpenRouter
-  (`DJANGO_MOMCARE_MEAL_VISION_MODEL`, default `google/gemini-2.5-flash`) and **only with her `ai_meal_recognition`
+  (`DJANGO_MOMCARE_MEAL_VISION_MODEL`, default `google/gemini-3.8-flash`) and **only with her `ai_meal_recognition`
   consent** (else `analysis.status: consent_required`, no call; re-checked on the worker); the model returns names +
   grams + confidence only (parsed/clamped in `parse_items`, ≤8 items) — **every nutrient comes from the food tables**
   (`photo_analysis.py`: name → provider chain → first result with a gram serving, × grams; no match = nutrients null,
