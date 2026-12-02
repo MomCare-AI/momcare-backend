@@ -97,6 +97,7 @@ class PatientDocumentUploadSerializer(UploadSerializer):
                 MediaAsset.CATEGORY_HOSPITAL_LICENCE,
                 MediaAsset.CATEGORY_NGO_DOCUMENT,
                 MediaAsset.CATEGORY_REPORT_EXPORT,
+                MediaAsset.CATEGORY_DATA_EXPORT,
             )
         ]
     )

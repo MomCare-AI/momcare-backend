@@ -33,6 +33,16 @@ LOCALE_PATHS = [str(BASE_DIR / "locale")]
 # ------------------------------------------------------------------------------
 DATABASES = {"default": env.db("DATABASE_URL")}
 DATABASES["default"]["ATOMIC_REQUESTS"] = True
+# Phase 13: no JIT compilation. Postgres JIT-compiles any query whose estimated
+# cost passes jit_above_cost (100,000) -- the patient list's page query does, and
+# compiling it took ~110 ms of a ~190 ms query on every request (EXPLAIN
+# ANALYZE, 84,000 readings), for a plan that runs in 60 ms without it. JIT pays
+# off for long analytical scans, never for this API's short queries. A session
+# setting, so the restricted role may set it; nothing else in the URL changes.
+# DJANGO_DB_JIT_OFF=false drops it (e.g. behind a pooler such as PgBouncer that
+# refuses the "options" startup parameter).
+if env.bool("DJANGO_DB_JIT_OFF", default=True):
+    DATABASES["default"].setdefault("OPTIONS", {})["options"] = "-c jit=off"
 
 # URLS
 # ------------------------------------------------------------------------------
@@ -141,6 +151,8 @@ LOCAL_APPS = [
     # (computed on request), report exports and the clinician's daily
     # population insight. In modules: it reads every pregnancy app's tables.
     "momcare_platform.modules.pregnancy.reports",
+    # Phase 13: her data export and account closure (data rights).
+    "momcare_platform.modules.pregnancy.privacy",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -426,6 +438,10 @@ CELERY_BEAT_SCHEDULE = {
     # "3 days of missed medicines" flag (each woman's own day, so hourly).
     "appointment-reminders": {"task": "appointments.send_reminders", "schedule": 15 * 60.0},
     "missed-medication": {"task": "adherence.sweep_missed_medication", "schedule": 60 * 60.0},
+    # Phase 13: email the operator when escalation stops (cooldown inside), and
+    # drop notifications read long ago (never audit or append-only tables).
+    "check-heartbeats": {"task": "common.check_heartbeats", "schedule": 5 * 60.0},
+    "prune-notifications": {"task": "notifications.prune", "schedule": 24 * 60 * 60.0},
 }
 # Phase 9: the OCR worker's own heartbeat (routed to the ocr queue by its name).
 # Opt-in, because with a broker but no OCR worker each beat would wait in Redis
@@ -498,9 +514,14 @@ REST_FRAMEWORK = {
         # Per user (Phase 12): each export runs every report query and stores a
         # file; a few an hour is a busy administrator, hundreds is a loop.
         "report_export": env("DJANGO_THROTTLE_REPORT_EXPORT", default="30/hour"),
+        # Per user (Phase 13): her data export gathers her whole record and
+        # stores a file; one in flight at a time is enforced separately.
+        "data_export": env("DJANGO_THROTTLE_DATA_EXPORT", default="5/day"),
     },
     "EXCEPTION_HANDLER": "momcare_platform.core.common.exceptions.drf_exception_handler",
-    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Phase 13: hand-built APIViews documented as JSON objects, unique operation
+    # ids, our JWT class known (core/common/schema.py).
+    "DEFAULT_SCHEMA_CLASS": "momcare_platform.core.common.schema.MomCareAutoSchema",
     "DEFAULT_PAGINATION_CLASS": "momcare_platform.core.common.pagination.DefaultPagination",
 }
 
@@ -512,6 +533,13 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
     # Restrict /api/docs/ to admin users
     "SERVE_PERMISSIONS": ["rest_framework.permissions.IsAdminUser"],
+    # Phase 13: /api/v1/ is an alias of /api/; documenting both would list
+    # every operation twice (and clash on operation ids). Swagger shows /api/.
+    "PREPROCESSING_HOOKS": ["momcare_platform.core.common.schema.drop_versioned_alias"],
+    "ENUM_NAME_OVERRIDES": {
+        "AccountClosureStatusEnum": "momcare_platform.modules.pregnancy.privacy.models.AccountClosureRequest.STATUS_CHOICES",
+        "DataExportStatusEnum": "momcare_platform.modules.pregnancy.privacy.api.views.DATA_EXPORT_STATUSES",
+    },
 }
 
 # JWT authentication (djangorestframework-simplejwt)
@@ -633,6 +661,21 @@ MOMCARE_REPORT_EXPORT_HOURS = env.int("DJANGO_MOMCARE_REPORT_EXPORT_HOURS", defa
 # Phase 12: a pending population insight older than this is started again
 # (its worker job was lost).
 MOMCARE_POPULATION_INSIGHT_RETRY_MINUTES = env.int("DJANGO_MOMCARE_POPULATION_INSIGHT_RETRY_MINUTES", default=15)
+# Phase 13: her own data export (JSON) can be downloaded for this long, then
+# cleanup_media removes its bytes (the export row stays, marked expired).
+MOMCARE_DATA_EXPORT_HOURS = env.int("DJANGO_MOMCARE_DATA_EXPORT_HOURS", default=24)
+# Phase 13: prune_notifications removes notifications that were read more than
+# this many days ago (unread ones are kept whatever their age).
+MOMCARE_NOTIFICATION_RETENTION_DAYS = env.int("DJANGO_MOMCARE_NOTIFICATION_RETENTION_DAYS", default=180)
+# Phase 13: where check_heartbeats sends "escalation has stopped" (empty = log
+# only), how stale the escalation heartbeat may get, and how long to wait
+# before telling again while it stays stale.
+MOMCARE_OPS_ALERT_EMAIL = env("DJANGO_MOMCARE_OPS_ALERT_EMAIL", default="")
+MOMCARE_HEARTBEAT_STALE_MINUTES = env.int("DJANGO_MOMCARE_HEARTBEAT_STALE_MINUTES", default=10)
+MOMCARE_HEARTBEAT_ALERT_COOLDOWN_MINUTES = env.int("DJANGO_MOMCARE_HEARTBEAT_ALERT_COOLDOWN_MINUTES", default=60)
+# Phase 13: a request slower than this is logged (method, path and time only,
+# never the query string or body). 0 turns the log off.
+MOMCARE_SLOW_REQUEST_MS = env.int("DJANGO_MOMCARE_SLOW_REQUEST_MS", default=1000)
 MOMCARE_MEDIA_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MOMCARE_MEDIA_MAX_PDF_BYTES = 20 * 1024 * 1024
 MOMCARE_MEDIA_MAX_PDF_PAGES = 10

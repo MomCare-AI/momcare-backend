@@ -678,6 +678,12 @@ def main() -> int:
                 VitalReading.objects.bulk_create(
                     [VitalReading(pregnancy=moving_pregnancy, source="manual", recorded_at=now, heart_rate=80)]
                 )
+                # Phase 13: an alert and its event too, so all four tables with
+                # a database-derived organization column move (or not) with her.
+                from momcare_platform.modules.pregnancy.alerts.models import Alert, AlertEvent  # noqa: PLC0415
+
+                moving_alert = Alert.objects.create(pregnancy=moving_pregnancy, level="high", status="resolved")
+                AlertEvent.objects.create(alert=moving_alert, kind="raised")
                 c_admin = User.objects.create_user(
                     email="c-admin@rls-verify.test",
                     password=PASSWORD,
@@ -1136,6 +1142,69 @@ def main() -> int:
                             seen11("patients_patient", org=receiver_d, where=f"WHERE id = '{moving.pk}'"),
                         )
                         == (0, 1),
+                    )
+
+                # Phase 13: the four hottest tables compare a database-derived
+                # organization_id instead of joining 3-4 tables per row. The
+                # policy must still be fail closed, and the copy must follow her.
+                hot = ("monitoring_vitalreading", "monitoring_riskassessment", "alerts_alert", "alerts_alertevent")
+                with scratch_admin.cursor() as cur:
+                    cur.execute(
+                        "SELECT tablename, qual FROM pg_policies WHERE policyname = 'tenant_isolation' "
+                        "AND tablename = ANY(%s)",
+                        [list(hot)],
+                    )
+                    quals = dict(cur.fetchall())
+                    cur.execute(
+                        "SELECT tgrelid::regclass::text, tgname FROM pg_trigger WHERE NOT tgisinternal "
+                        "AND tgname IN ('derive_organization', 'cascade_tenant_columns')"
+                    )
+                    triggers = set(cur.fetchall())
+                    cur.execute(
+                        "SELECT count(*) FROM monitoring_vitalreading r JOIN patients_pregnancy pr "
+                        "ON pr.id = r.pregnancy_id JOIN patients_patient p ON p.id = pr.patient_id "
+                        "JOIN locations_location l ON l.id = p.location_id "
+                        "WHERE r.organization_id IS DISTINCT FROM l.organization_id"
+                    )
+                    drifted = cur.fetchone()[0]
+                check(
+                    "hot tables: each policy compares organization_id directly (no join)",
+                    set(quals) == set(hot)
+                    and all(q.startswith("((organization_id = ") and "JOIN" not in q.upper() for q in quals.values()),
+                )
+                check(
+                    "hot tables: a derive trigger on all four, the cascade on patients and pregnancies",
+                    {(t, "derive_organization") for t in hot}
+                    | {
+                        ("patients_patient", "cascade_tenant_columns"),
+                        ("patients_pregnancy", "cascade_tenant_columns"),
+                    }
+                    <= triggers,
+                )
+                check("no reading's organization_id differs from its pregnancy chain", drifted == 0)
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+
+                    def seen13(table: str, *, org=None, where: str = "") -> int:
+                        cur.execute("BEGIN")
+                        if org is not None:
+                            cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(org)])
+                        cur.execute("SELECT count(*) FROM " + table + " " + where)
+                        n = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        return n
+
+                    for table in hot:
+                        check(f"{table}: unscoped session sees 0 rows (fail closed)", seen13(table) == 0)
+                    by_alert = f"WHERE alert_id = '{moving_alert.pk}'"
+                    check(
+                        "after a transfer her alert and its event are the receiver's only",
+                        (
+                            seen13("alerts_alert", org=sender_c, where=f"WHERE id = '{moving_alert.pk}'"),
+                            seen13("alerts_alert", org=receiver_d, where=f"WHERE id = '{moving_alert.pk}'"),
+                            seen13("alerts_alertevent", org=sender_c, where=by_alert),
+                            seen13("alerts_alertevent", org=receiver_d, where=by_alert) > 0,
+                        )
+                        == (0, 1, 0, True),
                     )
 
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:

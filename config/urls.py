@@ -18,6 +18,13 @@ urlpatterns = [
     path(settings.ADMIN_URL, admin.site.urls),
     # API
     path("api/", include("config.api_router")),
+    # Phase 13: /api/v1/ serves exactly the same routes, so clients can pin a
+    # version now; /api/ stays (the live portal and every Postman request use
+    # it). Listed second on purpose: reverse() returns the first match, so
+    # every URL the server builds itself (signed links, pagination) keeps the
+    # /api/ form. The web refresh cookie stays on /api/auth (its Path), so the
+    # portal refreshes through /api/auth/refresh/ whichever prefix it uses.
+    path("api/v1/", include(("config.api_router", "api"), namespace="api-v1")),
     path("api/schema/", SpectacularAPIView.as_view(), name="api-schema"),
     path(
         "api/docs/",

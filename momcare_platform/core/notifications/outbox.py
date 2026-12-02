@@ -187,6 +187,54 @@ def send_staff_email(
     )
 
 
+# ── Operations (Phase 13) ─────────────────────────────────────────────────────
+
+
+def send_ops_email(*, to_email: str, subject: str, body: str, kind: str, cooldown: timedelta) -> EmailOutbox:
+    """One email to the operator, at most one per ``kind`` per ``cooldown``.
+
+    The cooldown is the dedupe key itself (``ops:<kind>:<time bucket>``), so two
+    processes that notice the same failure at the same moment still send once
+    (the partial unique index). Not behind ``MOMCARE_ALERT_EMAILS_ENABLED``:
+    setting ``MOMCARE_OPS_ALERT_EMAIL`` is the switch, and the cooldown keeps it
+    to a handful of emails a day. Outside production the test-inbox rule
+    applies as for every other email."""
+    import uuid  # noqa: PLC0415
+
+    now = timezone.now()
+    bucket = int(now.timestamp() // max(int(cooldown.total_seconds()), 60))
+    base = {
+        "organization_id": None,
+        "target_kind": f"ops_{kind}",
+        "target_id": uuid.uuid5(uuid.NAMESPACE_URL, f"momcare:ops:{kind}"),
+        "audience": EmailOutbox.AUDIENCE_OPS,
+        "reason": kind,
+        "critical": True,
+        "recipient_label": "Operations",
+        "dedupe_key": f"ops:{kind}:{bucket}",
+    }
+    if not settings.MOMCARE_IS_PRODUCTION and not test_inbox() and backend_delivers():
+        return _create(
+            **base,
+            to_email=to_email,
+            status=EmailOutbox.STATUS_SKIPPED_DISABLED,
+            detail="No test inbox is configured outside production.",
+        )
+    try:
+        with transaction.atomic():
+            row = _create(**base, to_email=to_email, status=EmailOutbox.STATUS_QUEUED)
+    except IntegrityError:
+        return _create(
+            **base, to_email=to_email, status=EmailOutbox.STATUS_SKIPPED_COOLDOWN, detail="Already sent recently."
+        )
+    delivered_to, body = redirected(to_email, body)
+    row.subject, row.body, row.delivered_to = subject[:200], body, delivered_to
+    with bypass_rls():
+        row.save(update_fields=["subject", "body", "delivered_to"])
+    _schedule(row)
+    return row
+
+
 # ── Family ────────────────────────────────────────────────────────────────────
 
 

@@ -204,6 +204,7 @@ class Command(BaseCommand):
         phase10a = self._seed_phase10a(org, patient, admin)
         phase10b = self._seed_phase10b(org)
         phase11 = self._seed_phase11(org, admin)
+        phase13 = self._seed_phase13(org)
 
         return {
             "password": PASSWORD,
@@ -239,6 +240,7 @@ class Command(BaseCommand):
                 **phase10a,
                 **phase10b,
                 **phase11,
+                **phase13,
             },
         }
 
@@ -740,4 +742,29 @@ class Command(BaseCommand):
             "transfer_patient_id": str(to_move.pk),
             "cancel_transfer_id": str(to_cancel.pk),
             "decline_transfer_id": str(to_decline.pk),
+        }
+
+    def _seed_phase13(self, org) -> dict:
+        """Phase 13 (account closure): four pending requests from women kept for
+        it -- never the run's main mother, whose account the mobile folders keep
+        using. Two app accounts of the API Check Hospital (one the web folder
+        completes, ``account_closure_id``; one it rejects,
+        ``reject_account_closure_id``) and two enrolled nowhere, for the console
+        (``console_account_closure_id``, ``console_reject_account_closure_id``).
+        Module code reached through apps.get_model / importlib, as elsewhere."""
+        import importlib  # noqa: PLC0415
+
+        closure = importlib.import_module("momcare_platform.modules.pregnancy.privacy.closure")
+        AccountClosureRequest = apps.get_model("privacy", "AccountClosureRequest")
+
+        def asked(email: str, hospital, first: str) -> str:
+            account = _user(email, settings.ROLE_PATIENT, org=hospital, first=first, last="Closure")
+            pending = AccountClosureRequest.objects.filter(user=account, status="pending").first()
+            return str((pending or closure.request_closure(account, reason="I no longer use the app.")).pk)
+
+        return {
+            "account_closure_id": asked(f"closure-complete@{DOMAIN}", org, "Fozia"),
+            "reject_account_closure_id": asked(f"closure-reject@{DOMAIN}", org, "Kiran"),
+            "console_account_closure_id": asked(f"closure-console@{DOMAIN}", None, "Lubna"),
+            "console_reject_account_closure_id": asked(f"closure-console-reject@{DOMAIN}", None, "Saima"),
         }

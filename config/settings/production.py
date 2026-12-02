@@ -73,10 +73,18 @@ if REDIS_CONFIGURED:
         },
     }
 else:
+    # Phase 13 (load test): the database cache's default MAX_ENTRIES is 300.
+    # Past that, every set() culls a third of the keys *in key order* -- which
+    # can take the escalation heartbeat with it (/health/ then says "never" and
+    # check_heartbeats raises a false alarm), and concurrent culls deadlocked
+    # under 500 simulated bands (one 500). One throttle key per active user
+    # and band passes 300 quickly; expired rows are still removed when the
+    # limit is reached. Redis is the real answer at band volume (DEPLOY.md).
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.db.DatabaseCache",
             "LOCATION": env("DJANGO_CACHE_TABLE", default="django_cache_table"),
+            "OPTIONS": {"MAX_ENTRIES": env.int("DJANGO_CACHE_MAX_ENTRIES", default=100_000)},
         },
     }
 
@@ -203,26 +211,16 @@ EMAIL_HOST_PASSWORD = env("DJANGO_EMAIL_HOST_PASSWORD")
 SENTRY_DSN = env("SENTRY_DSN", default="")
 if SENTRY_DSN:
     import sentry_sdk
-    from sentry_sdk.integrations.celery import CeleryIntegration
-    from sentry_sdk.integrations.django import DjangoIntegration
-    from sentry_sdk.integrations.logging import LoggingIntegration
-    from sentry_sdk.integrations.redis import RedisIntegration
 
-    from momcare_platform.core.common.request_logging import scrub_sentry_event
+    from momcare_platform.core.common.observability import sentry_options
 
-    SENTRY_LOG_LEVEL = env.int("DJANGO_SENTRY_LOG_LEVEL", logging.INFO)
-
-    sentry_logging = LoggingIntegration(
-        level=SENTRY_LOG_LEVEL,
-        event_level=logging.ERROR,
-    )
     sentry_sdk.init(
         dsn=SENTRY_DSN,
-        integrations=[sentry_logging, DjangoIntegration(), CeleryIntegration(), RedisIntegration()],
-        environment=env("SENTRY_ENVIRONMENT", default="production"),
-        traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
-        send_default_pii=False,
-        before_send=scrub_sentry_event,
+        **sentry_options(
+            environment=env("SENTRY_ENVIRONMENT", default="production"),
+            traces_sample_rate=env.float("SENTRY_TRACES_SAMPLE_RATE", default=0.0),
+            log_level=env.int("DJANGO_SENTRY_LOG_LEVEL", logging.INFO),
+        ),
     )
 
 # Off in production until the portal's onboarding form sends date_of_birth and

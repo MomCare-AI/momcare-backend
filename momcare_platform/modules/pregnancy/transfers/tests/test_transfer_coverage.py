@@ -12,12 +12,13 @@ from __future__ import annotations
 from datetime import timedelta
 
 from django.apps import apps
-from django.db import models
+from django.db import connection, models
 from django.utils import timezone
 
 from momcare_platform.modules.pregnancy.alerts.models import Alert, AlertEvent
 from momcare_platform.modules.pregnancy.alerts.services import escalate_due_alerts
 from momcare_platform.modules.pregnancy.transfers import services
+from momcare_platform.modules.pregnancy.transfers.tests.conftest import post
 
 PATIENT_MODELS = {("patients", "Patient"), ("patients", "Pregnancy")}
 
@@ -42,14 +43,17 @@ def _points_at(model, targets: set[tuple[str, str]]) -> bool:
 
 def test_every_denormalised_table_of_her_record_is_decided():
     moved = {(a, m) for a, m, _ in services._DENORMALISED} | {(a, m) for a, m, *_ in services._DENORMALISED_VIA}
-    decided = moved | set(services.KEPT_WITH_SENDER)
+    derived = {(a, m) for a, m, _ in services.DERIVED_BY_DATABASE}
+    decided = moved | derived | set(services.KEPT_WITH_SENDER)
     undecided = []
     for model in apps.get_models():
         key = (model._meta.app_label, model._meta.object_name)
         if key in PATIENT_MODELS or model._meta.app_label == "transfers" or not _has_org_column(model):
             continue
         # Holds her rows: points at her patient/pregnancy, or at a moved row.
-        if _points_at(model, PATIENT_MODELS | moved) and key not in decided:
+        # Phase 13: a row reached through a database-derived table (an alert's
+        # event) holds her data too.
+        if _points_at(model, PATIENT_MODELS | moved | derived) and key not in decided:
             undecided.append(key)
     assert not undecided, f"decide whether a transfer moves these: {undecided}"
 
@@ -74,3 +78,52 @@ def test_a_transferred_alert_climbs_on_the_receivers_clock(world, client, comple
     told = Notification.objects.filter(related_object_id=alert.id, notification_type=Notification.TYPE_ALERT_ESCALATED)
     assert told.filter(recipient=world.receiver.admin).exists()
     assert not told.filter(recipient=world.sender.admin, created_at__gte=started).exists()
+
+
+def test_a_transfer_refuses_to_finish_if_a_copy_did_not_move(world, client, requested):
+    """Fault injection kept as a test: without the cascade trigger the readings
+    would stay in the sender's tenant; the acceptance checks and rolls back."""
+    with connection.cursor() as cursor:
+        # Fire the test's pending deferred FK checks first: ALTER TABLE refuses
+        # to run while a table has pending trigger events.
+        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        cursor.execute("ALTER TABLE patients_patient DISABLE TRIGGER cascade_tenant_columns")
+        cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+    try:
+        response = post(
+            client,
+            f"/api/patient-transfers/{requested['id']}/accept/",
+            world.receiver_auth,
+            {"location": str(world.r_branch.id)},
+        )
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            cursor.execute("ALTER TABLE patients_patient ENABLE TRIGGER cascade_tenant_columns")
+            cursor.execute("SET CONSTRAINTS ALL DEFERRED")
+    assert response.status_code == 500, response.content
+    assert response.json()["code"] == "not_moved"
+    world.patient.refresh_from_db()
+    assert world.patient.organization_id == world.sender.org.id
+
+
+def test_a_pending_account_closure_follows_her_to_the_receiver(world, client, requested):
+    """Phase 13: a closure request still waiting is decided by the hospital
+    that has her now; the sender can no longer see it."""
+    from momcare_platform.modules.pregnancy.privacy.models import AccountClosureRequest  # noqa: PLC0415
+
+    asked = post(client, "/api/my-account/closure/", world.mother_auth, {"confirm": True})
+    assert asked.status_code == 201
+    closure = AccountClosureRequest.objects.get(user=world.patient.user)
+    assert closure.organization_id == world.sender.org.id
+    accepted = post(
+        client,
+        f"/api/patient-transfers/{requested['id']}/accept/",
+        world.receiver_auth,
+        {"location": str(world.r_branch.id)},
+    )
+    assert accepted.status_code == 200, accepted.content
+    closure.refresh_from_db()
+    assert closure.organization_id == world.receiver.org.id
+    assert client.get(f"/api/account-closures/{closure.pk}/", **world.sender_auth).status_code == 404
+    assert client.get(f"/api/account-closures/{closure.pk}/", **world.receiver_auth).status_code == 200

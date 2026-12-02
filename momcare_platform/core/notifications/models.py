@@ -255,7 +255,16 @@ class EmailOutbox(UUIDPrimaryKeyModel):
     AUDIENCE_FAMILY = "family"
     # Phase 8: her own appointment reminder, through the same safeguards.
     AUDIENCE_PATIENT = "patient"
-    AUDIENCE_CHOICES = [(AUDIENCE_STAFF, "Staff"), (AUDIENCE_FAMILY, "Family contact"), (AUDIENCE_PATIENT, "Patient")]
+    # Phase 13: the operator (MOMCARE_OPS_ALERT_EMAIL), e.g. "escalation has
+    # stopped". No hospital: ``organization`` is NULL and only the bypass
+    # (the command that writes it) reads it.
+    AUDIENCE_OPS = "ops"
+    AUDIENCE_CHOICES = [
+        (AUDIENCE_STAFF, "Staff"),
+        (AUDIENCE_FAMILY, "Family contact"),
+        (AUDIENCE_PATIENT, "Patient"),
+        (AUDIENCE_OPS, "Operations"),
+    ]
 
     STATUS_QUEUED = "queued"
     STATUS_SENT = "sent"
@@ -281,6 +290,8 @@ class EmailOutbox(UUIDPrimaryKeyModel):
     organization = models.ForeignKey(
         "organization.Organization",
         on_delete=models.PROTECT,
+        null=True,  # Phase 13: an operations email belongs to no hospital
+        blank=True,
         related_name="email_outbox",
     )
     # What the email is about. Generic (core never imports the alerts module).

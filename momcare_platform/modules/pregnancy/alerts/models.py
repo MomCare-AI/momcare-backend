@@ -12,6 +12,7 @@ from __future__ import annotations
 from django.conf import settings
 from django.db import models
 
+from momcare_platform.core.common.fields import DerivedTenantForeignKey
 from momcare_platform.core.common.models import TimeStampedModel, UUIDPrimaryKeyModel
 from momcare_platform.modules.pregnancy.alerts import escalation
 
@@ -81,6 +82,16 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
         on_delete=models.CASCADE,
         related_name="alerts",
     )
+    # Phase 13: the hospital, copied by the database (trigger) so the RLS
+    # policy reads one column; never written by the application.
+    organization = DerivedTenantForeignKey(
+        "organization.Organization",
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        db_index=False,  # the composite index below leads with it
+        editable=False,
+        related_name="+",
+    )
     source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default=SOURCE_VITALS, db_index=True)
     # The assessment that currently justifies this alert. Updated in place when
     # the patient worsens, so the alert always points at the reason it is live
@@ -149,6 +160,7 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
         indexes = [
             models.Index(fields=["status", "-raised_at"]),
             models.Index(fields=["pregnancy", "status"]),
+            models.Index(fields=["organization", "status", "-raised_at"], name="alert_org_status_raised"),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -252,6 +264,15 @@ class AlertEvent(UUIDPrimaryKeyModel):
     ]
 
     alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="events")
+    # Phase 13: copied by the database from the alert's own column.
+    organization = DerivedTenantForeignKey(
+        "organization.Organization",
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        db_index=False,  # the composite index below leads with it
+        editable=False,
+        related_name="+",
+    )
     kind = models.CharField(max_length=20, choices=KIND_CHOICES)
     tier = models.PositiveSmallIntegerField(null=True, blank=True)
     detail = models.CharField(max_length=255, blank=True)
@@ -278,7 +299,10 @@ class AlertEvent(UUIDPrimaryKeyModel):
 
     class Meta:
         ordering = ["created_at"]
-        indexes = [models.Index(fields=["alert", "created_at"])]
+        indexes = [
+            models.Index(fields=["alert", "created_at"]),
+            models.Index(fields=["organization", "created_at"], name="alertevent_org_created"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.get_kind_display()} — {self.detail}"

@@ -1,0 +1,173 @@
+"""Her request to close her account, and the decision on it (Phase 13).
+
+She asks (``request_closure``); her hospital's administrator -- or, if no
+hospital ever had her, a platform admin -- completes or rejects it. Completing
+removes the **login**, never the record:
+
+- the account is deactivated, every session ends (refresh tokens blacklisted,
+  access tokens refused on the next request) and the password is made unusable;
+- the identifiers on the *account* are minimised: e-mail replaced by an
+  address that cannot receive mail, name, phone, date of birth and address
+  cleared, her ``PatientProfile`` (identity for join requests) cleared, her
+  still-pending join requests withdrawn, the emergency contacts on her account
+  (not on a hospital record) deactivated;
+- her clinical record -- ``Patient``, pregnancies, readings, risk, alerts,
+  care plans, documents, lab results, consents -- is **retained** unchanged:
+  it is the hospital's medical record, and records are never deleted
+  (CLAUDE.md). ``Patient`` keeps its own copy of her name for that reason.
+
+Every step writes an ``AuditLog`` row (resource ``account-closure``); a
+platform admin's decision also writes ``PlatformAuditLog``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from django.contrib.auth.hashers import make_password
+from django.db import transaction
+from django.utils import timezone
+
+from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.organization.models import AuditLog
+from momcare_platform.core.patients.models import EmergencyContact, PatientJoinRequest, PatientProfile
+from momcare_platform.core.users import sessions as auth_sessions
+from momcare_platform.core.users.models import AuthSession
+from momcare_platform.modules.pregnancy.privacy.models import AccountClosureRequest
+
+AUDIT_RESOURCE = "account-closure"
+CLOSED_EMAIL_DOMAIN = "closed.momcare.invalid"  # .invalid never resolves (RFC 2606)
+CLEARED_USER_FIELDS = [
+    "first_name",
+    "last_name",
+    "phone",
+    "date_of_birth",
+    "avatar",
+    "address_line1",
+    "address_line2",
+    "city",
+    "state",
+    "postal_code",
+    "admin1",
+    "admin2",
+    "username",
+]
+
+
+@dataclass
+class ClosureError(Exception):
+    detail: str
+    status: int = 400
+    code: str = ""
+
+    def __str__(self) -> str:
+        return self.detail
+
+
+def audit(*, user, closure_id, action: str, request=None, resource: str = AUDIT_RESOURCE) -> None:
+    """Written under the bypass: a pre-enrolment request has no hospital, and
+    the row records an action, it reads nothing."""
+    with bypass_rls():
+        AuditLog.objects.create(
+            user=user,
+            action=action,
+            resource=resource,
+            resource_id=str(closure_id),
+            ip_address=_client_ip(request),
+            endpoint=(request.path if request is not None else "")[:255],
+        )
+
+
+def _client_ip(request) -> str | None:
+    if request is None:
+        return None
+    forwarded = request.headers.get("x-forwarded-for")
+    return forwarded.split(",")[0].strip() if forwarded else request.META.get("REMOTE_ADDR")
+
+
+def request_closure(user, *, reason: str = "", request=None) -> AccountClosureRequest:
+    with bypass_rls():
+        if AccountClosureRequest.objects.filter(user=user, status=AccountClosureRequest.STATUS_PENDING).exists():
+            raise ClosureError(
+                "You have already asked to close your account; it is waiting for a decision.",
+                status=409,
+                code="already_pending",
+            )
+        closure = AccountClosureRequest.objects.create(
+            user=user, organization_id=user.organization_id, reason=(reason or "").strip()
+        )
+    audit(user=user, closure_id=closure.pk, action=AuditLog.ACTION_CREATE, request=request)
+    return closure
+
+
+def _minimise_account(user) -> dict:
+    user.email = f"closed-{user.pk.hex}@{CLOSED_EMAIL_DOMAIN}"
+    for field in CLEARED_USER_FIELDS:
+        model_field = user._meta.get_field(field)
+        setattr(user, field if not model_field.is_relation else f"{field}_id", None if model_field.null else "")
+    user.country = ""
+    user.country_code = ""
+    user.is_active = False
+    user.is_email_verified = False
+    user.requires_password_reset = False
+    user.password = make_password(None)  # unusable: no password signs in again
+    user.save()
+    profile_cleared = PatientProfile.objects.filter(user=user).update(
+        national_id=None,
+        emergency_contact_name="",
+        emergency_contact_phone="",
+        emergency_contact_relation="",
+        emergency_contact_email="",
+        updated_at=timezone.now(),
+    )
+    withdrawn = PatientJoinRequest.objects.filter(user=user, status=PatientJoinRequest.STATUS_PENDING).update(
+        status=PatientJoinRequest.STATUS_WITHDRAWN, updated_at=timezone.now()
+    )
+    # Contacts on her *account* (before any hospital had her). Contacts on a
+    # hospital record stay with that record.
+    contacts = EmergencyContact.objects.filter(user=user, patient__isnull=True, is_active=True).update(
+        is_active=False, updated_at=timezone.now()
+    )
+    return {
+        "account_fields_cleared": [*CLEARED_USER_FIELDS, "country", "email_replaced"],
+        "profile_cleared": bool(profile_cleared),
+        "join_requests_withdrawn": withdrawn,
+        "account_contacts_deactivated": contacts,
+    }
+
+
+def complete_closure(closure_id, *, by, note: str = "", request=None) -> AccountClosureRequest:
+    """Close the account. The caller has already found ``closure_id`` in its
+    own scope (the hospital's, or the console's no-hospital list)."""
+    with transaction.atomic(), bypass_rls():
+        closure = AccountClosureRequest.objects.select_for_update().select_related("user").get(pk=closure_id)
+        if closure.status != AccountClosureRequest.STATUS_PENDING:
+            raise ClosureError("This request has already been decided.", status=409, code="already_decided")
+        user = closure.user
+        sessions_ended = auth_sessions.end_all(user, AuthSession.REVOKED_ACCOUNT_SUSPENDED)
+        summary = {"sessions_ended": sessions_ended, **_minimise_account(user), "clinical_record": "retained"}
+        closure.status = AccountClosureRequest.STATUS_COMPLETED
+        closure.decided_by = by
+        closure.decided_at = timezone.now()
+        closure.decision_note = (note or "").strip()[:500]
+        closure.summary = summary
+        closure.save()
+    audit(user=by, closure_id=closure.pk, action=AuditLog.ACTION_UPDATE, request=request)
+    return closure
+
+
+def reject_closure(closure_id, *, by, reason: str, request=None) -> AccountClosureRequest:
+    cleaned = (reason or "").strip()
+    if not cleaned:
+        raise ClosureError("Give a reason: she reads it in the app.", code="reason_required")
+    with transaction.atomic(), bypass_rls():
+        closure = AccountClosureRequest.objects.select_for_update().get(pk=closure_id)
+        if closure.status != AccountClosureRequest.STATUS_PENDING:
+            raise ClosureError("This request has already been decided.", status=409, code="already_decided")
+        closure.status = AccountClosureRequest.STATUS_REJECTED
+        closure.decided_by = by
+        closure.decided_at = timezone.now()
+        closure.decision_note = cleaned[:500]
+        closure.save()
+    audit(user=by, closure_id=closure.pk, action=AuditLog.ACTION_UPDATE, request=request)
+    return closure

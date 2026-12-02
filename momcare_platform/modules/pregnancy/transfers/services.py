@@ -78,6 +78,19 @@ _DENORMALISED_VIA: tuple[tuple[str, str, str, str, str], ...] = (
     ("patients", "PatientConsentEvent", "consent", "patients", "PatientConsent"),
     ("media", "DocumentExtraction", "asset", "media", "MediaAsset"),
 )
+# Phase 13: hot tables whose ``organization`` column the database derives and
+# moves itself (``alerts.0006``: when her patient row changes hospital, a
+# trigger re-writes the copy on her pregnancies' rows). Not re-written here --
+# a second pass over every reading she ever had would double the cost of the
+# move -- but checked after it (``_check_derived``), so a dropped trigger fails
+# the acceptance instead of leaving her readings in the sender's tenant.
+# (app, model, lookup to her rows)
+DERIVED_BY_DATABASE: tuple[tuple[str, str, str], ...] = (
+    ("monitoring", "VitalReading", "pregnancy_id__in"),
+    ("monitoring", "RiskAssessment", "pregnancy_id__in"),
+    ("alerts", "Alert", "pregnancy_id__in"),
+    ("alerts", "AlertEvent", "alert__pregnancy_id__in"),
+)
 # Tables with an organization column that hold her rows but deliberately do
 # NOT move -- listed so the completeness test can tell "decided" from "forgot".
 KEPT_WITH_SENDER = {
@@ -93,6 +106,9 @@ KEPT_WITH_SENDER = {
     # Phase 12: its file is a hospital report (no patient on the asset), never
     # part of her record; a patient-list export the sender made stays its own.
     ("reports", "ReportExport"): "a hospital's own report file; never on her record",
+    # Phase 13: her own file request, read only by her (by account, under the
+    # bypass); its file has no hospital at all.
+    ("privacy", "PatientDataExport"): "her own data-export request; read by her account, not by a hospital",
 }
 
 
@@ -357,6 +373,18 @@ def _move_denormalised(patient, pregnancy_ids, receiver_id) -> dict[str, int]:
     return moved
 
 
+def _check_derived(pregnancy_ids, receiver_id) -> None:
+    """Every derived copy now names the receiver, or nothing moves at all."""
+    for app_label, name, lookup in DERIVED_BY_DATABASE:
+        stale = _model(app_label, name).objects.filter(**{lookup: pregnancy_ids}).exclude(organization_id=receiver_id)
+        if stale.exists():
+            raise TransferError(
+                f"{app_label}.{name} rows did not move with her; nothing was transferred.",
+                status=500,
+                code="not_moved",
+            )
+
+
 def _devices(patient, pregnancy_ids, sender_id, receiver_id, *, actor) -> list[dict]:
     """A band of the sender's (owned, or lent to it by an NGO) goes back to the
     sender's shelf; an NGO band lent to *her* stays on her (band loans
@@ -556,6 +584,7 @@ def accept_transfer(transfer_id, *, by, location_id=None, mrn: str | None = None
         patient.secondary_provider = None
         patient.save(update_fields=["location", "organization", "mrn", "secondary_provider", "updated_at"])
         moved = _move_denormalised(patient, pregnancy_ids, receiver.id)
+        _check_derived(pregnancy_ids, receiver.id)
         # Her documents carry the branch they were filed at, too.
         _model("media", "MediaAsset").objects.filter(patient=patient, location__isnull=False).update(location=location)
         if patient.user_id:
@@ -591,6 +620,11 @@ def accept_transfer(transfer_id, *, by, location_id=None, mrn: str | None = None
             account = User.objects.select_for_update().get(pk=patient.user_id)
             account.organization = receiver
             account.save(update_fields=["organization", "updated_at"])
+            # Phase 13: a closure request still waiting is decided by the
+            # hospital that now has her (decided ones stay as the sender's record).
+            _model("privacy", "AccountClosureRequest").objects.filter(
+                user_id=account.pk, status="pending", organization_id=sender_id
+            ).update(organization_id=receiver.id, updated_at=timezone.now())
             _event(transfer, PatientTransferEvent.KIND_ACCOUNT_MOVED, side=system, detail="Her app account moved.")
 
             notify(

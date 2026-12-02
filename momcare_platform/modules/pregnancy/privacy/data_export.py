@@ -1,0 +1,358 @@
+"""Her data, machine-readable (Phase 13).
+
+``request_export`` records the ask and hands it to ``enqueue()`` (queue
+``default``; inline when there is no broker). ``run_export`` builds one JSON
+file and never raises: a failure is a ``failed`` export with a reason. The
+file is stored like a Phase 12 report export -- private media storage under a
+random key, ``MediaAsset(category=data_export)`` with **no hospital and no
+patient on it** (so no hospital document list or RLS context ever reaches it),
+leaving only through the 5-minute signed link minted for her, and expiring
+after ``MOMCARE_DATA_EXPORT_HOURS`` (``cleanup_media`` removes the bytes).
+
+Every query below filters on her account (``user``) or on the patient records
+that account owns, by id: the builder runs under ``bypass_rls()`` (a worker has
+no tenant, and her pre-enrolment rows have no hospital), so the filters are the
+security. What she can already see in the app is what goes in -- readings
+without the device id, risk as the level and the plain sentence the app
+shows, alerts in plain words (never the tier, who was told, staff notes or the
+model's numbers), her care plans as the app shows them, documents as metadata
+(each file is downloaded in the app, through its own signed link).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import timedelta
+
+from django.conf import settings
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from momcare_platform.core.common.obstetrics import calculate_gestational_age
+from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.tasks import enqueue
+from momcare_platform.core.media.models import MediaAsset
+from momcare_platform.core.media.services import store_generated
+from momcare_platform.core.patients import consents as consent_service
+from momcare_platform.core.patients import profile as patient_profile
+from momcare_platform.core.patients.models import (
+    EmergencyContact,
+    Patient,
+    PatientConsentEvent,
+    PatientJoinRequest,
+    Pregnancy,
+)
+from momcare_platform.modules.pregnancy.alerts.api.serializers import MyAlertSerializer
+from momcare_platform.modules.pregnancy.alerts.models import Alert
+from momcare_platform.modules.pregnancy.care_plans.api.serializers import plan_payload
+from momcare_platform.modules.pregnancy.care_plans.models import CarePlan
+from momcare_platform.modules.pregnancy.labs.models import LabResult
+from momcare_platform.modules.pregnancy.privacy.models import PatientDataExport
+from momcare_platform.modules.pregnancy.vitals.api.serializers import plain_reason
+from momcare_platform.modules.pregnancy.vitals.models import RiskAssessment, VitalReading
+
+logger = logging.getLogger(__name__)
+
+FORMAT = "momcare-patient-data-export"
+AUDIT_RESOURCE = "data-export"
+VERSION = 1
+
+ACCOUNT_FIELDS = [
+    "email",
+    "first_name",
+    "last_name",
+    "phone",
+    "date_of_birth",
+    "language",
+    "address_line1",
+    "address_line2",
+    "city",
+    "state",
+    "postal_code",
+    "country",
+    "country_code",
+    "created_at",
+]
+PATIENT_FIELDS = [
+    "id",
+    "first_name",
+    "last_name",
+    "date_of_birth",
+    "phone",
+    "national_id",
+    "blood_group",
+    "food_allergies",
+    "dietary_preference",
+    "mrn",
+    "consent_date",
+    "address_line1",
+    "address_line2",
+    "city",
+    "state",
+    "postal_code",
+    "country",
+    "created_at",
+]
+PREGNANCY_FIELDS = ["id", "lmp", "edd", "edd_source", "gravida", "para", "status", "outcome_date", "created_at"]
+READING_FIELDS = [
+    "id",
+    "pregnancy_id",
+    "recorded_at",
+    "source",
+    "systolic_bp",
+    "diastolic_bp",
+    "heart_rate",
+    "body_temp_f",
+    "hemoglobin",
+    "blood_glucose",
+    "glucose_context",
+    "spo2",
+    "respiratory_rate",
+    "stress_score",
+    "phys_activity_score",
+    "steps",
+    "sleep_minutes",
+    "window_start",
+    "window_end",
+    "window_quality",
+]
+LAB_FIELDS = [
+    "id",
+    "pregnancy_id",
+    "analyte",
+    "value",
+    "unit",
+    "reference_low",
+    "reference_high",
+    "reference_text",
+    "collected_on",
+    "glucose_context",
+    "verified_at",
+]
+NOTES = [
+    "This file holds the data MomCare keeps about you, as you can see it in the app.",
+    "Temperatures are in degrees Fahrenheit. Blood glucose is mg/dL, haemoglobin g/dL.",
+    "risk_changes lists each time your risk level changed; risk_counts counts every assessment.",
+    "Documents are listed, not included: open each one in the app to download it.",
+    "Your hospital keeps your medical record even if you close your account.",
+]
+
+
+# ── Building the document ────────────────────────────────────────────────────
+
+
+def _rows(queryset, fields):
+    return list(queryset.values(*fields))
+
+
+def _her_patients(user):
+    return Patient.objects.filter(user=user).select_related("organization", "location")
+
+
+def build_sections(user) -> list[tuple[str, object]]:
+    """(name, value) in file order. Readings are an iterator (the largest
+    section by far: one row per five-minute band window)."""
+    patients = list(_her_patients(user))
+    patient_ids = [p.pk for p in patients]
+    pregnancies = list(Pregnancy.objects.filter(patient_id__in=patient_ids).order_by("created_at"))
+    pregnancy_ids = [p.pk for p in pregnancies]
+    today = timezone.localdate()
+
+    account = {field: getattr(user, field) for field in ACCOUNT_FIELDS}
+    account["role"] = user.role_code
+    hospital_records = []
+    for patient in patients:
+        row = {field: getattr(patient, field) for field in PATIENT_FIELDS}
+        row["hospital"] = patient.organization.name
+        row["location"] = patient.location.name
+        hospital_records.append(row)
+    pregnancy_rows = []
+    for pregnancy in pregnancies:
+        row = {field: getattr(pregnancy, field) for field in PREGNANCY_FIELDS}
+        ga = calculate_gestational_age(pregnancy.edd, today) if pregnancy.status == Pregnancy.STATUS_ACTIVE else None
+        row["gestational_age_today"] = str(ga) if ga is not None else None
+        row["patient_id"] = pregnancy.patient_id
+        pregnancy_rows.append(row)
+
+    consent_subjects = [user, *patients]
+    consents = []
+    for subject in consent_subjects:
+        for purpose, current in consent_service.current_state(subject).items():
+            if current is not None:
+                consents.append(
+                    {
+                        "purpose": purpose,
+                        "status": current.status,
+                        "text_version": current.text_version,
+                        "changed_at": current.changed_at,
+                        "recorded_via": current.recorded_via,
+                    }
+                )
+    consent_ids = [c.pk for s in consent_subjects for c in consent_service.consents_for(s)]
+    consent_events = _rows(
+        PatientConsentEvent.objects.filter(consent_id__in=consent_ids).order_by("created_at"),
+        ["purpose", "status", "previous_status", "text_version", "recorded_via", "note", "created_at"],
+    )
+
+    assessments = RiskAssessment.objects.filter(pregnancy_id__in=pregnancy_ids)
+    risk_changes = [
+        {
+            "assessed_at": a.assessed_at,
+            "pregnancy_id": a.pregnancy_id,
+            "reading_id": a.reading_id,
+            "risk_level": a.final_risk_level,
+            "reason": plain_reason(a),
+        }
+        for a in assessments.filter(level_changed=True).order_by("assessed_at").iterator()
+    ]
+    risk_counts: dict[str, int] = {}
+    for level in assessments.values_list("final_risk_level", flat=True).iterator():
+        risk_counts[level] = risk_counts.get(level, 0) + 1
+
+    alerts = MyAlertSerializer(
+        Alert.objects.filter(pregnancy_id__in=pregnancy_ids).select_related("assessment").order_by("raised_at"),
+        many=True,
+    ).data
+    plans = [
+        plan_payload(plan, for_patient=True)
+        for plan in CarePlan.objects.filter(pregnancy_id__in=pregnancy_ids)
+        .select_related("pregnancy__patient__organization", "reviewed_by", "finalized_by")
+        .order_by("period_start")
+    ]
+    documents = _rows(
+        MediaAsset.objects.filter(is_deleted=False)
+        .filter(_documents_filter(user, patient_ids))
+        .exclude(category__in=(MediaAsset.CATEGORY_DATA_EXPORT, MediaAsset.CATEGORY_REPORT_EXPORT))
+        .order_by("created_at"),
+        ["id", "category", "original_filename", "mime_type", "size_bytes", "description", "created_at"],
+    )
+    labs = _rows(LabResult.objects.filter(patient_id__in=patient_ids).order_by("collected_on"), LAB_FIELDS)
+    contacts = _rows(
+        EmergencyContact.objects.filter(is_active=True)
+        .filter(_owner_filter(user, patient_ids))
+        .order_by("-is_primary", "created_at"),
+        ["name", "relation", "phone", "email", "is_primary"],
+    )
+    join_requests = [
+        {
+            "hospital": r.organization.name,
+            "status": r.status,
+            "created_at": r.created_at,
+            "decided_at": r.decided_at,
+            "decision_note": r.decision_note,
+        }
+        for r in PatientJoinRequest.objects.filter(user=user).select_related("organization").order_by("created_at")
+    ]
+    readings = (
+        VitalReading.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("recorded_at").values(*READING_FIELDS)
+    )
+
+    return [
+        ("format", FORMAT),
+        ("version", VERSION),
+        ("generated_at", timezone.now()),
+        ("notes", NOTES),
+        ("account", account),
+        ("profile", patient_profile.profile_values(user)),
+        ("hospital_records", hospital_records),
+        ("pregnancies", pregnancy_rows),
+        ("consents", consents),
+        ("consent_history", consent_events),
+        ("emergency_contacts", contacts),
+        ("join_requests", join_requests),
+        ("risk_counts", risk_counts),
+        ("risk_changes", risk_changes),
+        ("alerts", alerts),
+        ("care_plans", plans),
+        ("lab_results", labs),
+        ("documents", documents),
+        ("readings", readings.iterator(chunk_size=2000)),
+    ]
+
+
+def _documents_filter(user, patient_ids):
+    # Her record's documents, and her own uploads before any hospital had her.
+    return Q(patient_id__in=patient_ids) | Q(uploaded_by=user, patient__isnull=True, organization__isnull=True)
+
+
+def _owner_filter(user, patient_ids):
+    return Q(patient_id__in=patient_ids) | Q(user=user, patient__isnull=True)
+
+
+def render(sections) -> tuple[bytes, dict[str, int]]:
+    """One JSON object, written section by section; readings streamed row by
+    row so a year of band windows never sits in memory as Python objects."""
+    encoder = DjangoJSONEncoder(ensure_ascii=False)
+    parts: list[str] = ["{"]
+    counts: dict[str, int] = {}
+    for index, (name, value) in enumerate(sections):
+        parts.append(("," if index else "") + json.dumps(name) + ":")
+        if hasattr(value, "__next__"):  # an iterator: a streamed list
+            parts.append("[")
+            n = 0
+            for row in value:
+                parts.append(("," if n else "") + encoder.encode(row))
+                n += 1
+            parts.append("]")
+            counts[name] = n
+        else:
+            parts.append(encoder.encode(value))
+            if isinstance(value, list):
+                counts[name] = len(value)
+    parts.append("}")
+    return "".join(parts).encode("utf-8"), counts
+
+
+# ── Lifecycle ────────────────────────────────────────────────────────────────
+
+
+def live_export_for(user) -> PatientDataExport | None:
+    return PatientDataExport.objects.filter(user=user, status__in=PatientDataExport.LIVE_STATUSES).first()
+
+
+def request_export(user) -> PatientDataExport:
+    export = PatientDataExport.objects.create(user=user, organization_id=user.organization_id)
+    from momcare_platform.modules.pregnancy.privacy.tasks import build_data_export_task  # noqa: PLC0415
+
+    enqueue(build_data_export_task, str(export.pk), inline=lambda: run_export(export))
+    return export
+
+
+def run_export(export: PatientDataExport) -> PatientDataExport:
+    if export.is_finished:
+        return export  # a redelivered job changes nothing
+    with bypass_rls():
+        export.status = PatientDataExport.STATUS_RUNNING
+        export.started_at = timezone.now()
+        export.save(update_fields=["status", "started_at", "updated_at"])
+        try:
+            # A savepoint: inline, this runs inside her request's transaction,
+            # and a database error must fail the export, not the request.
+            with transaction.atomic():
+                user = export.user
+                data, counts = render(build_sections(user))
+                stamp = timezone.now().strftime("%Y%m%d-%H%M")
+                export.asset = store_generated(
+                    data,
+                    filename=f"momcare-my-data-{stamp}.json",
+                    mime_type="application/json",
+                    extension="json",
+                    organization=None,
+                    created_by=user,
+                    category=MediaAsset.CATEGORY_DATA_EXPORT,
+                    purpose=MediaAsset.PURPOSE_DATA_EXPORT,
+                    expires_at=timezone.now() + timedelta(hours=settings.MOMCARE_DATA_EXPORT_HOURS),
+                )
+                export.section_counts = counts
+                export.status = PatientDataExport.STATUS_READY
+        except Exception:
+            logger.exception("Data export %s failed", export.pk)
+            export.asset = None
+            export.status = PatientDataExport.STATUS_FAILED
+            export.error = "Your data could not be gathered. Please try again later."
+        export.finished_at = timezone.now()
+        export.save()
+    return export

@@ -18,6 +18,7 @@ import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, cast
 
+from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from django.urls import Resolver404, resolve
 from django.utils.cache import add_never_cache_headers
@@ -28,6 +29,8 @@ if TYPE_CHECKING:
     from momcare_platform.core.users.models import User
 
 logger = logging.getLogger(__name__)
+# Phase 13: its own name, so it can be routed or alerted on separately.
+slow_logger = logging.getLogger("momcare_platform.slow_requests")
 
 # Path prefixes considered PHI-touching.
 # Alerts and readings carry patient names and clinical findings, so reading
@@ -69,7 +72,23 @@ _PHI_PREFIXES = (
     # Phase 12: reports are aggregates, but the patient-list export names every
     # patient, and asking for or fetching any export is worth a trail.
     "/api/reports",
+    # Phase 13: her data export (her whole record) and account closures (they
+    # name the account and close it).
+    "/api/my-data-export",
+    "/api/my-account",
+    "/api/account-closures",
+    "/api/platform-admin/account-closures",
 )
+
+API_V1_PREFIX = "/api/v1/"
+
+
+def canonical_api_path(path: str) -> str:
+    """``/api/v1/patients/`` -> ``/api/patients/`` (Phase 13): the versioned
+    alias serves exactly the same views, so it must be audited (and parsed)
+    exactly like the unversioned path."""
+    return "/api/" + path[len(API_V1_PREFIX) :] if path.startswith(API_V1_PREFIX) else path
+
 
 _METHOD_TO_ACTION = {
     "GET": "READ",
@@ -114,7 +133,7 @@ class AuditLogMiddleware:
         return response
 
     def _record(self, request: HttpRequest) -> None:
-        path = request.path
+        path = canonical_api_path(request.path)
         if not path.startswith(_PHI_PREFIXES):
             return
         action = _METHOD_TO_ACTION.get(request.method) if request.method else None
@@ -135,7 +154,7 @@ class AuditLogMiddleware:
             "resource": resource[:100],
             "resource_id": resource_id[:100],
             "ip_address": _client_ip(request),
-            "endpoint": path[:255],
+            "endpoint": request.path[:255],
         }
 
         # This runs after the view, when the request's own transaction (and the
@@ -279,6 +298,25 @@ class RequestLoggingMiddleware:
                         "view": self._resolve_view(request),
                     },
                 )
+                # Phase 13: the slow ones again, at WARNING, so a log search
+                # (or a Railway log alert) for "slow request" finds them. Path
+                # only, like the line above.
+                threshold = settings.MOMCARE_SLOW_REQUEST_MS
+                if threshold and duration_ms >= threshold:
+                    slow_logger.warning(
+                        'slow request "%s %s" %s %sms',
+                        request.method,
+                        request.path,
+                        status,
+                        duration_ms,
+                        extra={
+                            "method": request.method,
+                            "path": request.path,
+                            "status": status,
+                            "duration_ms": duration_ms,
+                            "view": self._resolve_view(request),
+                        },
+                    )
             finally:
                 request_id_ctx.reset(token)
 

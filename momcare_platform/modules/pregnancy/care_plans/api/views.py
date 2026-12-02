@@ -366,31 +366,34 @@ class AllergiesConditionsView(CarePlanScopedView):
 
 
 class _TransitionView(CarePlanScopedView):
-    action: Any = None
+    # Not called ``action``: DRF and drf-spectacular read ``view.action`` as a
+    # viewset action *name*, and a function there made the whole OpenAPI
+    # schema (and /api/docs/) fail with a TypeError (found in Phase 13).
+    transition: Any = None
 
     def post(self, request, plan_id):
         plan, missing = self.get_plan_or_404(plan_id)
         if missing:
             return missing
         try:
-            type(self).action(plan, request.user)
+            type(self).transition(plan, request.user)
         except services.InvalidTransition as exc:
             return _conflict(exc)
         return Response(plan_payload(self.plans().get(pk=plan.pk)))
 
 
 class ReviewView(_TransitionView):
-    action = staticmethod(services.review)
+    transition = staticmethod(services.review)
 
 
 class FinalizeView(_TransitionView):
     permission_classes = [IsAuthenticated, IsProvider | IsHospitalAdmin]
-    action = staticmethod(services.finalize_plan)
+    transition = staticmethod(services.finalize_plan)
 
 
 class ReopenView(_TransitionView):
     permission_classes = [IsAuthenticated, IsProvider | IsHospitalAdmin]
-    action = staticmethod(services.reopen)
+    transition = staticmethod(services.reopen)
 
 
 # -- hospital preferences (hospital admin) -----------------------------------

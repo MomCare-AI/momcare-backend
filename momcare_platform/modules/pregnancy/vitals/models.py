@@ -13,6 +13,7 @@ from django.db import models
 from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 
+from momcare_platform.core.common.fields import DerivedTenantForeignKey
 from momcare_platform.core.common.models import Deactivatable, TimeStampedModel, UUIDPrimaryKeyModel
 from momcare_platform.core.common.validators import GLUCOSE_CONTEXT_CHOICES
 
@@ -398,6 +399,17 @@ class VitalReading(UUIDPrimaryKeyModel):
         on_delete=models.PROTECT,
         related_name="readings",
     )
+    # Phase 13: the hospital, copied by the database (trigger) so the RLS
+    # policy reads one column instead of joining pregnancy -> patient ->
+    # location. Never written by the application; see DerivedTenantForeignKey.
+    organization = DerivedTenantForeignKey(
+        "organization.Organization",
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        db_index=False,  # the composite index below leads with it
+        editable=False,
+        related_name="+",
+    )
 
     # The 9 vitals the risk model trains and predicts on. All nullable —
     # a reading event does not have to carry every vital every time.
@@ -468,6 +480,9 @@ class VitalReading(UUIDPrimaryKeyModel):
         indexes = [
             # Every clinical query is "this pregnancy, most recent first".
             models.Index(fields=["pregnancy", "-recorded_at"]),
+            # Phase 13: hospital-wide reads by time (reports, KPIs); also
+            # serves the RLS column.
+            models.Index(fields=["organization", "-recorded_at"], name="reading_org_recorded"),
         ]
         constraints = [
             # Idempotent uploads: a phone that retries after a dropped
@@ -539,6 +554,15 @@ class RiskAssessment(UUIDPrimaryKeyModel):
         "patients.Pregnancy",
         on_delete=models.PROTECT,
         related_name="risk_assessments",
+    )
+    # Phase 13: copied by the database, like VitalReading.organization.
+    organization = DerivedTenantForeignKey(
+        "organization.Organization",
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        db_index=False,  # the composite index below leads with it
+        editable=False,
+        related_name="+",
     )
     # The exact reading this judgement was computed from — lets a single
     # query return the assessment and the vitals behind it together, instead
@@ -656,6 +680,7 @@ class RiskAssessment(UUIDPrimaryKeyModel):
         indexes = [
             models.Index(fields=["pregnancy", "-assessed_at"]),
             models.Index(fields=["risk_level", "-assessed_at"]),
+            models.Index(fields=["organization", "-assessed_at"], name="assessment_org_assessed"),
         ]
 
     def __str__(self) -> str:

@@ -92,18 +92,67 @@ class JsonFormatter(BaseJsonFormatter):
             log_data["stack_info"] = stack_info
 
 
-def scrub_sentry_event(event, hint):  # noqa: ARG001 - Sentry's before_send signature
-    """Drop the query string (and request body) from error reports.
+# Headers an error report may keep: they say what kind of client it was, never who.
+_SAFE_HEADERS = frozenset({"content-type", "content-length", "user-agent", "x-client-type", "accept"})
 
-    Same reason the access log prints the path only: ``?search=`` and friends
-    carry patient names and identifiers, and an error report leaves our
-    database for a third party. ``send_default_pii=False`` does not cover the
-    query string, so it is removed here.
+
+def _redact_detail(text):
+    """Postgres puts the offending values in DETAIL ("Key (national_id)=(...)
+    already exists"); the first line names the constraint, which is enough."""
+    if isinstance(text, str) and "DETAIL:" in text:
+        return text.split("DETAIL:", 1)[0].rstrip() + " [detail removed]"
+    return text
+
+
+def scrub_sentry_event(event, hint):  # noqa: ARG001 - Sentry's before_send signature
+    """Remove everything from an error report that can carry patient data.
+
+    An error report leaves our database for a third party. ``send_default_pii``
+    is False (no cookies, no user e-mail, no SQL parameters), and this goes
+    further (Phase 1, widened in Phase 13):
+
+    - request: the query string (``?search=`` carries names), the **body**
+      (form data, JSON, raw), cookies and every header outside a small
+      allowlist (``Authorization`` and the refresh token never leave);
+    - stack frames: their **local variables** (a serializer's ``validated_data``,
+      a patient object, a reading -- also turned off at the source with
+      ``include_local_variables=False``);
+    - exception messages: Postgres' ``DETAIL`` line, which quotes the values;
+    - breadcrumbs: their data (SQL breadcrumbs keep the statement shape only);
+    - ``extra``: dropped; ``user``: the id only.
     """
     request = event.get("request")
     if isinstance(request, dict):
-        request.pop("query_string", None)
-        request.pop("data", None)
+        for key in ("query_string", "data", "cookies", "env"):
+            request.pop(key, None)
         if isinstance(request.get("url"), str):
             request["url"] = request["url"].split("?", 1)[0]
+        headers = request.get("headers")
+        if isinstance(headers, dict):
+            request["headers"] = {k: v for k, v in headers.items() if k.lower() in _SAFE_HEADERS}
+    for exception in (event.get("exception") or {}).get("values") or []:
+        if not isinstance(exception, dict):
+            continue
+        exception["value"] = _redact_detail(exception.get("value"))
+        for frame in (exception.get("stacktrace") or {}).get("frames") or []:
+            if isinstance(frame, dict):
+                frame.pop("vars", None)
+    for thread in (event.get("threads") or {}).get("values") or []:
+        for frame in ((thread or {}).get("stacktrace") or {}).get("frames") or []:
+            if isinstance(frame, dict):
+                frame.pop("vars", None)
+    breadcrumbs = event.get("breadcrumbs")
+    crumbs = breadcrumbs.get("values") if isinstance(breadcrumbs, dict) else breadcrumbs
+    for crumb in crumbs or []:
+        if isinstance(crumb, dict):
+            crumb.pop("data", None)
+            crumb["message"] = _redact_detail(crumb.get("message"))
+    logentry = event.get("logentry")
+    if isinstance(logentry, dict):
+        logentry.pop("params", None)
+        logentry["message"] = _redact_detail(logentry.get("message"))
+    event.pop("extra", None)
+    user = event.get("user")
+    if isinstance(user, dict):
+        event["user"] = {"id": user["id"]} if "id" in user else {}
     return event

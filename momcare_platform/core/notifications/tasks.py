@@ -14,3 +14,20 @@ def send_outbox_email_task(outbox_id: str) -> None:
     from momcare_platform.core.notifications.outbox import deliver  # noqa: PLC0415
 
     deliver(outbox_id)
+
+
+@shared_task(name="common.check_heartbeats")
+def check_heartbeats_task() -> dict:
+    """Phase 13: email the operator when the escalation clock has stopped
+    (``core/notifications/ops.py``)."""
+    from momcare_platform.core.notifications.ops import check_heartbeats  # noqa: PLC0415
+
+    return check_heartbeats()
+
+
+@shared_task(name="notifications.prune")
+def prune_notifications_task() -> int:
+    """Phase 13: remove notifications read more than the retention ago."""
+    from momcare_platform.core.notifications.retention import prune_read_notifications  # noqa: PLC0415
+
+    return prune_read_notifications()

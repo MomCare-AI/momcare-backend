@@ -310,6 +310,18 @@ from momcare_platform.modules.pregnancy.outreach.api.views import (
     ReportExportView,
     ReportView,
 )
+from momcare_platform.modules.pregnancy.privacy.api.views import (
+    AccountClosureCompleteView,
+    AccountClosureDetailView,
+    AccountClosureListView,
+    AccountClosureRejectView,
+    ConsoleAccountClosureCompleteView,
+    ConsoleAccountClosureDetailView,
+    ConsoleAccountClosureListView,
+    ConsoleAccountClosureRejectView,
+    MyAccountClosureView,
+    MyDataExportView,
+)
 from momcare_platform.modules.pregnancy.reports.api.views import (
     AncIndicatorsView,
     ExecutiveReportView,
@@ -1579,6 +1591,49 @@ phase_12_urlpatterns = [
     re_path(r"^reports/population-insight/?$", PopulationInsightView.as_view(), name="report-population-insight"),
 ]
 
+# Phase 13: data rights -- her data export and account closure (mobile), the
+# hospital administrator's and the platform admin's closure decisions (web).
+# On AuditLogMiddleware's PHI prefixes (the export is her whole record; a
+# closure names the account).
+phase_13_urlpatterns = [
+    re_path(r"^my-data-export/?$", MyDataExportView.as_view(), name="my-data-export"),
+    re_path(r"^my-account/closure/?$", MyAccountClosureView.as_view(), name="my-account-closure"),
+    re_path(r"^account-closures/?$", AccountClosureListView.as_view(), name="account-closures"),
+    re_path(
+        rf"^account-closures/(?P<closure_id>{_ID})/?$", AccountClosureDetailView.as_view(), name="account-closure"
+    ),
+    re_path(
+        rf"^account-closures/(?P<closure_id>{_ID})/complete/?$",
+        AccountClosureCompleteView.as_view(),
+        name="account-closure-complete",
+    ),
+    re_path(
+        rf"^account-closures/(?P<closure_id>{_ID})/reject/?$",
+        AccountClosureRejectView.as_view(),
+        name="account-closure-reject",
+    ),
+    re_path(
+        r"^platform-admin/account-closures/?$",
+        ConsoleAccountClosureListView.as_view(),
+        name="console-account-closures",
+    ),
+    re_path(
+        rf"^platform-admin/account-closures/(?P<closure_id>{_ID})/?$",
+        ConsoleAccountClosureDetailView.as_view(),
+        name="console-account-closure",
+    ),
+    re_path(
+        rf"^platform-admin/account-closures/(?P<closure_id>{_ID})/complete/?$",
+        ConsoleAccountClosureCompleteView.as_view(),
+        name="console-account-closure-complete",
+    ),
+    re_path(
+        rf"^platform-admin/account-closures/(?P<closure_id>{_ID})/reject/?$",
+        ConsoleAccountClosureRejectView.as_view(),
+        name="console-account-closure-reject",
+    ),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
@@ -1589,4 +1644,5 @@ urlpatterns = (
     + phase_10b_urlpatterns
     + phase_11_urlpatterns
     + phase_12_urlpatterns
+    + phase_13_urlpatterns
 )
