@@ -113,18 +113,30 @@ def match_food(name: str) -> foods.Food | None:
     hands over to the next (never raises). The first result is the match --
     a plain, visible choice she can change, not a hidden ranking."""
     query = name[:100]
-    for provider in foods.provider_chain():
+    chain = foods.provider_chain()
+    firsts: list[tuple[object, foods.Food]] = []
+    for provider in chain:
         try:
             results = foods.ask(provider, query)
-            if not results:
-                continue
-            food = results[0]
-            if not food.servings:
-                food = provider.get(food.food_id)
         except foods.ProviderUnavailable:
             continue
-        if food is not None and gram_serving(food) is not None:
-            return food
+        if results:
+            firsts.append((provider, results[0]))
+            # A dish the table really has, or any other table's answer, ends the
+            # search; a closest-recipe stand-in keeps looking for the real food.
+            if not foods.is_nearest_recipe(results[0]):
+                break
+    # The real food (every word of the name) beats a closest-recipe stand-in.
+    firsts.sort(
+        key=lambda pf: 0 if foods.names_every_word(pf[1], query) and not foods.is_nearest_recipe(pf[1]) else 1
+    )  # stable
+    for provider, food in firsts:
+        try:
+            full = food if food.servings else provider.get(food.food_id)  # type: ignore[attr-defined]
+        except foods.ProviderUnavailable:
+            continue
+        if full is not None and gram_serving(full) is not None:
+            return full
     return None
 
 

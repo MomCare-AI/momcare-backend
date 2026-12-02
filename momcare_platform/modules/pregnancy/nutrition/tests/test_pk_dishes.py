@@ -216,3 +216,48 @@ def test_a_recognised_dish_name_matches_the_dish_table(name):
     assert food is not None and food.provider == "pk_dishes" and food.food_id == "ASC122"
     serving = photo_analysis.gram_serving(food)
     assert serving is not None and serving.serving_id == "100g"
+
+
+# ── A real match beats a closest-recipe stand-in (found live, 2 Dec 2026) ─────
+
+_FDC_CHICKEN_BIRYANI = {
+    "fdcId": 2709001,
+    "description": "Biryani with chicken",
+    "dataType": "Survey (FNDDS)",
+    "foodNutrients": [
+        {"type": "FoodNutrient", "nutrient": {"id": 1008, "number": "208", "unitName": "kcal"}, "amount": 104.0},
+        {"type": "FoodNutrient", "nutrient": {"id": 1003, "number": "203", "unitName": "g"}, "amount": 7.15},
+    ],
+    "foodPortions": [],
+}
+
+
+def _fdc(method, url, **kwargs):
+    if url.endswith("/foods/search"):
+        return _resp({"foods": [_FDC_CHICKEN_BIRYANI]})
+    return _resp(_FDC_CHICKEN_BIRYANI)
+
+
+@override_settings(USDA_FDC_API_KEY="fdc-key-x")
+def test_an_exact_name_from_another_table_outranks_the_closest_recipe(client, clinic):
+    with patch("httpx.request", side_effect=_fdc):
+        body = search(client, clinic, "chicken biryani")
+    names = [r["name"] for r in body["results"]]
+    # USDA's real chicken biryani first; the mutton stand-in still offered after it.
+    assert names[0] == "Biryani with chicken"
+    assert "Mutton biryani" in names
+
+
+@override_settings(USDA_FDC_API_KEY="fdc-key-x")
+def test_a_photo_of_chicken_biryani_matches_the_real_food_not_the_stand_in():
+    with patch("httpx.request", side_effect=_fdc):
+        food = photo_analysis.match_food("chicken biryani")
+    assert food is not None and food.provider == "usda_fdc" and food.name == "Biryani with chicken"
+
+
+@override_settings(USDA_FDC_API_KEY="fdc-key-x")
+def test_a_dish_the_table_really_has_still_leads(client, clinic):
+    with patch("httpx.request", side_effect=_fdc):
+        body = search(client, clinic, "biryani")
+    # "biryani" names the table's own dishes exactly: they keep the lead.
+    assert body["results"][0]["provider"] == "pk_dishes"

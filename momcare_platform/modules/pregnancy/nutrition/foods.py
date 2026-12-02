@@ -618,6 +618,35 @@ _SOURCES = {
 }
 
 
+_NEAREST_MARK = "; closest recipe for "
+
+
+def is_nearest_recipe(food: Food) -> bool:
+    """A dish shown as the closest recipe for a dish the table does not have."""
+    return food.provider == MealEntry.PROVIDER_PK_DISHES and _NEAREST_MARK in (food.description or "")
+
+
+def names_every_word(food: Food, query: str) -> bool:
+    """Every word she asked for (or its English translation) is in the food's name."""
+    name = set(_words(food.name))
+    for words in (_words(query), _words(urdu_aliases.to_english(query))):
+        if words and set(words) <= name:
+            return True
+    return False
+
+
+def rank_results(query: str, dishes: list[Food], results: list[Food]) -> list[Food]:
+    """Dishes lead when they name everything she asked for. A weaker dish -- a
+    closest-recipe stand-in ("mutton biryani" for "chicken biryani") or one that
+    only shares a word ("vegetable biryani") -- never outranks another table's
+    food that names every word ("Biryani with chicken"): the real thing first."""
+    strong = [f for f in dishes if not is_nearest_recipe(f) and names_every_word(f, query)]
+    weak = [f for f in dishes if f not in strong]
+    named = [f for f in results if names_every_word(f, query)]
+    rest = [f for f in results if f not in named]
+    return [*strong, *named, *weak, *rest]
+
+
 def search(query: str) -> dict:
     """The search response body: results plus which provider answered.
 
@@ -645,7 +674,7 @@ def search(query: str) -> dict:
     if provider.name == MealEntry.PROVIDER_LOCAL and len(chain) == 1:
         fallback_reason = "no_api_key"
     english = urdu_aliases.to_english(query)
-    combined = [*dishes, *results][:MAX_RESULTS]
+    combined = rank_results(query, dishes, results)[:MAX_RESULTS]
     return {
         "provider": provider.name,
         "fallback_reason": fallback_reason or None,
