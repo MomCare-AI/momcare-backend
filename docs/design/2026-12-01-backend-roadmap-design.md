@@ -24,7 +24,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 9 | Super-admin console | L | In review | `2026-12-01-phase-9-super-admin-design.md` | in the design doc |
 | 10A | NGO portal: onboarding, members, bands, applications | L | In review | `2026-12-01-phase-10a-ngo-portal-design.md` | in the design doc |
 | 10B | NGO portal: emergencies, ambulances, camps, programmes, reports | L | In review | `2026-12-01-phase-10b-ngo-emergencies-design.md` | in the design doc |
-| 11 | Patient transfer between hospitals | M | Not started | — | — |
+| 11 | Patient transfer between hospitals | M | In review | `2026-12-01-phase-11-patient-transfer-design.md` | in the design doc |
 | 12 | Analytics, reports and exports | M | Not started | — | — |
 | 13 | Scale and operations | L | Not started | — | — |
 | 14 | Nutrition daily logging (to confirm) | L | Not started | — | — |
@@ -1107,5 +1107,5 @@ The sources for daily requirements are checked in the design doc.
 - **Phase 6:** confirm the storage bucket after the Railway check; the EasyOCR / Python 3.14 spike result.
 - **Phase 7:** the Resend plan and quota; the test inbox address.
 - **Phase 9:** TOTP for platform admins (yes/no); how platform admins are created.
-- **Phase 11:** the sending hospital's history: a frozen copy vs a time-bounded RLS grant.
+- **Phase 11:** the sending hospital's history: a frozen copy vs a time-bounded RLS grant. Decided as the builder's call: a frozen copy (see the Phase 11 design doc).
 - **Proposals P1–P6** above, if not confirmed sooner.

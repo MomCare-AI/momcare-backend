@@ -677,6 +677,26 @@
             "description": "Poll her ID extraction until `ready` or `failed`.\n\nPermissions: IsAuthenticated + IsPatient (her own jobs only).\n\nResponse 200: the extraction (see Create Extraction - ID Document).\n\nErrors: 404."
           },
           "response": []
+        },
+        {
+          "name": "Get My Hospital",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-hospital/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-hospital",
+                ""
+              ]
+            },
+            "description": "Her current hospital and branch -- after a transfer, the new one, with where she came from. Read from her own record, so it is right even before her app's next token refresh.\n\nPermissions: ROLE_PATIENT (her own record only); staff 403, anonymous 401.\n\nResponse 200: `enrolled` (false before any hospital has taken her on; the rest is then null), `hospital` {id, name, phone, email, city, country}, `location` {id, name, phone, address_line1, city}, `transferred_from` {hospital_name, transferred_at} | null.\n\nErrors: 401, 403."
+          },
+          "response": []
         }
       ]
     },
@@ -3454,6 +3474,14 @@
     },
     {
       "key": "ngo_notification_id",
+      "value": ""
+    },
+    {
+      "key": "transfer_id",
+      "value": ""
+    },
+    {
+      "key": "transferred_patient_id",
       "value": ""
     }
   ]

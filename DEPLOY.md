@@ -416,6 +416,16 @@ under `bypass_rls()`. Migrations add the emergency and outreach tables and chang
 (`organization_notification` gains the NGO clause); the restricted role picks the new tables up through its
 default privileges. Run `scripts/verify_rls.py` after the deploy's migrate.
 
+### Patient transfer (Phase 11)
+
+No new environment variable, command or cron. Migrations add the four transfer tables (`transfers_*`, RLS: a
+transfer is visible to exactly its two hospitals; the sender's history copy to the sender only; the event, copy
+and copy-item tables are append-only by trigger), `alerts_alert.ladder_started_at`, and new notification / alert
+event choices. The restricted `momcare_app` role picks the new tables up through its default privileges. Run
+`scripts/verify_rls.py` after the deploy's migrate (it now also transfers a patient between two scratch
+hospitals and checks the sender sees nothing of her afterwards). A transferred patient's app gets one 401 on its
+current access token (the token still names the old hospital) and recovers on its normal refresh.
+
 ### Appointment reminders and the missed-medicines check (Phase 8)
 
 `python manage.py send_appointment_reminders` reminds her (in-app, plus an email through the alert-email

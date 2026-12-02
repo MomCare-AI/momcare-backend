@@ -70,6 +70,9 @@ EmergencyContact (her lat/lng, address, callback) → case's hospital OR an ACTI
 EmergencyAccessGrant → ngo OR case's hospital ; EmergencyEvent (append-only) → via its case
 CoordinationNote (append-only) → ngo OR organization (exactly those two tenants)
 Notification → organization OR ngo (Phase 10B: NGO members' feed)
+Phase 11: PatientTransfer → from_organization OR to_organization (exactly its two hospitals) ;
+  PatientTransferEvent (append-only) → via its transfer ; TransferredPatientSnapshot, TransferSnapshotItem
+  (append-only, the sender's frozen copy) → organization (= the sender)
 ```
 An NGO session never sets the hospital variable, so **every hospital table reads zero rows for it** (the hard
 data rule: no vitals, risk, obstetric history, notes, patient lists). NGO views compose
@@ -396,6 +399,25 @@ URLs: `/admin/`, `/api/`, `/api/docs/` (Swagger, admin login), `/health/` (also 
   **de-identified counts, 1-4 people shown as "<5", response times only over 5+ cases**. NGO settings
   (`/api/ngo/settings/`, `PATCH /api/ngo/profile/` contact fields only, admin), NGO notification feed
   `/api/ngo/notifications/` and `muted_in_app_types` (only `MUTABLE_IN_APP_TYPES`; emergencies never mutable).
+- **Patient transfer (Phase 11, D24, `modules/pregnancy/transfers`, design
+  `docs/design/2026-12-01-phase-11-patient-transfer-design.md`)**: sender's hospital_admin/care_manager requests
+  (`POST /api/patient-transfers/`), receiver's accepts/declines, sender cancels while requested; one open transfer
+  per patient (partial unique index). Before acceptance the receiver sees only `patient_summary` (frozen at the
+  request: name, DOB, masked national ID, city) + reason + referral note, never her id or anything clinical.
+  **Accept = one transaction under `bypass_rls()`** (`services.accept_transfer`, row-locked: concurrent decisions
+  serialise, the loser gets 409): receiver national-ID/MRN uniqueness first (409, transfer stays requested,
+  refusal recorded), sender's frozen copy, future sender appointments cancelled, sender's band (owned or lent to
+  it) returned (an NGO band lent to her stays), care team cleared, Patient.location+organization moved (MRN =
+  receiver's or NULL; secondary provider cleared), every table with its own `organization` column for her rows
+  moved (`services._DENORMALISED`; **a test fails if a new such table is neither moved nor listed in
+  `KEPT_WITH_SENDER`**), live alerts re-routed (`alerts.services.reroute_for_transfer`: open, tier 1,
+  `Alert.ladder_started_at` restarts the clock — escalation reads `escalation_clock_start`), her User moves,
+  she is notified; every step a `PatientTransferEvent` both sides see. Names of the other hospital/users are
+  copied onto the transfer — never join across the boundary. **Her record can now hold entries by users the
+  reading hospital cannot see**: author FKs that are NOT NULL must be prefetched, never `select_related`
+  (an INNER JOIN drops the row under RLS), and read via `core/common/people.related_or_none()` in
+  serializers. Sender history: `GET /api/transferred-patients/` (+ `{id}/`, `{id}/readings/`), location-scoped.
+  Her app: `GET /api/my-hospital/`.
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content.
 
 ## Conventions & testing
