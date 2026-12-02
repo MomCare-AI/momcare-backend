@@ -79,9 +79,62 @@ def probe_conn(dbname: str):
     return conn
 
 
+# --fresh (or VERIFY_RLS_FRESH=1): build the scratch database empty and run the
+# migrations into it, instead of cloning the source with TEMPLATE. A TEMPLATE
+# clone needs the source to have no other connections, which a live database
+# never has, and it would copy every real row (patient data) into the scratch
+# database; the migrations alone carry every policy this script checks. In this
+# mode the live database is only read: its policies and RLS flags are compared
+# against the freshly migrated ones, so drift on production is caught too.
+FRESH = "--fresh" in sys.argv[1:] or os.environ.get("VERIFY_RLS_FRESH") == "1"
+
+_POLICY_SNAPSHOT = """
+    SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+           COALESCE(json_agg(json_build_array(p.polname, p.polcmd, p.polpermissive,
+                    pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid))
+                    ORDER BY p.polname) FILTER (WHERE p.polname IS NOT NULL), '[]')::text
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+    LEFT JOIN pg_policy p ON p.polrelid = c.oid
+    WHERE c.relkind IN ('r', 'p')
+    GROUP BY c.relname, c.relrowsecurity, c.relforcerowsecurity
+"""
+
+
+def _policy_snapshot(conn) -> dict[str, tuple]:
+    with conn.cursor() as cur:
+        cur.execute(_POLICY_SNAPSHOT)
+        return {row[0]: row[1:] for row in cur.fetchall()}
+
+
+def compare_live_policies(src_db: str) -> None:
+    """Read-only: the live database's RLS flags and policies must equal the migrations'."""
+    db = settings.DATABASES["default"]
+    kwargs = {
+        "host": db["HOST"] or "localhost",
+        "port": db["PORT"] or 5432,
+        "user": db["USER"],
+        "password": db["PASSWORD"],
+    }
+    with psycopg.connect(dbname=src_db, **kwargs) as live, psycopg.connect(dbname=SCRATCH_DB, **kwargs) as fresh:
+        live_rows, fresh_rows = _policy_snapshot(live), _policy_snapshot(fresh)
+    print(f"\nComparing the live database's RLS against the migrations ({len(fresh_rows)} tables):")
+    rls_tables = [t for t, (enabled, _forced, _p) in fresh_rows.items() if enabled]
+    missing = sorted(t for t in fresh_rows if t not in live_rows)
+    check(
+        "every migrated table exists in the live database" + (f" (missing: {missing})" if missing else ""), not missing
+    )
+    drift = sorted(t for t in rls_tables if t in live_rows and live_rows[t] != fresh_rows[t])
+    check(
+        f"all {len(rls_tables)} RLS tables have the same flags and policies live as in the migrations"
+        + (f" (differ: {drift})" if drift else ""),
+        not drift,
+    )
+
+
 def main() -> int:
-    print(f"Cloning the current schema into a scratch database: {SCRATCH_DB}")
     src_db = settings.DATABASES["default"]["NAME"]
+    print(f"{'Migrating an empty' if FRESH else 'Cloning the current schema into a'} scratch database: {SCRATCH_DB}")
 
     with admin_conn() as admin:
         with admin.cursor() as cur:
@@ -96,10 +149,22 @@ def main() -> int:
                 cur.execute(f'DROP DATABASE IF EXISTS "{stale_db}" WITH (FORCE)')
             cur.execute(f'DROP ROLE IF EXISTS "{ROLE}"')
 
-            cur.execute(f'CREATE DATABASE "{SCRATCH_DB}" TEMPLATE "{src_db}"')
+            if FRESH:
+                cur.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
+            else:
+                cur.execute(f'CREATE DATABASE "{SCRATCH_DB}" TEMPLATE "{src_db}"')
             cur.execute(f"CREATE ROLE \"{ROLE}\" LOGIN PASSWORD '{PASSWORD}' NOBYPASSRLS")
 
         try:
+            if FRESH:
+                from django.core.management import call_command  # noqa: PLC0415
+
+                connections["default"].settings_dict["NAME"] = SCRATCH_DB
+                connections["default"].close()
+                call_command("migrate", interactive=False, verbosity=0)
+                connections["default"].close()
+                connections["default"].settings_dict["NAME"] = src_db
+                compare_live_policies(src_db)
             with psycopg.connect(
                 host=admin.info.host,
                 port=admin.info.port,
@@ -755,7 +820,7 @@ def main() -> int:
                 )
                 connections["default"].close()
 
-                # The scratch database is a full TEMPLATE clone, so it carries
+                # Without --fresh the scratch database is a full TEMPLATE clone, so it carries
                 # whatever real data already exists locally - the bypass check
                 # below has to compare against that true total, not against
                 # the two rows this script itself just added.
