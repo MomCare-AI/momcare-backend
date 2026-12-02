@@ -849,7 +849,7 @@ class Command(BaseCommand):
                 "bp": [{"systolic": 128, "diastolic": 84, "measured_at": (start + timedelta(seconds=60)).isoformat()}],
             }
             ingestion.ingest_windows(band, ingestion.parse_batch({"windows": [window]}))
-        else:
+        elif existing.window_start is not None:
             start = existing.window_start
         return {
             "calibration_device_id": str(band.pk),
