@@ -16,19 +16,19 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 1 | Validation and security hardening | M | Done (merged 1 Dec, live) | `2026-12-01-phase-1-validation-security-design.md` | in the design doc |
 | 2 | Background jobs and request-path cleanup | M | Done (merged 1 Dec, PR #27, live) | `2026-12-01-phase-2-background-jobs-design.md` | in the design doc |
 | 3 | Data bounds, clinical safety net and steady alerts (risk engine v2) | L | Done (merged 1 Dec, PR #28, live) | `2026-12-01-phase-3-safety-net-design.md` | in the design doc |
-| 4 | Mobile app foundations: authentication, sessions, consents | M | In review | `2026-12-01-phase-4-mobile-auth-design.md` | in the design doc |
-| 5 | Device data ingestion with 5-minute windows (simulator) | L | In review | `2026-12-01-phase-5-device-ingestion-design.md` | in the design doc |
-| 6 | Documents, media and EasyOCR (form pre-fill and lab review) | L | In review | `2026-12-01-phase-6-documents-ocr-design.md` | in the design doc |
-| 7 | Notifications and email alerts (incl. family) | M | In review | `2026-12-01-phase-7-notifications-design.md` | in the design doc |
-| 8 | Clinical workflows: symptoms, medicines, appointments, instructions | L | In review | `2026-12-01-phase-8-clinical-workflows-design.md` | in the design doc |
-| 9 | Super-admin console | L | In review | `2026-12-01-phase-9-super-admin-design.md` | in the design doc |
-| 10A | NGO portal: onboarding, members, bands, applications | L | In review | `2026-12-01-phase-10a-ngo-portal-design.md` | in the design doc |
-| 10B | NGO portal: emergencies, ambulances, camps, programmes, reports | L | In review | `2026-12-01-phase-10b-ngo-emergencies-design.md` | in the design doc |
-| 11 | Patient transfer between hospitals | M | In review | `2026-12-01-phase-11-patient-transfer-design.md` | in the design doc |
-| 12 | Analytics, reports and exports | M | In review | `2026-12-01-phase-12-reports-design.md` | in the design doc |
-| 13 | Scale and operations | L | In review | `2026-12-01-phase-13-scale-ops-design.md` | in the design doc |
-| 14 | Nutrition daily logging (to confirm) | L | In review | `2026-12-01-phase-14-nutrition-design.md` | in the design doc |
-| 15 | Real health-band integration (backend side; hardware steps deferred) | L | In review | `2026-12-01-phase-15-band-integration-design.md` | in the design doc |
+| 4 | Mobile app foundations: authentication, sessions, consents | M | Done (merged 1–2 Dec, PR #29, live) | `2026-12-01-phase-4-mobile-auth-design.md` | in the design doc |
+| 5 | Device data ingestion with 5-minute windows (simulator) | L | Done (merged 1–2 Dec, PR #30, live) | `2026-12-01-phase-5-device-ingestion-design.md` | in the design doc |
+| 6 | Documents, media and EasyOCR (form pre-fill and lab review) | L | Done (merged 1–2 Dec, PR #31, live) | `2026-12-01-phase-6-documents-ocr-design.md` | in the design doc |
+| 7 | Notifications and email alerts (incl. family) | M | Done (merged 1–2 Dec, PR #32, live) | `2026-12-01-phase-7-notifications-design.md` | in the design doc |
+| 8 | Clinical workflows: symptoms, medicines, appointments, instructions | L | Done (merged 1–2 Dec, PR #33, live) | `2026-12-01-phase-8-clinical-workflows-design.md` | in the design doc |
+| 9 | Super-admin console | L | Done (merged 1–2 Dec, PR #34, live) | `2026-12-01-phase-9-super-admin-design.md` | in the design doc |
+| 10A | NGO portal: onboarding, members, bands, applications | L | Done (merged 1–2 Dec, PR #35, live) | `2026-12-01-phase-10a-ngo-portal-design.md` | in the design doc |
+| 10B | NGO portal: emergencies, ambulances, camps, programmes, reports | L | Done (merged 1–2 Dec, PR #36, live) | `2026-12-01-phase-10b-ngo-emergencies-design.md` | in the design doc |
+| 11 | Patient transfer between hospitals | M | Done (merged 2 Dec, PR #39, live) | `2026-12-01-phase-11-patient-transfer-design.md` | in the design doc |
+| 12 | Analytics, reports and exports | M | Done (merged 2 Dec, PR #40, live) | `2026-12-01-phase-12-reports-design.md` | in the design doc |
+| 13 | Scale and operations | L | Done (merged 2 Dec, PR #41, live) | `2026-12-01-phase-13-scale-ops-design.md` | in the design doc |
+| 14 | Nutrition daily logging (to confirm) | L | Done (merged 2 Dec, PR #42, live) | `2026-12-01-phase-14-nutrition-design.md` | in the design doc |
+| 15 | Real health-band integration (backend side; hardware steps deferred) | L | Done (merged, PR #43; hardware steps deferred) | `2026-12-01-phase-15-band-integration-design.md` | in the design doc |
 
 **Sizes:** S ≤ 1 day, M ≈ 2–3 days, L ≈ 4+ days of focused work. These are rough guesses, not commitments.
 
