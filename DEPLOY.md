@@ -449,6 +449,22 @@ the tables up through its default privileges. Run `scripts/verify_rls.py` after 
 - The population insight sends only aggregate counts to OpenRouter (the existing key); without a key it answers
   with a plain-statistics paragraph.
 
+### Band versions, cuff calibration and the approved-model list (Phase 15)
+
+No new setting, cron or service. Migrations: `monitoring.0026` adds version columns to `monitoring_device`,
+`validated_firmware` to the band catalogue, the new `monitoring_devicemodelvalidation` (platform reference data, no
+RLS) and `monitoring_devicecalibrationcheck`, and **one column on the hot readings table**
+(`monitoring_vitalreading.device_firmware`, `varchar NOT NULL DEFAULT ''`: a constant default, so Postgres 11+ adds
+it without rewriting the table); `monitoring.0027` puts the calibration table under RLS (fail-closed);
+`platform_admin.0004` only widens a choice list. The restricted role picks the tables up through its default
+privileges. Run `scripts/verify_rls.py` after the migrate.
+
+- The band-model catalogue's `clinically_validated` is now set only through the console's validations (with
+  evidence). Entries already marked validated before this release keep their meaning (any firmware) until an
+  admin revokes them: check the console's Device Models list once after the deploy.
+- `manage.py replay_band_recording` reads a file and touches no database; it is for the team's workstation (runbook
+  `docs/band-hardware-runbook.md`), not a production job.
+
 ### Scale and operations (Phase 13)
 
 **Migrations** `monitoring.0023–0025` and `alerts.0006–0008` add a database-derived `organization_id` to readings,

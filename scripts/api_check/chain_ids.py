@@ -87,6 +87,9 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     # Phase 14: her food entry and the meal photo she confirms.
     "Create My Food Entry": [("my_food_entry_id", "b.id")],
     "Upload Meal Photo": [("meal_photo_id", "b.id")],
+    # Phase 15: a cuff calibration check and a model validation.
+    "Create Calibration Check": [("calibration_check_id", "b.id")],
+    "Create Device Model Validation": [("device_model_validation_id", "b.id")],
     # Phase 9: a two-factor login hands back an mfa_token for Verify Two-Factor Code.
     "Login": [("mfa_token", "b.mfa_token")],
     # Always overwritten (a session id from another account would only be a

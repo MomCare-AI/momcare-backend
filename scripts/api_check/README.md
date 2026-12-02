@@ -22,7 +22,7 @@ API_CHECK_PASSWORD=... uv run python scripts/api_check/run.py --mode read-only \
 ## Reading the result
 
 `ok` is a 2xx, `ERR` a 5xx or no response (the run exits non-zero), `4xx` is printed for a human to
-judge. On a fresh database (2 Dec 2026, Phase 14: 460 ok across both collections) the 4xx that remain are correct answers, not bugs:
+judge. On a fresh database (2 Dec 2026, Phase 15: 470 ok across both collections, run as the NOBYPASSRLS role) the 4xx that remain are correct answers, not bugs:
 
 - **Business rules the folder order runs into on purpose:** Delete Location/Staff before they are
   deactivated, Open New Pregnancy while one is active, Escalate/Bulk Review of an already-reviewed
@@ -106,6 +106,16 @@ judge. On a fresh database (2 Dec 2026, Phase 14: 460 ok across both collections
   photo engine is `none` (no guess). Upload Meal Photo sends the same synthetic PNG as the document folders and Confirm
   Meal Photo keeps it (the seed records her document-storage consent). The seed adds one more meal photo still waiting
   for her answer (`discard_meal_photo_id`) for Discard Meal Photo. Delete My Food Entry runs last in the folder.
+
+- **Real band integration (Phase 15):** every request in the new web `Device Calibration` folder (as the provider),
+  the four new `Platform Admin — Device Models` requests and the mobile `My Device` requests with their new version
+  fields answers 2xx on a fresh database. The seed adds a catalogue model (`calibration_model_id`, "API Check
+  Wearables Pulse Band (simulated)") and a second band of the API Check Hospital (`calibration_device_id`,
+  `API-BAND-CAL-01`, firmware 2.4.1) on a woman kept for it (Rabia Calibration, never the run's main mother), paired,
+  with one stored window carrying a blood pressure; `calibration_measured_at` falls inside it, so Create Calibration
+  Check is matched. Create Device Model Validation sends a **placeholder** citation (a published-study validation)
+  and Revoke Device Model Validation takes it back, so the run leaves no model validated. Create/Update Device Model
+  no longer send `clinically_validated` (400 since Phase 15). Simulated data only: nothing here is a real band.
 
 ## Run it as production does
 

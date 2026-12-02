@@ -3534,7 +3534,7 @@
                 ""
               ]
             },
-            "description": "One band of this hospital, with its state and recent history.\n\nPermissions: any hospital staff role. Patients: 403.\n\nResponse 200: `id`, `serial_number`, `status` (in_stock / assigned / returned / faulty / lost), `status_display`, `acquisition`, `acquisition_display`, `assigned_pregnancy`, `wearer_name`, `is_assigned`, `assigned_at`, `notes`, `created_at`, and (Phase 5) `model` (catalogue id or null), `model_detail` (`{id, manufacturer, model_name, vitals_supported, clinically_validated, is_active}` or null), `is_verified` (false when the model is unknown, retired or not clinically validated: its readings carry `unverified_device=true`), `is_paired` (her app has claimed it), `paired_at`, `last_seen_at` (anything from the band), `last_data_at` (end of the newest window with a measurement), `battery_pct`, `firmware`, `connection_status` (connected / disconnected / unknown), `connection_status_display`. Plus `recent_events`: the 20 newest `{id, event_type (paired / unpaired / status_changed / low_battery / offline), event_type_display, message, detail, actor_name, created_at, resolved_at}`.\n\nErrors: 404 not a band of your hospital (another hospital's band is 404, never 403)."
+            "description": "One band of this hospital, with its state and recent history.\n\nPermissions: any hospital staff role. Patients: 403.\n\nResponse 200: `id`, `serial_number`, `status` (in_stock / assigned / returned / faulty / lost), `status_display`, `acquisition`, `acquisition_display`, `assigned_pregnancy`, `wearer_name`, `is_assigned`, `assigned_at`, `notes`, `created_at`, and (Phase 5) `model` (catalogue id or null), `model_detail` (`{id, manufacturer, model_name, vitals_supported, clinically_validated, is_active}` or null), `is_verified` (false when the model is unknown, retired or not clinically validated, or its validation does not cover this band's firmware: its readings carry `unverified_device=true`), `is_paired` (her app has claimed it), `paired_at`, `last_seen_at` (anything from the band), `last_data_at` (end of the newest window with a measurement), `battery_pct`, `firmware`, and (Phase 15) `hardware_version`, `app_version`, `versions_reported_at` (as her app reported them), `unverified_reason` (null = verified; no_model / model_retired / model_not_validated / firmware_not_validated), `connection_status` (connected / disconnected / unknown), `connection_status_display`. Plus `recent_events`: the 20 newest `{id, event_type (paired / unpaired / status_changed / low_battery / offline / version_changed: `detail` = `{from, to, verified}`), event_type_display, message, detail, actor_name, created_at, resolved_at}`.\n\nErrors: 404 not a band of your hospital (another hospital's band is 404, never 403)."
           },
           "response": []
         },
@@ -3674,6 +3674,206 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Device Calibration",
+      "item": [
+        {
+          "name": "Create Calibration Check",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/device-calibration-checks/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "device-calibration-checks",
+                ""
+              ]
+            },
+            "description": "Record a cuff measurement taken beside the band during a visit. The server finds the band's window covering `measured_at` (its median heart rate and the last valid BP measured in it) and stores the differences. When no window covers it yet (her phone uploads later), the check is kept as `no_window`: use Match Calibration Check later.\n\nPermissions: clinicians (provider, nurse, care_manager). Hospital admin and patients: 403.\n\nRequired: `device` (a band of your hospital, or an NGO band on your patient), `measured_at` (ISO 8601 with time zone, not in the future), `reference_device` (make/model of the cuff, 3-120), and the cuff's `reference_systolic` + `reference_diastolic` (together) and/or `reference_heart_rate` (plausibility limits as any reading; systolic above diastolic). Optional: `reference_method` (automated_cuff (default) / auscultation), `notes` (max 1000: arm, position, rest).\n\nResponse 201: `{id, device, device_serial, device_model, device_model_name, firmware, pregnancy, patient, patient_name, measured_at, reference_method, reference_device, reference_systolic, reference_diastolic, reference_heart_rate, notes, match_status (matched / no_window), window_start, band_systolic, band_diastolic, band_heart_rate, band_bp_measured_at, bp_gap_seconds (band BP time minus cuff time), diff_systolic, diff_diastolic, diff_heart_rate (band minus cuff), matched_at, recorded_by_name, created_at, is_voided, voided_at, void_reason}`.\n\nErrors: 400 validation, `no_wearer` (no window at that time and the band is not on one of your patients); 403 role; 404 band not found (another hospital's band is 404).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"device\": \"{{calibration_device_id}}\",\n  \"measured_at\": \"{{calibration_measured_at}}\",\n  \"reference_method\": \"automated_cuff\",\n  \"reference_device\": \"Omron HEM-7120\",\n  \"reference_systolic\": 124,\n  \"reference_diastolic\": 80,\n  \"reference_heart_rate\": 80,\n  \"notes\": \"Seated, left upper arm, after 5 minutes rest.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_calibration_check_id = b.id;",
+                  "  if (v_calibration_check_id) {",
+                  "    pm.collectionVariables.set('calibration_check_id', v_calibration_check_id);",
+                  "    try { pm.environment.set('calibration_check_id', v_calibration_check_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Calibration Checks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/device-calibration-checks/?page=1&page_size=25",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "device-calibration-checks",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "This hospital's cuff checks, newest measurement first.\n\nPermissions: clinicians and the hospital admin. Patients: 403.\n\nOptional: `model` (catalogue id), `firmware` (exact; empty = reported none), `device`, `match_status` (matched / no_window), `include_voided` (true to include voided checks), `page`, `page_size`.\n\nResponse 200: pagination envelope of `{id, device, device_serial, device_model, device_model_name, firmware, pregnancy, patient, patient_name, measured_at, reference_method, reference_device, reference_systolic, reference_diastolic, reference_heart_rate, notes, match_status (matched / no_window), window_start, band_systolic, band_diastolic, band_heart_rate, band_bp_measured_at, bp_gap_seconds (band BP time minus cuff time), diff_systolic, diff_diastolic, diff_heart_rate (band minus cuff), matched_at, recorded_by_name, created_at, is_voided, voided_at, void_reason}`.\n\nErrors: 400 `model`/`device` not an id."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Calibration Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/device-calibration-checks/{{calibration_check_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "device-calibration-checks",
+                "{{calibration_check_id}}",
+                ""
+              ]
+            },
+            "description": "One check.\n\nPermissions: clinicians and the hospital admin. Patients: 403.\n\nResponse 200: `{id, device, device_serial, device_model, device_model_name, firmware, pregnancy, patient, patient_name, measured_at, reference_method, reference_device, reference_systolic, reference_diastolic, reference_heart_rate, notes, match_status (matched / no_window), window_start, band_systolic, band_diastolic, band_heart_rate, band_bp_measured_at, bp_gap_seconds (band BP time minus cuff time), diff_systolic, diff_diastolic, diff_heart_rate (band minus cuff), matched_at, recorded_by_name, created_at, is_voided, voided_at, void_reason}`.\n\nErrors: 404 (another hospital's check is 404)."
+          },
+          "response": []
+        },
+        {
+          "name": "Match Calibration Check",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/device-calibration-checks/{{calibration_check_id}}/match/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "device-calibration-checks",
+                "{{calibration_check_id}}",
+                "match",
+                ""
+              ]
+            },
+            "description": "Look again for the band's window covering a `no_window` check (her phone may have uploaded it since). Only the same woman's windows count. A matched check is returned unchanged.\n\nPermissions: clinicians (provider, nurse, care_manager). Hospital admin and patients: 403.\n\nResponse 200: the check.\n\nErrors: 404; 409 `voided`."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Calibration Report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/device-calibration-checks/report/?model={{calibration_model_id}}&firmware=2.4.1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "device-calibration-checks",
+                "report",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "model",
+                  "value": "{{calibration_model_id}}"
+                },
+                {
+                  "key": "firmware",
+                  "value": "2.4.1"
+                }
+              ]
+            },
+            "description": "Agreement of band and cuff over this hospital's own checks (the platform admin sees every hospital's).\n\nPermissions: clinicians and the hospital admin. Patients: 403.\n\nOptional: `model`, `firmware`, `device` (all filters; omitted = all).\n\nResponse 200: `scope: \"hospital\"`, `filters {model, firmware, device}`, and the report: Response 200: `standard` `{name: \"ISO 81060-2:2018\", title, criterion, minimum_sample, statement}` (the statement says this is screening against criterion 1 only, not a formal validation), `difference: \"band minus cuff\"`, `counts` `{checks, matched, unmatched, voided, bp_pairs, bp_subjects, heart_rate_pairs}`, `systolic` and `diastolic` `{n, bias, sd, loa_lower, loa_upper (Bland-Altman 95% limits: bias +/- 1.96 SD), mean_abs_diff, within {\"5\",\"10\",\"15\"} (% of pairs within that many mmHg), criterion_1 {max_abs_bias: 5, max_sd: 8, min_pairs: 255, min_subjects: 85, met (true / false / null = not judged), reason}}`, `heart_rate` (same statistics, `criterion: null` -- reported, not judged), `bp_gap_seconds {median, max}` (band BP time minus cuff time), `screening_result` (pass / fail / insufficient_data). **No pass or fail below 255 BP pairs from 85 women** (the standard's own minimum sample). Voided checks never count.\n\nErrors: 400 `model`/`device` not an id."
+          },
+          "response": []
+        },
+        {
+          "name": "Void Calibration Check",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/device-calibration-checks/{{calibration_check_id}}/void/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "device-calibration-checks",
+                "{{calibration_check_id}}",
+                "void",
+                ""
+              ]
+            },
+            "description": "Drop a check taken wrongly (cuff on the wrong arm, she had just walked in) from every report. Never deleted or edited: the check stays with `is_voided`, who and why.\n\nPermissions: clinicians (provider, nurse, care_manager). Hospital admin and patients: 403.\n\nRequired: `reason` (5-500).\n\nResponse 200: the check.\n\nErrors: 400; 404; 409 `already_voided`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Cuff was on the arm with the band; repeated on the other arm.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 15: calibrating the band against a reference cuff. A clinician measures her blood pressure (and pulse) with a cuff while she wears the band; the server pairs it with the band's 5-minute window covering that moment and stores band minus cuff. The report gives plain agreement statistics against ISO 81060-2:2018 criterion 1 -- screening, not a formal validation. Runbook: docs/band-hardware-runbook.md."
     },
     {
       "name": "Band Applications",
@@ -5371,7 +5571,7 @@
                 }
               ]
             },
-            "description": "Every catalogue entry, active or retired.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles 403).\n\nOptional: `is_active` (true/false), `search` (manufacturer or model name), `page`, `page_size`.\n\nResponse 200: pagination envelope; each item `id`, `manufacturer`, `model_name`, `vitals_supported` (list of codes), `clinically_validated`, `is_approved` (active and clinically validated: its bands' readings are verified), `notes`, `is_active`, `device_count` (bands registered with it, all hospitals), `created_at`, `updated_at`."
+            "description": "Every catalogue entry, active or retired.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles 403).\n\nOptional: `is_active` (true/false), `search` (manufacturer or model name), `page`, `page_size`.\n\nResponse 200: pagination envelope; each item `id`, `manufacturer`, `model_name`, `vitals_supported` (list of codes), `clinically_validated` (read-only since Phase 15: true while an evidence-backed validation is active), `validated_firmware` (the firmware versions those validations cover; empty on a validated entry = set before Phase 15, any firmware), `active_validations`, `is_approved` (active and clinically validated: its bands' readings are verified when their firmware is covered), `notes`, `is_active`, `device_count` (bands registered with it, all hospitals), `created_at`, `updated_at`."
           },
           "response": []
         },
@@ -5397,10 +5597,10 @@
                 ""
               ]
             },
-            "description": "Add a band make/model to the catalogue.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nRequired: `manufacturer` (2-200, letters required), `model_name` (letters or digits). Optional: `vitals_supported` (codes: heart_rate, spo2, temperature, respiratory_rate, blood_pressure, stress, activity, steps, sleep; duplicates removed), `clinically_validated` (default false), `notes`, `is_active` (default true).\n\nA band whose model is missing, retired or not clinically validated can still pair; its readings carry `unverified_device=true` and the app shows a warning.\n\nResponse 201: `id`, `manufacturer`, `model_name`, `vitals_supported` (list of codes), `clinically_validated`, `is_approved` (active and clinically validated: its bands' readings are verified), `notes`, `is_active`, `device_count` (bands registered with it, all hospitals), `created_at`, `updated_at`.\n\nErrors: 400 the same manufacturer + model already listed (case-insensitive), unknown vital code, bad text.",
+            "description": "Add a band make/model to the catalogue.\n\nPermissions: ROLE_PLATFORM_ADMIN only. Written to the platform audit log (`device_model.create|update|delete`).\n\nRequired: `manufacturer` (2-200, letters required), `model_name` (letters or digits). Optional: `vitals_supported` (codes: heart_rate, spo2, temperature, respiratory_rate, blood_pressure, stress, activity, steps, sleep; duplicates removed), `notes`, `is_active` (default true).\n\n`clinically_validated` is **not** input (Phase 15): sending it answers 400 -- a model is validated only through Create Device Model Validation, with linked evidence. A band whose model is missing, retired or not clinically validated can still pair; its readings carry `unverified_device=true` and the app shows a warning.\n\nResponse 201: `id`, `manufacturer`, `model_name`, `vitals_supported` (list of codes), `clinically_validated`, `is_approved` (active and clinically validated: its bands' readings are verified), `notes`, `is_active`, `device_count` (bands registered with it, all hospitals), `created_at`, `updated_at`.\n\nErrors: 400 the same manufacturer + model already listed (case-insensitive), unknown vital code, bad text.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"manufacturer\": \"Aurora Wearables\",\n  \"model_name\": \"MamaBand 2\",\n  \"vitals_supported\": [\n    \"heart_rate\",\n    \"spo2\",\n    \"temperature\",\n    \"respiratory_rate\",\n    \"stress\",\n    \"activity\",\n    \"steps\",\n    \"sleep\"\n  ],\n  \"clinically_validated\": true,\n  \"notes\": \"Validation study for heart rate and SpO2 on file (2026).\"\n}",
+              "raw": "{\n  \"manufacturer\": \"Aurora Wearables\",\n  \"model_name\": \"MamaBand 2\",\n  \"vitals_supported\": [\n    \"heart_rate\",\n    \"spo2\",\n    \"temperature\",\n    \"respiratory_rate\",\n    \"stress\",\n    \"activity\",\n    \"steps\",\n    \"sleep\"\n  ],\n  \"notes\": \"Consumer band under evaluation; cuff calibration in progress.\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5448,7 +5648,7 @@
                 ""
               ]
             },
-            "description": "One catalogue entry.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nResponse 200: `id`, `manufacturer`, `model_name`, `vitals_supported` (list of codes), `clinically_validated`, `is_approved` (active and clinically validated: its bands' readings are verified), `notes`, `is_active`, `device_count` (bands registered with it, all hospitals), `created_at`, `updated_at`.\n\nErrors: 404."
+            "description": "One catalogue entry.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nResponse 200: `id`, `manufacturer`, `model_name`, `vitals_supported` (list of codes), `clinically_validated` (read-only since Phase 15: true while an evidence-backed validation is active), `validated_firmware` (the firmware versions those validations cover; empty on a validated entry = set before Phase 15, any firmware), `active_validations`, `is_approved` (active and clinically validated: its bands' readings are verified when their firmware is covered), `notes`, `is_active`, `device_count` (bands registered with it, all hospitals), `created_at`, `updated_at`.\n\nErrors: 404."
           },
           "response": []
         },
@@ -5475,10 +5675,168 @@
                 ""
               ]
             },
-            "description": "Edit an entry. Partial update; same fields as Create. `is_active: false` retires it: new bands cannot choose it and existing bands' new readings become unverified.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nResponse 200: the entry.\n\nErrors: 400 as Create; 404.",
+            "description": "Edit an entry. Partial update; same fields as Create (`clinically_validated` is refused, 400). `is_active: false` retires it: new bands cannot choose it and existing bands' new readings become unverified.\n\nPermissions: ROLE_PLATFORM_ADMIN only. Written to the platform audit log (`device_model.create|update|delete`).\n\nResponse 200: the entry.\n\nErrors: 400 as Create; 404.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"clinically_validated\": true,\n  \"notes\": \"Validation confirmed for heart rate, SpO2 and temperature.\"\n}",
+              "raw": "{\n  \"notes\": \"Vendor confirmed firmware 2.4.1 as the current release.\",\n  \"vitals_supported\": [\n    \"heart_rate\",\n    \"spo2\",\n    \"temperature\",\n    \"respiratory_rate\",\n    \"blood_pressure\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Device Model Calibration Report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/device-models/{{calibration_model_id}}/calibration-report/?firmware=2.4.1",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "device-models",
+                "{{calibration_model_id}}",
+                "calibration-report",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "firmware",
+                  "value": "2.4.1"
+                }
+              ]
+            },
+            "description": "How bands of this model agree with the reference cuffs hospitals recorded (Device Calibration folder), across every hospital. Aggregate statistics and counts only -- never a check, a patient or a hospital id.\n\nPermissions: ROLE_PLATFORM_ADMIN only (hospital roles 403).\n\nOptional: `firmware` (exact version; omitted = every version pooled, `firmware_pooled: true` -- a validation is always per firmware).\n\nResponse 200: `scope: \"platform\"`, `device_model {id, name}`, `firmware`, `firmware_pooled`, `firmware_seen` (`[{firmware, checks}]`, every version recorded), and the report: Response 200: `standard` `{name: \"ISO 81060-2:2018\", title, criterion, minimum_sample, statement}` (the statement says this is screening against criterion 1 only, not a formal validation), `difference: \"band minus cuff\"`, `counts` `{checks, matched, unmatched, voided, bp_pairs, bp_subjects, heart_rate_pairs, hospitals}`, `systolic` and `diastolic` `{n, bias, sd, loa_lower, loa_upper (Bland-Altman 95% limits: bias +/- 1.96 SD), mean_abs_diff, within {\"5\",\"10\",\"15\"} (% of pairs within that many mmHg), criterion_1 {max_abs_bias: 5, max_sd: 8, min_pairs: 255, min_subjects: 85, met (true / false / null = not judged), reason}}`, `heart_rate` (same statistics, `criterion: null` -- reported, not judged), `bp_gap_seconds {median, max}` (band BP time minus cuff time), `screening_result` (pass / fail / insufficient_data). **No pass or fail below 255 BP pairs from 85 women** (the standard's own minimum sample). Voided checks never count.\n\nErrors: 404 model."
+          },
+          "response": []
+        },
+        {
+          "name": "List Device Model Validations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/device-models/{{calibration_model_id}}/validations/?page=1&page_size=25",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "device-models",
+                "{{calibration_model_id}}",
+                "validations",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "25"
+                }
+              ]
+            },
+            "description": "The approved-model list's evidence for one model: every validation, active or revoked, newest first.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nResponse 200: pagination envelope; each `{id, device_model, firmware_version, evidence_kind (calibration_report / published_study), evidence_reference, evidence_summary (the calibration report frozen when it was granted; {} for a study), vitals_covered, note, is_active, validated_by_email, validated_at, revoked_at, revoked_by_email, revoke_reason}`.\n\nErrors: 404 model."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Device Model Validation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/device-models/{{calibration_model_id}}/validations/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "device-models",
+                "{{calibration_model_id}}",
+                "validations",
+                ""
+              ]
+            },
+            "description": "Put a model, on one firmware version, on the approved list -- only with linked evidence. Its bands on that firmware then produce verified readings (`unverified_device=false`); other firmware stays unverified.\n\nPermissions: ROLE_PLATFORM_ADMIN only. Written to the platform audit log (`device_model.validate`).\n\nRequired: `firmware_version` (exact, as bands report it), `evidence_kind`:\n- `calibration_report`: the server computes the cross-hospital cuff calibration report for exactly this model and firmware now; it must be `pass` (ISO 81060-2:2018 criterion 1, systolic and diastolic, on at least 255 pairs from 85 women), and is frozen onto the validation as `evidence_summary`.\n- `published_study`: `evidence_reference` (at least 20 characters: authors, journal, year, DOI) and `note` (at least 20: why it applies to this model and firmware) are required.\nOptional: `vitals_covered` (catalogue vital codes), `note`.\n\n**The example is placeholder text**, not a real study: replace it with the actual citation. No model is validated by the platform itself.\n\nResponse 201: the validation (see List).\n\nErrors: 400 validation, `evidence_reference_required`, `note_required`, `model_retired`; 404 model; 409 `already_validated` (revoke the active one first), `evidence_not_passing` (with the `report` that did not pass).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firmware_version\": \"2.4.1\",\n  \"evidence_kind\": \"published_study\",\n  \"evidence_reference\": \"PLACEHOLDER -- authors, title, journal, year, DOI of the validation study\",\n  \"vitals_covered\": [\n    \"blood_pressure\",\n    \"heart_rate\"\n  ],\n  \"note\": \"PLACEHOLDER -- the study tested this model on firmware 2.4.1 in pregnant women.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_device_model_validation_id = b.id;",
+                  "  if (v_device_model_validation_id) {",
+                  "    pm.collectionVariables.set('device_model_validation_id', v_device_model_validation_id);",
+                  "    try { pm.environment.set('device_model_validation_id', v_device_model_validation_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Revoke Device Model Validation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/device-models/{{calibration_model_id}}/validations/{{device_model_validation_id}}/revoke/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "device-models",
+                "{{calibration_model_id}}",
+                "validations",
+                "{{device_model_validation_id}}",
+                "revoke",
+                ""
+              ]
+            },
+            "description": "Take a model/firmware off the approved list (a recall, a study withdrawn, a failed re-check). Its bands' new readings become unverified at once; readings already stored keep the flag they had.\n\nPermissions: ROLE_PLATFORM_ADMIN only. Written to the platform audit log (`device_model.revoke_validation`).\n\nRequired: `reason` (5-1000).\n\nResponse 200: the validation (`is_active: false`).\n\nErrors: 400 no reason; 404 not this model's validation; 409 `already_revoked`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Vendor recalled firmware 2.4.1 (battery fault).\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5506,7 +5864,7 @@
                 ""
               ]
             },
-            "description": "Remove an entry that no band uses. An entry with bands registered against it stays, so their history keeps its meaning: retire it with `is_active: false` instead.\n\nPermissions: ROLE_PLATFORM_ADMIN only.\n\nResponse 204.\n\nErrors: 404; 409 bands are registered with this model."
+            "description": "Remove an entry that no band uses. An entry with bands registered against it stays, so their history keeps its meaning: retire it with `is_active: false` instead.\n\nPermissions: ROLE_PLATFORM_ADMIN only. Written to the platform audit log (`device_model.create|update|delete`).\n\nResponse 204.\n\nErrors: 404; 409 bands are registered with this model."
           },
           "response": []
         }
@@ -14042,6 +14400,26 @@
     },
     {
       "key": "meal_photo_id",
+      "value": ""
+    },
+    {
+      "key": "calibration_device_id",
+      "value": ""
+    },
+    {
+      "key": "calibration_model_id",
+      "value": ""
+    },
+    {
+      "key": "calibration_measured_at",
+      "value": ""
+    },
+    {
+      "key": "calibration_check_id",
+      "value": ""
+    },
+    {
+      "key": "device_model_validation_id",
       "value": ""
     }
   ]

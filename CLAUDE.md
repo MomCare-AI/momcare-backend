@@ -49,7 +49,8 @@ Device → organization OR loaned_organization OR wearer's hospital (assigned_pr
 Notification → organization (= recipient's; NULL for her pre-enrolment rows) + ALWAYS recipient=request.user
 EmailOutbox → organization (the alert's hospital); NotificationPreference → user only, NO RLS
 EmergencyContact → organization (= patient's hospital; NULL = on her account before enrolment)
-DeviceModel → none (platform band catalogue, no RLS, like geo)
+DeviceModel, DeviceModelValidation → none (platform band catalogue + its evidence, no RLS, like geo)
+DeviceCalibrationCheck → organization (Phase 15; the measuring hospital; band values copied, never joined)
 DataBound, DataBoundChange → organization (always set; + location XOR patient for narrower levels)
 MonitoringSession, MonitoringNote, PatientStatus, PatientAnalytics → patient__organization
 ClinicalTag, StatusLabel, NoteTemplate → organization XOR location__organization (exactly one set)
@@ -108,6 +109,7 @@ uv run python manage.py ocr_check [--download]  # Phase 6: run the configured OC
 uv run python manage.py check_heartbeats   # Phase 13: email MOMCARE_OPS_ALERT_EMAIL if escalation stopped (exit 1)
 uv run python manage.py prune_notifications [--days 180] [--dry-run]   # Phase 13: read notifications only
 uv run python manage.py partition_plan [--ddl TABLE]   # Phase 13: sizes, blockers, cut-over SQL (never runs it)
+uv run python manage.py replay_band_recording FILE [--json]   # Phase 15: window rule on a raw recording (no DB)
 uv run python manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yml   # must stay at 0 warnings
 uv run pre-commit run --all-files
 ```
@@ -488,6 +490,21 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   safety-net line, chronic hypertension or latest BP ≥140/90, `Pregnancy.diabetes == yes`). The weekly care plan's
   nutrition prompt gets `week_summary` lines (counts/averages of the last 7 days, **no food names**). Not reviewed by
   an obstetrician or a dietitian.
+- **Real band integration (Phase 15, `docs/design/2026-12-01-phase-15-band-integration-design.md`, runbook
+  `docs/band-hardware-runbook.md`)**: backend side only — **no hardware was available, nothing was measured on a real
+  band, no model is validated**. Her app reports `firmware`/`hardware_version`/`app_version` on pair, status and
+  windows upload (top-level `device`; any other top-level key 400); a change writes a `version_changed` DeviceEvent;
+  each window stores `device_firmware`. `unverified_device` = model missing/retired/not validated **or** firmware not
+  in `DeviceModel.validated_firmware` (empty list on a validated entry = pre-Phase-15, any firmware); `Device.
+  unverified_reason` says which. `clinically_validated`/`validated_firmware` are **never input** (400): only
+  `vitals/approvals.py` sets them, from an active `DeviceModelValidation` per model+firmware with evidence — a
+  cross-hospital cuff-calibration report that passed (frozen onto it) or a cited published study; grant/revoke
+  audited. Cuff calibration (`/api/device-calibration-checks/`, clinicians write, + hospital_admin read): matched to
+  the window covering `measured_at`, band minus cuff, voided never deleted; report (`calibration.py`) = bias, SD,
+  Bland-Altman limits, ISO 81060-2:2018 criterion 1 (|mean| ≤ 5, SD ≤ 8 mmHg) **judged only on ≥ 255 pairs from ≥ 85
+  women**, stated as screening, not validation; HR not judged. `window_replay.py` + `manage.py replay_band_recording`
+  replay a per-second CSV/JSON through `ingestion.py`'s own functions (coverage, threshold sweep, median/mean error vs
+  `ref_*` columns); tested on synthetic data only. `band_reading` FK has no DB constraint (readings partitioning).
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred).
 
 ## Conventions & testing

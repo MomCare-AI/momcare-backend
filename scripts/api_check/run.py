@@ -86,6 +86,8 @@ FOLDER_ROLE = {
         # instruction is a clinician's.
         "Medication Adherence": "provider",
         "Patient Instructions": "provider",
+        # Phase 15: a cuff calibration check is clinical work (admins read only).
+        "Device Calibration": "provider",
     },
     "mobile": {},
 }
