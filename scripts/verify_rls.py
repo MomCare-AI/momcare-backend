@@ -164,7 +164,17 @@ def main() -> int:
                 call_command("migrate", interactive=False, verbosity=0)
                 connections["default"].close()
                 connections["default"].settings_dict["NAME"] = src_db
+                # Compared before the cache table below exists: that table is not
+                # made by a migration, so the live database may or may not have it.
                 compare_live_policies(src_db)
+                # Production can keep its cache in a database table (made by
+                # createcachetable, not a migration); saving an Organization clears
+                # its status cache, so the empty copy needs that table too.
+                connections["default"].settings_dict["NAME"] = SCRATCH_DB
+                connections["default"].close()
+                call_command("createcachetable", verbosity=0)
+                connections["default"].close()
+                connections["default"].settings_dict["NAME"] = src_db
             with psycopg.connect(
                 host=admin.info.host,
                 port=admin.info.port,
