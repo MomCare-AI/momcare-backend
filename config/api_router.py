@@ -1341,7 +1341,7 @@ clinical_workflow_urlpatterns = [
     ),
     re_path(r"^my-nutrition/foods/?$", MyFoodSearchView.as_view(), name="my-nutrition-foods"),
     re_path(
-        r"^my-nutrition/foods/(?P<provider>[a-z]+)/(?P<food_id>[A-Za-z0-9_.-]{1,64})/?$",
+        r"^my-nutrition/foods/(?P<provider>[a-z_]{1,10})/(?P<food_id>[A-Za-z0-9_.-]{1,64})/?$",
         MyFoodDetailView.as_view(),
         name="my-nutrition-food-detail",
     ),

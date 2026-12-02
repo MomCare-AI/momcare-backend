@@ -58,3 +58,9 @@ CELERY_RESULT_BACKEND = "cache+memory://"
 # base.py resolved from DATABASE_URL (Postgres). Tests must run on the same
 # database engine as production so Postgres-specific behavior (RLS policies,
 # JSONField operators, select_for_update()) is actually exercised.
+
+# Food search providers: never the network from the suite, whatever a
+# developer's .env holds. Tests that need one set a fake key and mock httpx.
+FATSECRET_CLIENT_ID = ""
+FATSECRET_CLIENT_SECRET = ""
+USDA_FDC_API_KEY = ""

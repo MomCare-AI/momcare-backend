@@ -703,6 +703,12 @@ MOMCARE_FAKE_OCR_TEXT: str | None = None
 # secret is never logged or returned.
 FATSECRET_CLIENT_ID = env("DJANGO_FATSECRET_CLIENT_ID", default="")
 FATSECRET_CLIENT_SECRET = env("DJANGO_FATSECRET_CLIENT_SECRET", default="")
+# USDA FoodData Central API v1 (a free api.data.gov key). Empty = not asked:
+# no DEMO_KEY fallback, its shared per-IP limit (about 30 requests an hour)
+# would refuse most searches and only add latency before the local table
+# answers. Asked after FatSecret, before the local table. Never logged or
+# returned; sent in the X-Api-Key header.
+USDA_FDC_API_KEY = env("DJANGO_USDA_FDC_API_KEY", default="")
 # Meal-photo recognition: "none" (no guess -- she picks what she ate; the only
 # honest default while no real model exists) or "fake" (tests/dev, labelled).
 MOMCARE_MEAL_RECOGNITION_ENGINE = env("DJANGO_MOMCARE_MEAL_RECOGNITION_ENGINE", default="none")

@@ -1,6 +1,6 @@
 """Food search behind one small interface (Phase 14).
 
-Two providers, one shape (``Food`` with ``Serving`` rows, nutrients per
+Three providers, one shape (``Food`` with ``Serving`` rows, nutrients per
 serving; ``None`` = unknown, never 0):
 
 - ``LocalFoodProvider`` -- a curated subset of USDA SR28 (``food_table.py``,
@@ -12,14 +12,25 @@ serving; ``None`` = unknown, never 0):
   never returned. Any failure (network, quota, bad key, unexpected answer)
   falls back to the local table and the response says so
   (``provider: "local"``, ``fallback_reason``), so the app keeps working.
+- ``UsdaFdcProvider`` -- USDA FoodData Central API v1, used only when
+  ``USDA_FDC_API_KEY`` is set (a free api.data.gov key). Generic foods only
+  (Foundation, SR Legacy, Survey (FNDDS)); nutrients mapped by FDC nutrient id
+  from per-100 g values; servings = the food's gram-weighed portions plus
+  100 g. The key travels in the ``X-Api-Key`` header (never in a URL httpx
+  might log), is never logged and never returned. Answers are cached briefly
+  to spare the hourly rate limit; a 429 pauses calls for a few minutes.
 
-``get_provider()`` picks; ``provider_named()`` resolves the provider an entry
+Order: FatSecret (if keyed) -> USDA FDC (if keyed) -> local table. The first
+that answers with results wins; ``fallback_reason`` says why a later one did.
+
+``provider_chain()`` picks; ``provider_named()`` resolves the provider an entry
 names. The server always looks the food up again when she logs it: nutrient
 numbers sent by the app are never trusted.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -263,11 +274,223 @@ class FatSecretProvider:
         )
 
 
+# ── USDA FoodData Central ────────────────────────────────────────────────────
+
+FDC_SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search"
+FDC_FOOD_URL = "https://api.nal.usda.gov/fdc/v1/food/{fdc_id}"
+FDC_TIMEOUT = httpx.Timeout(5.0, connect=3.0)
+# Generic foods only: branded products are label data per serving, a different
+# shape and a much noisier search for "dal" or "rice".
+FDC_DATA_TYPES = ["Foundation", "SR Legacy", "Survey (FNDDS)"]
+FDC_SOURCE = "USDA FoodData Central (Foundation, SR Legacy, Survey (FNDDS)); public domain (CC0 1.0)"
+FDC_SEARCH_CACHE_SECONDS = 6 * 3600
+FDC_FOOD_CACHE_SECONDS = 24 * 3600
+FDC_COOLDOWN_KEY = "nutrition:usda_fdc:cooldown"
+FDC_COOLDOWN_SECONDS = 300
+
+# Our nutrient key -> FDC nutrient ids in order of preference, with the unit
+# the value must carry (a value in any other unit is ignored: unknown, never a
+# wrong number). FDC nutrient table (nutrient.csv): 1008 Energy KCAL (SR #208),
+# 2047/2048 Energy Atwater general/specific factors KCAL (Foundation foods often
+# report only these), 1003 Protein G (203), 1005 Carbohydrate by difference G
+# (205), 1050 Carbohydrate by summation G (205.2), 1004 Total lipid (fat) G
+# (204), 1079 Fiber, total dietary G (291), 1087 Calcium MG (301), 1089 Iron MG
+# (303), 1093 Sodium MG (307).
+_FDC_NUTRIENTS: dict[str, tuple[tuple[int, ...], str]] = {
+    "energy_kcal": ((1008, 2047, 2048), "kcal"),
+    "protein_g": ((1003,), "g"),
+    "carbohydrate_g": ((1005, 1050), "g"),
+    "fat_g": ((1004,), "g"),
+    "fibre_g": ((1079,), "g"),
+    "calcium_mg": ((1087,), "mg"),
+    "iron_mg": ((1089,), "mg"),
+    "sodium_mg": ((1093,), "mg"),
+}
+# The abridged format names nutrients by their legacy number only.
+_FDC_NUMBER_TO_ID = {
+    "208": 1008, "957": 2047, "958": 2048, "203": 1003, "205": 1005, "205.2": 1050,
+    "204": 1004, "291": 1079, "301": 1087, "303": 1089, "307": 1093,
+}  # fmt: skip
+
+
+def usda_fdc_configured() -> bool:
+    return bool(settings.USDA_FDC_API_KEY)
+
+
+def _fdc_per_100g(food_nutrients) -> dict:
+    """FDC ``foodNutrients`` (search, full or abridged shape) -> our keys, per 100 g."""
+    found: dict[int, float] = {}  # first value per nutrient id
+    for row in food_nutrients if isinstance(food_nutrients, list) else []:
+        if not isinstance(row, dict):
+            continue
+        nested = row.get("nutrient")
+        nutrient: dict = nested if isinstance(nested, dict) else {}
+        nid = row.get("nutrientId") or nutrient.get("id")
+        if nid is None:
+            nid = _FDC_NUMBER_TO_ID.get(str(row.get("nutrientNumber") or row.get("number") or nutrient.get("number")))
+        try:
+            nid = int(nid) if nid is not None else None
+        except TypeError, ValueError:
+            nid = None
+        unit = str(row.get("unitName") or nutrient.get("unitName") or "").lower()
+        value = _num(row["value"] if "value" in row else row.get("amount"))
+        if nid in _FDC_UNIT_BY_ID and unit == _FDC_UNIT_BY_ID[nid] and value is not None and value >= 0:
+            found.setdefault(nid, value)
+    return {key: next((found[i] for i in ids if i in found), None) for key, (ids, _unit) in _FDC_NUTRIENTS.items()}
+
+
+_FDC_UNIT_BY_ID = {nid: unit for ids, unit in _FDC_NUTRIENTS.values() for nid in ids}
+
+
+def _portion_description(portion: dict) -> str:
+    text = str(portion.get("portionDescription") or "").strip()
+    if text and text.lower() != "quantity not specified":
+        return text[:120]
+    amount = _num(portion.get("amount"))
+    measure = portion.get("measureUnit")
+    unit: dict = measure if isinstance(measure, dict) else {}
+    unit_name = str(unit.get("name") or "").strip()
+    if unit_name.lower() in ("undetermined", ""):
+        unit_name = ""
+    parts = [f"{amount:g}" if amount else "", unit_name, str(portion.get("modifier") or "").strip()]
+    return " ".join(p for p in parts if p)[:120]
+
+
+def _fdc_food(fdc_id: str, name: str, data_type: str, per_100g: dict, portions: list) -> Food:
+    servings = [Serving("100g", "100 g", 100.0, _scaled(per_100g, 100.0))]
+    for portion in portions if isinstance(portions, list) else []:
+        if not isinstance(portion, dict):
+            continue
+        grams = _num(portion.get("gramWeight"))
+        description = _portion_description(portion)
+        if not grams or grams <= 0 or portion.get("id") is None or not description:
+            continue
+        servings.append(Serving(f"p{portion['id']}", description, grams, _scaled(per_100g, grams)))
+    return Food(
+        provider=MealEntry.PROVIDER_USDA_FDC,
+        food_id=fdc_id,
+        name=name[:200],
+        description=f"USDA FoodData Central #{fdc_id} ({data_type})",
+        servings=tuple(servings),
+    )
+
+
+def _food_from_dict(body: dict) -> Food:
+    return Food(
+        provider=body["provider"],
+        food_id=body["food_id"],
+        name=body["name"],
+        description=body["description"],
+        servings=tuple(
+            Serving(s["serving_id"], s["description"], s["grams"], s["nutrients"]) for s in body.get("servings") or []
+        ),
+    )
+
+
+def _query_key(query: str) -> str:
+    normal = " ".join(_words(query))
+    return "nutrition:usda_fdc:search:" + hashlib.sha256(normal.encode()).hexdigest()
+
+
+class UsdaFdcProvider:
+    name = MealEntry.PROVIDER_USDA_FDC
+
+    def _request(self, method: str, url: str, **kwargs) -> dict:
+        if cache.get(FDC_COOLDOWN_KEY):
+            raise ProviderUnavailable("rate limited (cooling down)")
+        try:
+            response = httpx.request(
+                method,
+                url,
+                headers={"X-Api-Key": settings.USDA_FDC_API_KEY, "Accept": "application/json"},
+                timeout=FDC_TIMEOUT,
+                **kwargs,
+            )
+        except httpx.HTTPError as exc:
+            # The exception type only: an httpx error's text can carry the request.
+            raise ProviderUnavailable(f"request failed ({type(exc).__name__})") from None
+        if response.status_code == 404:
+            return {}
+        if response.status_code == 429:
+            # api.data.gov's hourly limit: stop asking for a while instead of
+            # spending every search on a refusal.
+            cache.set(FDC_COOLDOWN_KEY, True, FDC_COOLDOWN_SECONDS)
+            raise ProviderUnavailable("rate limited (HTTP 429)")
+        if response.status_code >= 400:
+            raise ProviderUnavailable(f"HTTP {response.status_code}")
+        try:
+            body = response.json()
+        except ValueError:
+            raise ProviderUnavailable("answer was not JSON") from None
+        if not isinstance(body, dict):
+            raise ProviderUnavailable("unexpected answer")
+        return body
+
+    def search(self, query: str) -> list[Food]:
+        key = _query_key(query)
+        cached = cache.get(key)
+        if cached is not None:
+            return [_food_from_dict(item) for item in cached]
+        body = self._request(
+            "POST",
+            FDC_SEARCH_URL,
+            json={"query": query[:100], "dataType": FDC_DATA_TYPES, "pageSize": MAX_RESULTS, "pageNumber": 1},
+        )
+        out = []
+        for item in body.get("foods") or []:
+            if not isinstance(item, dict) or not str(item.get("fdcId", "")).isdigit():
+                continue
+            if item.get("dataType") not in FDC_DATA_TYPES:
+                continue  # the filter is ours too: never a branded label
+            name = str(item.get("description") or "").strip()[:200]
+            if name:
+                fdc_id = str(item["fdcId"])
+                out.append(Food(self.name, fdc_id, name, f"USDA FoodData Central #{fdc_id} ({item['dataType']})"))
+        foods = out[:MAX_RESULTS]
+        cache.set(key, [f.as_dict(with_servings=False) for f in foods], FDC_SEARCH_CACHE_SECONDS)
+        return foods
+
+    def get(self, food_id: str) -> Food | None:
+        food_id = str(food_id)
+        if not food_id.isdigit() or len(food_id) > 12:
+            return None
+        key = f"nutrition:usda_fdc:food:{food_id}"
+        cached = cache.get(key)
+        if cached is not None:
+            return _food_from_dict(cached)
+        body = self._request("GET", FDC_FOOD_URL.format(fdc_id=food_id), params={"format": "full"})
+        if not body or body.get("dataType") not in FDC_DATA_TYPES:
+            return None
+        name = str(body.get("description") or "").strip()
+        if not name:
+            return None
+        food = _fdc_food(
+            str(body.get("fdcId") or food_id),
+            name,
+            str(body["dataType"]),
+            _fdc_per_100g(body.get("foodNutrients")),
+            body.get("foodPortions") or [],
+        )
+        cache.set(key, food.as_dict(), FDC_FOOD_CACHE_SECONDS)
+        return food
+
+
 # ── Choosing ─────────────────────────────────────────────────────────────────
 
 
+def provider_chain() -> list:
+    """The providers to ask, in order; the local table always last."""
+    chain: list = []
+    if fatsecret_configured():
+        chain.append(FatSecretProvider())
+    if usda_fdc_configured():
+        chain.append(UsdaFdcProvider())
+    chain.append(LocalFoodProvider())
+    return chain
+
+
 def get_provider():
-    return FatSecretProvider() if fatsecret_configured() else LocalFoodProvider()
+    return provider_chain()[0]
 
 
 def provider_named(name: str):
@@ -275,24 +498,43 @@ def provider_named(name: str):
         return LocalFoodProvider()
     if name == MealEntry.PROVIDER_FATSECRET and fatsecret_configured():
         return FatSecretProvider()
+    if name == MealEntry.PROVIDER_USDA_FDC and usda_fdc_configured():
+        return UsdaFdcProvider()
     return None
 
 
+_SOURCES = {
+    MealEntry.PROVIDER_LOCAL: food_table.SOURCE,
+    MealEntry.PROVIDER_FATSECRET: "FatSecret Platform API",
+    MealEntry.PROVIDER_USDA_FDC: FDC_SOURCE,
+}
+
+
 def search(query: str) -> dict:
-    """The search response body: results plus which provider answered."""
-    provider = get_provider()
+    """The search response body: results plus which provider answered.
+
+    Each external provider is asked in turn; a failure or an empty answer
+    moves on to the next, ending at the local table (which knows the everyday
+    Urdu/Punjabi words no external table does). Never raises.
+    """
     fallback_reason = ""
-    try:
-        results = provider.search(query)
-    except ProviderUnavailable as exc:
-        logger.warning("Food search provider %s unavailable: %s", provider.name, exc)
-        provider, fallback_reason = LocalFoodProvider(), "provider_unavailable"
-        results = provider.search(query)
-    if provider.name == MealEntry.PROVIDER_LOCAL and not fallback_reason and not fatsecret_configured():
+    chain = provider_chain()
+    provider, results = chain[-1], []
+    for provider in chain:
+        try:
+            results = provider.search(query)
+        except ProviderUnavailable as exc:
+            logger.warning("Food search provider %s unavailable: %s", provider.name, exc)
+            fallback_reason = "provider_unavailable"
+            continue
+        if results or provider.name == MealEntry.PROVIDER_LOCAL:
+            break
+        fallback_reason = fallback_reason or "no_results"
+    if provider.name == MealEntry.PROVIDER_LOCAL and len(chain) == 1:
         fallback_reason = "no_api_key"
     return {
         "provider": provider.name,
         "fallback_reason": fallback_reason or None,
-        "source": food_table.SOURCE if provider.name == MealEntry.PROVIDER_LOCAL else "FatSecret Platform API",
+        "source": _SOURCES[provider.name],
         "results": [food.as_dict(with_servings=provider.name == MealEntry.PROVIDER_LOCAL) for food in results],
     }

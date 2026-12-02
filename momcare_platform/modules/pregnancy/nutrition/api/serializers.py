@@ -11,7 +11,7 @@ from momcare_platform.modules.pregnancy.nutrition.models import (
     MealPhoto,
 )
 
-PROVIDERS = [MealEntry.PROVIDER_LOCAL, MealEntry.PROVIDER_FATSECRET]
+PROVIDERS = [MealEntry.PROVIDER_LOCAL, MealEntry.PROVIDER_FATSECRET, MealEntry.PROVIDER_USDA_FDC]
 MAX_ITEMS = 20
 
 

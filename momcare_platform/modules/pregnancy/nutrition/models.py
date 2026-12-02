@@ -100,10 +100,12 @@ class MealEntry(UUIDPrimaryKeyModel, TimeStampedModel):
 
     PROVIDER_LOCAL = "local"
     PROVIDER_FATSECRET = "fatsecret"
+    PROVIDER_USDA_FDC = "usda_fdc"
     PROVIDER_NONE = "none"
     PROVIDER_CHOICES = [
         (PROVIDER_LOCAL, "Local food table (USDA SR28)"),
         (PROVIDER_FATSECRET, "FatSecret"),
+        (PROVIDER_USDA_FDC, "USDA FoodData Central"),
         (PROVIDER_NONE, "No food table (typed)"),
     ]
 
