@@ -2,9 +2,11 @@
 
 Mobile (hers; enrolled pregnancy required for anything that logs or scores, D18):
 
-- ``GET /api/my-nutrition/foods/?q=`` -- food search (FatSecret with a key,
-  then USDA FoodData Central with a key, then the local USDA SR28 table;
-  ``provider`` says which answered).
+- ``GET /api/my-nutrition/foods/?q=`` -- food search: South Asian dishes from
+  the INDB dish table first (``dish_source``), then FatSecret with a key, then
+  USDA FoodData Central with a key, then the local USDA SR28 table
+  (``provider`` says which of those answered); Urdu words are translated for
+  the external ones (``translated_query``).
 - ``GET /api/my-nutrition/foods/{provider}/{food_id}/`` -- one food's servings.
 - ``GET|POST /api/my-nutrition/entries/`` (``?date=``, default her today) and
   ``GET|PATCH|DELETE /api/my-nutrition/entries/{id}/`` -- today/yesterday only

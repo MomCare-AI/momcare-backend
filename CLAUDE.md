@@ -477,13 +477,13 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   soft delete —, `score/`, `scores/`, `photos/` upload → `confirm`/`discard`/`file-link`); staff read
   `/api/pregnancies/{id}/nutrition-log|nutrition-score/`; `GET /api/meta/nutrition-requirements/`. Enrolment required
   (D18). **Nutrients are looked up by the server at log time** (never the app's numbers) and snapshotted on the entry;
-  a typed food keeps every nutrient NULL. Food search = `foods.py` provider interface: FatSecret (OAuth2 client
+  a typed food keeps every nutrient NULL. Food search = `foods.py` provider interface: the South Asian dish table first (`DishProvider`, `pk_dishes`: ~100 cooked dishes in `dish_table.py`, **generated from the Indian Nutrient Databank 2024 `INDB.xlsx` by `scripts/build_dish_table.py`, never edited by hand**; matched on dish phrases only — a bare ingredient (egg, milk, aloo) is not one; deep-fried recipes excluded (INDB counts all frying oil); a missing dish may map to a named nearest recipe, said in `description`; its matches lead, the chain below fills the list and keeps `provider`/`fallback_reason`; response adds `dish_source`, `translated_query`; licence to confirm with the INDB authors), then FatSecret (OAuth2 client
   credentials, `DJANGO_FATSECRET_CLIENT_ID/SECRET`, token cached, never logged/returned) → USDA FoodData Central
   (`UsdaFdcProvider`, only with `DJANGO_USDA_FDC_API_KEY` — **no DEMO_KEY fallback**; key in the `X-Api-Key` header,
   never a URL/log/response; generic data types only, nutrients by FDC nutrient id per 100 g with the unit checked;
   answers cached, a 429 pauses it 5 min) → the local table
   `food_table.py` — **generated from USDA SR28 ABBREV.txt by `scripts/build_food_table.py`, never edited by hand**;
-  a failing or empty provider hands over to the next (search never 500s); responses say `provider` +
+  a failing or empty provider hands over to the next (search never 500s); Urdu/roman-Urdu words are translated (`urdu_aliases.py`, words only, no numbers) before FatSecret/USDA are asked, the local tables get her words first; responses say `provider` +
   `fallback_reason` (`no_api_key|provider_unavailable|no_results`). Meal photo = Phase 6 upload checks, unattached `MediaAsset(category=
   meal_photo)`; engine `recognition.py`: `ai_vision` (default when `DJANGO_OPENROUTER_API_KEY` is set, else `none` =
   no guess; `fake` for tests/api_check) sends **only the fixed prompt + the image** to OpenRouter

@@ -18,7 +18,7 @@ from momcare_platform.core.media.tests.fixtures import consent as storage_consen
 from momcare_platform.core.media.tests.helpers import png_bytes, upload
 from momcare_platform.core.patients.consents import record_consent
 from momcare_platform.core.patients.models import CONSENT_AI_MEAL_RECOGNITION, CONSENT_GRANTED, CONSENT_WITHDRAWN
-from momcare_platform.modules.pregnancy.nutrition import food_table, recognition
+from momcare_platform.modules.pregnancy.nutrition import dish_table, food_table, recognition
 from momcare_platform.modules.pregnancy.nutrition.models import MealEntry, MealPhoto
 
 pytestmark = pytest.mark.django_db
@@ -27,7 +27,9 @@ PHOTOS = "/api/my-nutrition/photos/"
 CLIENT_POST = "momcare_platform.core.ai.openrouter_client.httpx.post"
 ROWS = {row["code"]: row for row in food_table.FOODS}
 LENTILS = ROWS["lentils_cooked"]["per_100g"]
-ROTI = ROWS["roti_plain"]["per_100g"]
+DISHES = {row["code"]: row for row in dish_table.DISHES}
+ROTI = DISHES["ASC096"]["per_100g"]  # INDB chapati/roti: the dish table answers first
+BIRYANI = DISHES["ASC122"]["per_100g"]  # INDB mutton biryani, the nearest recipe for chicken biryani
 VISION = override_settings(
     MOMCARE_MEAL_RECOGNITION_ENGINE="ai_vision",
     OPENROUTER_API_KEY="test-openrouter-key",
@@ -102,19 +104,25 @@ def test_she_sees_the_foods_portions_and_a_total_from_the_food_tables(client, cl
     # Nutrients from USDA SR28 x 200 g -- never the 9999 kcal / 999 mg the model offered.
     assert lentils["nutrients"]["energy_kcal"] == expected(LENTILS, 200, "energy_kcal")
     assert lentils["nutrients"]["iron_mg"] == expected(LENTILS, 200, "iron_mg") == 6.66
-    assert roti["matched_food"]["food_id"] == "roti_plain"
+    assert roti["matched_food"]["provider"] == "pk_dishes" and roti["matched_food"]["food_id"] == "ASC096"
     assert roti["nutrients"]["energy_kcal"] == expected(ROTI, 80, "energy_kcal")
-    # No table knows biryani: shown, nutrients unknown, never zero.
-    assert biryani["status"] == "not_found" and biryani["matched_food"] is None
-    assert set(biryani["nutrients"].values()) == {None}
+    # Chicken biryani: the INDB's nearest recipe (mutton biryani), shown by its own name.
+    assert biryani["status"] == "matched" and biryani["matched_food"]["provider"] == "pk_dishes"
+    assert biryani["matched_food"]["food_id"] == "ASC122" and biryani["matched_food"]["name"] == "Mutton biryani"
+    assert biryani["nutrients"]["energy_kcal"] == expected(BIRYANI, 250, "energy_kcal") == 476.9
+    assert biryani["nutrients"]["iron_mg"] == pytest.approx(BIRYANI["iron_mg"] * 2.5, abs=0.01)
     assert unknown["status"] == "unrecognised"
 
     totals = analysis["totals"]
     assert totals["energy_kcal"] == pytest.approx(
-        expected(LENTILS, 200, "energy_kcal") + expected(ROTI, 80, "energy_kcal")
+        expected(LENTILS, 200, "energy_kcal")
+        + expected(ROTI, 80, "energy_kcal")
+        + expected(BIRYANI, 250, "energy_kcal")
     )
-    assert totals["protein_g"] == pytest.approx(expected(LENTILS, 200, "protein_g") + expected(ROTI, 80, "protein_g"))
-    assert analysis["incomplete"] is True and analysis["items_not_found"] == 2
+    assert totals["protein_g"] == pytest.approx(
+        expected(LENTILS, 200, "protein_g") + expected(ROTI, 80, "protein_g") + BIRYANI["protein_g"] * 2.5, abs=0.02
+    )
+    assert analysis["incomplete"] is True and analysis["items_not_found"] == 1
     assert not MealEntry.objects.exists()  # nothing logged before she confirms
     # GET shows the same estimate.
     again = client.get(f"{PHOTOS}{response.json()['id']}/", **clinic.mother_auth).json()
@@ -297,7 +305,9 @@ def test_she_corrects_the_list_and_gets_a_fresh_total_then_confirms_it(client, c
     body = send_photo(client, clinic).json()
     analysis = body["analysis"]
     assert analysis["engine"] == "fake" and analysis["status"] == "done"  # no consent needed: never leaves
-    assert [i["matched_food"]["food_id"] for i in analysis["items"]] == ["lentils_cooked", "roti_plain"]
+    # The fake engine names SR28 foods ("Lentils (masoor dal), cooked", "Chapati / roti, plain"):
+    # their dish words now find the INDB dishes first.
+    assert [i["matched_food"]["food_id"] for i in analysis["items"]] == ["ASC157", "ASC096"]
 
     # Swap roti for rice, change the lentils' grams, add a typed pickle; send numbers we must ignore.
     edited = [
@@ -319,7 +329,7 @@ def test_she_corrects_the_list_and_gets_a_fresh_total_then_confirms_it(client, c
     assert est["incomplete"] is True
     # Nothing saved by an estimate.
     assert not MealEntry.objects.exists()
-    assert MealPhoto.objects.get(pk=body["id"]).analysis["items"][1]["matched_food"]["food_id"] == "roti_plain"
+    assert MealPhoto.objects.get(pk=body["id"]).analysis["items"][1]["matched_food"]["food_id"] == "ASC096"
 
     confirm = post(
         client, f"{PHOTOS}{body['id']}/confirm/", clinic.mother_auth, {"meal_slot": "lunch", "items": edited}

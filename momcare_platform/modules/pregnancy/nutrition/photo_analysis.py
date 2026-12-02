@@ -4,7 +4,8 @@ The engine (``recognition``) names the foods and estimates grams. Everything
 numeric after that happens here, from the food tables only:
 
 1. each recognised name is searched through the same provider chain as her
-   food search (FatSecret -> USDA FDC -> local USDA SR28); the first provider
+   food search (South Asian dish table -> FatSecret -> USDA FDC -> local USDA
+   SR28, Urdu words translated for the external ones); the first provider
    with a result that has a weight in grams wins, and its first result is the
    match (shown to her by name, so she can swap it);
 2. the match's per-serving nutrients are scaled to the estimated grams exactly
@@ -114,7 +115,7 @@ def match_food(name: str) -> foods.Food | None:
     query = name[:100]
     for provider in foods.provider_chain():
         try:
-            results = provider.search(query)
+            results = foods.ask(provider, query)
             if not results:
                 continue
             food = results[0]
