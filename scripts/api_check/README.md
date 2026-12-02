@@ -86,3 +86,11 @@ judge. On a fresh database (2 Dec 2026, Phase 11: 423 ok across both collections
   run's main mother): `transfer_patient_id` (requested by the folder, then accepted, moving her to the second
   hospital), and two already referred (`cancel_transfer_id` to withdraw, `decline_transfer_id` to decline). The
   folder sits before the Sessions folder.
+
+## Run it as production does
+
+`RESTRICTED=1 scripts/api_check/full_local.sh` connects the server as a NOBYPASSRLS role
+(`momcare_app_local`, created and granted by the script), the way production's `momcare_app` runs.
+Ordinary local runs and CI use one BYPASSRLS role, so they cannot see a request that only works
+because row-level security is not applied. On 2 Dec 2026 this mode found two such 500s already in
+production (hospital sign-in, Invite Staff) — both fixed. **Run it at the end of every phase.**
