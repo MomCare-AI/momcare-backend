@@ -70,3 +70,30 @@ def test_a_suspended_hospital_is_still_refused_under_the_restricted_role(client,
     response = _login(client, hospital.admin.email)
 
     assert response.status_code == 403, response.content[:300]
+
+
+def test_hospital_admin_invites_staff_under_the_restricted_role(client, make_hospital):
+    # The invite inserted the account first and assigned its hospital after;
+    # the users_user policy refuses that insert under the production role.
+    from momcare_platform.core.locations.services import ensure_default_location  # noqa: PLC0415
+
+    hospital = make_hospital("RLS Invite Hospital")
+    location = ensure_default_location(hospital.org)
+    _become_app_role()
+    login = _login(client, hospital.admin.email)
+    assert login.status_code == 200, login.content[:300]
+
+    response = client.post(
+        "/api/staff/",
+        data={
+            "email": "new.nurse@rlsinvite.test",
+            "first_name": "Sana",
+            "last_name": "Malik",
+            "role_code": settings.ROLE_NURSE,
+            "locations": [str(location.id)],
+        },
+        content_type="application/json",
+        HTTP_AUTHORIZATION=f"Bearer {login.json()['access']}",
+    )
+
+    assert response.status_code == 201, response.content[:300]

@@ -99,9 +99,12 @@ def onboard_staff(
         phone=phone or None,
         role=role,
         requires_password_reset=True,
+        # Inserted WITH its hospital: under the production role (NOBYPASSRLS) the
+        # users_user policy refuses a row whose organization is not the request's
+        # hospital, so the old insert-then-assign failed with an RLS violation
+        # once Phase 1 closed the bypass leak that had been hiding it.
+        organization=organization,
     )
-    user.organization = organization
-    user.save(update_fields=["organization", "updated_at"])
 
     if locations:
         user.locations.set(locations)
