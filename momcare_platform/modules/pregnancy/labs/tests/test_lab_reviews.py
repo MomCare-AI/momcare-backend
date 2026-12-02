@@ -60,6 +60,24 @@ def post(client, url, body, headers):
     return client.post(url, data=json.dumps(body), content_type="application/json", **headers)
 
 
+def _contains_value(data, wanted: float) -> bool:
+    """Is the number anywhere in the payload, as a number or its text? Checked
+    value by value: a substring test on the whole JSON also matched timestamps
+    such as "...:19.412", which failed this test about once in a hundred runs."""
+    if isinstance(data, dict):
+        return any(_contains_value(v, wanted) for v in data.values())
+    if isinstance(data, list):
+        return any(_contains_value(v, wanted) for v in data)
+    if isinstance(data, bool) or data is None:
+        return False
+    if isinstance(data, (int, float)):
+        return float(data) == wanted
+    try:
+        return float(str(data).strip()) == wanted
+    except ValueError:
+        return False
+
+
 # ── Her upload ────────────────────────────────────────────────────────────────
 
 
@@ -71,7 +89,7 @@ def test_her_upload_needs_consent_and_opens_a_review_for_the_care_team(client, w
     body = response.json()
     assert body["category"] == "lab_report" and body["lab_review"]["status"] == "pending"
     # She is told it is waiting -- never shown the raw OCR numbers.
-    assert "fields" not in body and "9.4" not in json.dumps(body)
+    assert "fields" not in body and not _contains_value(body, 9.4)
 
     review = LabReview.objects.get(document_id=body["id"])
     assert review.source == LabReview.SOURCE_PATIENT_APP and review.pregnancy == world.pregnancy
