@@ -189,6 +189,8 @@ def main() -> int:
                     # Phase 16: UPDATE granted so the append-only check below meets
                     # the trigger itself, not a missing privilege.
                     cur.execute(f'GRANT UPDATE ON users_authevent TO "{ROLE}"')
+                    # Phase 17: the same for the reminder history's own trigger.
+                    cur.execute(f'GRANT UPDATE, DELETE ON reminders_clinicalreminderaction TO "{ROLE}"')
 
                 # Two tenants, one patient each - the minimum needed to tell
                 # isolation from coincidence. Built through Django's own ORM,
@@ -608,6 +610,45 @@ def main() -> int:
                         organization_id=org_id, module_key="nutrition", display_name="Daily food log", is_active=False
                     )
                     AIUsageEvent.objects.create(organization_id=org_id, feature="summary", model="verify", ok=True)
+                    # Phase 17: one reminder action, task, handover and handover
+                    # item per hospital.
+                    from momcare_platform.modules.pregnancy.clinical_tasks.models import (  # noqa: PLC0415
+                        ClinicalTask,
+                        HandoverItem,
+                        ShiftHandover,
+                    )
+                    from momcare_platform.modules.pregnancy.reminders.models import (  # noqa: PLC0415
+                        ClinicalReminderAction,
+                    )
+
+                    ClinicalReminderAction.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        code="ifa_counselling",
+                        action="done",
+                        done_on=today,
+                        recorded_by=clinician,
+                    )
+                    ClinicalTask.objects.create(
+                        organization_id=org_id,
+                        location=location,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        patient_name="Verify",
+                        title="Recheck BP",
+                        created_by=clinician,
+                    )
+                    handover = ShiftHandover.objects.create(
+                        organization_id=org_id,
+                        location=location,
+                        from_staff=staff,
+                        shift_start=now - datetime.timedelta(hours=8),
+                        shift_end=now,
+                    )
+                    HandoverItem.objects.create(
+                        organization_id=org_id, handover=handover, patient=patient, patient_name="Verify"
+                    )
                 # Phase 9: one review decision per hospital (tenant table), and
                 # the platform-only tables: an audit row naming hospital A, a
                 # TOTP device and a recovery code. No hospital session may see
@@ -922,6 +963,11 @@ def main() -> int:
                         "visits_clinicalvisit",
                         "organization_moduleregistry",
                         "ai_aiusageevent",
+                        # Phase 17: reminder actions, tasks and handovers.
+                        "reminders_clinicalreminderaction",
+                        "clinical_tasks_clinicaltask",
+                        "clinical_tasks_shifthandover",
+                        "clinical_tasks_handoveritem",
                         # Phase 9: the hospital review history.
                         "organization_organizationdecision",
                         "care_plans_careplan",
@@ -1093,6 +1139,32 @@ def main() -> int:
                         refused = True
                     conn.rollback()
                     check("users_authevent: append-only, an UPDATE is refused even through the bypass", refused)
+                    # Phase 17: the reminder history is append-only too, except the
+                    # one change a transfer makes (its organization_id).
+                    for statement in (
+                        "UPDATE reminders_clinicalreminderaction SET note = 'rewritten'",
+                        "DELETE FROM reminders_clinicalreminderaction",
+                    ):
+                        refused = False
+                        try:
+                            cur.execute("BEGIN")
+                            cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                            cur.execute(statement)
+                        except psycopg.errors.InsufficientPrivilege:
+                            refused = True
+                        conn.rollback()
+                        check(
+                            f"reminders_clinicalreminderaction: refused even through the bypass: {statement}", refused
+                        )
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                    cur.execute(
+                        "UPDATE reminders_clinicalreminderaction SET organization_id = %s WHERE organization_id = %s",
+                        [str(theirs), str(ours)],
+                    )
+                    moved = cur.rowcount
+                    conn.rollback()
+                    check("reminders_clinicalreminderaction: a transfer's tenant move is allowed (bypass)", moved == 1)
                     for table in ("platform_admin_platformauditlog", "organization_organizationdecision"):
                         refused = False
                         try:

@@ -91,6 +91,11 @@ FOLDER_ROLE = {
         # Phase 16: feature switches are the console's; a visit is clinical work.
         "Platform Admin — Feature Switches": "platform_admin",
         "Pregnancy Visits": "provider",
+        # Phase 17: reminders are acted on by clinicians; the nurse writes tasks
+        # and handovers (and acknowledges the seed's handover addressed to her).
+        "Clinical Reminders": "provider",
+        "Tasks": "nurse",
+        "Handovers": "nurse",
     },
     "mobile": {},
 }

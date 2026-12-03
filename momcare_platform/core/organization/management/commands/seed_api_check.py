@@ -219,6 +219,7 @@ class Command(BaseCommand):
         phase14 = self._seed_phase14(pregnancy, patient_user)
         phase15 = self._seed_phase15(org)
         phase16 = self._seed_phase16(pregnancy, staff[settings.ROLE_PROVIDER].user)
+        phase17 = self._seed_phase17(org, location, staff, patient)
 
         return {
             "password": PASSWORD,
@@ -258,6 +259,7 @@ class Command(BaseCommand):
                 **phase14,
                 **phase15,
                 **phase16,
+                **phase17,
             },
         }
 
@@ -930,3 +932,77 @@ class Command(BaseCommand):
                 },
             )
         return {"visit_id": str(visit.pk), "feature_hospital_id": str(staying.pk) if staying else ""}
+
+    def _seed_phase17(self, org, location, staff, patient) -> dict:
+        """Phase 17: the care team covers the main branch (real staff invites
+        require a branch for these roles; tasks and handovers are reached by
+        branch); a second mother at 28+3 weeks, first seen nine weeks ago with
+        no visit since, so WHO contact 3 is overdue and her GDM screen due; an
+        open task to cancel; and a submitted handover from the provider to the
+        nurse for Acknowledge Handover. The main mother (24 weeks) has her GDM
+        screen due too. Module models through apps.get_model."""
+        ClinicalTask = apps.get_model("clinical_tasks", "ClinicalTask")
+        ShiftHandover = apps.get_model("clinical_tasks", "ShiftHandover")
+        HandoverItem = apps.get_model("clinical_tasks", "HandoverItem")
+        Patient = apps.get_model("patients", "Patient")
+        Pregnancy = apps.get_model("patients", "Pregnancy")
+
+        for member in staff.values():
+            member.user.locations.add(location)
+        provider, nurse = staff[settings.ROLE_PROVIDER], staff[settings.ROLE_NURSE]
+
+        anc = Patient.objects.filter(organization=org, first_name="Rukhsana", last_name="Anc").first()
+        if anc is None:
+            anc = onboard_patient(
+                organization=org,
+                patient_data={
+                    "first_name": "Rukhsana",
+                    "last_name": "Anc",
+                    "date_of_birth": timezone.now().date() - timedelta(days=365 * 31),
+                },
+                pregnancy_data={"lmp": timezone.now().date() - timedelta(weeks=28, days=3)},
+            )
+            Pregnancy.objects.filter(patient=anc).update(created_at=timezone.now() - timedelta(weeks=9))
+        anc_pregnancy = Pregnancy.objects.get(patient=anc, status="active")
+
+        cancel_task = ClinicalTask.objects.filter(organization=org, title="API check: task to cancel").first()
+        if cancel_task is None:
+            cancel_task = ClinicalTask.objects.create(
+                organization=org,
+                location=location,
+                patient=patient,
+                pregnancy=patient.current_pregnancy,
+                patient_name=patient.full_name,
+                title="API check: task to cancel",
+                assigned_to=nurse,
+                created_by=provider.user,
+            )
+        handover = ShiftHandover.objects.filter(organization=org, note="API check: submitted handover").first()
+        if handover is None:
+            now = timezone.now()
+            handover = ShiftHandover.objects.create(
+                organization=org,
+                location=location,
+                from_staff=provider,
+                to_staff=nurse,
+                shift_start=now - timedelta(hours=12),
+                shift_end=now - timedelta(hours=1),
+                note="API check: submitted handover",
+                status="submitted",
+                submitted_at=now - timedelta(minutes=50),
+            )
+            HandoverItem.objects.create(
+                organization=org,
+                handover=handover,
+                patient=patient,
+                patient_name=patient.full_name,
+                situation="High blood pressure alert overnight.",
+                recommendation="Recheck BP at 08:00.",
+            )
+        return {
+            "anc_patient_id": str(anc.pk),
+            "anc_pregnancy_id": str(anc_pregnancy.pk),
+            "cancel_task_id": str(cancel_task.pk),
+            "ack_handover_id": str(handover.pk),
+            "task_due_at": (timezone.now() + timedelta(days=2)).replace(microsecond=0).isoformat(),
+        }

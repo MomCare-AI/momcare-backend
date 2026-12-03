@@ -468,6 +468,28 @@ privileges. Run `scripts/verify_rls.py` after the migrate.
 - `manage.py replay_band_recording` reads a file and touches no database; it is for the team's workstation (runbook
   `docs/band-hardware-runbook.md`), not a production job.
 
+### ANC schedule, reminders, tasks and handovers, alert response times (Phase 17)
+
+**Migrations:** `reminders.0001–0002` (`reminders_clinicalreminderaction`, RLS on `organization_id`, and an
+append-only trigger -- new function `momcare_refuse_change_except_tenant()` -- that refuses DELETE and any UPDATE
+except of `organization_id`, the one change a patient transfer makes), `clinical_tasks.0001–0002` (tasks, shift
+handovers and their items; RLS), `notifications.0010`, `reports.0003`, `transfers.0003` (choice lists only). All new
+tables are empty; nothing is backfilled. The restricted role picks the tables up through its default privileges. Run
+`scripts/verify_rls.py` after the migrate (new checks: the four tables scoped 0 / own 1, the reminder history's
+UPDATE and DELETE refused even through the bypass, its tenant move allowed).
+
+- **No new service, cron, variable or periodic job.** The schedule, the reminders, their care activities and the
+  alert response report are computed on read (design X9); nothing needs a beat.
+- **Every new feature is on after the deploy** (no switch row = on): `antenatal_visits` now also covers the WHO
+  schedule, and two new switchable keys exist, `clinical_reminders` and `clinical_tasks`, for the platform admin to
+  switch off per hospital if a hospital is not ready for them.
+- **What the portal will see on day one:** `td_due` and `ifa_review_due` count every active pregnancy (nobody has
+  recorded a tetanus dose or IFA counselling yet), and pregnancies past 24 weeks show their GDM screen overdue.
+  That is the honest state of the record, not a fault; it clears as clinicians record what was done.
+- **Staff need a branch for tasks and handovers**: a provider, nurse or care manager sees the tasks at the branches
+  on their account (`User.locations`, required by the staff invite since Phase 1) plus what is assigned to them. An
+  older account without a branch sees only its own; give it a branch in Staff if that is wrong.
+
 ### Feature switches, metering, antenatal visits (Phase 16)
 
 **Migrations:** `organization.0043` (feature-switch columns on `organization_moduleregistry` and its first RLS

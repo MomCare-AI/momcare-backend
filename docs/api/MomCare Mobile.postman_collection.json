@@ -3016,7 +3016,27 @@
                 }
               ]
             },
-            "description": "Her antenatal visits at her hospital, newest first (paginated).\n\nPermissions: the patient herself, enrolled (her hospital's pregnancy).\n\nResponse: the pagination envelope of `{id, kind, visited_at, place (the clinic's name), contact_number, weight_kg, blood_pressure {systolic, diastolic} | null}`. Never the clinician's notes, flags, dipstick or fetal findings. (Her next WHO contact arrives with the ANC schedule in Phase 17.)\n\nErrors: 403 `enrolment_required` (before enrolment), 403 `feature_disabled` (her hospital switched visits off)."
+            "description": "Her antenatal visits at her hospital, newest first (paginated).\n\nPermissions: the patient herself, enrolled (her hospital's pregnancy).\n\nResponse: the pagination envelope of `{id, kind, visited_at, place (the clinic's name), contact_number, weight_kg, blood_pressure {systolic, diastolic} | null}`. Never the clinician's notes, flags, dipstick or fetal findings. Her next WHO contact is in Get My ANC Schedule (and `next_contact` on her home).\n\nErrors: 403 `enrolment_required` (before enrolment), 403 `feature_disabled` (her hospital switched visits off)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get My ANC Schedule",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-anc-schedule/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-anc-schedule",
+                ""
+              ]
+            },
+            "description": "Her check-up plan: the eight WHO contacts with their target week and date, each one's state in plain words (English and Urdu; the Urdu is our own translation, not yet reviewed), and the next one. No checklist and no clinician detail.\n\nPermissions: the patient, enrolled (her active hospital pregnancy).\n\nResponse: `{edd, gestational_age {weeks, days, display}, contacts [{number, target_week, target_date, status, label {en, ur}}], next_contact {number, target_week, target_date, status, label, message {en, ur}} | null, note}`. Status: `done`/`upcoming`/`due`/`overdue`/`missed`/`not_applicable`/`unknown`.\n\nErrors: 403 `enrolment_required`, 403 `feature_disabled`."
           },
           "response": []
         }
@@ -3110,7 +3130,7 @@
                 ""
               ]
             },
-            "description": "Permissions: IsAuthenticated + patient (her own record only).\n\nEnrolled: `enrolled: true`, `pregnancy` {id, edd, gestational_age, week, trimester}, `latest_vitals` {reading, status_labels {blood_pressure, heart_rate, temperature, blood_glucose, hemoglobin}} or null, `risk` {level, reason (plain words), assessed_at, contact_care_team, contact_message, notice} or null, `band` {device, open_notices}, `today` {date, medicines [...], appointments_today [...], next_appointment, exercise [...], pending_lab_reviews}, `unread_notifications`, `unread_instructions`, `profile` {complete, missing [{field, label}], message: \"Visit your doctor to complete your profile.\" until the baseline is entered}, `tips` (this week's).\n\nBefore enrolment: `enrolled: false`, `unread_notifications`, `message`. Absent values are null, never a normal-looking default.\n\n**Phase 16:** once she is enrolled the response adds `features` `{key: bool}` -- what her hospital has switched on, as her app sees it (a feature with a global app switch also needs it on in `/api/app/config/`). Hide a switched-off feature's screens; its endpoints answer 403 `feature_disabled`."
+            "description": "Permissions: IsAuthenticated + patient (her own record only).\n\nEnrolled: `enrolled: true`, `pregnancy` {id, edd, gestational_age, week, trimester}, `latest_vitals` {reading, status_labels {blood_pressure, heart_rate, temperature, blood_glucose, hemoglobin}} or null, `risk` {level, reason (plain words), assessed_at, contact_care_team, contact_message, notice} or null, `band` {device, open_notices}, `today` {date, medicines [...], appointments_today [...], next_appointment, exercise [...], pending_lab_reviews}, `unread_notifications`, `unread_instructions`, `profile` {complete, missing [{field, label}], message: \"Visit your doctor to complete your profile.\" until the baseline is entered}, `tips` (this week's).\n\nBefore enrolment: `enrolled: false`, `unread_notifications`, `message`. Absent values are null, never a normal-looking default.\n\n**Phase 16:** once she is enrolled the response adds `features` `{key: bool}` -- what her hospital has switched on, as her app sees it (a feature with a global app switch also needs it on in `/api/app/config/`). Hide a switched-off feature's screens; its endpoints answer 403 `feature_disabled`.\n\nPhase 17: `next_contact` -- her next WHO check-up `{number, target_week, target_date, status, label {en, ur}, message {en, ur}}`, or null (none left, or antenatal visits switched off)."
           },
           "response": []
         }
@@ -4241,6 +4261,14 @@
     },
     {
       "key": "visit_id",
+      "value": ""
+    },
+    {
+      "key": "task_id",
+      "value": ""
+    },
+    {
+      "key": "handover_id",
       "value": ""
     }
   ]

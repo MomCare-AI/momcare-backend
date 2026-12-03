@@ -79,6 +79,10 @@ Phase 14: MealEntry, MealPhoto → organization (copied from her patient; enrolm
 Phase 16: ModuleRegistry (feature switches) → organization ; AIUsageEvent → organization (NULL = platform-side call,
   bypass only) ; ClinicalVisit → organization (copied from her patient; moved on transfer) ; app scoping
   pregnancy__patient__location__organization ; her views ALWAYS patient__user
+Phase 17: ClinicalReminderAction → organization (copied from her patient; moved on transfer; append-only trigger
+  except organization_id) ; ClinicalTask, ShiftHandover, HandoverItem → organization + branch reach in
+  clinical_tasks/services.py (admin all; provider/nurse/care_manager their User.locations + assigned/written by them;
+  drafts author-only) ; kept with the sender on transfer (her open tasks cancelled)
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -107,7 +111,7 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ```bash
 uv sync
 uv run python manage.py migrate | createsuperuser | runserver
-uv run pytest [--create-db]               # full suite, real Postgres (~2600 tests, 5 skipped)
+uv run pytest [--create-db]               # full suite, real Postgres (~3220 tests, 5 skipped)
 uv run pytest momcare_platform/core -q    # faster core subset (~1550)
 uv run ruff check . ; uv run ruff format .
 uv run mypy momcare_platform
@@ -144,7 +148,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `guidance` (instructions, tips), `home` (no models: `GET /api/my-home/`); Phase 13: `privacy` (her data export, account closure); Phase 14: `nutrition` (food log, score); shared view bases in
   `modules/pregnancy/shared.py` (`StaffScopedView`, `HerView`).
   Phase 12: `reports` (executive report, WHO ANC indicators, exports, population insight).
-  Phase 16: `visits` (ClinicalVisit, IOM weight gain).
+  Phase 16: `visits` (ClinicalVisit, IOM weight gain; Phase 17 `schedule.py`, the WHO 8-contact schedule).
+  Phase 17: `reminders` (clinical reminders), `clinical_tasks` (task inbox, SBAR handovers).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
   links, the OCR engine interface and the field parsers (`ocr/parsers.py`).
 - `momcare_model/` — separate top-level, **framework-free** package (no django / momcare_platform
@@ -352,7 +357,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   Readings also take `spo2`, `respiratory_rate`, `glucose_context` (temperature stays °F).
 - **Workflows/Care Activities are query params on `GET /api/patients/`**, not standing
   endpoints (consolidated 26–27 Sep 2026 — do not recreate the queue endpoints):
-  `?workflow=risk_review|low_confidence|care_plan_review|care_plan_missing|lab_review`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder|medication_missed|appointment_no_show`,
+  `?workflow=risk_review|low_confidence|care_plan_review|care_plan_missing|lab_review`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder|medication_missed|appointment_no_show`
+  (Phase 17, `SWITCHABLE_CARE_ACTIVITIES`: `anc_contact_overdue|gdm_screen_due|aspirin_review_due|td_due|ifa_review_due`
+  — feature off: 403 on the list, `null` count),
   plus `?location=`/`?is_active=`/`?care_manager=`/`?provider=`/`?nurse=`/`?assigned_to=me`.
   Combined counts: `GET /api/patients/dashboard-kpis/`; org-wide totals (always org-scoped,
   never location-narrowed): `GET /api/patients/quick-lookup-kpis/`. Condition functions live in
@@ -565,6 +572,25 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   110-160, proteinuria 1+ with BP ≥140/90) are display only. `weight_gain.py` = IOM 2009 Table S-1 (WHO BMI
   cut-offs, band shape a labelled builder's call); `Pregnancy.height_cm`, `pre_pregnancy_weight_kg/_source`.
   Her `GET /api/my-visits/`: when, where, weight, BP — never notes. Location prefetched (transfer rule).
+- **ANC schedule (Phase 17, C1, `docs/design/2026-12-03-phase-17-clinician-day-design.md`)**: `visits/schedule.py`
+  (pure) derives each WHO contact's status from the EDD + visits' `contact_number` (window rule **ours, labelled**:
+  due prev target+1 w .. target+1 w 6 d, contact 1 ..12+6; overdue until the next target; missed at the next
+  target, once a later contact is done, or `before_booking`); `visits/services.pregnancies_with_overdue_contact` is
+  the same rule as SQL (a test checks they agree on every boundary — change both or neither). The visit `checklist` =
+  `schedule.CHECKLIST` codes (each names its WHO ANC 2016 rec.) → done|not_done|declined|not_applicable.
+  `GET /api/pregnancies/{id}/anc-schedule/`, her `GET /api/my-anc-schedule/` (+ `next_contact` on her home).
+- **Clinical reminders (Phase 17, C5, `modules/pregnancy/reminders`)**: gdm_screen, aspirin_review, td_vaccination,
+  ifa_counselling (`catalogue.py`, cited); **never prescribe, order or close themselves** — only a clinician's
+  `ClinicalReminderAction` (append-only, latest wins) changes the state; a glucose value is shown, never acted on;
+  no reminder creates a medicine (tested). `services.state_of` and `pregnancies_with_due_reminder` (SQL) must agree
+  (tested). Feature `clinical_reminders`.
+- **Tasks and handovers (Phase 17, C7, `modules/pregnancy/clinical_tasks`)**: not alerts (no ladder, no email;
+  in-app `task_assigned`/`handover_received`). Handover prefill is deterministic (not AI). Handovers immutable once
+  submitted. Her patient row on a task/item is read through a hospital-filtered prefetch (`her_rows`) — after a
+  transfer the copied `patient_name` stands in. Feature `clinical_tasks`.
+- **Alert response times (Phase 17, C8)**: `GET /api/reports/alert-response/?group_by=clinician|location|level|source`,
+  reach = `reports/scope.py`, DB aggregates (fixed query count), durations from `escalation_clock_start`; export
+  `report=alert_response`.
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred).
 
 ## Conventions & testing

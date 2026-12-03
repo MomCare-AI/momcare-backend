@@ -116,6 +116,13 @@ judge. On a fresh database (2 Dec 2026, Phase 15: 470 ok across both collections
   Check is matched. Create Device Model Validation sends a **placeholder** citation (a published-study validation)
   and Revoke Device Model Validation takes it back, so the run leaves no model validated. Create/Update Device Model
   no longer send `clinically_validated` (400 since Phase 15). Simulated data only: nothing here is a real band.
+- **The clinician's day (Phase 17):** every new request -- web `Pregnancy Visits → Get ANC Schedule`, `Clinical
+  Reminders` (as the provider), `Tasks` and `Handovers` (as the nurse), `Reports → Get Alert Response Times`,
+  `Patients → List Patients by Care Activity`; mobile `My Visits → Get My ANC Schedule` -- answers 2xx on a fresh
+  database. The seed puts its care team on the main branch (tasks and handovers are reached by branch), adds a
+  mother at 28+3 weeks first seen nine weeks ago (`anc_patient_id`: WHO contact 3 overdue, GDM screen due), an open
+  task to cancel (`cancel_task_id`), a submitted handover from the provider to the nurse (`ack_handover_id`) and a
+  due time two days ahead (`task_due_at`; a task's due time cannot be in the past).
 
 ## Run it as production does
 

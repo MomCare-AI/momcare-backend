@@ -92,6 +92,9 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Create Device Model Validation": [("device_model_validation_id", "b.id")],
     # Phase 16: the antenatal visit Get/Update Visit read.
     "Create Pregnancy Visit": [("visit_id", "b.id")],
+    # Phase 17: a task and a draft handover for their Get/Update/Complete/Submit.
+    "Create Task": [("task_id", "b.id")],
+    "Create Handover": [("handover_id", "b.id")],
     # Phase 9: a two-factor login hands back an mfa_token for Verify Two-Factor Code.
     "Login": [("mfa_token", "b.mfa_token")],
     # Always overwritten (a session id from another account would only be a
