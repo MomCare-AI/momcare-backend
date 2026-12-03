@@ -29,6 +29,14 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 13 | Scale and operations | L | Done (merged 2 Dec, PR #41, live) | `2026-12-01-phase-13-scale-ops-design.md` | in the design doc |
 | 14 | Nutrition daily logging (to confirm) | L | Done (merged 2 Dec, PR #42, live); AI meal-photo recognition addendum In review | `2026-12-01-phase-14-nutrition-design.md` | in the design doc |
 | 15 | Real health-band integration (backend side; hardware steps deferred) | L | Done (merged, PR #43; hardware steps deferred) | `2026-12-01-phase-15-band-integration-design.md` | in the design doc |
+| 16 | Foundations and the antenatal visit (feature switches, new-role plumbing, metering, obstetric history, visit form + IOM weight gain) | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
+| 17 | ANC schedule, clinical reminders, task inbox + SBAR handover, alert response times | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
+| 18 | Birth, postnatal care and discharge; EPDS/PHQ-9; antenatal card and discharge summary PDF | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
+| 19 | Patient-app companions (movement log, contraction timer, birth plan), family access, teleconsult | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
+| 20 | Content management with approval, weekly content with Urdu audio, announcements and support desk | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
+| 21 | NGO field workers with offline home visits, community referral loop, feedback surveys | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
+| 22 | NGO operations: camp screening, supplies, live ambulance GPS + ETA, crew rota and training, impact report | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
+| 23 | Admin: plans and billing records, AI cost, security centre, bulk CSV onboarding, compliance exports | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
 
 **Sizes:** S ≤ 1 day, M ≈ 2–3 days, L ≈ 4+ days of focused work. These are rough guesses, not commitments.
 
@@ -67,6 +75,10 @@ This roadmap closes those gaps, phase by phase, so that the frontend engineer ca
 - **Telehealth video**, FHIR/HL7 interfaces, postpartum and neonatal care (the scope limit is 0–40 weeks).
 - **Push notifications (Firebase) and SMS.** The user chose email plus in-app for now; Phase 7 leaves a seam for them.
 - **Frontend code.** This repo builds only the backend.
+
+Billing, telehealth video and postpartum/neonatal care above, and the Family Member login role in §2's "left out on
+purpose" table, were narrowed back into scope on 3 Dec by D27 (Phases 16–23); the narrowed forms are in
+`2026-12-03-phases-16-23-design.md` §2.
 
 ### Anti-goals (a failure even if it "works")
 
@@ -110,6 +122,7 @@ This roadmap closes those gaps, phase by phase, so that the frontend engineer ca
 | D24 | 1 Dec | **Patient transfer between hospitals:** her record (patient, pregnancies, readings, risk, documents) moves to the receiving hospital; the sender keeps read-only history (Phase 11). |
 | D25 | 1 Dec | **The hospital vouches for its staff.** The platform verifies hospitals only; there is no super-admin queue for individual doctors (MC-047/055 dropped). |
 | D26 | 1 Dec | **The live system is demos and testing only.** Backups and failure alerting can stay in the scale phase. |
+| D27 | 3 Dec | **Phases 16–23 approved** (clinical record, postnatal care, NGO field work, admin panel, patient-app companions). This reverses four earlier limits, each narrowed: postnatal care up to discharge with newborn basics only (was "0–40 weeks"); a video *link* on an appointment, no chat (was "no telehealth"); a scoped, read-only, consented family view (was "no family login"); plans, usage and invoices as records with no payment gateway, never gating clinical safety (was D2). Design: `2026-12-03-phases-16-23-design.md`. |
 
 D9, the three OCR uses:
 1. **ID documents:** pre-fill identity fields in patient onboarding (web) or her own profile (app).
@@ -1092,6 +1105,64 @@ The sources for daily requirements are checked in the design doc.
 - the approved-model list filled with tested devices.
 
 **Depends on:** Phase 5; the hardware.
+
+---
+
+### Phases 16–23 (approved 3 Dec, D27)
+
+The full design for all eight phases — features, data, tenancy, transfer handling, endpoints, sources and cut
+lines — is one master document: `2026-12-03-phases-16-23-design.md`. Its §3 lists the cross-cutting decisions the
+owner confirms before Phase 16 starts. Each phase below is about one builder-day at the pace of Phases 8–15 (L on
+this file's scale) and names a cut line in the master document.
+
+#### Phase 16: Foundations and the antenatal visit · L
+
+Feature switches on `ModuleRegistry` (absent = on, safety features locked), plumbing for the two new roles
+(`ngo_field_worker`, `family_member`), recording of auth events and AI usage, shared sync and PDF helpers, obstetric
+history and risk flags (display only), the structured antenatal visit with IOM 2009 weight gain; visit BP/HR go
+through the existing reading path. **Depends on:** Phases 0–15.
+
+#### Phase 17: ANC schedule, reminders and the clinician's day · L
+
+WHO 2016 eight-contact schedule with per-contact checklist, clinical reminders (GDM screen, aspirin review, Td, IFA)
+as care activities that never prescribe, clinician task inbox and SBAR handover, alert response-time dashboard.
+**Depends on:** Phase 16.
+
+#### Phase 18: Birth, postnatal care and mental health · L
+
+The episode runs to postnatal discharge (`end_episode()`, which also stops ended pregnancies' alerts from climbing),
+birth record and newborn basics, WHO 2022 postnatal contacts, EPDS/PHQ-9 with the new `mental_health` alert source,
+antenatal card and discharge summary PDFs. **Depends on:** Phases 16, 17.
+
+#### Phase 19: Patient-app companions, family access and teleconsult · L
+
+Baby-movement log (no count-to-ten threshold, per WHO ANC 2016 B.2.1), contraction timer (guidance only), birth
+preparedness plan, family member access with the new `family_access` consent, video-link appointments through a
+provider interface. **Depends on:** Phases 16, 18.
+
+#### Phase 20: Content, announcements and support · L
+
+Content override layer with approval (tips, server-side consent texts, email templates, danger-sign wording; alert
+emails and clinical rules locked), weekly content with an Urdu audio slot, announcements and a support desk.
+**Depends on:** Phases 16, 18, 19.
+
+#### Phase 21: NGO field work and the referral loop · L
+
+Field-worker accounts with offline home visits (idempotent `client_id` sync, checklists, danger-sign screening, GPS
+check-in) on NGO-owned data under her community-outreach consent, community referral closed loop to a hospital
+(status back to the NGO, never clinical detail), feedback surveys. **Depends on:** Phase 16.
+
+#### Phase 22: NGO operations · L
+
+Camp screening against the existing safety-net table, supplies inventory, live ambulance positions with a
+straight-line ETA (routing provider interface), crew rota and training records, donor/impact report PDF with the
+`<5` rule. **Depends on:** Phases 16, 21.
+
+#### Phase 23: Admin: billing, AI cost, security, bulk onboarding, compliance · L
+
+Plans, trials, derived usage and invoices as records (manual mark-paid), AI cost dashboard, security centre with an
+admin IP allow-list, bulk CSV onboarding through the existing services with a dry run, compliance exports and
+retention settings. **Depends on:** Phase 16 (data), all earlier phases (usage counters).
 
 ---
 
