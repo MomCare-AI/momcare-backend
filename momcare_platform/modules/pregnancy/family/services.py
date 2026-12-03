@@ -210,7 +210,9 @@ def _end_follower_sessions(grant: FamilyAccessGrant) -> int:
 
 @transaction.atomic
 def revoke(grant: FamilyAccessGrant, *, by, reason: str = FamilyAccessGrant.REVOKED_BY_HER) -> FamilyAccessGrant:
-    grant = FamilyAccessGrant.objects.select_for_update().select_related("family_user__role").get(pk=grant.pk)
+    grant = (
+        FamilyAccessGrant.objects.select_for_update(of=("self",)).select_related("family_user__role").get(pk=grant.pk)
+    )
     if not grant.is_live:
         return grant
     grant.status = FamilyAccessGrant.STATUS_REVOKED
@@ -269,6 +271,10 @@ def grant_for_link(invitation, token) -> FamilyAccessGrant:
         grant = None
     if grant is None or not family_invite_token_generator.check_token(grant, token):
         raise FamilyError(INVALID_LINK, code="invalid_invitation", status=404)
+    # The invitation's own lifetime too, not only the token's: a token minted
+    # later for an old invitation must not revive it.
+    if grant.effective_status == FamilyAccessGrant.STATUS_EXPIRED:
+        raise FamilyError(INVALID_LINK, code="invalid_invitation", status=404)
     if not grant.patient_user.is_active or not has_consent(grant.patient_user, CONSENT_FAMILY_ACCESS):
         raise FamilyError(INVALID_LINK, code="invalid_invitation", status=404)
     return grant
@@ -305,7 +311,11 @@ def accept(invitation, token, *, new_password: str | None, request_user) -> Fami
     """
     with bypass_rls():
         grant = grant_for_link(invitation, token)
-        grant = FamilyAccessGrant.objects.select_for_update().select_related("family_user__role").get(pk=grant.pk)
+        grant = (
+            FamilyAccessGrant.objects.select_for_update(of=("self",))
+            .select_related("family_user__role")
+            .get(pk=grant.pk)
+        )
         if grant.status != FamilyAccessGrant.STATUS_PENDING:
             raise FamilyError(INVALID_LINK, code="invalid_invitation", status=404)
         account = grant.family_user

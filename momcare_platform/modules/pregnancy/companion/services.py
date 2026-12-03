@@ -180,7 +180,7 @@ def check_contractions(raw: list) -> list[tuple[datetime, datetime]]:
         )
     pairs: list[tuple[datetime, datetime]] = []
     for index, item in enumerate(raw, start=1):
-        if not isinstance(item, dict) or set(item) - {"start", "end"}:
+        if not isinstance(item, dict) or set(item) != {"start", "end"}:
             raise CompanionError(
                 f"Contraction {index}: send exactly 'start' and 'end'.",
                 code="invalid_contraction",
