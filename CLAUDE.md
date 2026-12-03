@@ -61,7 +61,7 @@ SymptomReport, MedicationSchedule/Dose/MissedFlag, ExerciseLog, AvailabilitySlot
 LabReview, LabResult → organization
 AuthSession → user only, NO RLS (not tenant data; every query filters user=request.user)
 OrganizationDecision → organization (Phase 9; append-only, DB trigger)
-PlatformAuditLog, TOTPDevice, MFARecoveryCode → PLATFORM-ONLY RLS (bypass only, no tenant clause)
+PlatformAuditLog, TOTPDevice, MFARecoveryCode, AuthEvent (Phase 16) → PLATFORM-ONLY RLS (bypass only, no tenant clause)
 NGO tenant (Phase 10A) — its OWN variable app.current_ngo_id, never app.current_org_id:
 Ngo → id ; NgoDocument, NgoInfoRequest, NgoServiceArea → ngo ; User → organization OR ngo (one, CHECK)
 BandLoan, BandEvent (append-only), NgoTask → ngo ; BandApplication → ngo OR organization (the applying hospital)
@@ -76,6 +76,9 @@ Phase 11: PatientTransfer → from_organization OR to_organization (exactly its 
   (append-only, the sender's frozen copy) → organization (= the sender)
 Phase 12: ReportExport, PopulationInsight → organization (+ the views filter the one person each belongs to)
 Phase 14: MealEntry, MealPhoto → organization (copied from her patient; enrolment required) + her views ALWAYS patient__user
+Phase 16: ModuleRegistry (feature switches) → organization ; AIUsageEvent → organization (NULL = platform-side call,
+  bypass only) ; ClinicalVisit → organization (copied from her patient; moved on transfer) ; app scoping
+  pregnancy__patient__location__organization ; her views ALWAYS patient__user
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -90,6 +93,11 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ## Roles — two-tier
 - **Platform**: `platform_admin` (org null, bypasses scoping).
 - **Hospital**: `hospital_admin`, `provider`, `nurse`, `care_manager`, `patient` (one `User.organization`).
+- **App-only** (Phase 16, X4; seeded, no feature uses them yet): `ngo_field_worker` (`User.ngo`, portal
+  `ngo_field_app`; NOT in `NGO_ROLE_CODES`, so no NGO portal endpoint admits it; `IsNgoFieldStaff` /
+  `NGO_TENANT_ROLE_CODES` = the NGO's people) and `family_member` (no tenant, portal `family_app`).
+  `core/users/portals.py::portal_for` maps every role explicitly; an unmapped role (or none) **fails closed**:
+  login, MFA verify, verify-email and `/auth/me` answer 403 `role_not_supported`, no token.
 - **NGO** (Phase 10A, D14): `ngo_admin`, `ngo_coordinator` (one `User.ngo`, `organization` null; `IsNgoMember` /
   `IsNgoAdmin`, no superuser bypass). Same login; `/auth/me/` and the login `user` carry `portal`
   (platform | hospital | ngo | patient_app) and, for NGO accounts only, `ngo_id`/`ngo_name`/`ngo_badge`.
@@ -110,6 +118,7 @@ uv run python manage.py check_heartbeats   # Phase 13: email MOMCARE_OPS_ALERT_E
 uv run python manage.py prune_notifications [--days 180] [--dry-run]   # Phase 13: read notifications only
 uv run python manage.py partition_plan [--ddl TABLE]   # Phase 13: sizes, blockers, cut-over SQL (never runs it)
 uv run python manage.py replay_band_recording FILE [--json]   # Phase 15: window rule on a raw recording (no DB)
+uv run python manage.py prune_auth_events [--days 90] [--dry-run]   # Phase 16: sign-in events past retention
 uv run python manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yml   # must stay at 0 warnings
 uv run pre-commit run --all-files
 ```
@@ -135,6 +144,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `guidance` (instructions, tips), `home` (no models: `GET /api/my-home/`); Phase 13: `privacy` (her data export, account closure); Phase 14: `nutrition` (food log, score); shared view bases in
   `modules/pregnancy/shared.py` (`StaffScopedView`, `HerView`).
   Phase 12: `reports` (executive report, WHO ANC indicators, exports, population insight).
+  Phase 16: `visits` (ClinicalVisit, IOM weight gain).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
   links, the OCR engine interface and the field parsers (`ocr/parsers.py`).
 - `momcare_model/` — separate top-level, **framework-free** package (no django / momcare_platform
@@ -172,7 +182,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   (family alerts, NGO band programme, emergency location, documents) must check
   `core/patients/consents.py::has_consent(user_or_patient, purpose)` first — never-asked = no.
   `Patient.consent_date` stays the general enrolment consent.
-- **Patient emails open the app**: reset and email-verification links use
+- **App-only accounts' emails open the app** (Phase 16: `core/common/links.py::opens_app` = patient, family_member,
+  ngo_field_worker); reset and email-verification links use
   `MOMCARE_MOBILE_APP_LINK_BASE` (`core/common/links.py`); staff emails/invites keep `FRONTEND_URL`.
 - **Staff are invited, never given a password by an admin** (passwordless account,
   `requires_password_reset=True`, emailed one-time link). Keeps alert acknowledgement provable.
@@ -517,6 +528,43 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   women**, stated as screening, not validation; HR not judged. `window_replay.py` + `manage.py replay_band_recording`
   replay a per-second CSV/JSON through `ingestion.py`'s own functions (coverage, threshold sweep, median/mean error vs
   `ref_*` columns); tested on synthetic data only. `band_reading` FK has no DB constraint (readings partitioning).
+- **Feature switches (Phase 16, X6/A2, `docs/design/2026-12-03-phase-16-foundations-design.md`)**: catalogue
+  `core/organization/features.py` (the only key list; `locked` = sign-in, patients, readings, risk/safety net, alerts,
+  danger signs, SOS/emergencies, emergency contacts, consents, data rights, notifications — never switchable).
+  `ModuleRegistry` row per hospital: **no row = on**, `is_active=False` = off (semantics reversed from the unused
+  pre-16 meaning; RLS since `organization.0043`). Enforce with `core/common/gating.py`: `FeatureGatedView`
+  (`feature_key`, first base) on every view of a switchable feature, `feature_enabled()/require_feature()` in tasks
+  and sweeps; refusal **403 `feature_disabled`** (was an unused 503). Read cached per hospital (ORG_STATUS_CACHE_SECONDS,
+  cleared on save) under the bypass with an explicit hospital filter. Only the platform admin switches
+  (`/api/platform-admin/features/`, `…/hospitals/{id}/features/{key}/`, audited); staff read
+  `GET /api/organization/me/features/`; her `/auth/me` and `/my-home` carry `features` (her app: global
+  `MOMCARE_APP_FEATURES_ENABLED` AND hospital). The **staff `/auth/me` is pinned key for key** (test_me) — never add
+  keys to it. `ai_care_plans` off = safe generic plan, no AI call (medicines/notes keep their plan). A new switchable
+  feature: add the key, gate its views and producers, add it to `GATED` in `visits/tests/test_phase16_feature_gates.py`.
+- **Metering (Phase 16, X11)**: `AuthEvent` (`core/users/auth_events.py::record`, the only writer; login ok/failed/
+  locked out, MFA failed, refresh replay, session revoked, reset requested, password changed): never the email
+  (HMAC-SHA256 with SECRET_KEY) nor the full IP (/24, /48 from DRF's `NUM_PROXIES` ident); append-only trigger;
+  pruned after `MOMCARE_AUTH_EVENT_RETENTION_DAYS` (90). `AIUsageEvent`: every AI call site runs inside
+  `core/ai/usage.py::ai_usage(feature, organization_id)`; `openrouter_client` notes each HTTP attempt (tokens, the
+  provider's `cost` via `usage: {include: true}`, null when absent — never estimated, latency, status) and rows are
+  written on commit under the bypass. **Never prompt or output text.** A call outside a block records
+  `unattributed`; worker threads need `bind_context()`.
+- **Shared helpers (Phase 16)**: `core/common/sync.py` (X7 offline batches: client_id UUID idempotency,
+  ≤100 items/1 MB gzip, per-item savepoint, created|duplicate|rejected|conflict, client time −30 d..+5 min,
+  `base_updated_at` conflicts; band uploads share its `read_json_body`); `core/common/pdf.py` (X8: every PDF,
+  embedded DejaVu Sans, Latin-extended OK, **Urdu not shaped** — English PDFs until the Phase 18 spike).
+- **Obstetric history (C6)**: `Pregnancy.FACTOR_FIELDS` + `previous_pph`, `previous_stillbirth`,
+  `chronic_kidney_disease`, `autoimmune_disease` (tri-state), `previous_birth_date`; `core/patients/risk_factors.py`
+  derives the interpregnancy interval (<24 months flagged, WHO 2005; unknown without dates, never "no"). Pregnancy
+  payloads carry `risk_factors`, patient list `risk_factor_count`; `GET /api/patients/{id}/pregnancies/prefill/`
+  only suggests. **The risk engine never reads any of it** (tested).
+- **Antenatal visit (C2, `modules/pregnancy/visits`, label `visits`)**: `ClinicalVisit` (feature `antenatal_visits`);
+  visit vitals go through **`vitals.services.record_manual_reading()`** — the reading POST's body moved there
+  unchanged — so a visit BP makes exactly one reading + one assessment; never a second reading path. Clinicians
+  write (not hospital_admin), 24 h correction window (never the reading), never deleted; flags (FHR outside
+  110-160, proteinuria 1+ with BP ≥140/90) are display only. `weight_gain.py` = IOM 2009 Table S-1 (WHO BMI
+  cut-offs, band shape a labelled builder's call); `Pregnancy.height_cm`, `pre_pregnancy_weight_kg/_source`.
+  Her `GET /api/my-visits/`: when, where, weight, BP — never notes. Location prefetched (transfer rule).
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred).
 
 ## Conventions & testing

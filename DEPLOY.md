@@ -285,6 +285,7 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOMCARE_SLOW_REQUEST_MS` | Phase 13: requests slower than this (default `1000`) are logged again at WARNING on `momcare_platform.slow_requests` (path only). `0` turns it off. |
 | `DJANGO_MOMCARE_DATA_EXPORT_HOURS` / `DJANGO_THROTTLE_DATA_EXPORT` | Phase 13: her data export file lives 24 h; 5 exports a day per account. |
 | `DJANGO_MOMCARE_NOTIFICATION_RETENTION_DAYS` | Phase 13: `prune_notifications` removes notifications read more than this many days ago (default `180`). |
+| `DJANGO_MOMCARE_AUTH_EVENT_RETENTION_DAYS` | Phase 16: sign-in events (`AuthEvent`, the security centre's raw data) are deleted after this many days by `prune_auth_events` (default `90`). |
 | `DJANGO_CACHE_MAX_ENTRIES` | Phase 13: the database cache's size before it culls (default `100000`; Django's own 300 let a cull delete the escalation heartbeat and deadlocked under load). Irrelevant once Redis is the cache. |
 | `DJANGO_FATSECRET_CLIENT_ID` / `DJANGO_FATSECRET_CLIENT_SECRET` | Phase 14: food search through the FatSecret Platform API (OAuth 2.0 client credentials, scope `basic`). Both empty = the local USDA SR28 table answers and every search response says `provider: "local"`, `fallback_reason: "no_api_key"`. FatSecret's developer console can restrict API calls to registered IP addresses and Railway's egress IP is not fixed: check that setting before relying on it (a refused call falls back to the local table, `provider_unavailable`). Read FatSecret's terms on storing its data before enabling it: an entry stores the nutrient numbers she logged. |
 | `DJANGO_USDA_FDC_API_KEY` | Food search through USDA FoodData Central (free, public-domain data). Asked after FatSecret (if keyed) and before the local SR28 table; empty = not asked at all (the public `DEMO_KEY` is deliberately not used: its shared per-IP limit would refuse most searches). **Get a key:** open `https://fdc.nal.usda.gov/api-key-signup` (or `https://api.data.gov/signup/`: the same api.data.gov key; name + email, it arrives by email at once; api.data.gov's default limit is 1,000 requests an hour). **Set it:** Railway → project → `web` service → Variables → New Variable `DJANGO_USDA_FDC_API_KEY` = the key → Deploy (only `web` serves food search; the worker does not need it). **Check it:** as an enrolled patient, `GET /api/my-nutrition/foods/?q=lentils` should answer `provider: "usda_fdc"`, `fallback_reason: null`; `provider: "local"` with `provider_unavailable` means the call failed (look for `Food search provider usda_fdc unavailable:` in the `web` logs, which name the failure, never the key). Searches and foods are cached (6 h / 24 h) in the Django cache; a 429 pauses FDC for 5 minutes. Live calls were never made from the build sandbox: this check on Railway is the first live verification. |
@@ -466,6 +467,35 @@ privileges. Run `scripts/verify_rls.py` after the migrate.
   admin revokes them: check the console's Device Models list once after the deploy.
 - `manage.py replay_band_recording` reads a file and touches no database; it is for the team's workstation (runbook
   `docs/band-hardware-runbook.md`), not a production job.
+
+### Feature switches, metering, antenatal visits (Phase 16)
+
+**Migrations:** `organization.0043` (feature-switch columns on `organization_moduleregistry` and its first RLS
+policy -- the table had none; it has no rows in production, nothing used it), `users.0011` (`users_authevent`,
+platform-only RLS, UPDATE refused by trigger), `users.0012` (seeds the roles `ngo_field_worker` and
+`family_member`; no feature uses them yet), `ai.0016` (`ai_aiusageevent`, RLS on `organization_id`),
+`patients.0031` (nine nullable/defaulted columns on `patients_pregnancy`: the four new history answers default
+`unknown`, a constant default, so no table rewrite), `visits.0001–0002` (`visits_clinicalvisit`, RLS). Run
+`scripts/verify_rls.py` after the migrate (new checks: the three tenant tables, the platform-only `users_authevent`
+and its append-only trigger, the NULL-hospital AI usage row).
+
+- **Every feature stays on after the deploy**: a hospital with no switch row has every feature (the live portal
+  keeps working). Only the platform admin switches (`/api/platform-admin/hospitals/{id}/features/{key}/`, audited);
+  safety features cannot be switched off.
+- **AI usage** is recorded for every OpenRouter call from this deploy on (tokens, latency, and the cost OpenRouter
+  reports -- requests now ask for `usage: {include: true}`). Never the prompt or the answer. **Verify once on
+  Railway** (the build sandbox could not reach openrouter.ai): after a real summary or care plan, a row in
+  `ai_aiusageevent` should carry a non-null `cost`; a null cost means OpenRouter did not report one and the
+  Phase 23 dashboard will show cost as unknown (it is never estimated).
+- **Sign-in events** are recorded from this deploy on (never the email address: an HMAC with `DJANGO_SECRET_KEY`,
+  so **rotating the secret key changes the hashes** -- old and new events of one address no longer match; never the
+  full IP: a /24 or /48 prefix, through `DJANGO_NUM_PROXIES`).
+- **Prune (new periodic job):** beat runs `users.prune_auth_events` daily (the `beat` service picks it up from the
+  code; nothing to add). Where there is no beat, a daily cron service `python manage.py prune_auth_events`
+  (variables as references to `web` like the other crons) does the same.
+- **PDF font:** report PDFs now embed DejaVu Sans (in the repository, `core/common/fonts/`, Bitstream Vera licence);
+  nothing to install. Urdu is still not shaped in PDFs.
+- No new service and no new required variable.
 
 ### Scale and operations (Phase 13)
 

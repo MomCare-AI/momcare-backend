@@ -75,7 +75,7 @@
                 ""
               ]
             },
-            "description": "Sign in with **email + password**. No auth required.\n\nEmail is deliberately the only accepted identifier. Phone sign-in was built and then removed: a phone number has no single global format, so the same number reaches the API as `+923001234567`, `0300 1234567` or `03001234567` depending on who typed it, and an exact-match lookup authenticates only the one spelling stored at signup. Matching them properly means normalising every number to E.164, which needs a country to interpret a bare national number against — a guess the platform cannot safely make. Email has one worldwide format and no such ambiguity.\n\n`User.phone` is still collected for staff and patients — it is contact information, not a credential.\n\n**Responses**\n- **200** — `access` token in the body, refresh token in an HttpOnly cookie.\n- **400** — email or password missing.\n- **401** — wrong password, unknown address, or a deactivated account. Byte-for-byte the same response in every case, so it cannot be used to discover who has an account here.\n- **403** — credentials were right, but the hospital is pending/rejected/suspended (`org_status` says which); or, for a self-registered patient specifically, her email is not yet confirmed (`requires_email_verification: true` — see Patient Signup > Verify Email).\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header — even for the right password — until the window passes. A successful sign-in clears the count.\n\n**Phase 4:** every sign-in starts a **session** (see Sessions). Web responses are unchanged: access token in the body, refresh token in the HttpOnly cookie. The patient app sends `X-Client-Type: mobile` and gets both tokens in the body instead (Mobile collection).\n\nPhase 9 (two-factor): for an account with two-factor sign-in on (platform admins who enrolled), a correct password returns 200 `{mfa_required: true, mfa_token, mfa_methods: [\"totp\", \"recovery_code\"], expires_in, detail}` and no tokens; finish with Auth -> Verify Two-Factor Code.\n\n**Phase 10A:** `user.portal` (platform | hospital | ngo | patient_app) says which frontend to open; NGO admins and coordinators sign in here too (403 with `ngo_status` while their NGO is not verified or is suspended)."
+            "description": "Sign in with **email + password**. No auth required.\n\nEmail is deliberately the only accepted identifier. Phone sign-in was built and then removed: a phone number has no single global format, so the same number reaches the API as `+923001234567`, `0300 1234567` or `03001234567` depending on who typed it, and an exact-match lookup authenticates only the one spelling stored at signup. Matching them properly means normalising every number to E.164, which needs a country to interpret a bare national number against — a guess the platform cannot safely make. Email has one worldwide format and no such ambiguity.\n\n`User.phone` is still collected for staff and patients — it is contact information, not a credential.\n\n**Responses**\n- **200** — `access` token in the body, refresh token in an HttpOnly cookie.\n- **400** — email or password missing.\n- **401** — wrong password, unknown address, or a deactivated account. Byte-for-byte the same response in every case, so it cannot be used to discover who has an account here.\n- **403** — credentials were right, but the hospital is pending/rejected/suspended (`org_status` says which); or, for a self-registered patient specifically, her email is not yet confirmed (`requires_email_verification: true` — see Patient Signup > Verify Email).\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header — even for the right password — until the window passes. A successful sign-in clears the count.\n\n**Phase 4:** every sign-in starts a **session** (see Sessions). Web responses are unchanged: access token in the body, refresh token in the HttpOnly cookie. The patient app sends `X-Client-Type: mobile` and gets both tokens in the body instead (Mobile collection).\n\nPhase 9 (two-factor): for an account with two-factor sign-in on (platform admins who enrolled), a correct password returns 200 `{mfa_required: true, mfa_token, mfa_methods: [\"totp\", \"recovery_code\"], expires_in, detail}` and no tokens; finish with Auth -> Verify Two-Factor Code.\n\n**Phase 10A:** `user.portal` (platform | hospital | ngo | patient_app) says which frontend to open; NGO admins and coordinators sign in here too (403 with `ngo_status` while their NGO is not verified or is suspended).\n\n**Phase 16:** 403 `role_not_supported` for an account whose role no app is built for (no token is issued). Every sign-in attempt is recorded for the security centre (never the email address: a keyed hash; never the full IP: a /24 or /48 prefix)."
           },
           "response": []
         },
@@ -152,7 +152,7 @@
                 ""
               ]
             },
-            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Phase 4:** the response also carries `language` (`en`/`ur`), changed with Update My Language.\n\n**Phase 10A:** every account also gets `portal` -- which frontend it belongs in: `platform` (the console), `hospital` (the clinical portal), `ngo` (the NGO portal) or `patient_app`. One login screen routes by it. NGO accounts (ngo_admin, ngo_coordinator) also get `ngo_id`, `ngo_name` and `ngo_badge` (\"Verified by MomCare\"); `organization_id` is null for them."
+            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Phase 4:** the response also carries `language` (`en`/`ur`), changed with Update My Language.\n\n**Phase 10A:** every account also gets `portal` -- which frontend it belongs in: `platform` (the console), `hospital` (the clinical portal), `ngo` (the NGO portal) or `patient_app`. One login screen routes by it. NGO accounts (ngo_admin, ngo_coordinator) also get `ngo_id`, `ngo_name` and `ngo_badge` (\"Verified by MomCare\"); `organization_id` is null for them.\n\n**Phase 16:** `portal` is mapped explicitly for every role (platform, hospital, ngo, patient_app, and the two app-only roles ngo_field_app, family_app); an account with an unmapped role gets 403 `role_not_supported` here and at login. The staff response is otherwise unchanged; staff read feature switches from `GET /api/organization/me/features/`."
           },
           "response": []
         },
@@ -909,6 +909,28 @@
                 }
               ]
             }
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Features",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/organization/me/features/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "organization",
+                "me",
+                "features",
+                ""
+              ]
+            },
+            "description": "Phase 16: which features are on at my hospital, read-only (only the MomCare platform team switches).\n\nPermissions: any hospital staff role (IsHospitalStaff).\n\nResponse: `{organization_id, enabled: {key: bool} (effective), features: [...], switched_by: \"platform\", detail}`. Each feature row: `key`, `label`, `description`, `locked` (a safety feature: never switchable), `depends_on` (keys it needs), `enabled` (this hospital's stored switch; a locked one is always true), `effective` (enabled AND every dependency on), `reason` (why it was last switched, blank if never), `changed_at`.\n\nA switched-off feature's endpoints answer 403 `{detail, code: \"feature_disabled\", feature}`; hide its screens. (The staff `/api/auth/me/` is unchanged; her app's `/auth/me` and `/my-home` carry `features`.)\n\nErrors: 401; 403 for a non-staff account; 404 for an account with no hospital."
           },
           "response": []
         }
@@ -2050,7 +2072,7 @@
                 }
               ]
             },
-            "description": "This patient's full pregnancy history, newest first -- each with its care team and risk factors.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nPaginated -- {count, page, page_size, total_pages, next, previous, results}, same envelope as every other list endpoint. `page`/`page_size` are optional (defaults: page 1, page_size 25, max 100)."
+            "description": "This patient's full pregnancy history, newest first -- each with its care team and risk factors.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nPaginated -- {count, page, page_size, total_pages, next, previous, results}, same envelope as every other list endpoint. `page`/`page_size` are optional (defaults: page 1, page_size 25, max 100).\n\n**Phase 16 (obstetric history, weight-gain baseline).** Optional, on create and update: the tri-state (`yes`/`no`/`unknown`, default unknown -- never a boolean) `previous_pph`, `previous_stillbirth`, `chronic_kidney_disease`, `autoimmune_disease` (beside the seven earlier ones); `previous_birth_date` (when her last pregnancy ended; not in the future, not after this pregnancy began); `height_cm` (100-220), `pre_pregnancy_weight_kg` (30-200) and `pre_pregnancy_weight_source` (`measured` / `self_reported` / `booking_proxy`, required with a weight). The response adds `risk_factors` `{present, unanswered, derived (e.g. short_interpregnancy_interval), interpregnancy_interval {months, days, short, threshold_months: 24}, sources, affects_risk_score: false}` and `pre_pregnancy_bmi` (derived). Display only: the risk engine never reads the history (not reviewed by an obstetrician)."
           },
           "response": []
         },
@@ -2077,10 +2099,10 @@
                 ""
               ]
             },
-            "description": "Open a new pregnancy episode for an existing patient (she came back pregnant again).\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nRequires at least `lmp` or `edd`. EDD is derived from LMP (Naegele's rule) when not supplied.\n\n400 if she already has an ACTIVE pregnancy -- at most one at a time, enforced by a database constraint too, because 'which pregnancy is this reading for?' must always be answerable. Close the current one first (set its `status`).\n\nThe same care-team validation as onboarding applies to `provider`/`nurse`/`care_manager`.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.",
+            "description": "Open a new pregnancy episode for an existing patient (she came back pregnant again).\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nRequires at least `lmp` or `edd`. EDD is derived from LMP (Naegele's rule) when not supplied.\n\n400 if she already has an ACTIVE pregnancy -- at most one at a time, enforced by a database constraint too, because 'which pregnancy is this reading for?' must always be answerable. Close the current one first (set its `status`).\n\nThe same care-team validation as onboarding applies to `provider`/`nurse`/`care_manager`.\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.\n\n**Phase 16 (obstetric history, weight-gain baseline).** Optional, on create and update: the tri-state (`yes`/`no`/`unknown`, default unknown -- never a boolean) `previous_pph`, `previous_stillbirth`, `chronic_kidney_disease`, `autoimmune_disease` (beside the seven earlier ones); `previous_birth_date` (when her last pregnancy ended; not in the future, not after this pregnancy began); `height_cm` (100-220), `pre_pregnancy_weight_kg` (30-200) and `pre_pregnancy_weight_source` (`measured` / `self_reported` / `booking_proxy`, required with a weight). The response adds `risk_factors` `{present, unanswered, derived (e.g. short_interpregnancy_interval), interpregnancy_interval {months, days, short, threshold_months: 24}, sources, affects_risk_score: false}` and `pre_pregnancy_bmi` (derived). Display only: the risk engine never reads the history (not reviewed by an obstetrician).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"lmp\": \"2026-03-15\",\n  \"gravida\": 3,\n  \"para\": 2,\n  \"provider\": \"{{provider_staff_id}}\",\n  \"previous_c_section\": \"yes\"\n}",
+              "raw": "{\n  \"lmp\": \"2026-09-15\",\n  \"gravida\": 3,\n  \"para\": 2,\n  \"provider\": \"{{provider_staff_id}}\",\n  \"previous_c_section\": \"yes\",\n  \"previous_pph\": \"no\",\n  \"previous_stillbirth\": \"no\",\n  \"chronic_kidney_disease\": \"unknown\",\n  \"autoimmune_disease\": \"no\",\n  \"previous_birth_date\": \"2025-04-02\",\n  \"height_cm\": \"157.5\",\n  \"pre_pregnancy_weight_kg\": \"54.0\",\n  \"pre_pregnancy_weight_source\": \"self_reported\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2109,7 +2131,7 @@
                 ""
               ]
             },
-            "description": "One pregnancy: dating (LMP/EDD/source), gravida/para, live-derived gestational age, care team (provider/nurse/care_manager + their names and whether the provider is still active), status and risk factors.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`gestational_age_*` is derived from EDD on every read and NEVER stored -- a stored value would be wrong the next day."
+            "description": "One pregnancy: dating (LMP/EDD/source), gravida/para, live-derived gestational age, care team (provider/nurse/care_manager + their names and whether the provider is still active), status and risk factors.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\n`gestational_age_*` is derived from EDD on every read and NEVER stored -- a stored value would be wrong the next day.\n\n**Phase 16 (obstetric history, weight-gain baseline).** Optional, on create and update: the tri-state (`yes`/`no`/`unknown`, default unknown -- never a boolean) `previous_pph`, `previous_stillbirth`, `chronic_kidney_disease`, `autoimmune_disease` (beside the seven earlier ones); `previous_birth_date` (when her last pregnancy ended; not in the future, not after this pregnancy began); `height_cm` (100-220), `pre_pregnancy_weight_kg` (30-200) and `pre_pregnancy_weight_source` (`measured` / `self_reported` / `booking_proxy`, required with a weight). The response adds `risk_factors` `{present, unanswered, derived (e.g. short_interpregnancy_interval), interpregnancy_interval {months, days, short, threshold_months: 24}, sources, affects_risk_score: false}` and `pre_pregnancy_bmi` (derived). Display only: the risk engine never reads the history (not reviewed by an obstetrician)."
           },
           "response": []
         },
@@ -2137,10 +2159,10 @@
                 ""
               ]
             },
-            "description": "Correct the dating, close the episode (`status` + `outcome_date`), or change the care team. THIS is how a clinician is reassigned -- there is no separate care-team endpoint.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nCare-team fields get the same three checks as at onboarding (same hospital, role matches the slot, not over capacity). Re-sending the SAME staff member who is already in that slot is not treated as a new assignment, so saving an unrelated field never trips a capacity check nobody asked for. Send `null` to unassign.\n\nNo DELETE -- a pregnancy is historical clinical fact, corrected rather than removed (405).\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.",
+            "description": "Correct the dating, close the episode (`status` + `outcome_date`), or change the care team. THIS is how a clinician is reassigned -- there is no separate care-team endpoint.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nCare-team fields get the same three checks as at onboarding (same hospital, role matches the slot, not over capacity). Re-sending the SAME staff member who is already in that slot is not treated as a new assignment, so saving an unrelated field never trips a capacity check nobody asked for. Send `null` to unassign.\n\nNo DELETE -- a pregnancy is historical clinical fact, corrected rather than removed (405).\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.\n\n**Phase 16 (obstetric history, weight-gain baseline).** Optional, on create and update: the tri-state (`yes`/`no`/`unknown`, default unknown -- never a boolean) `previous_pph`, `previous_stillbirth`, `chronic_kidney_disease`, `autoimmune_disease` (beside the seven earlier ones); `previous_birth_date` (when her last pregnancy ended; not in the future, not after this pregnancy began); `height_cm` (100-220), `pre_pregnancy_weight_kg` (30-200) and `pre_pregnancy_weight_source` (`measured` / `self_reported` / `booking_proxy`, required with a weight). The response adds `risk_factors` `{present, unanswered, derived (e.g. short_interpregnancy_interval), interpregnancy_interval {months, days, short, threshold_months: 24}, sources, affects_risk_score: false}` and `pre_pregnancy_bmi` (derived). Display only: the risk engine never reads the history (not reviewed by an obstetrician).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nurse\": \"{{nurse_staff_id}}\",\n  \"status\": \"active\",\n  \"notes\": \"Reassigned nurse.\"\n}",
+              "raw": "{\n  \"nurse\": \"{{nurse_staff_id}}\",\n  \"status\": \"active\",\n  \"notes\": \"Reassigned nurse.\",\n  \"previous_pph\": \"yes\",\n  \"height_cm\": \"158.0\",\n  \"pre_pregnancy_weight_kg\": \"55.0\",\n  \"pre_pregnancy_weight_source\": \"self_reported\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2657,6 +2679,29 @@
               ]
             },
             "description": "Remove a contact (deactivated, never physically deleted; a removed primary passes the mark to the next contact). Her last contact cannot be removed.\n\n**Permissions:** hospital staff of her hospital.\n\n**Response 204.**\n\n**Errors:** 400 it is her last contact; 404 not found."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Pregnancy Prefill",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/patients/{{patient_id}}/pregnancies/prefill/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                "{{patient_id}}",
+                "pregnancies",
+                "prefill",
+                ""
+              ]
+            },
+            "description": "Phase 16 (design C6): history answers suggested for a new pregnancy from her earlier pregnancies on this record -- an earlier \"yes\" to a history question or a long-term condition, a stillbirth outcome, a delivery before 37 weeks (from the dates), and the date her last pregnancy ended. **Suggestions only**: nothing is saved until the pregnancy is saved.\n\nPermissions: any hospital staff role; her hospital only.\n\nResponse: `{patient_id, based_on: [{pregnancy_id, status, outcome_date}], suggestions: {field: {value, reason, from_pregnancy_id}}, detail}`.\n\nErrors: 404 (another hospital's patient, or none)."
           },
           "response": []
         }
@@ -13993,6 +14038,308 @@
         }
       ],
       "description": "The NGO member's own feed (Phase 10B): emergency requests and updates, coordination notes, new band applications."
+    },
+    {
+      "name": "Platform Admin — Feature Switches",
+      "item": [
+        {
+          "name": "List Features",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/features/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "features",
+                ""
+              ]
+            },
+            "description": "The feature catalogue (every key, locked ones too) with how many hospitals have each switched off.\n\nPermissions: platform admin (IsPlatformAdmin).\n\nResponse: `{count, results: [{key, label, description, locked, depends_on, app_key, hospitals_switched_off}]}`. `app_key`: the global app rollout switch (`/api/app/config/`) the feature also needs in her app, or null.\n\nSwitchable keys: `nutrition`, `meal_photo_ai` (needs nutrition), `lab_documents`, `ai_summary`, `ai_care_plans`, `appointments`, `population_insight`, `report_exports`, `ngo_band_applications`, `antenatal_visits`. Locked (never off): `sign_in`, `patients`, `readings`, `risk_scoring`, `alerts`, `symptom_reports`, `emergencies`, `emergency_contacts`, `consents`, `data_rights`, `notifications`.\n\nErrors: 401, 403 (not a platform admin)."
+          },
+          "response": []
+        },
+        {
+          "name": "List Hospital Features",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/hospitals/{{feature_hospital_id}}/features/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "hospitals",
+                "{{feature_hospital_id}}",
+                "features",
+                ""
+              ]
+            },
+            "description": "One hospital's switches.\n\nPermissions: platform admin.\n\nResponse: `{organization_id, organization_name, features: [...]}`. Each feature row: `key`, `label`, `description`, `locked` (a safety feature: never switchable), `depends_on` (keys it needs), `enabled` (this hospital's stored switch; a locked one is always true), `effective` (enabled AND every dependency on), `reason` (why it was last switched, blank if never), `changed_at`. Plus `changed_by` (the platform admin's email).\n\nErrors: 404 unknown hospital."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Hospital Feature",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/hospitals/{{feature_hospital_id}}/features/report_exports/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "hospitals",
+                "{{feature_hospital_id}}",
+                "features",
+                "report_exports",
+                ""
+              ]
+            },
+            "description": "Switch one feature on or off for one hospital. Audited (`PlatformAuditLog` action `hospital.feature_disabled` / `hospital.feature_enabled`, metadata `{feature, from, to}`).\n\nPermissions: platform admin.\n\nRequired: `enabled` (bool). `reason` (max 500) is required when switching off -- the hospital reads it; optional when switching on. Any other key: 400.\n\nResponse: `{organization_id, ...feature row}` (Each feature row: `key`, `label`, `description`, `locked` (a safety feature: never switchable), `depends_on` (keys it needs), `enabled` (this hospital's stored switch; a locked one is always true), `effective` (enabled AND every dependency on), `reason` (why it was last switched, blank if never), `changed_at`.)\n\nErrors: 400 `feature_locked` (a safety feature can never be switched off), 400 `reason_required`, 404 unknown hospital, 404 `unknown_feature`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false,\n  \"reason\": \"Exports paused while the hospital reviews its data-sharing agreement.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Hospital Feature (Switch On)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/hospitals/{{feature_hospital_id}}/features/report_exports/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "hospitals",
+                "{{feature_hospital_id}}",
+                "features",
+                "report_exports",
+                ""
+              ]
+            },
+            "description": "The same endpoint switching a feature back on (the stored row stays with `enabled: true`; the history is in the audit log).\n\nPermissions: platform admin.\n\nRequired: `enabled`. Optional: `reason`.\n\nErrors: as Update Hospital Feature.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true,\n  \"reason\": \"Agreement signed.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 16 (design A2/X6): per-hospital feature switches. No row = on, so every hospital keeps every feature until the platform team switches one off; safety features are locked on. Off = the hospital's endpoints for it answer 403 `feature_disabled` and its background work stops (no AI call for an AI feature). Only the platform admin switches (audited); hospitals read `GET /api/organization/me/features/`."
+    },
+    {
+      "name": "Pregnancy Visits",
+      "item": [
+        {
+          "name": "List Pregnancy Visits",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/visits/?kind=anc&page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "visits",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "kind",
+                  "value": "anc"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "A pregnancy's visits, newest first (paginated).\n\nPermissions: any hospital staff role; her hospital only.\n\nOptional: `?kind=anc`.\n\nResponse: the pagination envelope of visits. Visit: `{id, kind: \"anc\", patient_id, pregnancy_id, visited_at, gestational_age {weeks, days, display}, contact_number, location {id, name}, appointment_id, reading_id, reading (the reading as the readings endpoint shows it; on create also `risk_changed`, `risk_level`, `level_changed`, `final_source`, `safety_net_level`), weight_kg, fundal_height_cm, fetal_heart_rate_bpm, fetal_heart_not_heard, fetal_movements, presentation, oedema, urine_protein, urine_glucose, notes, checklist, flags [{code, detail, source}] (display prompts, never alerts: `fetal_heart_rate_outside_110_160` (FIGO 2015), `proteinuria_with_raised_bp` (dipstick 1+ or more with the visit's BP >= 140/90; WHO 2011 / NICE NG133), `fetal_heart_not_heard`), recorded_by {id, name}, updated_by, created_at, updated_at, editable_until, is_editable}`.\n\nErrors: 400 unknown kind, 403 `feature_disabled`, 404 (another hospital's pregnancy)."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Pregnancy Visit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/visits/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "visits",
+                ""
+              ]
+            },
+            "description": "Record an antenatal visit. Its vitals become ONE staff reading (`source: manual`, `recorded_at` = the visit time) through the reading endpoint's own path, scored and alerted like any manual reading; the visit links to it.\n\nPermissions: clinicians (provider, nurse, care_manager); not hospital_admin (a visit is a clinical record).\n\nVisit body (all optional): `visited_at` (ISO 8601; default now; not in the future, not before the pregnancy began), `contact_number` (1-8, the WHO 2016 contact; defaulted from the gestational age at the visit), `appointment` (her booked appointment's id: completed by the visit; a completed one is just linked), `weight_kg` (30-200), `fundal_height_cm` (5-50), `fetal_heart_rate_bpm` (50-220) or `fetal_heart_not_heard` (not both), `fetal_movements` (`felt`/`reduced`/`absent`/`not_asked`), `presentation` (`cephalic`/`breech`/`transverse`/`unknown`; from 36 weeks), `oedema` (`none`/`feet_ankles`/`legs`/`face_or_generalised`; blank = not examined), `urine_protein` and `urine_glucose` (`negative`/`trace`/`1+`..`4+`/`not_tested`), `notes` (max 2000), `vitals` (`systolic_bp`+`diastolic_bp`, `heart_rate`, `body_temp_f`, `spo2`, `respiratory_rate`, `hemoglobin`, `blood_glucose`, `glucose_context` -- the reading endpoint's own rules). `checklist` must be empty until the WHO contact checklist ships (Phase 17). Unknown keys: 400.\n\nResponse 201: Visit: `{id, kind: \"anc\", patient_id, pregnancy_id, visited_at, gestational_age {weeks, days, display}, contact_number, location {id, name}, appointment_id, reading_id, reading (the reading as the readings endpoint shows it; on create also `risk_changed`, `risk_level`, `level_changed`, `final_source`, `safety_net_level`), weight_kg, fundal_height_cm, fetal_heart_rate_bpm, fetal_heart_not_heard, fetal_movements, presentation, oedema, urine_protein, urine_glucose, notes, checklist, flags [{code, detail, source}] (display prompts, never alerts: `fetal_heart_rate_outside_110_160` (FIGO 2015), `proteinuria_with_raised_bp` (dipstick 1+ or more with the visit's BP >= 140/90; WHO 2011 / NICE NG133), `fetal_heart_not_heard`), recorded_by {id, name}, updated_by, created_at, updated_at, editable_until, is_editable}`.\n\nErrors: 400 (field errors; `vitals` errors nested under `vitals`; `code`: `pregnancy_not_active`, `before_pregnancy`, `appointment_not_found`, `appointment_mismatch`, `appointment_not_bookable`, `appointment_not_completable`), 403, 403 `feature_disabled`, 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"contact_number\": 3,\n  \"weight_kg\": \"61.5\",\n  \"fundal_height_cm\": \"24\",\n  \"fetal_heart_rate_bpm\": 142,\n  \"fetal_movements\": \"felt\",\n  \"oedema\": \"feet_ankles\",\n  \"urine_protein\": \"negative\",\n  \"urine_glucose\": \"negative\",\n  \"notes\": \"Mild ankle swelling in the evenings. Advised rest with feet raised.\",\n  \"vitals\": {\n    \"systolic_bp\": 124,\n    \"diastolic_bp\": 78,\n    \"heart_rate\": 88,\n    \"hemoglobin\": \"11.2\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_visit_id = b.id;",
+                  "  if (v_visit_id) {",
+                  "    pm.collectionVariables.set('visit_id', v_visit_id);",
+                  "    try { pm.environment.set('visit_id', v_visit_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Visit",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/visits/{{visit_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "visits",
+                "{{visit_id}}",
+                ""
+              ]
+            },
+            "description": "One visit.\n\nPermissions: any hospital staff role; her hospital only.\n\nResponse: Visit: `{id, kind: \"anc\", patient_id, pregnancy_id, visited_at, gestational_age {weeks, days, display}, contact_number, location {id, name}, appointment_id, reading_id, reading (the reading as the readings endpoint shows it; on create also `risk_changed`, `risk_level`, `level_changed`, `final_source`, `safety_net_level`), weight_kg, fundal_height_cm, fetal_heart_rate_bpm, fetal_heart_not_heard, fetal_movements, presentation, oedema, urine_protein, urine_glucose, notes, checklist, flags [{code, detail, source}] (display prompts, never alerts: `fetal_heart_rate_outside_110_160` (FIGO 2015), `proteinuria_with_raised_bp` (dipstick 1+ or more with the visit's BP >= 140/90; WHO 2011 / NICE NG133), `fetal_heart_not_heard`), recorded_by {id, name}, updated_by, created_at, updated_at, editable_until, is_editable}`.\n\nErrors: 403 `feature_disabled`, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Visit",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/visits/{{visit_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "visits",
+                "{{visit_id}}",
+                ""
+              ]
+            },
+            "description": "Correct a visit within 24 hours of recording it (then it is read-only).\n\nPermissions: clinicians.\n\nOptional: `contact_number`, `weight_kg`, `fundal_height_cm`, `fetal_heart_rate_bpm`, `fetal_heart_not_heard`, `fetal_movements`, `presentation`, `oedema`, `urine_protein`, `urine_glucose`, `notes`. Never `vitals` (a wrong reading is corrected by a new reading), `visited_at`, `appointment`, `kind` or `checklist`: 400.\n\nResponse: the visit.\n\nErrors: 400, 403, 403 `feature_disabled`, 404, 409 `visit_locked` (older than 24 hours).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"weight_kg\": \"61.8\",\n  \"notes\": \"Weighed again after removing shoes.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Weight Gain",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/weight-gain/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "weight-gain",
+                ""
+              ]
+            },
+            "description": "Gestational weight gain against IOM 2009 (Table S-1) from the visits' weights and the pregnancy's height and pre-pregnancy weight. Display only: never an alert, never a risk input.\n\nPermissions: any hospital staff role; her hospital only.\n\nResponse: `{pregnancy_id, height_cm, pre_pregnancy_weight_kg, pre_pregnancy_weight_source, bmi, bmi_category (underweight/normal/overweight/obese, WHO cut-offs; null without height+weight), multiple_pregnancy, basis (singleton/twins), recommendation {total_gain_kg {min, max}, weekly_rate_kg {mean, min, max} | null for twins}, first_trimester_gain_kg {min: 0.5, max: 2.0}, missing [fields needed], points [{visit_id, visited_at, gestational_age_weeks, gestational_age_days, weight_kg, gain_kg, expected_min_kg, expected_max_kg, status: below|within|above|unknown}], latest_status, affects_risk_score: false, sources, builder_calls, clinical_review}`. The expected band is a builder's call (straight line to 0.5-2 kg at 13 weeks, then IOM's weekly rate range).\n\nErrors: 403 `feature_disabled`, 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 16 (design C2): the structured antenatal visit and the IOM 2009 weight-gain chart. Feature key `antenatal_visits` (403 `feature_disabled` when switched off; readings stay on). A visit's vitals are saved as one ordinary staff reading through the reading endpoint's own path, scored and alerted exactly like `POST /api/pregnancies/{id}/readings/`. Not reviewed by an obstetrician."
     }
   ],
   "auth": {
@@ -14420,6 +14767,10 @@
     },
     {
       "key": "device_model_validation_id",
+      "value": ""
+    },
+    {
+      "key": "visit_id",
       "value": ""
     }
   ]

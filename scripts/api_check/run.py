@@ -88,6 +88,9 @@ FOLDER_ROLE = {
         "Patient Instructions": "provider",
         # Phase 15: a cuff calibration check is clinical work (admins read only).
         "Device Calibration": "provider",
+        # Phase 16: feature switches are the console's; a visit is clinical work.
+        "Platform Admin — Feature Switches": "platform_admin",
+        "Pregnancy Visits": "provider",
     },
     "mobile": {},
 }

@@ -35,7 +35,7 @@
                 ""
               ]
             },
-            "description": "Sign in with **email + password** and receive both tokens in the body. No auth required.\n\n**Headers:** `X-Client-Type: mobile` (without it the refresh token goes into a browser cookie instead).\n\n**Required:** `email`, `password`.\n**Optional (shown in My Sessions):** `device_name` (≤100 chars, e.g. \"Ayesha's Pixel 7\"), `platform` (`android`/`ios`/`other`), `app_version` (e.g. `1.0.0`).\n\n**Response 200:** `{access, refresh, user}`; no cookie is set. `access` lives 1 hour, `refresh` 30 days.\n\n**Errors:** 400 email or password missing; 401 wrong credentials (same answer for an unknown address); 403 hospital not cleared (`org_status`) or, for a self-registered patient, email not yet confirmed (`requires_email_verification: true`); 429 too many failed attempts.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header.\n\n**Phase 10A:** `user.portal` (platform | hospital | ngo | patient_app) says which frontend to open; NGO admins and coordinators sign in here too (403 with `ngo_status` while their NGO is not verified or is suspended).",
+            "description": "Sign in with **email + password** and receive both tokens in the body. No auth required.\n\n**Headers:** `X-Client-Type: mobile` (without it the refresh token goes into a browser cookie instead).\n\n**Required:** `email`, `password`.\n**Optional (shown in My Sessions):** `device_name` (≤100 chars, e.g. \"Ayesha's Pixel 7\"), `platform` (`android`/`ios`/`other`), `app_version` (e.g. `1.0.0`).\n\n**Response 200:** `{access, refresh, user}`; no cookie is set. `access` lives 1 hour, `refresh` 30 days.\n\n**Errors:** 400 email or password missing; 401 wrong credentials (same answer for an unknown address); 403 hospital not cleared (`org_status`) or, for a self-registered patient, email not yet confirmed (`requires_email_verification: true`); 429 too many failed attempts.\n\n**Rate limits (Phase 1).** Per client IP: login 30/min (`auth_login`); register, OTP verify/resend and forgot/verify/reset password 10/min (`auth_sensitive`). Login also allows at most 5 failed attempts per email address per 15 minutes from any IP, then answers **429** with `retry_after` and a `Retry-After` header.\n\n**Phase 10A:** `user.portal` (platform | hospital | ngo | patient_app) says which frontend to open; NGO admins and coordinators sign in here too (403 with `ngo_status` while their NGO is not verified or is suspended).\n\n**Phase 16:** 403 `role_not_supported` for an account whose role no app is built for (no token is issued). Every sign-in attempt is recorded for the security centre (never the email address: a keyed hash; never the full IP: a /24 or /48 prefix).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"patient@example.test\",\n  \"password\": \"ChangeMe!2026\",\n  \"device_name\": \"Ayesha's Pixel 7\",\n  \"platform\": \"android\",\n  \"app_version\": \"1.0.0\"\n}",
@@ -197,7 +197,7 @@
                 ""
               ]
             },
-            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Patient accounts also get:** `patient_id` and `pregnancy_id` (null until a hospital onboards her / a pregnancy is opened) and `profile_complete` -- false means show the profile form (My Profile). Staff accounts get none of these three keys.\n\n**Phase 4:** the response also carries `language` (`en`/`ur`), changed with Update My Language.\n\n**Phase 10A:** every account also gets `portal` -- which frontend it belongs in: `platform` (the console), `hospital` (the clinical portal), `ngo` (the NGO portal) or `patient_app`. One login screen routes by it. NGO accounts (ngo_admin, ngo_coordinator) also get `ngo_id`, `ngo_name` and `ngo_badge` (\"Verified by MomCare\"); `organization_id` is null for them."
+            "description": "The signed-in user's own identity and role.\n\nCarries `requires_password_reset`. It is `true` for an invited staff member who has not yet chosen a password — send them to the set-password screen rather than the portal.\n\nFor a PATIENT account the response also carries `patient_id` and `pregnancy_id` (her own record and her current active pregnancy; `pregnancy_id` is null when she has none). Her app uses `pregnancy_id` to build `/pregnancies/{id}/current-care-plan/` and her readings URLs. Staff, hospital-admin and platform-admin responses do NOT include these keys, and the login response is unchanged.\n\n**Patient accounts also get:** `patient_id` and `pregnancy_id` (null until a hospital onboards her / a pregnancy is opened) and `profile_complete` -- false means show the profile form (My Profile). Staff accounts get none of these three keys.\n\n**Phase 4:** the response also carries `language` (`en`/`ur`), changed with Update My Language.\n\n**Phase 10A:** every account also gets `portal` -- which frontend it belongs in: `platform` (the console), `hospital` (the clinical portal), `ngo` (the NGO portal) or `patient_app`. One login screen routes by it. NGO accounts (ngo_admin, ngo_coordinator) also get `ngo_id`, `ngo_name` and `ngo_badge` (\"Verified by MomCare\"); `organization_id` is null for them.\n\n**Phase 16:** once she is enrolled the response adds `features` `{key: bool}` -- what her hospital has switched on, as her app sees it (a feature with a global app switch also needs it on in `/api/app/config/`). Hide a switched-off feature's screens; its endpoints answer 403 `feature_disabled`."
           },
           "response": []
         },
@@ -2988,6 +2988,42 @@
       "description": "Booking, moving and cancelling her appointments (MC-029...031). No fees."
     },
     {
+      "name": "My Visits",
+      "item": [
+        {
+          "name": "List My Visits",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-visits/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-visits",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Her antenatal visits at her hospital, newest first (paginated).\n\nPermissions: the patient herself, enrolled (her hospital's pregnancy).\n\nResponse: the pagination envelope of `{id, kind, visited_at, place (the clinic's name), contact_number, weight_kg, blood_pressure {systolic, diastolic} | null}`. Never the clinician's notes, flags, dipstick or fetal findings. (Her next WHO contact arrives with the ANC schedule in Phase 17.)\n\nErrors: 403 `enrolment_required` (before enrolment), 403 `feature_disabled` (her hospital switched visits off)."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 16: her antenatal visits as her app shows them (no clinician notes). Feature key `antenatal_visits`."
+    },
+    {
       "name": "My Instructions",
       "item": [
         {
@@ -3074,7 +3110,7 @@
                 ""
               ]
             },
-            "description": "Permissions: IsAuthenticated + patient (her own record only).\n\nEnrolled: `enrolled: true`, `pregnancy` {id, edd, gestational_age, week, trimester}, `latest_vitals` {reading, status_labels {blood_pressure, heart_rate, temperature, blood_glucose, hemoglobin}} or null, `risk` {level, reason (plain words), assessed_at, contact_care_team, contact_message, notice} or null, `band` {device, open_notices}, `today` {date, medicines [...], appointments_today [...], next_appointment, exercise [...], pending_lab_reviews}, `unread_notifications`, `unread_instructions`, `profile` {complete, missing [{field, label}], message: \"Visit your doctor to complete your profile.\" until the baseline is entered}, `tips` (this week's).\n\nBefore enrolment: `enrolled: false`, `unread_notifications`, `message`. Absent values are null, never a normal-looking default."
+            "description": "Permissions: IsAuthenticated + patient (her own record only).\n\nEnrolled: `enrolled: true`, `pregnancy` {id, edd, gestational_age, week, trimester}, `latest_vitals` {reading, status_labels {blood_pressure, heart_rate, temperature, blood_glucose, hemoglobin}} or null, `risk` {level, reason (plain words), assessed_at, contact_care_team, contact_message, notice} or null, `band` {device, open_notices}, `today` {date, medicines [...], appointments_today [...], next_appointment, exercise [...], pending_lab_reviews}, `unread_notifications`, `unread_instructions`, `profile` {complete, missing [{field, label}], message: \"Visit your doctor to complete your profile.\" until the baseline is entered}, `tips` (this week's).\n\nBefore enrolment: `enrolled: false`, `unread_notifications`, `message`. Absent values are null, never a normal-looking default.\n\n**Phase 16:** once she is enrolled the response adds `features` `{key: bool}` -- what her hospital has switched on, as her app sees it (a feature with a global app switch also needs it on in `/api/app/config/`). Hide a switched-off feature's screens; its endpoints answer 403 `feature_disabled`."
           },
           "response": []
         }
@@ -4201,6 +4237,10 @@
     },
     {
       "key": "device_model_validation_id",
+      "value": ""
+    },
+    {
+      "key": "visit_id",
       "value": ""
     }
   ]

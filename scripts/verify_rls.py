@@ -186,6 +186,9 @@ def main() -> int:
                 with scratch_admin.cursor() as cur:
                     cur.execute(f'GRANT SELECT ON ALL TABLES IN SCHEMA public TO "{ROLE}"')
                     cur.execute(f'GRANT INSERT ON organization_auditlog TO "{ROLE}"')
+                    # Phase 16: UPDATE granted so the append-only check below meets
+                    # the trigger itself, not a missing privilege.
+                    cur.execute(f'GRANT UPDATE ON users_authevent TO "{ROLE}"')
 
                 # Two tenants, one patient each - the minimum needed to tell
                 # isolation from coincidence. Built through Django's own ORM,
@@ -587,6 +590,24 @@ def main() -> int:
                         photo=meal_photo,
                         logged_by=clinician,
                     )
+                    # Phase 16: one antenatal visit, one feature switch and one
+                    # AI usage row per hospital.
+                    from momcare_platform.core.ai.models import AIUsageEvent  # noqa: PLC0415
+                    from momcare_platform.core.organization.models import ModuleRegistry  # noqa: PLC0415
+                    from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit  # noqa: PLC0415
+
+                    ClinicalVisit.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        location=location,
+                        visited_at=now,
+                        recorded_by=clinician,
+                    )
+                    ModuleRegistry.objects.create(
+                        organization_id=org_id, module_key="nutrition", display_name="Daily food log", is_active=False
+                    )
+                    AIUsageEvent.objects.create(organization_id=org_id, feature="summary", model="verify", ok=True)
                 # Phase 9: one review decision per hospital (tenant table), and
                 # the platform-only tables: an audit row naming hospital A, a
                 # TOTP device and a recovery code. No hospital session may see
@@ -605,6 +626,13 @@ def main() -> int:
                 totp_owner = User.objects.create_user(email="totp@rls-verify.test", password=PASSWORD)
                 TOTPDevice.objects.create(user=totp_owner, secret="JBSWY3DPEHPK3PXP")
                 MFARecoveryCode.objects.create(user=totp_owner, code_hash="0" * 64)
+                # Phase 16: a sign-in event of hospital A's account (platform-only
+                # table) and a platform-side AI call (no hospital).
+                from momcare_platform.core.ai.models import AIUsageEvent  # noqa: PLC0415
+                from momcare_platform.core.users.models import AuthEvent  # noqa: PLC0415
+
+                AuthEvent.objects.create(kind="login_succeeded", user_id=our_user_id, role="nurse", portal="hospital")
+                AIUsageEvent.objects.create(organization=None, feature="template_enhance", model="verify", ok=True)
 
                 # Phase 10A: two NGOs, each with one row in every NGO table and
                 # one NGO-owned band; NGO A's band is lent to hospital A.
@@ -889,6 +917,11 @@ def main() -> int:
                         # Phase 14: her food log and meal photos.
                         "nutrition_mealentry",
                         "nutrition_mealphoto",
+                        # Phase 16: antenatal visits, feature switches, AI usage
+                        # (its platform-side NULL-hospital row is in neither count).
+                        "visits_clinicalvisit",
+                        "organization_moduleregistry",
+                        "ai_aiusageevent",
                         # Phase 9: the hospital review history.
                         "organization_organizationdecision",
                         "care_plans_careplan",
@@ -1006,7 +1039,7 @@ def main() -> int:
                         "notifications_notificationpreference has no RLS by design (one person's own choices)",
                         cur.fetchone()[0] is False,
                     )
-                    for table in ("organization_notification", "patients_emergencycontact"):
+                    for table in ("organization_notification", "patients_emergencycontact", "ai_aiusageevent"):
                         cur.execute("BEGIN")
                         cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(ours)])
                         cur.execute("SELECT count(*) FROM " + table + " WHERE organization_id IS NULL")
@@ -1030,6 +1063,8 @@ def main() -> int:
                         "platform_admin_platformauditlog",
                         "users_totpdevice",
                         "users_mfarecoverycode",
+                        # Phase 16: sign-in events.
+                        "users_authevent",
                     ):
                         cur.execute("BEGIN")
                         cur.execute("SELECT count(*) FROM " + table)
@@ -1047,6 +1082,17 @@ def main() -> int:
                             f"{table}: platform-only -- unscoped 0, hospital A 0, bypass sees its rows",
                             unscoped == 0 and scoped == 0 and bypassed >= 1,
                         )
+                    # Phase 16: sign-in events are append-only too (UPDATE refused;
+                    # DELETE stays open for the 90-day prune).
+                    refused = False
+                    try:
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                        cur.execute("UPDATE users_authevent SET reason = 'rewritten'")
+                    except psycopg.errors.InsufficientPrivilege:
+                        refused = True
+                    conn.rollback()
+                    check("users_authevent: append-only, an UPDATE is refused even through the bypass", refused)
                     for table in ("platform_admin_platformauditlog", "organization_organizationdecision"):
                         refused = False
                         try:

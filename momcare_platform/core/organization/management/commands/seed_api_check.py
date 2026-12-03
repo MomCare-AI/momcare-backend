@@ -218,6 +218,7 @@ class Command(BaseCommand):
         phase13 = self._seed_phase13(org)
         phase14 = self._seed_phase14(pregnancy, patient_user)
         phase15 = self._seed_phase15(org)
+        phase16 = self._seed_phase16(pregnancy, staff[settings.ROLE_PROVIDER].user)
 
         return {
             "password": PASSWORD,
@@ -256,6 +257,7 @@ class Command(BaseCommand):
                 **phase13,
                 **phase14,
                 **phase15,
+                **phase16,
             },
         }
 
@@ -877,3 +879,54 @@ class Command(BaseCommand):
             "calibration_model_id": str(model.pk),
             "calibration_measured_at": (start + timedelta(seconds=90)).isoformat(),
         }
+
+    def _seed_phase16(self, pregnancy, provider_user) -> dict:
+        """Phase 16: the main mother's height and pre-pregnancy weight (the
+        weight-gain chart), one antenatal visit with a blood pressure on her
+        pregnancy (one staff reading through the reading path), and one feature
+        switched off at a second hospital (the Phase 9 "staying" hospital, which
+        no login of the run belongs to). Module code through importlib."""
+        import importlib  # noqa: PLC0415
+        from decimal import Decimal  # noqa: PLC0415
+
+        from momcare_platform.core.organization.models import ModuleRegistry  # noqa: PLC0415
+
+        visits = importlib.import_module("momcare_platform.modules.pregnancy.visits.services")
+        ClinicalVisit = apps.get_model("visits", "ClinicalVisit")
+
+        if pregnancy.height_cm is None:
+            pregnancy.height_cm = Decimal("158.0")
+            pregnancy.pre_pregnancy_weight_kg = Decimal("54.0")
+            pregnancy.pre_pregnancy_weight_source = "self_reported"
+            pregnancy.save(update_fields=["height_cm", "pre_pregnancy_weight_kg", "pre_pregnancy_weight_source"])
+        visit = ClinicalVisit.objects.filter(pregnancy=pregnancy).order_by("visited_at").first()
+        if visit is None:
+            visit, _risk = visits.record_visit(
+                pregnancy,
+                {
+                    "visited_at": timezone.now() - timedelta(minutes=2),
+                    "weight_kg": Decimal("59.5"),
+                    "fundal_height_cm": Decimal("23"),
+                    "fetal_heart_rate_bpm": 144,
+                    "fetal_movements": "felt",
+                    "oedema": "none",
+                    "urine_protein": "negative",
+                    "urine_glucose": "negative",
+                    "notes": "API check seed visit.",
+                },
+                vitals={"systolic_bp": Decimal("122"), "diastolic_bp": Decimal("78"), "heart_rate": Decimal("86")},
+                by=provider_user,
+            )
+        staying = Organization.objects.filter(owner__email=f"staying@{DOMAIN}").first()
+        if staying is not None:
+            ModuleRegistry.objects.update_or_create(
+                organization=staying,
+                module_key="appointments",
+                defaults={
+                    "display_name": "Appointments",
+                    "is_active": False,
+                    "reason": "API check seed: appointments run on paper here.",
+                    "changed_at": timezone.now(),
+                },
+            )
+        return {"visit_id": str(visit.pk), "feature_hospital_id": str(staying.pk) if staying else ""}
