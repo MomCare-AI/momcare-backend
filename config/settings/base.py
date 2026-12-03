@@ -158,6 +158,10 @@ LOCAL_APPS = [
     # Phase 16: the structured antenatal visit and IOM weight gain. A visit's
     # vitals become an ordinary staff reading (one reading path).
     "momcare_platform.modules.pregnancy.visits",
+    # Phase 17: clinical reminders (GDM screen, aspirin review, Td, IFA) and the
+    # clinician's task inbox with SBAR shift handovers.
+    "momcare_platform.modules.pregnancy.reminders",
+    "momcare_platform.modules.pregnancy.clinical_tasks",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 

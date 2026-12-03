@@ -52,6 +52,8 @@ from momcare_platform.modules.pregnancy.care_plans.models import CarePlan
 from momcare_platform.modules.pregnancy.labs.models import LabResult
 from momcare_platform.modules.pregnancy.nutrition.models import NUTRIENT_FIELDS, MealEntry
 from momcare_platform.modules.pregnancy.privacy.models import PatientDataExport
+from momcare_platform.modules.pregnancy.visits import schedule as anc_schedule_rules
+from momcare_platform.modules.pregnancy.visits import services as visit_services
 from momcare_platform.modules.pregnancy.visits.api.serializers import my_visit_payload
 from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit
 from momcare_platform.modules.pregnancy.vitals.api.serializers import plain_reason
@@ -294,6 +296,21 @@ def build_sections(user) -> list[tuple[str, object]]:
     visits = [
         my_visit_payload(v, reading=visit_readings.get(v.reading_id) if v.reading_id else None) for v in visit_rows
     ]
+    # Phase 17: her WHO check-up plan per pregnancy, as her app shows it.
+    anc_schedule = [
+        {
+            "pregnancy_id": pregnancy.pk,
+            "contacts": [
+                anc_schedule_rules.her_contact(row)
+                for row in visit_services.contact_rows(
+                    pregnancy,
+                    [v for v in visit_rows if v.pregnancy_id == pregnancy.pk and v.kind == ClinicalVisit.KIND_ANC],
+                    today=today,
+                )
+            ],
+        }
+        for pregnancy in pregnancies
+    ]
     readings = (
         VitalReading.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("recorded_at").values(*READING_FIELDS)
     )
@@ -319,6 +336,7 @@ def build_sections(user) -> list[tuple[str, object]]:
         ("documents", documents),
         ("food_log", food_log),
         ("antenatal_visits", visits),
+        ("anc_schedule", anc_schedule),
         ("readings", readings.iterator(chunk_size=2000)),
     ]
 

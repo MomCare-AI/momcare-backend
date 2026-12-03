@@ -263,6 +263,17 @@ from momcare_platform.modules.pregnancy.care_plans.api.views import (
     ReopenView,
     ReviewView,
 )
+from momcare_platform.modules.pregnancy.clinical_tasks.api.views import (
+    HandoverAcknowledgeView,
+    HandoverDetailView,
+    HandoverListCreateView,
+    HandoverPrefillView,
+    HandoverSubmitView,
+    TaskCancelView,
+    TaskCompleteView,
+    TaskDetailView,
+    TaskListCreateView,
+)
 from momcare_platform.modules.pregnancy.emergencies.api.views import (
     AmbulanceDeactivateView,
     AmbulanceDetailView,
@@ -347,6 +358,11 @@ from momcare_platform.modules.pregnancy.privacy.api.views import (
     MyAccountClosureView,
     MyDataExportView,
 )
+from momcare_platform.modules.pregnancy.reminders.api.views import (
+    PregnancyReminderListView,
+    ReminderActionView,
+    ReminderTaskView,
+)
 from momcare_platform.modules.pregnancy.reports.api.views import (
     AncIndicatorsView,
     ExecutiveReportView,
@@ -375,6 +391,8 @@ from momcare_platform.modules.pregnancy.transfers.api.views import (
     TransferredPatientReadingsView,
 )
 from momcare_platform.modules.pregnancy.visits.api.views import (
+    AncScheduleView,
+    MyAncScheduleView,
     MyVisitListView,
     PregnancyVisitListCreateView,
     VisitDetailView,
@@ -1807,10 +1825,51 @@ phase_16_urlpatterns = [
     re_path(r"^my-visits/?$", MyVisitListView.as_view(), name="my-visits"),
 ]
 
+# Phase 17: the WHO contact schedule (staff + hers), clinical reminders, the
+# task inbox and shift handovers, and the alert response-time report.
+_REMINDER_CODE = r"(?P<code>[a-z_]{1,30})"
+phase_17_urlpatterns = [
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/anc-schedule/?$",
+        AncScheduleView.as_view(),
+        name="pregnancy-anc-schedule",
+    ),
+    re_path(r"^my-anc-schedule/?$", MyAncScheduleView.as_view(), name="my-anc-schedule"),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/reminders/?$",
+        PregnancyReminderListView.as_view(),
+        name="pregnancy-reminders",
+    ),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/reminders/{_REMINDER_CODE}/actions/?$",
+        ReminderActionView.as_view(),
+        name="pregnancy-reminder-actions",
+    ),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/reminders/{_REMINDER_CODE}/task/?$",
+        ReminderTaskView.as_view(),
+        name="pregnancy-reminder-task",
+    ),
+    re_path(r"^tasks/?$", TaskListCreateView.as_view(), name="tasks"),
+    re_path(rf"^tasks/(?P<task_id>{_ID})/?$", TaskDetailView.as_view(), name="task-detail"),
+    re_path(rf"^tasks/(?P<task_id>{_ID})/complete/?$", TaskCompleteView.as_view(), name="task-complete"),
+    re_path(rf"^tasks/(?P<task_id>{_ID})/cancel/?$", TaskCancelView.as_view(), name="task-cancel"),
+    re_path(r"^handovers/prefill/?$", HandoverPrefillView.as_view(), name="handover-prefill"),
+    re_path(r"^handovers/?$", HandoverListCreateView.as_view(), name="handovers"),
+    re_path(rf"^handovers/(?P<handover_id>{_ID})/?$", HandoverDetailView.as_view(), name="handover-detail"),
+    re_path(rf"^handovers/(?P<handover_id>{_ID})/submit/?$", HandoverSubmitView.as_view(), name="handover-submit"),
+    re_path(
+        rf"^handovers/(?P<handover_id>{_ID})/acknowledge/?$",
+        HandoverAcknowledgeView.as_view(),
+        name="handover-acknowledge",
+    ),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
     + phase_16_urlpatterns
+    + phase_17_urlpatterns
     + core_urlpatterns
     + document_urlpatterns
     + clinical_workflow_urlpatterns

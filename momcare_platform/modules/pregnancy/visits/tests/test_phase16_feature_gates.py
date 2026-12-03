@@ -45,6 +45,13 @@ GATED = [
     ("antenatal_visits", "provider_auth", "/api/pregnancies/{pregnancy}/visits/"),
     ("antenatal_visits", "nurse_auth", "/api/pregnancies/{pregnancy}/weight-gain/"),
     ("antenatal_visits", "mother_auth", "/api/my-visits/"),
+    # Phase 17: the WHO schedule rides on antenatal_visits; reminders and
+    # tasks/handovers have their own keys.
+    ("antenatal_visits", "nurse_auth", "/api/pregnancies/{pregnancy}/anc-schedule/"),
+    ("antenatal_visits", "mother_auth", "/api/my-anc-schedule/"),
+    ("clinical_reminders", "provider_auth", "/api/pregnancies/{pregnancy}/reminders/"),
+    ("clinical_tasks", "nurse_auth", "/api/tasks/"),
+    ("clinical_tasks", "provider_auth", "/api/handovers/"),
 ]
 
 

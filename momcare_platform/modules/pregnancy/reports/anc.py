@@ -38,6 +38,20 @@ of the day the pregnancy was opened here and the day of its first
 staff-entered (``manual``) reading -- the first-visit labs of onboarding are
 one (D20). Band windows and home lab uploads are not contacts.
 
+Phase 17 (design C1): three more indicators are computed from the structured
+antenatal visit (Phase 16, ``ClinicalVisit``), each with its own denominator:
+
+- **four or more / eight or more contacts** (WHO-ANC16 recommendation E.7; the
+  WHO 4+ coverage indicator and the 2016 eight-contact model): pregnancies
+  here that were **delivered in the period**, by the number of distinct days
+  with an antenatal visit recorded here up to the delivery. Visits recorded
+  before Phase 16, at other facilities or before she joined are not counted, so
+  both are undercounts (said in the notes) -- still facility-based proportions,
+  never population coverage (which stays not computable);
+- **blood pressure at every contact** (LATTOF-2020, Table 3): pregnancies with
+  at least one visit in the period, over which every visit in the period had a
+  blood pressure on the reading it recorded.
+
 Not reviewed by an obstetrician.
 """
 
@@ -66,12 +80,16 @@ from django.utils import timezone
 
 from momcare_model.safety_net import HB_SEVERE, HB_T1_T3_NORMAL_MIN, HB_T2_NORMAL_MIN, T2_FIRST_WEEK, T3_FIRST_WEEK
 from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS
+from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.reports.aggregates import DaysBetween, percent
 from momcare_platform.modules.pregnancy.reports.executive import pregnancies
 from momcare_platform.modules.pregnancy.reports.scope import Period, ReportScope
+from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit
 from momcare_platform.modules.pregnancy.vitals.models import VitalReading
 
 FIRST_CONTACT_MAX_WEEKS = 12  # WHO-ANC16 / WHO-SMART-ANC ANC.IND.01: 12 weeks or less
+FOUR_CONTACTS = 4  # the WHO 4+ ANC indicator (LATTOF-2020)
+EIGHT_CONTACTS = 8  # WHO-ANC16 recommendation E.7: a minimum of eight contacts
 
 SOURCES = {
     "WHO-ANC16": "WHO recommendations on antenatal care for a positive pregnancy experience. Geneva: WHO, 2016. "
@@ -86,21 +104,12 @@ SOURCES = {
 
 NOT_COMPUTABLE = [
     {
-        "code": "anc_8_contacts",
-        "name": "At least eight ANC contacts",
-        "sources": ["WHO-ANC16", "LATTOF-2020"],
-        "reason": "A WHO contact is a visit with a health worker delivering the package of care. We record "
-        "readings (a band sends one every five minutes; none is a contact) and appointments since Phase 8, "
-        "but contacts before a mother joined the platform, or at other facilities, are not recorded, and a "
-        "completed appointment is not checked to be an ANC contact. Any count would be an undercount "
-        "presented as a rate.",
-    },
-    {
         "code": "anc_4_contacts_coverage",
         "name": "ANC coverage, at least four visits",
         "sources": ["LATTOF-2020"],
         "reason": "A population coverage indicator: its denominator is live births / pregnant women in the "
-        "area, which the platform does not hold; contacts are also incomplete (as above).",
+        "area, which the platform does not hold. The facility-based proportion is computed instead "
+        "(anc_4_contacts).",
     },
     {
         "code": "ultrasound_before_24_weeks",
@@ -120,20 +129,23 @@ NOT_COMPUTABLE = [
         "name": "Iron and folic acid supplements for 90+ days",
         "sources": ["WHO-SMART-ANC", "WHO-ANC16"],
         "reason": "Medicines are free text on the care plan; a supplement is not identified as iron/folic acid, "
-        "and doses are confirmed only since Phase 8.",
+        "and doses are confirmed only since Phase 8. The IFA counselling reminder (Phase 17) records a "
+        "conversation, not 90 days of tablets.",
     },
     {
         "code": "tetanus_vaccination",
         "name": "Tetanus toxoid vaccination",
         "sources": ["WHO-ANC16"],
-        "reason": "Vaccinations are not recorded.",
+        "reason": "Tetanus doses are recorded as clinical reminder actions only since Phase 17, and a dose given "
+        "elsewhere may not be entered; a rate before a full cohort has passed through would be an undercount.",
     },
     {
         "code": "gdm_screening",
         "name": "Screening for gestational diabetes",
         "sources": ["WHO-ANC16"],
         "reason": "Glucose readings are recorded, but an oral glucose tolerance test is not distinguished from "
-        "a fasting or random value.",
+        "a fasting or random value; the 24-28-week screen is recorded as a clinical reminder action only since "
+        "Phase 17, so a rate would be an undercount until a full cohort has passed through.",
     },
     {
         "code": "experience_of_care",
@@ -178,6 +190,56 @@ def _indicator(code, name, definition, numerator, denominator, sources, *, exclu
         "sources": sources,
         "notes": notes,
     }
+
+
+def _contact_counts(scope: ReportScope, period: Period) -> dict:
+    """4+ / 8+ contacts among pregnancies delivered in the period, and BP at
+    every contact among pregnancies seen in the period: three queries."""
+    visit_days = (
+        ClinicalVisit.objects.filter(
+            pregnancy=OuterRef("pk"),
+            kind=ClinicalVisit.KIND_ANC,
+            visited_at__date__lte=OuterRef("outcome_date"),
+        )
+        .annotate(day=TruncDate("visited_at", tzinfo=period.tz))
+        .order_by()
+        .values("pregnancy")
+        .annotate(n=Count("day", distinct=True))
+        .values("n")
+    )
+    delivered = (
+        pregnancies(scope)
+        .filter(
+            status=Pregnancy.STATUS_DELIVERED,
+            outcome_date__gte=period.start,
+            outcome_date__lte=period.end,
+        )
+        .annotate(contacts=Subquery(visit_days, output_field=IntegerField()))
+        .aggregate(
+            delivered=Count("pk"),
+            four=Count("pk", filter=Q(contacts__gte=FOUR_CONTACTS)),
+            eight=Count("pk", filter=Q(contacts__gte=EIGHT_CONTACTS)),
+        )
+    )
+    with_bp = VitalReading.objects.filter(
+        pk=OuterRef("reading_id"), systolic_bp__isnull=False, diastolic_bp__isnull=False
+    )
+    in_period = {"visited_at__gte": period.since, "visited_at__lt": period.until, "kind": ClinicalVisit.KIND_ANC}
+    seen = ClinicalVisit.objects.filter(pregnancy=OuterRef("pk"), **in_period)
+    without_bp = seen.filter(~Exists(with_bp))
+    bp_pregnancies = (
+        pregnancies(scope)
+        .annotate(_seen=Exists(seen), _missing_bp=Exists(without_bp))
+        .aggregate(
+            seen=Count("pk", filter=Q(_seen=True)),
+            every=Count("pk", filter=Q(_seen=True, _missing_bp=False)),
+        )
+    )
+    contacts = scope.narrow(
+        ClinicalVisit.objects.filter(pregnancy__patient__location__organization_id=scope.organization_id, **in_period),
+        "pregnancy__patient__location_id",
+    ).aggregate(contacts=Count("pk"), with_bp=Count("pk", filter=Exists(with_bp)))
+    return delivered | bp_pregnancies | contacts
 
 
 def build_anc_indicators(scope: ReportScope, period: Period) -> dict:
@@ -296,6 +358,46 @@ def build_anc_indicators(scope: ReportScope, period: Period) -> dict:
             "smoking adjustment.",
         )
         | {"severe": counts["severe"]},
+    ]
+    visits = _contact_counts(scope, period)
+    undercount = (
+        "Counts structured antenatal visits recorded here (since Phase 16), one per day: visits before that, "
+        "at other facilities or before she joined are not counted, so this is an undercount."
+    )
+    computable += [
+        _indicator(
+            "anc_4_contacts",
+            "At least four ANC contacts (facility-based)",
+            "Pregnancies here delivered in the period with antenatal visits recorded on four or more different "
+            "days up to the delivery, over pregnancies here delivered in the period.",
+            visits["four"],
+            visits["delivered"],
+            ["WHO-ANC16", "LATTOF-2020"],
+            notes=undercount + " Not population coverage (see anc_4_contacts_coverage).",
+        ),
+        _indicator(
+            "anc_8_contacts",
+            "At least eight ANC contacts (facility-based)",
+            "Pregnancies here delivered in the period with antenatal visits recorded on eight or more different "
+            "days up to the delivery, over pregnancies here delivered in the period.",
+            visits["eight"],
+            visits["delivered"],
+            ["WHO-ANC16", "LATTOF-2020"],
+            notes=undercount + " WHO 2016 recommends a minimum of eight contacts (recommendation E.7).",
+        ),
+        _indicator(
+            "bp_every_contact",
+            "Blood pressure measured at every ANC contact",
+            "Pregnancies with at least one antenatal visit in the period whose every visit in the period recorded "
+            "a blood pressure (systolic and diastolic on the visit's reading), over pregnancies with a visit in "
+            "the period.",
+            visits["every"],
+            visits["seen"],
+            ["LATTOF-2020"],
+            notes="A visit counts as a contact; readings taken outside a visit (band, staff readings) do not. "
+            f"Visits in the period: {visits['contacts']}, with a blood pressure: {visits['with_bp']}.",
+        )
+        | {"contacts": visits["contacts"], "contacts_with_bp": visits["with_bp"]},
     ]
     return {
         "period": {"from": period.start, "to": period.end, "timezone": str(period.tz)},

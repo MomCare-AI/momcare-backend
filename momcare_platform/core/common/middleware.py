@@ -78,6 +78,14 @@ _PHI_PREFIXES = (
     "/api/my-account",
     "/api/account-closures",
     "/api/platform-admin/account-closures",
+    # Phase 16 (added in Phase 17: the visit detail route sits outside
+    # /api/pregnancies) and Phase 17: her visits and schedule, tasks and
+    # handovers name patients and carry clinical facts.
+    "/api/visits",
+    "/api/my-visits",
+    "/api/my-anc-schedule",
+    "/api/tasks",
+    "/api/handovers",
 )
 
 API_V1_PREFIX = "/api/v1/"

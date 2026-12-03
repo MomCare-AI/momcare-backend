@@ -77,6 +77,10 @@ _DENORMALISED: tuple[tuple[str, str, str], ...] = (
     ("nutrition", "MealPhoto", "patient"),
     # Phase 16: her antenatal visits are her clinical record (design 4.2).
     ("visits", "ClinicalVisit", "pregnancy"),
+    # Phase 17: what clinicians recorded on her reminders (GDM screen, Td
+    # doses, ...) is her record too. Append-only in the database except for
+    # exactly this column (reminders.0002).
+    ("reminders", "ClinicalReminderAction", "pregnancy"),
 )
 # Rows reached through another moved row rather than the patient.
 _DENORMALISED_VIA: tuple[tuple[str, str, str, str, str], ...] = (
@@ -119,6 +123,11 @@ KEPT_WITH_SENDER = {
     # Phase 13: her own file request, read only by her (by account, under the
     # bypass); its file has no hospital at all.
     ("privacy", "PatientDataExport"): "her own data-export request; read by her account, not by a hospital",
+    # Phase 17 (design 4.2): staff work at the sender's sites. Her open tasks
+    # there are cancelled by the acceptance; a handover is the sender's shift
+    # record. Both carry her name as copied when written.
+    ("clinical_tasks", "ClinicalTask"): "the sender's staff work; her open tasks are cancelled",
+    ("clinical_tasks", "HandoverItem"): "the sender's shift record",
 }
 
 
@@ -554,6 +563,20 @@ def accept_transfer(transfer_id, *, by, location_id=None, mrn: str | None = None
             data={"count": cancelled},
         )
 
+        # 2b. Her open tasks at the sender (Phase 17): its staff's work, not hers.
+        from momcare_platform.modules.pregnancy.clinical_tasks.services import (  # noqa: PLC0415
+            cancel_open_tasks_for_transfer,
+        )
+
+        cancelled_tasks = cancel_open_tasks_for_transfer(patient, sender_id=sender_id, receiver_name=receiver.name)
+        _event(
+            transfer,
+            PatientTransferEvent.KIND_TASKS_CANCELLED,
+            side=side_s,
+            detail=f"{cancelled_tasks} open task(s) about her at {transfer.from_organization_name} cancelled.",
+            data={"count": cancelled_tasks},
+        )
+
         # 3. The sender's band goes back to its shelf.
         returned = _devices(patient, pregnancy_ids, sender_id, receiver.id, actor=by)
         _event(
@@ -655,6 +678,7 @@ def accept_transfer(transfer_id, *, by, location_id=None, mrn: str | None = None
         transfer.summary = {
             "rows_moved": moved,
             "appointments_cancelled": cancelled,
+            "tasks_cancelled": cancelled_tasks,
             "bands_returned": returned,
             "alerts_rerouted": rerouted,
             "snapshot_id": str(snapshot.id),

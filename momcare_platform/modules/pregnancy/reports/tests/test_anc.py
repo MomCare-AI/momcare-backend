@@ -12,6 +12,7 @@ from django.utils import timezone
 from momcare_platform.core.media.tests.fixtures import enrolled_mother
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.reports.tests.conftest import NORMAL, get, reading
+from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit
 
 pytestmark = pytest.mark.django_db
 URL = "/api/reports/anc-indicators/"
@@ -97,8 +98,60 @@ def test_bp_needs_a_reading_in_the_third_trimester(client, cohort):
 def test_not_computable_are_listed_with_reasons(client, cohort):
     body = get(client, URL, cohort.admin_auth).json()
     codes = {item["code"]: item for item in body["not_computable"]}
-    assert "anc_8_contacts" in codes
+    # Phase 17: eight contacts became a (facility-based) computed indicator;
+    # population coverage stays not computable.
+    assert "anc_8_contacts" not in codes and "anc_4_contacts_coverage" in codes
     assert all(item["reason"] and item["computable"] is False for item in codes.values())
+
+
+def _visit(pregnancy, *, days_ago: int, bp: bool):
+    patient = pregnancy.patient
+    reading_obj = None
+    if bp:
+        reading_obj = reading(
+            pregnancy, when=timezone.now() - timedelta(days=days_ago), systolic_bp=118, diastolic_bp=76
+        )
+    return ClinicalVisit.objects.create(
+        organization_id=patient.organization_id,
+        patient=patient,
+        pregnancy=pregnancy,
+        location_id=patient.location_id,
+        visited_at=timezone.now() - timedelta(days=days_ago),
+        reading=reading_obj,
+        recorded_by=patient.user,
+    )
+
+
+def test_contact_indicators_count_structured_visits(client, cohort):
+    """first: delivered in the period, visits on three different days before it
+    (two on one day count once) and one after it (not a contact of this
+    pregnancy's care). second: delivered, eight days of visits. third: still
+    pregnant (not in the 4+/8+ denominator)."""
+    first = cohort.first.current_pregnancy
+    second = cohort.second.current_pregnancy
+    for days_ago in (60, 30, 30, 10):
+        _visit(first, days_ago=days_ago, bp=days_ago != 30)
+    for days_ago in (90, 80, 70, 60, 50, 40, 30, 20):
+        _visit(second, days_ago=days_ago, bp=True)
+    _visit(cohort.third.current_pregnancy, days_ago=5, bp=True)
+    # A visit after her delivery date does not count towards her contacts.
+    _visit(first, days_ago=1, bp=True)
+    Pregnancy.objects.filter(pk__in=[first.pk, second.pk]).update(
+        status=Pregnancy.STATUS_DELIVERED, outcome_date=timezone.localdate() - timedelta(days=3)
+    )
+    items = by_code(get(client, URL, cohort.admin_auth).json())
+    four, eight = items["anc_4_contacts"], items["anc_8_contacts"]
+    assert (four["numerator"], four["denominator"]) == (1, 2)
+    assert (eight["numerator"], eight["denominator"]) == (1, 2)
+    assert "undercount" in four["notes"]
+    bp = items["bp_every_contact"]
+    # Seen in the period: first (two visits on day 30 without a BP), second and third.
+    assert (bp["numerator"], bp["denominator"]) == (2, 3)
+    assert bp["contacts"] == 14 and bp["contacts_with_bp"] == 12
+    # The location manager's branch: only third.
+    north = by_code(get(client, URL, cohort.manager_auth).json())
+    assert (north["bp_every_contact"]["numerator"], north["anc_4_contacts"]["denominator"]) == (1, 0)
+    assert north["anc_4_contacts"]["percent"] is None  # no denominator, no rate
 
 
 def test_location_manager_sees_her_branch_only(client, cohort):

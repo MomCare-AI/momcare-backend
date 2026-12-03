@@ -78,6 +78,12 @@ def test_shape_with_an_empty_roster(client, make_hospital, auth):
             "reading_reminder": 0,
             "medication_missed": 0,
             "appointment_no_show": 0,
+            # Phase 17: the WHO contact schedule and the clinical reminders.
+            "anc_contact_overdue": 0,
+            "gdm_screen_due": 0,
+            "aspirin_review_due": 0,
+            "td_due": 0,
+            "ifa_review_due": 0,
         },
     }
 

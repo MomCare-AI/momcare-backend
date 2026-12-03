@@ -111,8 +111,9 @@ class ClinicalVisit(UUIDPrimaryKeyModel, TimeStampedModel):
     oedema = models.CharField(max_length=20, choices=OEDEMA_CHOICES, blank=True)
     urine_protein = models.CharField(max_length=10, choices=DIPSTICK_CHOICES, default=DIPSTICK_NOT_TESTED)
     urine_glucose = models.CharField(max_length=10, choices=DIPSTICK_CHOICES, default=DIPSTICK_NOT_TESTED)
-    # Keyed by the WHO ANC contact checklist codes (Phase 17, C1). Empty until
-    # that table exists: the API refuses entries it cannot check.
+    # Keyed by the WHO ANC contact checklist codes (Phase 17, C1:
+    # ``schedule.CHECKLIST``), each answered done / not_done / declined /
+    # not_applicable; the API refuses any other key or answer.
     checklist = models.JSONField(default=dict, blank=True)
     notes = models.TextField(blank=True)
 

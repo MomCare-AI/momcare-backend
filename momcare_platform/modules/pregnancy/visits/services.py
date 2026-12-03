@@ -1,15 +1,20 @@
-"""Recording and correcting an antenatal visit (Phase 16, design C2)."""
+"""Recording and correcting an antenatal visit (Phase 16, design C2), and the
+WHO contact schedule built from the visits (Phase 17, design C1)."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.db import transaction
+from django.db.models import DateField, Exists, ExpressionWrapper, F, OuterRef, Q, Subquery
+from django.db.models.functions import Least, TruncDate
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS, calculate_gestational_age
+from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.appointments import services as appointment_services
 from momcare_platform.modules.pregnancy.appointments.models import Appointment
+from momcare_platform.modules.pregnancy.visits import schedule
 from momcare_platform.modules.pregnancy.visits.contacts import default_contact_number
 from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit
 from momcare_platform.modules.pregnancy.vitals.models import VitalReading
@@ -29,6 +34,8 @@ EDITABLE_FIELDS = (
     "oedema",
     "urine_protein",
     "urine_glucose",
+    # Phase 17: the WHO contact checklist (codes in schedule.CHECKLIST).
+    "checklist",
     "notes",
 )
 
@@ -125,3 +132,109 @@ def update_visit(visit: ClinicalVisit, changes: dict, *, by) -> ClinicalVisit:
             locked.updated_by = by
             locked.save(update_fields=[*fields, "updated_by", "updated_at"])
     return locked
+
+
+# ── The WHO contact schedule (Phase 17, design C1) ───────────────────────────
+
+
+def booked_on(pregnancy, visits) -> date:
+    """Her first contact at this hospital: the earlier of the day the
+    pregnancy was opened here (onboarding takes the first-visit labs, D20) and
+    her earliest visit."""
+    opened = timezone.localtime(pregnancy.created_at).date()
+    days = [opened, *(visit_day(v.visited_at) for v in visits)]
+    return min(days)
+
+
+def visit_facts(visits, readings_by_id: dict | None = None) -> list[schedule.VisitFact]:
+    readings_by_id = readings_by_id or {}
+    facts = []
+    for visit in visits:
+        reading = readings_by_id.get(visit.reading_id)
+        facts.append(
+            schedule.VisitFact(
+                id=str(visit.pk),
+                contact_number=visit.contact_number,
+                visited_on=visit_day(visit.visited_at),
+                checklist=visit.checklist or {},
+                blood_pressure=bool(
+                    reading is not None and reading.systolic_bp is not None and reading.diastolic_bp is not None
+                ),
+                weight=visit.weight_kg is not None,
+            )
+        )
+    return facts
+
+
+def anc_visits(pregnancy):
+    """Her antenatal visits on this pregnancy, oldest first (one query)."""
+    return list(
+        ClinicalVisit.objects.filter(pregnancy=pregnancy, kind=ClinicalVisit.KIND_ANC)
+        .only("id", "contact_number", "visited_at", "checklist", "reading_id", "weight_kg", "pregnancy_id")
+        .order_by("visited_at", "id")
+    )
+
+
+def contact_rows(pregnancy, visits, *, today: date, readings_by_id: dict | None = None) -> list[dict]:
+    return schedule.contact_statuses(
+        edd=pregnancy.edd,
+        today=today,
+        visits=visit_facts(visits, readings_by_id),
+        booked_on=booked_on(pregnancy, visits),
+        ended_on=pregnancy.outcome_date,
+        is_active=pregnancy.is_active,
+    )
+
+
+def _closes_on(window: schedule.Window):
+    """The day a contact's due window closes, as SQL over the pregnancy's EDD."""
+    return ExpressionWrapper(
+        F("edd") - timedelta(days=PREGNANCY_LENGTH_DAYS - window.due_until), output_field=DateField()
+    )
+
+
+def pregnancies_with_overdue_contact(pregnancies, *, today: date):
+    """``schedule.contact_statuses`` gives ``overdue`` for some contact, written
+    as SQL so the care activity and its dashboard count stay one query each (a
+    test checks the two agree on every boundary). Active pregnancies with an
+    EDD only.
+
+    Per contact with a non-empty overdue window ``[lo, hi)`` (GA days): her
+    gestational age today is in it, no visit holds this or a later contact,
+    and she was first seen here before its due window closed (otherwise it is
+    "missed before booking", not overdue)."""
+    first_visit_day = Subquery(
+        ClinicalVisit.objects.filter(pregnancy=OuterRef("pk"), kind=ClinicalVisit.KIND_ANC)
+        .order_by("visited_at")
+        .annotate(day=TruncDate("visited_at"))
+        .values("day")[:1],
+        output_field=DateField(),
+    )
+    condition = Q()
+    for window in schedule.WINDOWS:
+        overdue = window.overdue_days
+        if overdue is None:
+            continue
+        lo, hi = overdue
+        # GA(today) = today - (edd - 280), so lo <= GA < hi is a range of EDDs.
+        in_window = Q(edd__lte=today + timedelta(days=PREGNANCY_LENGTH_DAYS - lo))
+        if hi is not None:
+            in_window &= Q(edd__gt=today + timedelta(days=PREGNANCY_LENGTH_DAYS - hi))
+        held = ClinicalVisit.objects.filter(
+            pregnancy=OuterRef("pk"), kind=ClinicalVisit.KIND_ANC, contact_number__gte=window.number
+        )
+        condition |= in_window & ~Exists(held) & Q(_booked_on__lt=_closes_on(window))
+    return (
+        pregnancies.filter(status=Pregnancy.STATUS_ACTIVE, edd__isnull=False)
+        .annotate(_booked_on=Least(TruncDate("created_at"), first_visit_day))
+        .filter(condition)
+    )
+
+
+def patients_with_overdue_anc_contact(queryset, today: date | None = None):
+    """``?care_activity=anc_contact_overdue`` and its dashboard count (resolved
+    from core.patients via importlib): patients whose active pregnancy has an
+    overdue WHO contact today."""
+    today = today or timezone.localdate()
+    overdue = pregnancies_with_overdue_contact(Pregnancy.objects.filter(patient=OuterRef("pk")), today=today)
+    return queryset.filter(Exists(overdue))

@@ -17,6 +17,7 @@ from momcare_platform.core.common.validators import (
     body_measure_message,
     validate_recorded_at,
 )
+from momcare_platform.modules.pregnancy.visits import schedule
 from momcare_platform.modules.pregnancy.visits.flags import visit_flags
 from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit
 from momcare_platform.modules.pregnancy.visits.services import EDITABLE_FIELDS, visit_day
@@ -84,6 +85,22 @@ class VisitFieldsSerializer(StrictSerializer):
     urine_protein = serializers.ChoiceField(choices=ClinicalVisit.DIPSTICK_CHOICES, required=False)
     urine_glucose = serializers.ChoiceField(choices=ClinicalVisit.DIPSTICK_CHOICES, required=False)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=NOTES_MAX)
+    # Phase 17 (design C1): the WHO contact checklist, keyed by the codes in
+    # ``schedule.CHECKLIST``; each value one of ``schedule.CHECKLIST_VALUES``.
+    checklist = serializers.DictField(required=False, allow_empty=True)
+
+    def validate_checklist(self, value):
+        unknown = sorted(set(value) - set(schedule.CHECKLIST_BY_CODE))
+        if unknown:
+            raise serializers.ValidationError(
+                f"Not a checklist item: {', '.join(unknown)}. Items: {', '.join(schedule.CHECKLIST_BY_CODE)}."
+            )
+        bad = sorted(code for code, answer in value.items() if answer not in schedule.CHECKLIST_VALUES)
+        if bad:
+            raise serializers.ValidationError(
+                f"Answer each item with one of {', '.join(schedule.CHECKLIST_VALUES)} (check: {', '.join(bad)})."
+            )
+        return dict(value)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -119,7 +136,6 @@ class VisitCreateSerializer(VisitFieldsSerializer):
     visited_at = serializers.DateTimeField(required=False, validators=[validate_recorded_at])
     appointment = serializers.UUIDField(required=False, allow_null=True)
     vitals = serializers.DictField(required=False, allow_empty=True)
-    checklist = serializers.DictField(required=False, allow_empty=True)
     kind = serializers.ChoiceField(choices=ClinicalVisit.KIND_CHOICES, required=False)
 
     def validate_vitals(self, value):
@@ -130,18 +146,10 @@ class VisitCreateSerializer(VisitFieldsSerializer):
             )
         return value
 
-    def validate_checklist(self, value):
-        # The checklist codes are the WHO ANC contact checklist (Phase 17, C1).
-        # Until that table exists nothing can be checked against it, so nothing
-        # is stored (an unchecked key would be a clinical record of nothing).
-        if value:
-            raise serializers.ValidationError("The contact checklist arrives with the ANC schedule (Phase 17).")
-        return value
-
 
 class VisitUpdateSerializer(VisitFieldsSerializer):
     def validate(self, attrs):
-        locked = sorted(set(self.initial_data) & {"visited_at", "appointment", "vitals", "kind", "checklist"})
+        locked = sorted(set(self.initial_data) & {"visited_at", "appointment", "vitals", "kind"})
         if locked:
             raise serializers.ValidationError(
                 {

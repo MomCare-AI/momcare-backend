@@ -93,7 +93,20 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "antenatal_visits",
         "Antenatal visits",
-        "The structured antenatal visit form, weight-gain chart and her visit list (readings stay on).",
+        "The structured antenatal visit form, weight-gain chart, her visit list and (Phase 17) the WHO "
+        "eight-contact schedule with its checklist and overdue-contact care activity (readings stay on).",
+    ),
+    # ── Phase 17 ──────────────────────────────────────────────────────────────
+    Feature(
+        "clinical_reminders",
+        "Clinical reminders",
+        "GDM screen, aspirin eligibility review, tetanus doses and IFA counselling reminders, their care "
+        "activities and dashboard counts. Never prescribes or orders anything.",
+    ),
+    Feature(
+        "clinical_tasks",
+        "Task inbox and shift handover",
+        "Clinicians' tasks (assigned, due, completed) and SBAR shift handovers.",
     ),
 )
 

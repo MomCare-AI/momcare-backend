@@ -9,17 +9,23 @@ another hospital's pregnancy or visit is a 404):
 - ``GET|PATCH /api/visits/{id}/`` -- read: staff; correct: clinicians, 24 h;
 - ``GET  /api/pregnancies/{id}/weight-gain/`` -- staff (IOM 2009).
 
-Mobile (hers): ``GET /api/my-visits/`` -- when, where, weight, BP; no notes.
+- ``GET  /api/pregnancies/{id}/anc-schedule/`` -- staff (Phase 17: the WHO
+  eight-contact schedule and its checklist).
+
+Mobile (hers): ``GET /api/my-visits/`` -- when, where, weight, BP; no notes;
+``GET /api/my-anc-schedule/`` (Phase 17) -- her check-up plan in plain words.
 """
 
 from __future__ import annotations
 
 from django.db.models import Prefetch
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from momcare_platform.core.common.gating import FeatureGatedView
+from momcare_platform.core.common.obstetrics import calculate_gestational_age
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsClinician
 from momcare_platform.core.users.models import User
@@ -30,8 +36,9 @@ from momcare_platform.modules.pregnancy.shared import (
     HerView,
     StaffScopedView,
     as_uuid,
+    local_today,
 )
-from momcare_platform.modules.pregnancy.visits import services, weight_gain
+from momcare_platform.modules.pregnancy.visits import schedule, services, weight_gain
 from momcare_platform.modules.pregnancy.visits.api.serializers import (
     VisitCreateSerializer,
     VisitUpdateSerializer,
@@ -127,7 +134,6 @@ class PregnancyVisitListCreateView(VisitStaffView):
 
         vitals = None
         raw_vitals = data.pop("vitals", None) or {}
-        data.pop("checklist", None)
         data.pop("kind", None)
         if raw_vitals:
             # The reading endpoint's own validation, unchanged (one home).
@@ -206,4 +212,70 @@ class MyVisitListView(FeatureGatedView, HerView):
         readings = _readings_by_id(page, request.user.organization_id)
         return paginator.get_paginated_response(
             [my_visit_payload(visit, reading=readings.get(visit.reading_id)) for visit in page]
+        )
+
+
+# ── The WHO contact schedule (Phase 17, design C1) ───────────────────────────
+
+
+def _gestational_age(edd, today) -> dict:
+    age = calculate_gestational_age(edd, today) if edd else None
+    return {"weeks": age.weeks, "days": age.days, "display": str(age)} if age else {"weeks": None, "days": None}
+
+
+class AncScheduleView(VisitStaffView):
+    """``GET /api/pregnancies/{id}/anc-schedule/``: the eight WHO contacts with
+    their status, window dates, the visits holding each, BP/weight measured at
+    them and the per-contact checklist (hospital staff)."""
+
+    def get(self, request, pregnancy_id):
+        pregnancy = self.scoped_pregnancy(pregnancy_id)
+        if pregnancy is None:
+            return Response(PREGNANCY_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        today = timezone.localdate()
+        visits = services.anc_visits(pregnancy)
+        readings = _readings_by_id(visits, request.user.organization_id)
+        rows = services.contact_rows(pregnancy, visits, today=today, readings_by_id=readings)
+        nxt = schedule.next_contact(rows)
+        return Response(
+            {
+                "pregnancy_id": str(pregnancy.pk),
+                "pregnancy_status": pregnancy.status,
+                "edd": pregnancy.edd,
+                "as_of": today,
+                "gestational_age": _gestational_age(pregnancy.edd, today),
+                "booked_on": services.booked_on(pregnancy, visits),
+                **schedule.staff_schedule(rows),
+                "next_contact": (
+                    {key: nxt[key] for key in ("number", "target_week", "target_date", "status")} if nxt else None
+                ),
+                "counts": schedule.counts(rows),
+                "rule": schedule.RULE,
+                "sources": schedule.SOURCES,
+                "clinical_review": "Not reviewed by an obstetrician.",
+            }
+        )
+
+
+class MyAncScheduleView(FeatureGatedView, HerView):
+    """``GET /api/my-anc-schedule/``: her own check-up plan -- each contact's
+    target week and date, its state in plain words (English and Urdu) and the
+    next one. No checklist, no clinician detail."""
+
+    feature_key = FEATURE
+
+    def get(self, request):
+        pregnancy = self.her_pregnancy()
+        if pregnancy is None:
+            return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
+        today = local_today(pregnancy)
+        rows = services.contact_rows(pregnancy, services.anc_visits(pregnancy), today=today)
+        return Response(
+            {
+                "edd": pregnancy.edd,
+                "gestational_age": _gestational_age(pregnancy.edd, today),
+                "contacts": [schedule.her_contact(row) for row in rows],
+                "next_contact": schedule.her_next_contact(rows),
+                "note": "Eight check-ups, following the World Health Organization's plan for pregnancy care.",
+            }
         )

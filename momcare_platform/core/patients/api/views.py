@@ -23,6 +23,7 @@ from momcare_platform.core.analytics.services import (
     patients_needing_reading_reminder,
     patients_with_unseen_readings,
 )
+from momcare_platform.core.common.gating import FeatureDisabled, feature_enabled
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsCareManager, IsHospitalAdmin, IsHospitalStaff, IsPatient
 from momcare_platform.core.common.rls import bypass_rls
@@ -242,6 +243,55 @@ def _statuses_prefetch():
     )
 
 
+# Phase 17 (designs C1, C5): care activities that belong to a switchable
+# feature -- (feature key, module, condition function, its argument). Resolved
+# through importlib (core never imports modules). A switched-off feature's
+# filter answers 403 ``feature_disabled``; its dashboard count is ``None``
+# (absent, never zero).
+SWITCHABLE_CARE_ACTIVITIES = {
+    "anc_contact_overdue": (
+        "antenatal_visits",
+        "momcare_platform.modules.pregnancy.visits.services",
+        "patients_with_overdue_anc_contact",
+        None,
+    ),
+    "gdm_screen_due": (
+        "clinical_reminders",
+        "momcare_platform.modules.pregnancy.reminders.services",
+        "patients_with_due_reminder",
+        "gdm_screen",
+    ),
+    "aspirin_review_due": (
+        "clinical_reminders",
+        "momcare_platform.modules.pregnancy.reminders.services",
+        "patients_with_due_reminder",
+        "aspirin_review",
+    ),
+    "td_due": (
+        "clinical_reminders",
+        "momcare_platform.modules.pregnancy.reminders.services",
+        "patients_with_due_reminder",
+        "td_vaccination",
+    ),
+    "ifa_review_due": (
+        "clinical_reminders",
+        "momcare_platform.modules.pregnancy.reminders.services",
+        "patients_with_due_reminder",
+        "ifa_counselling",
+    ),
+}
+
+
+def switchable_care_activity(queryset, name: str, organization_id):
+    """``queryset`` filtered by one switchable care activity, or None when its
+    feature is off for this hospital."""
+    feature_key, module, function, argument = SWITCHABLE_CARE_ACTIVITIES[name]
+    if not feature_enabled(feature_key, organization_id):
+        return None
+    condition = getattr(importlib.import_module(module), function)
+    return condition(queryset) if argument is None else condition(queryset, argument)
+
+
 class PatientListCreateView(PatientScopedView):
     """List and search this hospital's patients, or enrol a new one."""
 
@@ -306,6 +356,13 @@ class PatientListCreateView(PatientScopedView):
             queryset = importlib.import_module(
                 "momcare_platform.modules.pregnancy.appointments.services"
             ).patients_with_recent_no_show(queryset)
+        elif care_activity in SWITCHABLE_CARE_ACTIVITIES:
+            # Phase 17: an overdue WHO contact; a due GDM screen, aspirin
+            # review, tetanus dose or IFA counselling.
+            filtered = switchable_care_activity(queryset, care_activity, request.user.organization_id)
+            if filtered is None:
+                raise FeatureDisabled(SWITCHABLE_CARE_ACTIVITIES[care_activity][0])
+            queryset = filtered
 
         return queryset
 
@@ -316,7 +373,9 @@ class PatientListCreateView(PatientScopedView):
 
         queryset = (
             self.patients()
-            .select_related("location")
+            # "user" (Phase 17, found by its query-count test): the list's
+            # ``language`` reads her app account, one query per row before.
+            .select_related("location", "user")
             .prefetch_related(
                 _active_pregnancy_prefetch(),
                 _statuses_prefetch(),
@@ -550,6 +609,13 @@ class PatientDashboardKpisView(PatientScopedView):
                     )
                     .patients_with_recent_no_show(roster)
                     .count(),
+                    # Phase 17: None (not 0) when the feature is switched off.
+                    **{
+                        name: None
+                        if (filtered := switchable_care_activity(roster, name, org.pk)) is None
+                        else filtered.count()
+                        for name in SWITCHABLE_CARE_ACTIVITIES
+                    },
                 },
             },
         )

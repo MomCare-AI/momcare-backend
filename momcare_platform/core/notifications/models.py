@@ -71,6 +71,9 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TYPE_TRANSFER_REQUESTED = "patient_transfer_requested"
     TYPE_TRANSFER_UPDATED = "patient_transfer_updated"
     TYPE_HOSPITAL_CHANGED = "hospital_changed"
+    # Phase 17: the clinician's task inbox and shift handovers.
+    TYPE_TASK_ASSIGNED = "task_assigned"
+    TYPE_HANDOVER_RECEIVED = "handover_received"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -102,6 +105,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_TRANSFER_REQUESTED, "Patient transfer requested"),
         (TYPE_TRANSFER_UPDATED, "Patient transfer updated"),
         (TYPE_HOSPITAL_CHANGED, "Your care moved to another hospital"),
+        (TYPE_TASK_ASSIGNED, "Task assigned to you"),
+        (TYPE_HANDOVER_RECEIVED, "Shift handover for you"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -121,6 +126,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_EMERGENCY = "emergency"
     TARGET_BAND_LOAN = "band_loan"
     TARGET_TRANSFER = "patient_transfer"
+    TARGET_TASK = "task"
+    TARGET_HANDOVER = "handover"
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -138,6 +145,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_EMERGENCY, "Emergency case"),
         (TARGET_BAND_LOAN, "Band loan"),
         (TARGET_TRANSFER, "Patient transfer"),
+        (TARGET_TASK, "Task"),
+        (TARGET_HANDOVER, "Shift handover"),
     ]
 
     # In-app types a person may mute (Phase 10B NGO settings). Emergencies and

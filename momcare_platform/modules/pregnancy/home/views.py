@@ -29,6 +29,8 @@ from momcare_platform.modules.pregnancy.guidance.api.serializers import TipSeria
 from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction
 from momcare_platform.modules.pregnancy.labs.models import LabReview
 from momcare_platform.modules.pregnancy.shared import HerView, local_today
+from momcare_platform.modules.pregnancy.visits import schedule as anc_schedule
+from momcare_platform.modules.pregnancy.visits import services as visit_services
 from momcare_platform.modules.pregnancy.vitals import devices as device_services
 from momcare_platform.modules.pregnancy.vitals.api.patient_views import CONTACT_MESSAGE, RISK_NOTICE
 from momcare_platform.modules.pregnancy.vitals.api.serializers import (
@@ -159,6 +161,15 @@ class MyHomeView(HerView):
                 "risk": _risk(pregnancy),
                 "band": _band(pregnancy),
                 "today": today_block,
+                # Phase 17 (design C1): her next WHO check-up, in plain words;
+                # None when visits are switched off or nothing is left to plan.
+                "next_contact": (
+                    anc_schedule.her_next_contact(
+                        visit_services.contact_rows(pregnancy, visit_services.anc_visits(pregnancy), today=today)
+                    )
+                    if features["antenatal_visits"]
+                    else None
+                ),
                 "unread_notifications": unread,
                 "unread_instructions": PatientInstruction.objects.filter(
                     pregnancy=pregnancy, is_active=True, read_at__isnull=True

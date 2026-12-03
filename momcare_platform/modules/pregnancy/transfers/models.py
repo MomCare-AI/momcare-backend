@@ -178,6 +178,8 @@ class PatientTransferEvent(UUIDPrimaryKeyModel, AppendOnlyModel):
     KIND_BAND_RETURNED = "band_returned"
     KIND_ACCOUNT_MOVED = "account_moved"
     KIND_PATIENT_NOTIFIED = "patient_notified"
+    # Phase 17: her open tasks at the sender were cancelled (design 4.2).
+    KIND_TASKS_CANCELLED = "tasks_cancelled"
     KIND_CHOICES = [
         (KIND_REQUESTED, "Requested"),
         (KIND_ACCEPTED, "Accepted"),
@@ -193,6 +195,7 @@ class PatientTransferEvent(UUIDPrimaryKeyModel, AppendOnlyModel):
         (KIND_BAND_RETURNED, "Hospital band returned"),
         (KIND_ACCOUNT_MOVED, "Her app account moved"),
         (KIND_PATIENT_NOTIFIED, "She was notified"),
+        (KIND_TASKS_CANCELLED, "Open tasks at the sender cancelled"),
     ]
 
     SIDE_SENDER = "sender"

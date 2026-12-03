@@ -213,6 +213,8 @@ def test_accept_moves_her_record_and_hands_over_the_live_alert(world, client, co
         "accepted",
         "snapshot_written",
         "appointments_cancelled",
+        # Phase 17 (design 4.2): her open tasks at the sender.
+        "tasks_cancelled",
         "band_returned",
         "care_team_cleared",
         "record_moved",
@@ -386,7 +388,8 @@ def test_the_snapshot_and_history_cannot_be_rewritten(world, completed):
     ):
         with pytest.raises((InternalError, ProgrammingError)), transaction.atomic(), connection.cursor() as cursor:
             cursor.execute(f"UPDATE {table} SET id = id")  # noqa: S608 - fixed names
-    assert PatientTransferEvent.objects.filter(transfer_id=completed["id"]).count() == 11
+    # 12 since Phase 17 (the tasks_cancelled step).
+    assert PatientTransferEvent.objects.filter(transfer_id=completed["id"]).count() == 12
 
 
 # ── Uniqueness at the receiver ───────────────────────────────────────────────
