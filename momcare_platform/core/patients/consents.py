@@ -14,6 +14,7 @@ from __future__ import annotations
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
+from django.dispatch import Signal
 from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
@@ -27,6 +28,12 @@ from momcare_platform.core.patients.models import (
 
 PURPOSES = [code for code, _ in CONSENT_PURPOSE_CHOICES]
 PURPOSE_LABELS = dict(CONSENT_PURPOSE_CHOICES)
+
+# Sent after every real change ``record_consent`` makes, inside its
+# transaction: ``consent`` (the row, already saved), ``previous_status``.
+# Phase 19: a module that must act when a consent is withdrawn (family access
+# revokes every grant) listens here -- core never imports modules.
+consent_changed = Signal()
 
 
 def text_versions(purpose: str) -> list[str]:
@@ -166,6 +173,7 @@ def record_consent(
             note=note,
             created_at=now,
         )
+        consent_changed.send(sender=PatientConsent, consent=row, previous_status=previous_status)
     return row, True
 
 

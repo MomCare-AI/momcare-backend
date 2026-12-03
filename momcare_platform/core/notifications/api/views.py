@@ -28,7 +28,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.pagination import DefaultPagination
-from momcare_platform.core.common.permissions import IsHospitalStaff, IsNgoMember, IsPatient
+from momcare_platform.core.common.permissions import IsFamilyMember, IsHospitalStaff, IsNgoMember, IsPatient
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.scoping import NgoScopedQuerysetMixin, OrganizationScopedQuerysetMixin
 from momcare_platform.core.notifications.api.serializers import (
@@ -152,7 +152,9 @@ class NotificationPreferenceView(APIView):
 
 
 class MyFeedView(_FeedMixin, APIView):
-    permission_classes = [IsAuthenticated, IsPatient]
+    # Phase 19: a family member's app reads its own feed here too (the in-app
+    # "urgent alert for someone you follow"); every row is the caller's own.
+    permission_classes = [IsAuthenticated, IsPatient | IsFamilyMember]
 
     def scope(self):
         return bypass_rls()

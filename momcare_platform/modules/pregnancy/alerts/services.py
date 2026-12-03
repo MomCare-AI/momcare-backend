@@ -366,10 +366,14 @@ def _raise(pregnancy, assessment, *, level: str, watch: bool = False) -> Alert:
 
 
 def _email_family(alert: Alert, *, reason: str) -> None:
-    """Phase 7: her emergency contacts, once per High alert (P1, D22)."""
+    """Phase 7: her emergency contacts, once per High alert (P1, D22).
+    Phase 19: and an in-app notice to the family members following her with
+    the alerts view (both checks refuse a mental-health alert first)."""
     from momcare_platform.modules.pregnancy.alerts.notifications import email_family  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.family.services import notify_followers_of_alert  # noqa: PLC0415
 
     email_family(alert, reason=reason)
+    notify_followers_of_alert(alert)
 
 
 def _worsen(alert: Alert, assessment, *, level: str, watch: bool = False) -> Alert:

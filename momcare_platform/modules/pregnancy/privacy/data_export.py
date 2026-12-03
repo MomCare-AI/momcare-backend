@@ -49,9 +49,12 @@ from momcare_platform.modules.pregnancy.alerts.api.serializers import MyAlertSer
 from momcare_platform.modules.pregnancy.alerts.models import Alert
 from momcare_platform.modules.pregnancy.care_plans.api.serializers import plan_payload
 from momcare_platform.modules.pregnancy.care_plans.models import CarePlan
+from momcare_platform.modules.pregnancy.companion import services as companion_services
+from momcare_platform.modules.pregnancy.companion.models import BirthPlan, ContractionSession, FetalMovementLog
 from momcare_platform.modules.pregnancy.delivery import services as delivery_services
 from momcare_platform.modules.pregnancy.delivery.api.serializers import my_birth_payload
 from momcare_platform.modules.pregnancy.delivery.models import BirthRecord, Newborn
+from momcare_platform.modules.pregnancy.family.models import FamilyAccessGrant
 from momcare_platform.modules.pregnancy.labs.models import LabResult
 from momcare_platform.modules.pregnancy.mental_health.models import MentalHealthScreening
 from momcare_platform.modules.pregnancy.nutrition.models import NUTRIENT_FIELDS, MealEntry
@@ -352,6 +355,54 @@ def build_sections(user) -> list[tuple[str, object]]:
         }
         for pregnancy in pregnancies
     ]
+    # Phase 19: her movement log, contraction sessions, birth plan(s) and the
+    # family access she gave, as her app shows them.
+    fetal_movements = [
+        {
+            "pregnancy_id": log.pregnancy_id,
+            "started_at": log.started_at,
+            "duration_minutes": log.duration_minutes,
+            "movements_counted": log.movements_counted,
+            "pattern": log.pattern,
+            "note": log.note,
+            "reported_as_danger_sign": log.symptom_report_id is not None,
+        }
+        for log in FetalMovementLog.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("started_at")
+    ]
+    contraction_sessions = [
+        {
+            "pregnancy_id": session.pregnancy_id,
+            "started_at": session.started_at,
+            "ended_at": session.ended_at,
+            "contractions": session.contractions,
+            "numbers": companion_services.contraction_numbers(session),
+            "note": session.note,
+        }
+        for session in ContractionSession.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("started_at")
+    ]
+    birth_plans = [
+        {
+            "pregnancy_id": plan.pregnancy_id,
+            **companion_services.plan_core(plan),
+            "edited_at": plan.edited_at,
+            "reviewed_at": plan.reviewed_at,
+            "review_note": plan.review_note,
+        }
+        for plan in BirthPlan.objects.filter(Q(pregnancy_id__in=pregnancy_ids) | Q(user=user)).order_by("created_at")
+    ]
+    family_access = [
+        {
+            "name": grant.name,
+            "relation": grant.relation,
+            "email": grant.invite_email,
+            "scopes": grant.scopes,
+            "status": grant.effective_status,
+            "invited_at": grant.invited_at,
+            "accepted_at": grant.accepted_at,
+            "revoked_at": grant.revoked_at,
+        }
+        for grant in FamilyAccessGrant.objects.filter(patient_user=user).order_by("created_at")
+    ]
     readings = (
         VitalReading.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("recorded_at").values(*READING_FIELDS)
     )
@@ -381,6 +432,10 @@ def build_sections(user) -> list[tuple[str, object]]:
         ("births", births),
         ("postnatal_visits", postnatal_visits),
         ("mental_health_screenings", screenings),
+        ("fetal_movements", fetal_movements),
+        ("contraction_sessions", contraction_sessions),
+        ("birth_plans", birth_plans),
+        ("family_access", family_access),
         ("readings", readings.iterator(chunk_size=2000)),
     ]
 

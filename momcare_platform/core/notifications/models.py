@@ -74,6 +74,11 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     # Phase 17: the clinician's task inbox and shift handovers.
     TYPE_TASK_ASSIGNED = "task_assigned"
     TYPE_HANDOVER_RECEIVED = "handover_received"
+    # Phase 19: a family member she invited accepted; and, for a family member
+    # following her with the alerts view and her family-alert consent, a High
+    # alert was raised (never a mental-health one).
+    TYPE_FAMILY_INVITE_ACCEPTED = "family_invite_accepted"
+    TYPE_FAMILY_ALERT = "family_alert"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -107,6 +112,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_HOSPITAL_CHANGED, "Your care moved to another hospital"),
         (TYPE_TASK_ASSIGNED, "Task assigned to you"),
         (TYPE_HANDOVER_RECEIVED, "Shift handover for you"),
+        (TYPE_FAMILY_INVITE_ACCEPTED, "A family member accepted your invitation"),
+        (TYPE_FAMILY_ALERT, "Urgent alert for someone you follow"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -128,6 +135,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_TRANSFER = "patient_transfer"
     TARGET_TASK = "task"
     TARGET_HANDOVER = "handover"
+    TARGET_FAMILY_GRANT = "family_grant"
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -147,6 +155,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_TRANSFER, "Patient transfer"),
         (TARGET_TASK, "Task"),
         (TARGET_HANDOVER, "Shift handover"),
+        (TARGET_FAMILY_GRANT, "Family access"),
     ]
 
     # In-app types a person may mute (Phase 10B NGO settings). Emergencies and

@@ -166,6 +166,10 @@ LOCAL_APPS = [
     # EPDS / PHQ-9 screening with its follow-up (mental_health).
     "momcare_platform.modules.pregnancy.delivery",
     "momcare_platform.modules.pregnancy.mental_health",
+    # Phase 19: her app's companions (baby-movement log, contraction sessions,
+    # birth plan) and read-only family access.
+    "momcare_platform.modules.pregnancy.companion",
+    "momcare_platform.modules.pregnancy.family",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -618,6 +622,13 @@ MOMCARE_APP_FEATURE_KEYS = [
     # Phase 18: her own EPDS/PHQ-9 in the app (the hospital switch is
     # ``mental_health_screening``; this is the global rollout).
     "mental_health_self_screening",
+    # Phase 19: the patient-app companions, family access and teleconsult (the
+    # hospital switches have the same keys; these are the global rollout).
+    "fetal_movements",
+    "contraction_timer",
+    "birth_plan",
+    "family_access",
+    "teleconsult",
 ]
 MOMCARE_APP_FEATURES_ENABLED = env.list("DJANGO_MOMCARE_APP_FEATURES_ENABLED", default=[])
 
@@ -631,6 +642,9 @@ MOMCARE_CONSENT_TEXT_VERSIONS = {
     "emergency_location": ["2026-12-01"],
     "document_storage": ["2026-12-01"],
     "ai_meal_recognition": ["2026-12-02"],
+    # Phase 19 (design X5): letting the family members she invites read the
+    # five fixed views of her pregnancy.
+    "family_access": ["2026-12-03"],
 }
 
 # Frontend origin — used to build links that are opened in the SPA, not the API
@@ -830,6 +844,25 @@ MOMCARE_ALERT_EMAILS_ENABLED = env.bool("DJANGO_MOMCARE_ALERT_EMAILS_ENABLED", d
 MOMCARE_PRESENCE_LINK_HOURS = env.int("DJANGO_MOMCARE_PRESENCE_LINK_HOURS", default=24)
 # Most emergency contacts one patient may have (MC-003 asks for "several").
 MOMCARE_MAX_EMERGENCY_CONTACTS = 5
+
+# PATIENT-APP COMPANIONS, FAMILY ACCESS AND TELECONSULT (Phase 19)
+# ------------------------------------------------------------------------------
+# How long a family invitation link works (its own token type, like a staff
+# invitation: single use, dead once accepted or re-sent).
+MOMCARE_FAMILY_INVITE_HOURS = env.int("DJANGO_MOMCARE_FAMILY_INVITE_HOURS", default=72)
+# Most family members (invited or active) one woman may have at a time.
+MOMCARE_FAMILY_MAX_GRANTS = env.int("DJANGO_MOMCARE_FAMILY_MAX_GRANTS", default=5)
+# Video rooms for teleconsult appointments (design X12, appointments/video.py).
+# "jitsi" (default): a random room on MOMCARE_VIDEO_JITSI_BASE_URL -- the public
+# meet.jit.si is a third-party server where anyone holding the link can join and
+# calls are not end-to-end encrypted by default: demos only. Point the base URL
+# at a self-hosted Jitsi (or a contracted provider) before real use. "none": no
+# link at all (the clinician phones her).
+MOMCARE_VIDEO_PROVIDER = env("DJANGO_MOMCARE_VIDEO_PROVIDER", default="jitsi")
+MOMCARE_VIDEO_JITSI_BASE_URL = env("DJANGO_MOMCARE_VIDEO_JITSI_BASE_URL", default="https://meet.jit.si")
+# The video-call terms she acknowledges per booking (the wording lives in the
+# app; the LAST version is the current one, as for consent texts).
+MOMCARE_VIDEO_TERMS_VERSIONS = ["2026-12-03"]
 
 # PLATFORM ADMIN CONSOLE (Phase 9)
 # ------------------------------------------------------------------------------

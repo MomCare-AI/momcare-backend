@@ -168,9 +168,25 @@ def antenatal_card(printout: PatientPrintout) -> tuple[list[str], list]:
         ),
         (["Emergency contact", "Relation", "Phone"], contact_rows or [["None on file", "", ""]]),
     ]
-    lines.append("Birth plan facility: not recorded (the birth plan arrives with the patient-app companions).")
+    lines.append(_birth_plan_line(pregnancy, organization_id))
     lines.append(REVIEW_LINE)
     return lines, tables
+
+
+def _birth_plan_line(pregnancy, organization_id) -> str:
+    """Phase 19 (P3): her planned place of birth from the plan she wrote."""
+    from momcare_platform.modules.pregnancy.companion.models import BirthPlan  # noqa: PLC0415
+
+    plan = BirthPlan.objects.filter(pregnancy=pregnancy, organization_id=organization_id).first()
+    if plan is None:
+        return "Birth plan: not written yet (she writes it in the MomCare app)."
+    place = plan.get_planned_place_display()
+    if plan.planned_facility_name:
+        place = f"{place}: {plan.planned_facility_name}"
+    reviewed = (
+        f"reviewed {_day(timezone.localtime(plan.reviewed_at).date())}" if plan.reviewed_at else "not yet reviewed"
+    )
+    return f"Birth plan: planned place of birth {place} ({reviewed})."
 
 
 def discharge_summary(printout: PatientPrintout) -> tuple[list[str], list]:

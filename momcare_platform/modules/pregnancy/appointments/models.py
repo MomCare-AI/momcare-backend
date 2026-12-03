@@ -37,6 +37,12 @@ TYPE_CHOICES = [
     (TYPE_REVIEW, "Review"),
 ]
 
+# Phase 19 (design C10): how the appointment happens. A video review is still a
+# review, so this is its own column, not a new appointment type.
+MODE_IN_PERSON = "in_person"
+MODE_VIDEO = "video"
+MODE_CHOICES = [(MODE_IN_PERSON, "In person"), (MODE_VIDEO, "Video call")]
+
 
 class AvailabilitySlot(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
     organization = models.ForeignKey("organization.Organization", on_delete=models.PROTECT, related_name="+")
@@ -48,6 +54,8 @@ class AvailabilitySlot(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
     appointment_type = models.CharField(max_length=20, choices=TYPE_CHOICES, blank=True)
     capacity = models.PositiveSmallIntegerField(default=1)
     notes = models.CharField(max_length=300, blank=True)
+    # Phase 19: a video slot is booked as a video appointment.
+    mode = models.CharField(max_length=10, choices=MODE_CHOICES, default=MODE_IN_PERSON)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
 
     class Meta:
@@ -114,6 +122,25 @@ class Appointment(UUIDPrimaryKeyModel, TimeStampedModel):
     )
     reminder_sent_at = models.DateTimeField(null=True, blank=True)
 
+    # Phase 19 (design C10): a video appointment's room and her per-booking
+    # acknowledgement of the video-call terms. ``video_room`` is a random
+    # 128-bit name -- no name, id or date in it -- and is served only by the
+    # two join endpoints, inside the join window: never in a list, an email or
+    # a notification.
+    mode = models.CharField(max_length=10, choices=MODE_CHOICES, default=MODE_IN_PERSON)
+    video_provider = models.CharField(max_length=20, blank=True)
+    video_room = models.CharField(max_length=64, blank=True)
+    video_terms_version = models.CharField(max_length=32, blank=True)
+    video_terms_acknowledged_at = models.DateTimeField(null=True, blank=True)
+    # Her, or the staff member who booked for her and confirmed she agreed.
+    video_terms_acknowledged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    # First time each side fetched the join link (a record that the call was
+    # opened; no call content is ever stored -- there is no recording).
+    patient_joined_at = models.DateTimeField(null=True, blank=True)
+    staff_joined_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         ordering = ["starts_at"]
         indexes = [
@@ -126,7 +153,12 @@ class Appointment(UUIDPrimaryKeyModel, TimeStampedModel):
                 fields=["slot"],
                 condition=models.Q(status__in=("booked", "completed", "no_show")),
                 name="one_appointment_per_slot",
-            )
+            ),
+            # A video appointment always carries her acknowledgement.
+            models.CheckConstraint(
+                condition=models.Q(mode="in_person") | models.Q(video_terms_acknowledged_at__isnull=False),
+                name="video_appointment_terms_acknowledged",
+            ),
         ]
 
     def __str__(self) -> str:

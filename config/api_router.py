@@ -203,6 +203,7 @@ from momcare_platform.modules.pregnancy.alerts.api.views import (
 from momcare_platform.modules.pregnancy.appointments.api.views import (
     AppointmentCancelView,
     AppointmentDetailView,
+    AppointmentJoinView,
     AppointmentListCreateView,
     AppointmentNoShowView,
     AppointmentRescheduleView,
@@ -211,6 +212,7 @@ from momcare_platform.modules.pregnancy.appointments.api.views import (
     AvailabilitySlotListCreateView,
     MyAppointmentCancelView,
     MyAppointmentDetailView,
+    MyAppointmentJoinView,
     MyAppointmentListCreateView,
     MyAppointmentRescheduleView,
     MyAvailableSlotsView,
@@ -274,6 +276,17 @@ from momcare_platform.modules.pregnancy.clinical_tasks.api.views import (
     TaskDetailView,
     TaskListCreateView,
 )
+from momcare_platform.modules.pregnancy.companion.api.views import (
+    FetalMovementGuidanceView,
+    LabourGuidanceView,
+    MyBirthPlanView,
+    MyContractionListCreateView,
+    MyFetalMovementListCreateView,
+    PregnancyBirthPlanReviewView,
+    PregnancyBirthPlanView,
+    PregnancyContractionListView,
+    PregnancyFetalMovementListView,
+)
 from momcare_platform.modules.pregnancy.delivery.api.views import (
     BirthRecordView,
     DischargeView,
@@ -298,6 +311,17 @@ from momcare_platform.modules.pregnancy.emergencies.api.views import (
     NgoEmergencyActionView,
     NgoEmergencyDetailView,
     NgoEmergencyListView,
+)
+from momcare_platform.modules.pregnancy.family.api.views import (
+    FamilyInvitationAcceptView,
+    FamilyInvitationVerifyView,
+    FamilyListView,
+    FamilySectionView,
+    FamilySummaryView,
+    MyFamilyAccessDetailView,
+    MyFamilyAccessListCreateView,
+    MyFamilyAccessResendView,
+    MyFamilyAccessRevokeView,
 )
 from momcare_platform.modules.pregnancy.guidance.api.views import (
     InstructionDetailView,
@@ -1942,12 +1966,78 @@ phase_18_urlpatterns = [
     re_path(rf"^my-printouts/(?P<printout_id>{_ID})/?$", MyPrintoutDetailView.as_view(), name="my-printout-detail"),
 ]
 
+# Phase 19: her app's companions (baby-movement log, contraction sessions,
+# birth plan), read-only family access, and teleconsult join links.
+phase_19_urlpatterns = [
+    re_path(r"^my-fetal-movements/?$", MyFetalMovementListCreateView.as_view(), name="my-fetal-movements"),
+    re_path(r"^my-contractions/?$", MyContractionListCreateView.as_view(), name="my-contractions"),
+    re_path(r"^my-birth-plan/?$", MyBirthPlanView.as_view(), name="my-birth-plan"),
+    re_path(
+        r"^meta/fetal-movement-guidance/?$", FetalMovementGuidanceView.as_view(), name="meta-fetal-movement-guidance"
+    ),
+    re_path(r"^meta/labour-guidance/?$", LabourGuidanceView.as_view(), name="meta-labour-guidance"),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/fetal-movements/?$",
+        PregnancyFetalMovementListView.as_view(),
+        name="pregnancy-fetal-movements",
+    ),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/contraction-sessions/?$",
+        PregnancyContractionListView.as_view(),
+        name="pregnancy-contraction-sessions",
+    ),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/birth-plan/?$",
+        PregnancyBirthPlanView.as_view(),
+        name="pregnancy-birth-plan",
+    ),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/birth-plan/review/?$",
+        PregnancyBirthPlanReviewView.as_view(),
+        name="pregnancy-birth-plan-review",
+    ),
+    re_path(r"^my-family-access/?$", MyFamilyAccessListCreateView.as_view(), name="my-family-access"),
+    re_path(
+        rf"^my-family-access/(?P<grant_id>{_ID})/?$",
+        MyFamilyAccessDetailView.as_view(),
+        name="my-family-access-detail",
+    ),
+    re_path(
+        rf"^my-family-access/(?P<grant_id>{_ID})/revoke/?$",
+        MyFamilyAccessRevokeView.as_view(),
+        name="my-family-access-revoke",
+    ),
+    re_path(
+        rf"^my-family-access/(?P<grant_id>{_ID})/resend/?$",
+        MyFamilyAccessResendView.as_view(),
+        name="my-family-access-resend",
+    ),
+    re_path(r"^family/invitations/verify/?$", FamilyInvitationVerifyView.as_view(), name="family-invitation-verify"),
+    re_path(r"^family/invitations/accept/?$", FamilyInvitationAcceptView.as_view(), name="family-invitation-accept"),
+    re_path(r"^family/?$", FamilyListView.as_view(), name="family-list"),
+    re_path(rf"^family/(?P<grant_id>{_ID})/summary/?$", FamilySummaryView.as_view(), name="family-summary"),
+    re_path(
+        rf"^family/(?P<grant_id>{_ID})/(?P<scope>[a-z_]{{1,30}})/?$",
+        FamilySectionView.as_view(),
+        name="family-section",
+    ),
+    re_path(
+        rf"^appointments/(?P<appointment_id>{_ID})/join/?$", AppointmentJoinView.as_view(), name="appointment-join"
+    ),
+    re_path(
+        rf"^my-appointments/(?P<appointment_id>{_ID})/join/?$",
+        MyAppointmentJoinView.as_view(),
+        name="my-appointment-join",
+    ),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
     + phase_16_urlpatterns
     + phase_17_urlpatterns
     + phase_18_urlpatterns
+    + phase_19_urlpatterns
     + core_urlpatterns
     + document_urlpatterns
     + clinical_workflow_urlpatterns

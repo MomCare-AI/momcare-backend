@@ -89,6 +89,12 @@ _DENORMALISED: tuple[tuple[str, str, str], ...] = (
     ("delivery", "Newborn", "pregnancy"),
     ("mental_health", "MentalHealthScreening", "pregnancy"),
     ("mental_health", "ScreeningFollowUp", "pregnancy"),
+    # Phase 19 (design 4.2): her movement log, contraction sessions and birth
+    # plan are her record. (A birth-plan draft on her account has no hospital
+    # and no pregnancy: nothing to move. Family grants have no organization.)
+    ("companion", "FetalMovementLog", "pregnancy"),
+    ("companion", "ContractionSession", "pregnancy"),
+    ("companion", "BirthPlan", "pregnancy"),
 )
 # Rows reached through another moved row rather than the patient.
 _DENORMALISED_VIA: tuple[tuple[str, str, str, str, str], ...] = (

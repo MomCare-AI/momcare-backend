@@ -218,6 +218,22 @@ def _area_from(*candidates):
     return "", None, None
 
 
+def ambulance_cover_for(user) -> bool | None:
+    """Phase 19 (birth plan, design P3): would her SOS reach at least one
+    verified NGO's ambulance? The same area and the same ``covering_ngos`` the
+    routing above uses. ``None`` when no district is known for her (unknown,
+    never "no"); only a yes/no leaves here -- no NGO data. Under the bypass,
+    keyed on her own account (she may have no hospital)."""
+    from momcare_platform.core.ngo.services import covering_ngos  # noqa: PLC0415
+
+    with bypass_rls():
+        patient = Patient.objects.filter(user=user, is_active=True).select_related("location").first()
+        _country, admin1, admin2 = _area_from(user, patient, patient.location if patient is not None else None)
+        if admin1 is None:
+            return None
+        return covering_ngos(admin1_id=admin1.pk, admin2_id=admin2.pk if admin2 is not None else None).exists()
+
+
 # ── Her SOS ─────────────────────────────────────────────────────────────────
 
 

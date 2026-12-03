@@ -93,6 +93,13 @@ _PHI_PREFIXES = (
     "/api/my-mental-health-screenings",
     "/api/printouts",
     "/api/my-printouts",
+    # Phase 19: her movement log, contractions, birth plan and family grants;
+    # and every family read of her views (who looked at her pregnancy, when).
+    "/api/my-fetal-movements",
+    "/api/my-contractions",
+    "/api/my-birth-plan",
+    "/api/my-family-access",
+    "/api/family",
 )
 
 API_V1_PREFIX = "/api/v1/"

@@ -293,6 +293,8 @@ class AuthSession(UUIDPrimaryKeyModel):
     REVOKED_BY_PLATFORM_ADMIN = "revoked_by_platform_admin"
     REVOKED_ACCOUNT_SUSPENDED = "account_suspended"
     REVOKED_MFA_CHANGED = "two_factor_changed"
+    # Phase 19: the woman a family member followed revoked their access.
+    REVOKED_FAMILY_ACCESS = "family_access_revoked"
     REVOKED_CHOICES = [
         (REVOKED_LOGOUT, "Signed out"),
         (REVOKED_BY_USER, "Signed out from another device"),
@@ -303,6 +305,7 @@ class AuthSession(UUIDPrimaryKeyModel):
         (REVOKED_BY_PLATFORM_ADMIN, "Signed out by the platform team"),
         (REVOKED_ACCOUNT_SUSPENDED, "Account suspended"),
         (REVOKED_MFA_CHANGED, "Two-factor sign-in changed"),
+        (REVOKED_FAMILY_ACCESS, "Family access revoked"),
     ]
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="auth_sessions")

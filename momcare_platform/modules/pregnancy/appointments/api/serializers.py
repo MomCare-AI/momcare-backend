@@ -2,7 +2,14 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from momcare_platform.modules.pregnancy.appointments.models import TYPE_CHOICES, Appointment, AvailabilitySlot
+from momcare_platform.modules.pregnancy.appointments import video
+from momcare_platform.modules.pregnancy.appointments.models import (
+    MODE_CHOICES,
+    MODE_VIDEO,
+    TYPE_CHOICES,
+    Appointment,
+    AvailabilitySlot,
+)
 
 REASON_MAX = 500
 
@@ -19,6 +26,8 @@ class SlotWriteSerializer(serializers.Serializer):
     ends_at = serializers.DateTimeField(required=False)
     appointment_type = serializers.ChoiceField(choices=TYPE_CHOICES, required=False, allow_blank=True)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    # Phase 19: a video slot (needs the hospital's teleconsult switch).
+    mode = serializers.ChoiceField(choices=MODE_CHOICES, required=False)
 
 
 class SlotSerializer(serializers.ModelSerializer):
@@ -43,6 +52,7 @@ class SlotSerializer(serializers.ModelSerializer):
             "appointment_type_display",
             "capacity",
             "notes",
+            "mode",
             "is_active",
             "is_booked",
             "created_at",
@@ -78,6 +88,7 @@ class MySlotSerializer(serializers.ModelSerializer):
             "ends_at",
             "appointment_type",
             "appointment_type_display",
+            "mode",
         ]
         read_only_fields = fields
 
@@ -102,6 +113,10 @@ _COMMON = [
     "cancelled_at",
     "cancel_reason",
     "created_at",
+    # Phase 19: in person or by video; for a video one, when its link opens and
+    # closes. The link itself is served only by the join endpoints.
+    "mode",
+    "join_window",
 ]
 
 
@@ -118,6 +133,7 @@ class AppointmentSerializer(serializers.ModelSerializer):
     pregnancy_id = serializers.UUIDField(read_only=True, allow_null=True)
     patient_name = serializers.CharField(source="patient.full_name", read_only=True)
     mrn = serializers.CharField(source="patient.mrn", read_only=True, default="")
+    join_window = serializers.SerializerMethodField()
 
     class Meta:
         model = Appointment
@@ -132,11 +148,24 @@ class AppointmentSerializer(serializers.ModelSerializer):
             "no_show_marked_at",
             "completed_at",
             "reminder_sent_at",
+            "video_provider",
+            "video_terms_version",
+            "video_terms_acknowledged_at",
+            "patient_joined_at",
+            "staff_joined_at",
         ]
         read_only_fields = fields
 
     def get_staff_name(self, obj) -> str:
         return _staff_name(obj.staff)
+
+    def get_join_window(self, obj) -> dict | None:
+        if obj.mode != MODE_VIDEO:
+            return None
+        from momcare_platform.modules.pregnancy.appointments.services import join_window  # noqa: PLC0415
+
+        opens, closes = join_window(obj)
+        return {"opens_at": opens, "closes_at": closes}
 
 
 class MyAppointmentSerializer(AppointmentSerializer):
@@ -147,7 +176,28 @@ class MyAppointmentSerializer(AppointmentSerializer):
         read_only_fields = fields
 
 
-class BookSerializer(serializers.Serializer):
+class _VideoTermsFields(serializers.Serializer):
+    """Her per-booking acknowledgement of the video-call terms (Phase 19,
+    design X5): needed to book a video slot; staff booking for her confirm she
+    agreed."""
+
+    video_terms_acknowledged = serializers.BooleanField(required=False, default=False)
+    video_terms_version = serializers.CharField(required=False, allow_blank=True, max_length=32)
+
+    def validate_video_terms_version(self, value):
+        if value and value not in video.terms_versions():
+            raise serializers.ValidationError(f"Unknown terms version. Known: {', '.join(video.terms_versions())}.")
+        return value
+
+    def video_terms(self) -> dict:
+        data = self.validated_data
+        return {
+            "acknowledged": data.get("video_terms_acknowledged") is True,
+            "version": data.get("video_terms_version"),
+        }
+
+
+class BookSerializer(_VideoTermsFields):
     slot = serializers.UUIDField()
     appointment_type = serializers.ChoiceField(choices=TYPE_CHOICES, required=False)
     reason = serializers.CharField(required=False, allow_blank=True, max_length=REASON_MAX)
@@ -157,7 +207,7 @@ class StaffBookSerializer(BookSerializer):
     patient = serializers.UUIDField()
 
 
-class RescheduleSerializer(serializers.Serializer):
+class RescheduleSerializer(_VideoTermsFields):
     slot = serializers.UUIDField()
     reason = serializers.CharField(required=False, allow_blank=True, max_length=REASON_MAX)
 

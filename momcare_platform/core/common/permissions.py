@@ -142,6 +142,28 @@ class IsClinician(HasRole):
     )
 
 
+class IsFamilyMember(HasRole):
+    """Phase 19 (design X4): a family member's app account -- no tenant; what it
+    may read is decided by the woman's family grants, never by this role."""
+
+    allowed_roles = frozenset({settings.ROLE_FAMILY_MEMBER})
+
+
+class IsFamilyViewer(BasePermission):
+    """The family views (Phase 19): a family member, or a patient account
+    following a relative (design X4: grants are checked by grant, not by role).
+    No superuser bypass, like ``IsNgoMember``: without a grant there is nothing
+    to see, and the grant lookup is what scopes every read."""
+
+    roles = frozenset({settings.ROLE_FAMILY_MEMBER, settings.ROLE_PATIENT})
+
+    def has_permission(self, request, view) -> bool:
+        user = request.user
+        if not (user and user.is_authenticated):
+            return False
+        return user_role_code(user) in self.roles
+
+
 class IsHospitalStaff(HasRole):
     """Any hospital-side staff role (admin/provider/care_manager/nurse) — excludes patients."""
 

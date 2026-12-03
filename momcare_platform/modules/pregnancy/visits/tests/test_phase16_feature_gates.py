@@ -57,6 +57,16 @@ GATED = [
     ("mental_health_screening", "mother_auth", "/api/my-mental-health-screenings/"),
     ("printouts", "nurse_auth", "/api/printouts/{random}/"),
     ("printouts", "mother_auth", "/api/my-printouts/"),
+    # Phase 19: her app's companions, family access and teleconsult.
+    ("fetal_movements", "mother_auth", "/api/my-fetal-movements/"),
+    ("fetal_movements", "nurse_auth", "/api/pregnancies/{pregnancy}/fetal-movements/"),
+    ("contraction_timer", "mother_auth", "/api/my-contractions/"),
+    ("contraction_timer", "provider_auth", "/api/pregnancies/{pregnancy}/contraction-sessions/"),
+    ("birth_plan", "mother_auth", "/api/my-birth-plan/"),
+    ("birth_plan", "nurse_auth", "/api/pregnancies/{pregnancy}/birth-plan/"),
+    ("family_access", "mother_auth", "/api/my-family-access/"),
+    ("teleconsult", "provider_auth", "/api/appointments/{random}/join/"),
+    ("teleconsult", "mother_auth", "/api/my-appointments/{random}/join/"),
 ]
 
 

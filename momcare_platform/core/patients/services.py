@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+
 from django.apps import apps as django_apps
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -150,6 +152,8 @@ def onboard_from_join_request(
         link_user_consents_to_patient(patient)
         # Phase 7: so do the emergency contacts she kept in the app.
         link_user_contacts_to_patient(patient)
+        # Phase 19: and the birth plan she drafted (core never imports modules).
+        importlib.import_module("momcare_platform.modules.pregnancy.companion.services").link_unattached_plan(patient)
 
         join_request.status = PatientJoinRequest.STATUS_APPROVED
         join_request.patient = patient
@@ -208,6 +212,11 @@ def create_pregnancy(*, patient: Patient, data: dict) -> Pregnancy:
     if pregnancy.edd and pregnancy.edd_source != Pregnancy.EDD_FROM_LMP:
         pregnancy.edd_confirmed_at = timezone.now()
         pregnancy.save(update_fields=["edd_confirmed_at", "updated_at"])
+
+    # Phase 19: a birth plan she drafted in the app joins her new pregnancy
+    # (a woman with an app account already linked to this record).
+    if patient.user_id:
+        importlib.import_module("momcare_platform.modules.pregnancy.companion.services").link_unattached_plan(patient)
 
     return pregnancy
 

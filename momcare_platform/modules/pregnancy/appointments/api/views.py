@@ -17,6 +17,13 @@ Slots: a hospital admin manages anyone's; a clinician manages only their own.
 Mobile (hers; enrolled pregnancy required to book, D18):
 ``GET /api/my-appointments/available-slots/``, ``GET|POST /api/my-appointments/``,
 ``GET /api/my-appointments/{id}/``, ``POST .../{id}/reschedule/``, ``POST .../{id}/cancel/``.
+
+Phase 19 (design C10, feature ``teleconsult``): a slot may be ``mode: video``;
+booking one needs her ``video_terms_acknowledged: true`` (per booking). The
+link is served only by ``GET /api/appointments/{id}/join/`` (the appointment's
+own clinician) and ``GET /api/my-appointments/{id}/join/`` (her), from 15
+minutes before the start to 30 minutes after the end; never in a list, an email
+or a notification. No chat and no recording: messaging stays one-way.
 """
 
 from __future__ import annotations
@@ -31,7 +38,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from momcare_platform.core.common.gating import FeatureGatedView
+from momcare_platform.core.common.gating import FeatureGatedView, feature_enabled
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalStaff, user_role_code
 from momcare_platform.core.common.scoping import scope_to_assigned_staff
@@ -52,7 +59,13 @@ from momcare_platform.modules.pregnancy.appointments.api.serializers import (
     SlotWriteSerializer,
     StaffBookSerializer,
 )
-from momcare_platform.modules.pregnancy.appointments.models import TYPE_CHOICES, Appointment, AvailabilitySlot
+from momcare_platform.modules.pregnancy.appointments.models import (
+    MODE_CHOICES,
+    MODE_VIDEO,
+    TYPE_CHOICES,
+    Appointment,
+    AvailabilitySlot,
+)
 from momcare_platform.modules.pregnancy.shared import (
     ENROLMENT_REQUIRED,
     PATIENT_NOT_FOUND,
@@ -70,6 +83,48 @@ MAX_RANGE_DAYS = 62
 
 def _conflict(exc) -> Response:
     return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+
+
+def _terms_required(exc) -> Response:
+    return Response(
+        {"video_terms_acknowledged": [str(exc)], "code": "video_terms_required"}, status=status.HTTP_400_BAD_REQUEST
+    )
+
+
+def _join_response(request, appointment, side: str) -> Response:
+    """The link (or the phone-call instruction), audited: who fetched which
+    appointment's link, when -- never the link itself in the log."""
+    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+    from momcare_platform.core.organization.models import AuditLog  # noqa: PLC0415
+
+    try:
+        info = services.join(appointment, side=side)
+    except services.JoinRefused as exc:
+        return Response(exc.body(), status=status.HTTP_409_CONFLICT)
+    # Written under the bypass like the media-link audit: it records, reads nothing.
+    with bypass_rls():
+        AuditLog.objects.create(
+            user=request.user,
+            action=AuditLog.ACTION_READ,
+            resource="appointment-video-link",
+            resource_id=str(appointment.pk),
+            ip_address=request.META.get("REMOTE_ADDR"),
+            endpoint=request.path[:255],
+        )
+    opens, closes = services.join_window(appointment)
+    return Response(
+        {
+            "appointment_id": str(appointment.pk),
+            "provider": info.provider,
+            "join_url": info.join_url,
+            "instructions": info.instructions,
+            "limits": info.limits,
+            "demo_service": info.demo_service,
+            "opens_at": opens,
+            "closes_at": closes,
+            "recording": False,
+        }
+    )
 
 
 def _hospital_tz(user):
@@ -200,6 +255,7 @@ class AvailabilitySlotListCreateView(SlotStaffView):
                 appointment_type=data.get("appointment_type") or "",
                 notes=data.get("notes") or "",
                 by=request.user,
+                mode=data.get("mode") or "in_person",
             )
         except services.AppointmentError as exc:
             return _conflict(exc)
@@ -223,7 +279,7 @@ class AvailabilitySlotDetailView(SlotStaffView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         changes: dict = {}
-        for field in ("starts_at", "ends_at", "notes"):
+        for field in ("starts_at", "ends_at", "notes", "mode"):
             if field in data:
                 changes[field] = data[field]
         if "appointment_type" in data:
@@ -314,9 +370,12 @@ class AppointmentListCreateView(AppointmentStaffView):
                 appointment_type=data.get("appointment_type"),
                 reason=data.get("reason") or "",
                 by=request.user,
+                video_terms=serializer.video_terms(),
             )
         except LookupError:
             return Response(SLOT_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        except services.VideoTermsRequired as exc:
+            return _terms_required(exc)
         except services.AppointmentError as exc:
             return _conflict(exc)
         return Response(AppointmentSerializer(self.get_appointment(appointment.pk)).data, status=201)
@@ -391,12 +450,33 @@ class AppointmentRescheduleView(AppointmentStaffView):
                 slot_id=serializer.validated_data["slot"],
                 by=request.user,
                 reason=serializer.validated_data.get("reason"),
+                video_terms=serializer.video_terms(),
             )
         except LookupError:
             return Response(SLOT_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        except services.VideoTermsRequired as exc:
+            return _terms_required(exc)
         except services.AppointmentError as exc:
             return _conflict(exc)
         return Response(AppointmentSerializer(self.get_appointment(new.pk)).data, status=201)
+
+
+class AppointmentJoinView(AppointmentStaffView):
+    """The appointment's own clinician only (another staff member of the
+    hospital sees it in the calendar, but the call is not theirs: 403)."""
+
+    feature_key = "teleconsult"  # depends on appointments: both must be on
+
+    def get(self, request, appointment_id):
+        appointment = self.get_appointment(appointment_id)
+        if appointment is None:
+            return Response(APPOINTMENT_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        if appointment.staff.user_id != request.user.pk:
+            return Response(
+                {"detail": "Only the clinician of this appointment can join its video call.", "code": "not_your_call"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return _join_response(request, appointment, "staff")
 
 
 class AppointmentNoShowView(AppointmentStaffView):
@@ -446,6 +526,14 @@ class MyAvailableSlotsView(MyAppointmentsView):
             if requested not in dict(TYPE_CHOICES):
                 return Response({"type": ["Unknown appointment type."]}, status=400)
             queryset = queryset.filter(appointment_type__in=(requested, ""))
+        mode = request.query_params.get("mode")
+        if mode:
+            if mode not in dict(MODE_CHOICES):
+                return Response({"mode": ["Choose in_person or video."]}, status=400)
+            queryset = queryset.filter(mode=mode)
+        # Phase 19: with teleconsult switched off her app is never offered a video slot.
+        if not feature_enabled(services.TELECONSULT, org_id):
+            queryset = queryset.exclude(mode=MODE_VIDEO)
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(queryset.order_by("starts_at", "id"), request, view=self)
         return paginator.get_paginated_response(MySlotSerializer(page, many=True).data)
@@ -477,9 +565,12 @@ class MyAppointmentListCreateView(MyAppointmentsView):
                 appointment_type=data.get("appointment_type"),
                 reason=data.get("reason") or "",
                 by=request.user,
+                video_terms=serializer.video_terms(),
             )
         except LookupError:
             return Response(SLOT_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        except services.VideoTermsRequired as exc:
+            return _terms_required(exc)
         except services.AppointmentError as exc:
             return _conflict(exc)
         return Response(MyAppointmentSerializer(self.get_mine(appointment.pk)).data, status=201)
@@ -506,9 +597,12 @@ class MyAppointmentRescheduleView(MyAppointmentsView):
                 slot_id=serializer.validated_data["slot"],
                 by=request.user,
                 reason=serializer.validated_data.get("reason"),
+                video_terms=serializer.video_terms(),
             )
         except LookupError:
             return Response(SLOT_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        except services.VideoTermsRequired as exc:
+            return _terms_required(exc)
         except services.AppointmentError as exc:
             return _conflict(exc)
         return Response(MyAppointmentSerializer(self.get_mine(new.pk)).data, status=201)
@@ -528,3 +622,13 @@ class MyAppointmentCancelView(MyAppointmentsView):
         except services.AppointmentError as exc:
             return _conflict(exc)
         return Response(MyAppointmentSerializer(self.get_mine(appointment.pk)).data)
+
+
+class MyAppointmentJoinView(MyAppointmentsView):
+    feature_key = "teleconsult"
+
+    def get(self, request, appointment_id):
+        appointment = self.get_mine(appointment_id)
+        if appointment is None:
+            return Response(APPOINTMENT_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        return _join_response(request, appointment, "patient")

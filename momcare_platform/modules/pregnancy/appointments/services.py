@@ -10,12 +10,18 @@ from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from momcare_platform.core.common.gating import feature_enabled
+from momcare_platform.core.common.gating import feature_enabled, require_feature
 from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import EMAIL, IN_APP, EmailContent, notify
 from momcare_platform.core.notifications.models import EmailOutbox, Notification
-from momcare_platform.modules.pregnancy.appointments.models import TYPE_CHOICES, Appointment, AvailabilitySlot
+from momcare_platform.modules.pregnancy.appointments import video
+from momcare_platform.modules.pregnancy.appointments.models import (
+    MODE_VIDEO,
+    TYPE_CHOICES,
+    Appointment,
+    AvailabilitySlot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +32,39 @@ NO_SHOW_FOLLOW_UP_WINDOW = timedelta(days=30)
 TYPE_LABELS = dict(TYPE_CHOICES)
 
 
+# Phase 19 (design C10): a video link works from 15 minutes before the start
+# to 30 minutes after the end, and only from the two join endpoints.
+JOIN_OPENS_BEFORE = timedelta(minutes=15)
+JOIN_CLOSES_AFTER = timedelta(minutes=30)
+TELECONSULT = "teleconsult"
+
+
 class AppointmentError(Exception):
     """A business rule said no (409)."""
+
+
+class VideoTermsRequired(Exception):
+    """A video booking without her acknowledgement of the video-call terms (400)."""
+
+    def __init__(self, message: str = "Confirm the video-call terms (video_terms_acknowledged: true)."):
+        super().__init__(message)
+
+
+class JoinRefused(Exception):
+    """The join link is not available now (409, with a code)."""
+
+    def __init__(self, message: str, code: str, **extra):
+        super().__init__(message)
+        self.code = code
+        self.extra = extra
+
+    def body(self) -> dict:
+        return {"detail": str(self), "code": self.code, **self.extra}
+
+
+def label_for(appointment) -> str:
+    label = TYPE_LABELS[appointment.appointment_type]
+    return f"{label}, video call" if appointment.mode == MODE_VIDEO else label
 
 
 def slot_taken_q():
@@ -63,7 +100,11 @@ def _overlapping(staff, starts_at, ends_at, *, exclude_pk=None):
 
 
 @transaction.atomic
-def create_slot(*, location, staff, starts_at, ends_at, appointment_type: str, notes: str, by) -> AvailabilitySlot:
+def create_slot(
+    *, location, staff, starts_at, ends_at, appointment_type: str, notes: str, by, mode: str = "in_person"
+) -> AvailabilitySlot:
+    if mode == MODE_VIDEO:
+        require_feature(TELECONSULT, location.organization_id)
     # Lock the staff row so two overlapping slots cannot be created at once.
     type(staff).objects.select_for_update().filter(pk=staff.pk).first()
     if _overlapping(staff, starts_at, ends_at):
@@ -76,6 +117,7 @@ def create_slot(*, location, staff, starts_at, ends_at, appointment_type: str, n
         ends_at=ends_at,
         appointment_type=appointment_type,
         notes=notes,
+        mode=mode,
         created_by=by,
     )
 
@@ -87,7 +129,9 @@ def slot_is_held(slot: AvailabilitySlot) -> bool:
 @transaction.atomic
 def update_slot(slot: AvailabilitySlot, *, changes: dict) -> AvailabilitySlot:
     slot = AvailabilitySlot.objects.select_for_update().get(pk=slot.pk)
-    moving = any(k in changes for k in ("starts_at", "ends_at", "staff", "location"))
+    moving = any(k in changes for k in ("starts_at", "ends_at", "staff", "location", "mode"))
+    if changes.get("mode") == MODE_VIDEO:
+        require_feature(TELECONSULT, slot.organization_id)
     if moving and slot_is_held(slot):
         raise AppointmentError("This slot is booked. Cancel or move the appointment before changing its time.")
     for key, value in changes.items():
@@ -137,7 +181,36 @@ def _resolve_type(slot: AvailabilitySlot, requested: str | None) -> str:
     return requested
 
 
-def _create(slot, *, patient, pregnancy, appointment_type, reason, by, rescheduled_from=None) -> Appointment:
+def video_terms_for(slot, *, terms: dict | None, by, carried_from: Appointment | None = None) -> dict:
+    """The video columns of a booking into ``slot`` (empty for in person).
+    Her acknowledgement is per booking (design X5): from this request, or
+    carried from the video appointment being moved; never assumed."""
+    if slot.mode != MODE_VIDEO:
+        return {}
+    require_feature(TELECONSULT, slot.organization_id)
+    terms = terms or {}
+    if terms.get("acknowledged") is True:
+        version = terms.get("version") or video.current_terms_version()
+        ack = {
+            "video_terms_version": version,
+            "video_terms_acknowledged_at": timezone.now(),
+            "video_terms_acknowledged_by": by,
+        }
+    elif carried_from is not None and carried_from.video_terms_acknowledged_at is not None:
+        ack = {
+            "video_terms_version": carried_from.video_terms_version,
+            "video_terms_acknowledged_at": carried_from.video_terms_acknowledged_at,
+            "video_terms_acknowledged_by": carried_from.video_terms_acknowledged_by,
+        }
+    else:
+        raise VideoTermsRequired()
+    room_provider = video.provider()
+    return {"mode": MODE_VIDEO, "video_provider": room_provider.name, "video_room": room_provider.new_room(), **ack}
+
+
+def _create(
+    slot, *, patient, pregnancy, appointment_type, reason, by, rescheduled_from=None, video_fields: dict | None = None
+) -> Appointment:
     try:
         with transaction.atomic():
             return Appointment.objects.create(
@@ -153,6 +226,7 @@ def _create(slot, *, patient, pregnancy, appointment_type, reason, by, reschedul
                 reason=reason,
                 booked_by=by,
                 rescheduled_from=rescheduled_from,
+                **(video_fields or {}),
             )
     except IntegrityError as exc:
         # The partial unique index: another booking won the race.
@@ -160,7 +234,9 @@ def _create(slot, *, patient, pregnancy, appointment_type, reason, by, reschedul
 
 
 @transaction.atomic
-def book(*, slot_id, patient, pregnancy, appointment_type: str | None, reason: str, by) -> Appointment:
+def book(
+    *, slot_id, patient, pregnancy, appointment_type: str | None, reason: str, by, video_terms: dict | None = None
+) -> Appointment:
     slot = _locked_bookable(slot_id, patient.organization_id)
     appointment = _create(
         slot,
@@ -169,17 +245,22 @@ def book(*, slot_id, patient, pregnancy, appointment_type: str | None, reason: s
         appointment_type=_resolve_type(slot, appointment_type),
         reason=reason,
         by=by,
+        video_fields=video_terms_for(slot, terms=video_terms, by=by),
     )
     _tell(appointment, Notification.TYPE_APPOINTMENT_BOOKED, by=by, what="booked")
     return appointment
 
 
 @transaction.atomic
-def reschedule(appointment: Appointment, *, slot_id, by, reason: str | None = None) -> Appointment:
+def reschedule(
+    appointment: Appointment, *, slot_id, by, reason: str | None = None, video_terms: dict | None = None
+) -> Appointment:
     appointment = Appointment.objects.select_for_update().get(pk=appointment.pk)
     if appointment.status != Appointment.STATUS_BOOKED or appointment.starts_at <= timezone.now():
         raise AppointmentError("Only an upcoming booked appointment can be moved.")
     slot = _locked_bookable(slot_id, appointment.organization_id)
+    # A new room for the new time; her acknowledgement carries over from a video booking.
+    video_fields = video_terms_for(slot, terms=video_terms, by=by, carried_from=appointment)
     appointment.status = Appointment.STATUS_RESCHEDULED
     appointment.save(update_fields=["status", "updated_at"])
     new = _create(
@@ -190,6 +271,7 @@ def reschedule(appointment: Appointment, *, slot_id, by, reason: str | None = No
         reason=appointment.reason if reason is None else reason,
         by=by,
         rescheduled_from=appointment,
+        video_fields=video_fields,
     )
     _tell(new, Notification.TYPE_APPOINTMENT_RESCHEDULED, by=by, what="moved")
     return new
@@ -239,9 +321,10 @@ def complete(appointment: Appointment, *, by) -> Appointment:
 
 def _tell(appointment: Appointment, notification_type: str, *, by, what: str) -> None:
     """Whoever did not make the change hears about it, in-app: the staff member
-    when she booked/moved/cancelled, she when the hospital did."""
+    when she booked/moved/cancelled, she when the hospital did. A video
+    appointment says so -- never its link."""
     when = local_when(appointment.starts_at, appointment.location)
-    label = TYPE_LABELS[appointment.appointment_type]
+    label = label_for(appointment)
     patient = appointment.patient
     if by is not None and by.pk == patient.user_id:
         notify(
@@ -272,10 +355,16 @@ def _reminder_body(appointment, user) -> str:
     # Her own appointment to her own address: the type, the time and the
     # place, nothing clinical. The same P1 outbox rules as alert email apply.
     when = local_when(appointment.starts_at, appointment.location)
+    # Phase 19: a video appointment's reminder never carries the link.
+    where = (
+        "by video call. Open the MomCare app at that time to join"
+        if appointment.mode == MODE_VIDEO
+        else f"at {appointment.location.name}"
+    )
     return (
         f"Dear {user.first_name or 'patient'},\n\n"
         f"This is a reminder of your {TYPE_LABELS[appointment.appointment_type].lower()} appointment on {when} "
-        f"at {appointment.location.name}.\n\n"
+        f"{where}.\n\n"
         "If you cannot come, please cancel or move it in the MomCare app so someone else can use the time.\n\n"
         f"MomCare\n{settings.FRONTEND_URL}"
     )
@@ -319,11 +408,12 @@ def send_appointment_reminders(*, now: datetime | None = None) -> int:
 
 def _remind(appointment: Appointment) -> None:
     when = local_when(appointment.starts_at, appointment.location)
-    label = TYPE_LABELS[appointment.appointment_type]
+    label = label_for(appointment)
+    where = ". Open the app to join" if appointment.mode == MODE_VIDEO else f" at {appointment.location.name}"
     notify(
         recipients.patient_user(appointment.patient),
         notification_type=Notification.TYPE_APPOINTMENT_REMINDER,
-        text=f"Reminder: {label} appointment on {when} at {appointment.location.name}.",
+        text=f"Reminder: {label} appointment on {when}{where}.",
         target_kind=Notification.TARGET_APPOINTMENT,
         target_id=appointment.pk,
         channels=(IN_APP, EMAIL),
@@ -345,6 +435,36 @@ def _remind(appointment: Appointment) -> None:
         target_kind=Notification.TARGET_APPOINTMENT,
         target_id=appointment.pk,
     )
+
+
+# ── Joining a video appointment (Phase 19, design C10) ───────────────────────
+
+
+def join_window(appointment: Appointment) -> tuple[datetime, datetime]:
+    return appointment.starts_at - JOIN_OPENS_BEFORE, appointment.ends_at + JOIN_CLOSES_AFTER
+
+
+def join(appointment: Appointment, *, side: str, now: datetime | None = None) -> video.JoinInfo:
+    """Her or her clinician's link, only inside the window and only for a
+    booked (or just completed) video appointment. Records the first join of
+    each side. The caller has already scoped the appointment to the caller."""
+    if appointment.mode != MODE_VIDEO:
+        raise JoinRefused("This appointment is in person.", "not_video")
+    require_feature(TELECONSULT, appointment.organization_id)
+    if appointment.status not in (Appointment.STATUS_BOOKED, Appointment.STATUS_COMPLETED):
+        raise JoinRefused("This appointment is not taking place.", "not_joinable", status=appointment.status)
+    now = now or timezone.now()
+    opens, closes = join_window(appointment)
+    if not opens <= now <= closes:
+        raise JoinRefused(
+            "The video link opens 15 minutes before the appointment and closes 30 minutes after it ends.",
+            "outside_join_window",
+            opens_at=opens.isoformat(),
+            closes_at=closes.isoformat(),
+        )
+    field = "patient_joined_at" if side == "patient" else "staff_joined_at"
+    Appointment.objects.filter(pk=appointment.pk, **{f"{field}__isnull": True}).update(**{field: now})
+    return video.provider_named(appointment.video_provider).join(appointment.video_room)
 
 
 # ── Care activity ─────────────────────────────────────────────────────────────

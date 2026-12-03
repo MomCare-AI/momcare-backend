@@ -145,7 +145,18 @@ def complete_closure(closure_id, *, by, note: str = "", request=None) -> Account
             raise ClosureError("This request has already been decided.", status=409, code="already_decided")
         user = closure.user
         sessions_ended = auth_sessions.end_all(user, AuthSession.REVOKED_ACCOUNT_SUSPENDED)
-        summary = {"sessions_ended": sessions_ended, **_minimise_account(user), "clinical_record": "retained"}
+        # Phase 19: every family grant she gave (and any she held) ends with her
+        # account; a family account is signed out.
+        from momcare_platform.modules.pregnancy.family.models import FamilyAccessGrant  # noqa: PLC0415
+        from momcare_platform.modules.pregnancy.family.services import revoke_all  # noqa: PLC0415
+
+        grants_revoked = revoke_all(user, by=by, reason=FamilyAccessGrant.REVOKED_ACCOUNT_CLOSED)
+        summary = {
+            "sessions_ended": sessions_ended,
+            **_minimise_account(user),
+            "family_grants_revoked": grants_revoked,
+            "clinical_record": "retained",
+        }
         closure.status = AccountClosureRequest.STATUS_COMPLETED
         closure.decided_by = by
         closure.decided_at = timezone.now()

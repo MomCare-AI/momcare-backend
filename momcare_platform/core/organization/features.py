@@ -129,6 +129,43 @@ FEATURES: tuple[Feature, ...] = (
         "Printable antenatal card and discharge summary",
         "PDF antenatal cards and discharge summaries, for staff and for her own copy.",
     ),
+    # ── Phase 19 ──────────────────────────────────────────────────────────────
+    # Each is also a global rollout key of her app (same name). Switching one
+    # off never silences a danger sign: "my-symptoms" and SOS are locked.
+    Feature(
+        "fetal_movements",
+        "Baby-movement log",
+        "Her baby-movement log (no kick-count limit; any 'less than usual' raises the usual danger-sign alert) "
+        "and the staff view of it.",
+        app_key="fetal_movements",
+    ),
+    Feature(
+        "contraction_timer",
+        "Contraction timer",
+        "Saving her contraction-timer sessions (arithmetic and sourced guidance only, no alert) and the staff "
+        "view of them.",
+        app_key="contraction_timer",
+    ),
+    Feature(
+        "birth_plan",
+        "Birth plan",
+        "Her birth preparedness and complication readiness plan, read and reviewed by her care team.",
+        app_key="birth_plan",
+    ),
+    Feature(
+        "family_access",
+        "Family access",
+        "Read-only family access to five fixed views of her pregnancy (never readings, risk or mental health). "
+        "Off: no new invitation and every family view of her answers 403.",
+        app_key="family_access",
+    ),
+    Feature(
+        "teleconsult",
+        "Teleconsult (video) appointments",
+        "Video appointment slots and their join links (a link only; no chat, no recording).",
+        depends_on=("appointments",),
+        app_key="teleconsult",
+    ),
 )
 
 BY_KEY: dict[str, Feature] = {feature.key: feature for feature in FEATURES}
