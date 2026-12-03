@@ -76,15 +76,18 @@ def hours_since(delivered_at: datetime, moment: datetime) -> float:
 
 
 def default_contact_number(delivered_at: datetime | None, visited_at: datetime) -> int | None:
-    """A visit is the first contact whose window it has not yet passed (the
-    clinician may change it). None without a birth."""
+    """A visit is the latest contact whose window has opened by then -- a visit
+    on day 4 is a late second contact, not an early third (postnatal visits are
+    rarely early; builder's call). The clinician may change it. None without a
+    birth."""
     if delivered_at is None:
         return None
     hours = hours_since(delivered_at, visited_at)
+    number = 1
     for contact in CONTACTS:
-        if hours < contact.end_hours:
-            return contact.number
-    return CONTACT_COUNT
+        if hours >= contact.start_hours:
+            number = contact.number
+    return number
 
 
 def status_of(contact: PncContact, *, hours: float, done: bool, later_done: bool, ended: bool) -> str:

@@ -86,6 +86,13 @@ _PHI_PREFIXES = (
     "/api/my-anc-schedule",
     "/api/tasks",
     "/api/handovers",
+    # Phase 18: her birth record, screenings (her most sensitive answers) and
+    # printouts reached outside /api/pregnancies.
+    "/api/my-birth-record",
+    "/api/mental-health-screenings",
+    "/api/my-mental-health-screenings",
+    "/api/printouts",
+    "/api/my-printouts",
 )
 
 API_V1_PREFIX = "/api/v1/"

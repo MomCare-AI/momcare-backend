@@ -375,10 +375,11 @@ def test_only_one_active_pregnancy_at_a_time(client, make_hospital, auth):
 
 
 def _resolve_live_alerts(pregnancy):
-    from momcare_platform.modules.pregnancy.alerts.models import Alert  # noqa: PLC0415
+    # apps.get_model: core (its tests too) never imports modules.
+    from django.apps import apps  # noqa: PLC0415
 
-    Alert.objects.filter(pregnancy=pregnancy, status__in=Alert.LIVE_STATUSES).update(
-        status=Alert.STATUS_RESOLVED, resolution=Alert.RESOLUTION_HANDLED
+    apps.get_model("alerts", "Alert").objects.filter(pregnancy=pregnancy, status__in=("open", "acknowledged")).update(
+        status="resolved", resolution="handled"
     )
 
 

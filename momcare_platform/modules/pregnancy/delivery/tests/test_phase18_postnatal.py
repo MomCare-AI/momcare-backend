@@ -68,7 +68,8 @@ def test_done_later_done_and_ended():
 
 
 @pytest.mark.parametrize(
-    ("hours", "number"), [(2, 1), (23, 1), (30, 2), (71, 2), (100, 3), (14 * 24, 3), (20 * 24, 4), (60 * 24, 4)]
+    ("hours", "number"),
+    [(2, 1), (23, 1), (30, 1), (48, 2), (72, 2), (100, 2), (7 * 24, 3), (20 * 24, 3), (35 * 24, 4), (60 * 24, 4)],
 )
 def test_default_contact_number(hours, number):
     assert pnc_schedule.default_contact_number(BIRTH, BIRTH + timedelta(hours=hours)) == number

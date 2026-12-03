@@ -158,6 +158,10 @@ def test_clinicians_only_and_another_hospital_gets_404(client, clinic):
     assert client.get(screenings_url(clinic.pregnancy), **clinic.admin_auth).status_code == 403
     assert client.get(detail_url, **clinic.admin_auth).status_code == 403
     assert client.get(detail_url, **clinic.nurse_auth).status_code == 200
+    # Reading her screening leaves an audit row (a PHI path outside /api/pregnancies).
+    from momcare_platform.core.organization.models import AuditLog  # noqa: PLC0415
+
+    assert AuditLog.objects.filter(endpoint=detail_url, user=clinic.nurse).exists()
     assert client.get(detail_url, **clinic.other_provider_auth).status_code == 404
     assert client.get(screenings_url(clinic.pregnancy), **clinic.other_provider_auth).status_code == 404
     assert client.get(detail_url, **clinic.mother_auth).status_code == 403
