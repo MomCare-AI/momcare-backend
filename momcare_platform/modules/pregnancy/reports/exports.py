@@ -16,12 +16,12 @@ import io
 import logging
 import zoneinfo
 from datetime import timedelta
-from xml.sax.saxutils import escape
 
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from momcare_platform.core.common.pdf import render_pdf  # Phase 16: moved to core (Unicode font)
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.media.services import store_generated
@@ -144,51 +144,6 @@ def render_csv(title: str, lines: list[str], tables) -> bytes:
             writer.writerow([safe_cell(cell) for cell in row])
     # A BOM so Excel opens UTF-8 names correctly.
     return ("﻿" + buffer.getvalue()).encode("utf-8")
-
-
-def render_pdf(title: str, lines: list[str], tables, *, landscape_page: bool) -> bytes:
-    from reportlab.lib import colors  # noqa: PLC0415
-    from reportlab.lib.pagesizes import A4, landscape  # noqa: PLC0415
-    from reportlab.lib.styles import getSampleStyleSheet  # noqa: PLC0415
-    from reportlab.lib.units import mm  # noqa: PLC0415
-    from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle  # noqa: PLC0415
-
-    styles = getSampleStyleSheet()
-    cell_style = styles["BodyText"].clone("cell", fontSize=7, leading=8.5)
-    head_style = cell_style.clone("head", fontName="Helvetica-Bold")
-    buffer = io.BytesIO()
-    pagesize = landscape(A4) if landscape_page else A4
-    doc = SimpleDocTemplate(
-        buffer,
-        pagesize=pagesize,
-        leftMargin=12 * mm,
-        rightMargin=12 * mm,
-        topMargin=12 * mm,
-        bottomMargin=12 * mm,
-        title=title,
-        author="MomCare",
-    )
-    # Every string is escaped: Paragraph reads markup, and names are user text.
-    story = [Paragraph(escape(title), styles["Title"])]
-    story += [Paragraph(escape(line), styles["BodyText"]) for line in lines]
-    width = pagesize[0] - 24 * mm
-    for header, rows in tables:
-        story.append(Spacer(1, 4 * mm))
-        data = [[Paragraph(escape(str(c)), head_style) for c in header]]
-        data += [[Paragraph(escape(str(c)), cell_style) for c in row] for row in rows]
-        table = LongTable(data, colWidths=[width / len(header)] * len(header), repeatRows=1)
-        table.setStyle(
-            TableStyle(
-                [
-                    ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8ecf7")),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ]
-            )
-        )
-        story.append(table)
-    doc.build(story)
-    return buffer.getvalue()
 
 
 # ── Lifecycle ────────────────────────────────────────────────────────────────

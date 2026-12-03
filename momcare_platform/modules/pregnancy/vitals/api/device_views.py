@@ -9,10 +9,6 @@ lookup, so another hospital's band is "not found".
 
 from __future__ import annotations
 
-import gzip
-import json
-import zlib
-
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, ProtectedError, Q
@@ -25,6 +21,7 @@ from rest_framework.views import APIView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalStaff, IsPatient, IsPlatformAdmin
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
+from momcare_platform.core.common.sync import read_json_body
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.vitals import approvals, ingestion
 from momcare_platform.modules.pregnancy.vitals import devices as device_services
@@ -185,38 +182,9 @@ class MyDeviceStatusView(_PairedDeviceMixin, MyDeviceBase):
 def _read_body(request) -> tuple[object | None, Response | None]:
     """The JSON body, gunzipped when ``Content-Encoding: gzip``, capped at
     ``MAX_BODY_BYTES`` *after* decompression (a small gzip can expand to
-    gigabytes). NaN/Infinity are refused: they are not JSON, and a NaN
-    compares false with every limit, so it would slip past plausibility."""
-    raw = request.body
-    if len(raw) > ingestion.MAX_BODY_BYTES:
-        return None, Response({"detail": "Request body too large."}, status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
-    encoding = (request.headers.get("Content-Encoding") or "").strip().lower()
-    if encoding == "gzip":
-        try:
-            inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            raw = inflater.decompress(raw, ingestion.MAX_BODY_BYTES + 1)
-        except zlib.error, gzip.BadGzipFile, EOFError:
-            return None, Response({"detail": "The gzip body could not be read."}, status=status.HTTP_400_BAD_REQUEST)
-        if len(raw) > ingestion.MAX_BODY_BYTES or inflater.unconsumed_tail:
-            return None, Response(
-                {"detail": "Request body too large once decompressed."},
-                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            )
-        if not inflater.eof:
-            return None, Response({"detail": "The gzip body is incomplete."}, status=status.HTTP_400_BAD_REQUEST)
-    elif encoding not in ("", "identity"):
-        return None, Response(
-            {"detail": "Only gzip content encoding is accepted."},
-            status=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-        )
-
-    def _no_constants(name):
-        raise ValueError(f"{name} is not allowed")
-
-    try:
-        return json.loads(raw, parse_constant=_no_constants), None
-    except ValueError, UnicodeDecodeError:
-        return None, Response({"detail": "The body is not valid JSON."}, status=status.HTTP_400_BAD_REQUEST)
+    gigabytes); NaN/Infinity refused. Since Phase 16 the reader is the shared
+    sync helper's (``core/common/sync.py``), unchanged."""
+    return read_json_body(request, max_bytes=ingestion.MAX_BODY_BYTES)
 
 
 class MyDeviceWindowsView(_PairedDeviceMixin, MyDeviceBase):

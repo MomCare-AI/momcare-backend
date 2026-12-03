@@ -368,12 +368,16 @@ class OrganizationDecision(UUIDPrimaryKeyModel, AppendOnlyModel):
 
 
 class ModuleRegistry(UUIDPrimaryKeyModel):
-    """Which feature modules THIS hospital has activated.
+    """A hospital's feature switch (Phase 16, design X6; see
+    ``core/organization/features.py`` for the catalogue).
 
-    Per-organization, not global — module activation is a per-hospital
-    subscription concept in a multi-tenant platform (see gating.py). No
-    feature modules exist yet, so this table has no rows until the first
-    module is registered and a hospital activates it.
+    **No row = on.** A row with ``is_active=False`` switches ``module_key``
+    off for this hospital; switching it back on keeps the row with
+    ``is_active=True`` (the history is in ``PlatformAuditLog``). Before Phase 16
+    a missing row read as *off* and nothing used the table; the semantics were
+    turned round so the live portal keeps every feature without a data
+    migration. Only the platform admin writes rows (``features`` service via
+    the console); RLS on ``organization_id`` since ``organization.0043``.
     """
 
     organization = models.ForeignKey(
@@ -386,6 +390,12 @@ class ModuleRegistry(UUIDPrimaryKeyModel):
     is_active = models.BooleanField(default=False)
     activated_on = models.DateTimeField(null=True, blank=True)
     config = models.JSONField(default=dict)
+    # Phase 16: why and by whom it was last switched, shown to the hospital.
+    reason = models.CharField(max_length=500, blank=True)
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    changed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Module"
@@ -399,9 +409,18 @@ class ModuleRegistry(UUIDPrimaryKeyModel):
         status = "active" if self.is_active else "inactive"
         return f"{self.display_name} ({self.organization_id}, {status})"
 
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        from momcare_platform.core.organization.features import clear_cache  # noqa: PLC0415
+
+        clear_cache(self.organization_id)
+
     @classmethod
     def is_module_active(cls, module_key: str, organization_id) -> bool:
-        return cls.objects.filter(module_key=module_key, organization_id=organization_id, is_active=True).exists()
+        """Kept for old callers: the Phase 16 semantics (absent row = on)."""
+        from momcare_platform.core.organization.features import is_enabled  # noqa: PLC0415
+
+        return is_enabled(module_key, organization_id)
 
 
 class AuditLog(UUIDPrimaryKeyModel):

@@ -13,9 +13,11 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from momcare_platform.core.ai import openrouter_client
-from momcare_platform.core.ai.models import AIProviderConfig, AISummary, AISummaryTemplate
+from momcare_platform.core.ai.models import AIProviderConfig, AISummary, AISummaryTemplate, AIUsageEvent
+from momcare_platform.core.ai.usage import ai_usage
 from momcare_platform.core.analytics.models import PatientAnalytics
 from momcare_platform.core.common.formatting import humanize_days_ago
+from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.tasks import background_jobs_enabled, enqueue
 from momcare_platform.core.monitoring.services import format_duration
@@ -416,6 +418,10 @@ def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypa
     """
     read_scope = bypass_rls if use_rls_bypass else nullcontext
     write_scope = bypass_rls if use_rls_bypass else transaction.atomic
+    # Phase 16: a hospital that switched the AI summary off gets no new one
+    # (and nothing is sent to the AI service for its patients).
+    if not feature_enabled("ai_summary", patient.organization_id):
+        return False
     try:
         with read_scope():
             snapshot = _build_data_snapshot(patient)
@@ -441,14 +447,15 @@ def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypa
         # would block any other request touching this same patient row for
         # just as long. See docs/design/2026-09-27-ai-summary-design.md's
         # Concurrency note: the guard belongs around the upsert, not the call.
-        content = generate_with_retries(
-            prompt,
-            model=config.current_model,
-            max_tokens=_max_tokens_for(config.max_words),
-        )
-        if content is None:
-            return False
-        content = enforce_word_limit(content, config)
+        with ai_usage(AIUsageEvent.FEATURE_SUMMARY, organization_id=patient.organization_id):
+            content = generate_with_retries(
+                prompt,
+                model=config.current_model,
+                max_tokens=_max_tokens_for(config.max_words),
+            )
+            if content is None:
+                return False
+            content = enforce_word_limit(content, config)
 
         citations = _build_citations(snapshot, content)
 
@@ -722,11 +729,12 @@ def check_template_coverage(content: str) -> list[str] | None:
         topic_list="\n".join(f"- {key}: {TEMPLATE_FIELD_LABELS[key]}" for key in TEMPLATE_FIELD_VOCABULARY),
         draft=content.strip(),
     )
-    for _attempt in range(_COVERAGE_MAX_ATTEMPTS):
-        raw = generate_with_retries(prompt, model=config.current_model, max_tokens=400)
-        covered = _parse_covered(raw)
-        if covered is not None:
-            return [f for f in TEMPLATE_FIELD_VOCABULARY if f not in covered]
+    with ai_usage(AIUsageEvent.FEATURE_TEMPLATE_ENHANCE):
+        for _attempt in range(_COVERAGE_MAX_ATTEMPTS):
+            raw = generate_with_retries(prompt, model=config.current_model, max_tokens=400)
+            covered = _parse_covered(raw)
+            if covered is not None:
+                return [f for f in TEMPLATE_FIELD_VOCABULARY if f not in covered]
     return None
 
 
@@ -850,6 +858,12 @@ def review_summary_template(content: str) -> dict | None:
     patient). Returns None if the AI cannot verify coverage or the polish
     fails after retrying; a failed preview alone still returns the polished
     text with preview_text=None. Stateless: nothing is saved here."""
+    # A platform-side call: no hospital to bill (Phase 16 usage record).
+    with ai_usage(AIUsageEvent.FEATURE_TEMPLATE_ENHANCE):
+        return _review_summary_template(content)
+
+
+def _review_summary_template(content: str) -> dict | None:
     missing = check_template_coverage(content)
     if missing is None:
         return None

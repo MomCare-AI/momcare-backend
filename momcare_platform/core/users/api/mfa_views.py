@@ -35,10 +35,10 @@ from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.throttling import AUTH_THROTTLES, LoginFailureLimiter
 from momcare_platform.core.platform_admin import audit
 from momcare_platform.core.platform_admin.models import PlatformAuditLog
-from momcare_platform.core.users import mfa
+from momcare_platform.core.users import auth_events, mfa
 from momcare_platform.core.users import sessions as auth_sessions
 from momcare_platform.core.users.api.auth import _signed_in_response, _tenant_access_error
-from momcare_platform.core.users.models import AuthSession, User
+from momcare_platform.core.users.models import AuthEvent, AuthSession, User
 
 INVALID_TOKEN = {
     "detail": "This sign-in has expired or was already used. Enter your password again.",
@@ -217,6 +217,7 @@ class MFAVerifyView(APIView):
 
         if LoginFailureLimiter.is_locked(user.email):
             wait = LoginFailureLimiter.retry_after(user.email)
+            auth_events.record(AuthEvent.KIND_LOGIN_LOCKED_OUT, request=request, user=user, reason="mfa")
             return Response(
                 {
                     "detail": f"Too many failed sign-in attempts for this account. Try again in {wait} seconds.",
@@ -235,6 +236,7 @@ class MFAVerifyView(APIView):
         method = mfa.verify_code(user, code=code, recovery_code=recovery_code)
         if method is None:
             LoginFailureLimiter.record_failure(user.email)
+            auth_events.record(AuthEvent.KIND_MFA_FAILED, request=request, user=user, reason="invalid_code")
             return Response(INVALID_CODE, status=status.HTTP_400_BAD_REQUEST)
         LoginFailureLimiter.reset(user.email)
         mfa.spend_login_token(payload)

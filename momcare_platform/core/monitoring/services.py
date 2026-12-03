@@ -211,7 +211,7 @@ Draft note:
 Respond with ONLY the improved note text, no commentary, no quotation marks around it."""
 
 
-def enhance_note_text(draft: str) -> str | None:
+def enhance_note_text(draft: str, *, organization_id=None) -> str | None:
     """AI-assist for a staff member actively writing a clinical note --
     distinct from the AI Summary feature entirely (which reads existing
     structured patient data and writes new prose from it). This takes free
@@ -221,9 +221,12 @@ def enhance_note_text(draft: str) -> str | None:
     for the same blank/None-response reliability handling every other AI
     call in this system needs (a reasoning-style model can spend its whole
     token budget on internal reasoning and return nothing visible)."""
+    from momcare_platform.core.ai.models import AIUsageEvent  # noqa: PLC0415
     from momcare_platform.core.ai.services import generate_with_retries, get_ai_config  # noqa: PLC0415
+    from momcare_platform.core.ai.usage import ai_usage  # noqa: PLC0415
 
     config = get_ai_config()
     prompt = _NOTE_ENHANCE_PROMPT.format(draft=draft)
     max_tokens = len(draft.split()) * 4 + 200
-    return generate_with_retries(prompt, model=config.current_model, max_tokens=max_tokens)
+    with ai_usage(AIUsageEvent.FEATURE_NOTE_ENHANCE, organization_id=organization_id):
+        return generate_with_retries(prompt, model=config.current_model, max_tokens=max_tokens)

@@ -157,22 +157,19 @@ class UserMeSerializer(serializers.ModelSerializer):
         return str(staff.id) if staff else None
 
     def get_portal(self, obj) -> str:
-        from momcare_platform.core.common.permissions import NGO_ROLE_CODES  # noqa: PLC0415
+        # Phase 16: every role mapped explicitly (core/users/portals.py); an
+        # unmapped one raises -- login and /auth/me refuse such an account
+        # before this runs, so it can never be routed to the wrong portal.
+        from momcare_platform.core.users.portals import portal_for  # noqa: PLC0415
 
-        code = obj.role_code
-        if code == settings.ROLE_PLATFORM_ADMIN or (obj.is_superuser and not obj.organization_id):
-            return "platform"
-        if code in NGO_ROLE_CODES:
-            return "ngo"
-        if code == settings.ROLE_PATIENT:
-            return "patient_app"
-        return "hospital"
+        return portal_for(obj)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # Only an NGO account gets its NGO's id and name (as only a patient
-        # gets her patient ids): every other account's response is unchanged
-        # but for ``portal``.
+        # Only an NGO account (admin, coordinator and, from Phase 16, field
+        # worker -- anyone with ``User.ngo``) gets its NGO's id and name (as only
+        # a patient gets her patient ids): every other account's response is
+        # unchanged but for ``portal``.
         if getattr(instance, "ngo_id", None):
             from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
 

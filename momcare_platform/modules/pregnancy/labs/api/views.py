@@ -30,6 +30,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsClinician, IsHospitalAdmin, IsHospitalStaff, IsPatient
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin, scope_to_assigned_staff
@@ -106,7 +107,9 @@ def _verify_payload(review, data) -> tuple[list, object]:
     return results, collected
 
 
-class LabView(OrganizationScopedQuerysetMixin, APIView):
+class LabView(FeatureGatedView, OrganizationScopedQuerysetMixin, APIView):
+    feature_key = "lab_documents"  # Phase 16 switch
+
     permission_classes = [IsAuthenticated, IsHospitalStaff]
     organization_lookup = "organization"
     # Changing a review is clinical work.
@@ -318,9 +321,11 @@ class LabTrendView(LabView):
 # ── Hers (mobile) ─────────────────────────────────────────────────────────────
 
 
-class MyView(APIView):
+class MyView(FeatureGatedView, APIView):
     """Hers: handlers run under ``@her_rows`` (bypass after authentication)
     and every query filters on ``request.user``."""
+
+    feature_key = "lab_documents"  # Phase 16 switch (no hospital yet: nothing to switch)
 
     permission_classes = [IsAuthenticated, IsPatient]
 

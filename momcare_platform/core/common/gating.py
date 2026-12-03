@@ -1,66 +1,69 @@
-"""Generic, reusable module activation gate.
+"""Feature switches, enforced (Phase 16, design X6).
 
-One implementation for every program — no per-module copy/paste. Protects the
-API layer (``ModuleGatedViewSet``) and below-the-API surfaces such as signal
-handlers and tasks (``require_active_module``).
+One implementation for every switchable feature: ``FeatureGatedView`` on the
+API views, ``feature_enabled`` / ``require_feature`` below the API (tasks,
+sweeps, signal handlers). The catalogue and the "absent row = on" semantics
+live in ``core/organization/features.py``.
+
+Refusal is **403** ``feature_disabled``. It used to be 503 (``ModuleInactive``,
+never used by anything): a 503 tells a client to retry, and a switched-off
+feature will not come back by retrying.
+
+The hospital is ``request.user.organization_id``: a staff member's hospital,
+and, for her app, the hospital she is enrolled at (her account's
+organization, set at enrolment). A caller with no hospital -- a platform
+admin, a woman before enrolment, an NGO member -- has nothing to switch, so
+the gate lets it through to the view's own permission and scoping rules.
 """
 
 from __future__ import annotations
 
-from functools import wraps
-
+from rest_framework import status
 from rest_framework.exceptions import APIException
 
-from momcare_platform.core.organization.models import ModuleRegistry
+from momcare_platform.core.organization import features
 
 
-class ModuleInactive(APIException):
-    status_code = 503
-    default_detail = "This module is not active."
-    default_code = "module_inactive"
+class FeatureDisabled(APIException):
+    status_code = status.HTTP_403_FORBIDDEN
+    default_detail = "This feature is switched off for your hospital."
+    default_code = "feature_disabled"
+
+    def __init__(self, key: str):
+        label = features.get(key).label
+        super().__init__(
+            detail={
+                "detail": f"{label} is switched off for your hospital.",
+                "code": "feature_disabled",
+                "feature": key,
+            }
+        )
 
 
-class ModuleGatedViewSet:
-    """Mixin: returns 503 if ``module_key`` is inactive for the requesting
-    user's hospital.
+# Kept for any caller of the old name; the gate is no longer a 503.
+ModuleInactive = FeatureDisabled
 
-    Unlike Neuro_RPM's single-tenant version of this gate, activation here is
-    per-``Organization`` — each hospital independently activates the feature
-    modules it's subscribed to (blueprint §2 tenancy decision). Platform
-    admins have no single organization, so they bypass this gate entirely —
-    module gating is a hospital-subscription concept, not meaningful for a
-    cross-hospital operator account.
 
-    Set ``module_key`` on the ViewSet. Must appear before the DRF base class in
-    the MRO so its ``initial()`` runs (auth/permissions still run first).
+def feature_enabled(key: str, organization_id) -> bool:
+    return features.is_enabled(key, organization_id)
+
+
+def require_feature(key: str, organization_id) -> None:
+    """Raise ``FeatureDisabled`` (403) when ``key`` is off for this hospital."""
+    if not features.is_enabled(key, organization_id):
+        raise FeatureDisabled(key)
+
+
+class FeatureGatedView:
+    """Mixin: 403 ``feature_disabled`` when ``feature_key`` is off for the
+    caller's hospital. Put it first among the bases so its ``initial()`` runs
+    (authentication and permissions still run before it, inside ``super()``).
     """
 
-    module_key: str = ""
+    feature_key: str = ""
 
     def initial(self, request, *args, **kwargs):
-        # Real initial() comes from whatever DRF ViewSet this mixin is
-        # combined with at the use site — same as scoping.py's mixins.
-        super().initial(request, *args, **kwargs)  # type: ignore[misc]  # runs auth/permissions first
-        user = request.user
-        if user.is_superuser or getattr(user, "organization_id", None) is None:
-            return
-        if not ModuleRegistry.is_module_active(self.module_key, user.organization_id):
-            raise ModuleInactive(detail=f"{self.module_key} module is not active for your hospital.")
-
-
-def require_active_module(module_key: str, *, organization_id):
-    """Decorator for signal handlers / tasks: becomes a no-op if the module is
-    inactive for the given hospital. ``organization_id`` must be resolved by
-    the caller (e.g. from the instance being processed) since there is no
-    request context in a signal/task."""
-
-    def decorator(fn):
-        @wraps(fn)
-        def wrapper(*args, **kwargs):
-            if not ModuleRegistry.is_module_active(module_key, organization_id):
-                return None
-            return fn(*args, **kwargs)
-
-        return wrapper
-
-    return decorator
+        # Real initial() comes from the DRF view this mixin is combined with.
+        super().initial(request, *args, **kwargs)  # type: ignore[misc]
+        if self.feature_key:
+            require_feature(self.feature_key, getattr(request.user, "organization_id", None))

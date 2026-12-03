@@ -178,6 +178,12 @@ ROLE_PATIENT = "patient"
 # stays null), so every hospital table is fail-closed for them.
 ROLE_NGO_ADMIN = "ngo_admin"
 ROLE_NGO_COORDINATOR = "ngo_coordinator"
+# Phase 16 (design X4): two app-only roles, seeded now, used by later phases.
+# A field worker (LHW/CHW, ambulance crew) belongs to an NGO (User.ngo) but is
+# NOT one of NGO_ROLE_CODES, so the NGO portal stays closed to them; a family
+# member belongs to no tenant (Phase 19 grants decide what they may read).
+ROLE_NGO_FIELD_WORKER = "ngo_field_worker"
+ROLE_FAMILY_MEMBER = "family_member"
 # API-only backend: only the Django admin / Swagger use a browser login, and the
 # admin ships its own login view. Point LOGIN_URL at it for any login_required.
 LOGIN_URL = "admin:login"
@@ -444,6 +450,8 @@ CELERY_BEAT_SCHEDULE = {
     # drop notifications read long ago (never audit or append-only tables).
     "check-heartbeats": {"task": "common.check_heartbeats", "schedule": 5 * 60.0},
     "prune-notifications": {"task": "notifications.prune", "schedule": 24 * 60 * 60.0},
+    # Phase 16: sign-in events older than MOMCARE_AUTH_EVENT_RETENTION_DAYS.
+    "prune-auth-events": {"task": "users.prune_auth_events", "schedule": 24 * 60 * 60.0},
 }
 # Phase 9: the OCR worker's own heartbeat (routed to the ocr queue by its name).
 # Opt-in, because with a broker but no OCR worker each beat would wait in Redis
@@ -670,6 +678,9 @@ MOMCARE_DATA_EXPORT_HOURS = env.int("DJANGO_MOMCARE_DATA_EXPORT_HOURS", default=
 # Phase 13: prune_notifications removes notifications that were read more than
 # this many days ago (unread ones are kept whatever their age).
 MOMCARE_NOTIFICATION_RETENTION_DAYS = env.int("DJANGO_MOMCARE_NOTIFICATION_RETENTION_DAYS", default=180)
+# Phase 16 (design A6): sign-in events (AuthEvent) are kept this many days,
+# then deleted by prune_auth_events (beat daily; a cron where there is no beat).
+MOMCARE_AUTH_EVENT_RETENTION_DAYS = env.int("DJANGO_MOMCARE_AUTH_EVENT_RETENTION_DAYS", default=90)
 # Phase 13: where check_heartbeats sends "escalation has stopped" (empty = log
 # only), how stale the escalation heartbeat may get, and how long to wait
 # before telling again while it stays stale.
@@ -752,7 +763,9 @@ OPENROUTER_API_KEY = env("DJANGO_OPENROUTER_API_KEY", default="")
 # google/gemini-2.5-flash was retired by OpenRouter (404 "no provider serves this
 # model", checked from production 2 Dec 2026); the live config row already runs
 # gemini-2.5-flash-lite, so a fresh database seeds the same working id.
-MOMCARE_AI_SUMMARY_DEFAULT_MODEL = env("DJANGO_MOMCARE_AI_SUMMARY_DEFAULT_MODEL", default="google/gemini-2.5-flash-lite")
+MOMCARE_AI_SUMMARY_DEFAULT_MODEL = env(
+    "DJANGO_MOMCARE_AI_SUMMARY_DEFAULT_MODEL", default="google/gemini-2.5-flash-lite"
+)
 MOMCARE_AI_SUMMARY_DEFAULT_MAX_WORDS = env.int("DJANGO_MOMCARE_AI_SUMMARY_DEFAULT_MAX_WORDS", default=130)
 # How stale an AISummary must be before the periodic refresh command touches
 # it. Low-stakes, easy to tune once real cost data exists.

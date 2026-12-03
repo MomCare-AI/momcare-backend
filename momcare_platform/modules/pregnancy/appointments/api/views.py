@@ -31,6 +31,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalStaff, user_role_code
 from momcare_platform.core.common.scoping import scope_to_assigned_staff
@@ -106,7 +107,9 @@ def _filter_uuid(queryset, request, param: str, lookup: str):
 # ── Staff: slots ──────────────────────────────────────────────────────────────
 
 
-class SlotStaffView(StaffScopedView):
+class SlotStaffView(FeatureGatedView, StaffScopedView):
+    feature_key = "appointments"  # Phase 16 switch
+
     def slots(self):
         return (
             self.scope_to_organization(AvailabilitySlot.objects.all())
@@ -259,7 +262,9 @@ class AvailabilitySlotDetailView(SlotStaffView):
 # ── Staff: appointments ───────────────────────────────────────────────────────
 
 
-class AppointmentStaffView(StaffScopedView):
+class AppointmentStaffView(FeatureGatedView, StaffScopedView):
+    feature_key = "appointments"
+
     def appointments(self):
         return self.scope_to_organization(Appointment.objects.all()).select_related(
             "patient", "location", "staff__user"
@@ -411,7 +416,9 @@ class AppointmentNoShowView(AppointmentStaffView):
 # ── Hers ──────────────────────────────────────────────────────────────────────
 
 
-class MyAppointmentsView(HerView):
+class MyAppointmentsView(FeatureGatedView, HerView):
+    feature_key = "appointments"
+
     def mine(self):
         return self.her_rows(Appointment.objects.all()).select_related("location", "staff__user")
 

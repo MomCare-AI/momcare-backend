@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import time
 from typing import NamedTuple
 
 import httpx
@@ -47,6 +48,43 @@ def _status_code_of(exc: Exception) -> int | None:
     return None
 
 
+def _elapsed_ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
+
+
+def _usage_of(response) -> dict | None:
+    """The provider's ``usage`` object (token counts and, with usage
+    accounting, ``cost``) -- numbers only; never the text."""
+    try:
+        usage = response.json().get("usage")
+    except Exception:  # noqa: BLE001
+        return None
+    return usage if isinstance(usage, dict) else None
+
+
+def _note(model: str, *, ok: bool, status_code: int | None, response, started: float, web_search: bool = False):
+    """One HTTP attempt for the usage record (Phase 16, ``core/ai/usage.py``):
+    numbers only -- never the prompt, the image or the answer."""
+    from momcare_platform.core.ai.usage import note_call  # noqa: PLC0415
+
+    if status_code is None and response is not None:
+        status_code = getattr(response, "status_code", None)
+    note_call(
+        model=model,
+        ok=ok,
+        status_code=status_code,
+        usage=_usage_of(response) if response is not None else None,
+        latency_ms=_elapsed_ms(started),
+        web_search=web_search,
+    )
+
+
+# Asks OpenRouter to report what the call cost (its "usage accounting"); the
+# answer's ``usage`` object then carries ``cost`` beside the token counts.
+# Recorded as reported, never estimated (null when absent).
+USAGE_ACCOUNTING = {"include": True}
+
+
 def last_call_outcome() -> dict | None:
     """The outcome of the most recent OpenRouter call, or None if none is on record."""
     try:
@@ -65,6 +103,7 @@ def generate(prompt: str, *, model: str, max_tokens: int, timeout: float = 10.0)
     if not settings.OPENROUTER_API_KEY:
         logger.warning("OPENROUTER_API_KEY is not set -- skipping generate() call")
         return None
+    started, response = time.monotonic(), None
     try:
         response = httpx.post(
             f"{_BASE_URL}/chat/completions",
@@ -73,6 +112,7 @@ def generate(prompt: str, *, model: str, max_tokens: int, timeout: float = 10.0)
                 "model": model,
                 "max_tokens": max_tokens,
                 "messages": [{"role": "user", "content": prompt}],
+                "usage": USAGE_ACCOUNTING,
             },
             # Kept short (matching list_available_models()'s own timeout) --
             # no lock or transaction is held during this call (see
@@ -85,8 +125,10 @@ def generate(prompt: str, *, model: str, max_tokens: int, timeout: float = 10.0)
     except Exception as exc:
         logger.exception("OpenRouter generate() call failed (model=%s)", model)
         _record_outcome(ok=False, model=model, status_code=_status_code_of(exc))
+        _note(model, ok=False, status_code=_status_code_of(exc), response=response, started=started)
         return None
     _record_outcome(ok=True, model=model, status_code=200)
+    _note(model, ok=True, status_code=200, response=response, started=started)
     return content
 
 
@@ -109,6 +151,7 @@ def generate_with_image(
         logger.warning("OPENROUTER_API_KEY is not set -- skipping generate_with_image() call")
         return None
     data_url = f"data:{mime_type};base64,{base64.b64encode(image_bytes).decode('ascii')}"
+    started, response = time.monotonic(), None
     try:
         response = httpx.post(
             f"{_BASE_URL}/chat/completions",
@@ -118,6 +161,7 @@ def generate_with_image(
                 "max_tokens": max_tokens,
                 "temperature": 0,
                 "response_format": {"type": "json_object"},
+                "usage": USAGE_ACCOUNTING,
                 "messages": [
                     {
                         "role": "user",
@@ -137,8 +181,10 @@ def generate_with_image(
         # (and so the image).
         logger.warning("OpenRouter generate_with_image() call failed (model=%s, %s)", model, type(exc).__name__)
         _record_outcome(ok=False, model=model, status_code=_status_code_of(exc))
+        _note(model, ok=False, status_code=_status_code_of(exc), response=response, started=started)
         return None
     _record_outcome(ok=True, model=model, status_code=200)
+    _note(model, ok=True, status_code=200, response=response, started=started)
     return content if isinstance(content, str) else None
 
 
@@ -162,9 +208,15 @@ def generate_researched(
     if not settings.OPENROUTER_API_KEY:
         logger.warning("OPENROUTER_API_KEY is not set -- skipping generate_researched() call")
         return None
-    body: dict = {"model": model, "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]}
+    body: dict = {
+        "model": model,
+        "max_tokens": max_tokens,
+        "messages": [{"role": "user", "content": prompt}],
+        "usage": USAGE_ACCOUNTING,
+    }
     if web_search:
         body["plugins"] = [{"id": "web", "max_results": _WEB_MAX_RESULTS}]
+    started, response = time.monotonic(), None
     try:
         response = httpx.post(
             f"{_BASE_URL}/chat/completions",
@@ -183,8 +235,17 @@ def generate_researched(
     except Exception as exc:
         logger.exception("OpenRouter generate_researched() call failed (model=%s, web_search=%s)", model, web_search)
         _record_outcome(ok=False, model=model, status_code=_status_code_of(exc))
+        _note(
+            model,
+            ok=False,
+            status_code=_status_code_of(exc),
+            response=response,
+            started=started,
+            web_search=web_search,
+        )
         return None
     _record_outcome(ok=True, model=model, status_code=200)
+    _note(model, ok=True, status_code=200, response=response, started=started, web_search=web_search)
     return result
 
 

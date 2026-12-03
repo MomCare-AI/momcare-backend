@@ -27,6 +27,7 @@ from rest_framework.settings import api_settings
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
+from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsClinician, IsHospitalStaff, user_role_code
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
@@ -133,7 +134,9 @@ class ReportExportThrottle(UserRateThrottle):
         return super().allow_request(request, view)
 
 
-class ExportBase(OrganizationScopedQuerysetMixin, APIView):
+class ExportBase(FeatureGatedView, OrganizationScopedQuerysetMixin, APIView):
+    feature_key = "report_exports"  # Phase 16 switch
+
     permission_classes = [IsAuthenticated, IsHospitalStaff]
 
     def mine(self):
@@ -208,9 +211,11 @@ def insight_payload(insight: PopulationInsight) -> dict:
     }
 
 
-class PopulationInsightView(OrganizationScopedQuerysetMixin, APIView):
+class PopulationInsightView(FeatureGatedView, OrganizationScopedQuerysetMixin, APIView):
     """Today's paragraph for the calling clinician; started on first ask of the
     day (202 while it is written on the ``ai`` worker; inline without one)."""
+
+    feature_key = "population_insight"  # Phase 16 switch
 
     permission_classes = [IsAuthenticated, IsClinician]
 

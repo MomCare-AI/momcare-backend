@@ -6,12 +6,13 @@ from rest_framework.views import APIView
 
 from momcare_platform.core.ai.api.serializers import AISummarySerializer
 from momcare_platform.core.ai.models import AISummary
+from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.permissions import IsHospitalStaff
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
 from momcare_platform.core.patients.models import Patient
 
 
-class PatientAISummaryView(OrganizationScopedQuerysetMixin, APIView):
+class PatientAISummaryView(FeatureGatedView, OrganizationScopedQuerysetMixin, APIView):
     """Read the cached AI Summary for one patient. Never generates one on
     the fly -- see the design doc's Triggers section for the only paths
     that ever call generate_patient_summary().
@@ -22,6 +23,8 @@ class PatientAISummaryView(OrganizationScopedQuerysetMixin, APIView):
     this patient's, could otherwise read the patient's own detail page but
     get a 404 on her AI summary.
     """
+
+    feature_key = "ai_summary"  # Phase 16 switch
 
     permission_classes = [IsAuthenticated, IsHospitalStaff]
     organization_lookup = "location__organization"

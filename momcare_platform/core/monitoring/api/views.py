@@ -414,7 +414,7 @@ class MonitoringNoteEnhanceView(APIView):
     def post(self, request):
         serializer = NoteEnhanceRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        enhanced = enhance_note_text(serializer.validated_data["text"])
+        enhanced = enhance_note_text(serializer.validated_data["text"], organization_id=request.user.organization_id)
         if enhanced is None:
             return Response(
                 {"detail": "The service is not working right now. Please try again later."},

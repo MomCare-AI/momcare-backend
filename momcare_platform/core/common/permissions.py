@@ -180,3 +180,17 @@ class IsNgoAdmin(IsNgoMember):
     """The NGO's administrator: members and service areas."""
 
     roles = frozenset({settings.ROLE_NGO_ADMIN})
+
+
+# Phase 16 (design X4): everyone who belongs to an NGO -- the portal's two
+# roles plus the field worker, who uses only the field app. Where "is one of
+# this NGO's people" is meant (not "may use the NGO portal").
+NGO_TENANT_ROLE_CODES = NGO_ROLE_CODES | frozenset({settings.ROLE_NGO_FIELD_WORKER})
+
+
+class IsNgoFieldStaff(IsNgoMember):
+    """The field app's endpoints (Phase 21): a field worker, coordinator or
+    admin of an NGO. ``IsNgoMember`` deliberately stays the portal's two roles,
+    so no existing NGO portal endpoint opens to a field worker."""
+
+    roles = NGO_TENANT_ROLE_CODES

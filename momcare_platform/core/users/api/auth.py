@@ -22,7 +22,7 @@ from momcare_platform.core.common.throttling import AUTH_THROTTLES, LoginFailure
 from momcare_platform.core.media.validation import UploadRejected
 from momcare_platform.core.organization.services import store_license_document
 from momcare_platform.core.patients import profile as patient_profile
-from momcare_platform.core.users import mfa
+from momcare_platform.core.users import auth_events, mfa
 from momcare_platform.core.users import sessions as auth_sessions
 from momcare_platform.core.users.api.serializers import (
     ForgotPasswordSerializer,
@@ -34,8 +34,9 @@ from momcare_platform.core.users.api.serializers import (
     UserPreferencesSerializer,
     VerifyResetTokenSerializer,
 )
-from momcare_platform.core.users.models import AuthSession, User
+from momcare_platform.core.users.models import AuthEvent, AuthSession, User
 from momcare_platform.core.users.passwords import send_reset_link
+from momcare_platform.core.users.portals import ROLE_NOT_SUPPORTED, portal_or_none
 
 REFRESH_COOKIE = settings.REFRESH_COOKIE_NAME
 COOKIE_MAX_AGE = 7 * 24 * 60 * 60  # 7 days, matches JWT REFRESH_TOKEN_LIFETIME
@@ -195,6 +196,7 @@ class LoginView(APIView):
         # says nothing about who is registered.
         if LoginFailureLimiter.is_locked(email):
             wait = LoginFailureLimiter.retry_after(email)
+            auth_events.record(AuthEvent.KIND_LOGIN_LOCKED_OUT, request=request, user=_account_for(email), email=email)
             return Response(
                 {
                     "detail": f"Too many failed sign-in attempts for this account. Try again in {wait} seconds.",
@@ -217,6 +219,16 @@ class LoginView(APIView):
 
         if user is None:
             LoginFailureLimiter.record_failure(email)
+            # Phase 16: the security centre's record. The account is looked up
+            # only to attach the event to it (the answer below is unchanged:
+            # nothing tells the caller whether the address is registered).
+            auth_events.record(
+                AuthEvent.KIND_LOGIN_FAILED,
+                request=request,
+                user=_account_for(email),
+                email=email,
+                reason="invalid_credentials",
+            )
             return Response(
                 {"detail": "Invalid credentials."},
                 status=status.HTTP_401_UNAUTHORIZED,
@@ -224,10 +236,17 @@ class LoginView(APIView):
         LoginFailureLimiter.reset(email)
 
         if not user.is_active:
+            auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="inactive")
             return Response(
                 {"detail": "Account is inactive."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        # Phase 16: an account whose role no app is built for is refused
+        # here, before any token exists -- never routed to a guessed portal.
+        if portal_or_none(user) is None:
+            auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="role_not_supported")
+            return Response(ROLE_NOT_SUPPORTED, status=status.HTTP_403_FORBIDDEN)
 
         # Patient-only: self-registration is the one signup path where
         # nothing else ever confirmed she owns this address (contrast staff,
@@ -237,6 +256,7 @@ class LoginView(APIView):
         # every login on it here would lock out every hospital account that
         # has ever existed.
         if user.role_code == settings.ROLE_PATIENT and not user.is_email_verified:
+            auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="email_unverified")
             return Response(
                 {"detail": "Confirm your email before signing in.", "requires_email_verification": True},
                 status=status.HTTP_403_FORBIDDEN,
@@ -244,6 +264,7 @@ class LoginView(APIView):
 
         gate = _tenant_access_error(user)
         if gate is not None:
+            auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="tenant_access")
             return Response(gate, status=status.HTTP_403_FORBIDDEN)
 
         # Phase 9: an account with a confirmed authenticator gets no tokens for
@@ -264,6 +285,15 @@ class LoginView(APIView):
         return _signed_in_response(request, user, {})
 
 
+def _account_for(email: str):
+    """The account an address belongs to, for attaching an auth event only
+    (Phase 16). Under the bypass: no tenant is known before sign-in."""
+    if not email:
+        return None
+    with bypass_rls():
+        return User.objects.filter(email__iexact=email).select_related("role").first()
+
+
 def _signed_in_response(request, user, extra: dict, *, mfa_verified: bool = False) -> Response:
     """Start a session and deliver its first tokens -- the end of every sign-in.
 
@@ -272,8 +302,14 @@ def _signed_in_response(request, user, extra: dict, *, mfa_verified: bool = Fals
     Mobile: both tokens in the body and no cookie (proposal P6). The header
     changes how the tokens travel, never what the account may do.
     """
+    if portal_or_none(user) is None:
+        # Phase 16: never a token for a role no app is built for (also
+        # reached after two-factor and email verification).
+        auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="role_not_supported")
+        return Response(ROLE_NOT_SUPPORTED, status=status.HTTP_403_FORBIDDEN)
     client_type = auth_sessions.client_type_for(request)
     _session, refresh = auth_sessions.start_session(user, request, client_type, mfa_verified=mfa_verified)
+    auth_events.record(AuthEvent.KIND_LOGIN_SUCCEEDED, request=request, user=user)
     body = {**extra, "access": str(refresh.access_token)}
     if client_type == AuthSession.CLIENT_MOBILE:
         body["refresh"] = str(refresh)
@@ -333,6 +369,7 @@ class RefreshView(APIView):
             # is a genuine token of a still-live session, that is a replay and
             # the session ends here, before the usual answer goes back.
             if auth_sessions.handle_possible_replay(raw):
+                auth_events.record(AuthEvent.KIND_REFRESH_REPLAY, request=request, reason="blacklisted_token")
                 return self._refuse(exc.args[0])
             raise InvalidToken(exc.args[0]) from exc
 
@@ -381,6 +418,7 @@ class RefreshView(APIView):
                 # is the case where that did not happen (or a concurrent
                 # refresh raced it). Either way the family is compromised.
                 auth_sessions.revoke(session, AuthSession.REVOKED_REPLAY)
+                auth_events.record(AuthEvent.KIND_REFRESH_REPLAY, request=request, user=user, reason="not_current")
                 refused = "This refresh token was already used, so its session has been signed out."
             elif session.client_type != client_type:
                 # A web cookie's token may not be turned into a 30-day
@@ -450,6 +488,7 @@ class LogoutView(APIView):
             session = AuthSession.objects.filter(pk=current, user=request.user).first()
             if session is not None:
                 auth_sessions.revoke(session, AuthSession.REVOKED_LOGOUT)
+        auth_events.record(AuthEvent.KIND_SESSION_REVOKED, request=request, user=request.user, reason="logout")
 
         response = Response({"detail": "Logged out."}, status=status.HTTP_200_OK)
         if client_type == AuthSession.CLIENT_WEB:
@@ -487,6 +526,8 @@ class MeView(APIView):
         return self.get(request)
 
     def get(self, request):
+        if portal_or_none(request.user) is None:
+            return Response(ROLE_NOT_SUPPORTED, status=status.HTTP_403_FORBIDDEN)
         data = dict(UserMeSerializer(request.user).data)
         # en / ur (Phase 4), changed with PATCH. Added here rather than to
         # UserMeSerializer so the login response, which the live portal
@@ -501,6 +542,14 @@ class MeView(APIView):
             # Tells the app, in the one call it already makes on launch, whether to
             # show the profile form or go straight on to choosing a hospital.
             data["profile_complete"] = patient_profile.is_complete(request.user)
+            # Phase 16 (design A2): what her hospital has switched on, as her app
+            # sees it (the global rollout switch too). Only for her: the staff
+            # response stays exactly as it was (the live portal's contract,
+            # test_me.py); staff read GET /api/organization/me/features/.
+            if request.user.organization_id is not None:
+                from momcare_platform.core.organization.features import features_for  # noqa: PLC0415
+
+                data["features"] = features_for(request.user.organization_id, for_app=True)
         return Response(data)
 
 
@@ -551,6 +600,7 @@ class PasswordChangeView(APIView):
 
         _revoke_outstanding_refresh_tokens(user)
         auth_sessions.revoke_all(user, AuthSession.REVOKED_PASSWORD)
+        auth_events.record(AuthEvent.KIND_PASSWORD_CHANGED, request=request, user=user, reason="changed")
 
         response = Response(
             {"detail": "Your password has been changed. Please sign in again."},
@@ -587,6 +637,7 @@ class ForgotPasswordView(APIView):
             user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user is not None:
             send_reset_link(user)
+        auth_events.record(AuthEvent.KIND_PASSWORD_RESET_REQUESTED, request=request, user=user, email=email)
 
         return Response(
             {
@@ -632,6 +683,7 @@ class ResetPasswordView(APIView):
         # refresh tokens issued before it.
         _revoke_outstanding_refresh_tokens(user)
         auth_sessions.revoke_all(user, AuthSession.REVOKED_PASSWORD)
+        auth_events.record(AuthEvent.KIND_PASSWORD_CHANGED, request=request, user=user, reason="reset_link")
 
         return Response(
             {"detail": "Your password has been set. You can now sign in."},

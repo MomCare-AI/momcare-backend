@@ -19,6 +19,7 @@ from momcare_platform.core.common.obstetrics import calculate_gestational_age, t
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.notifications.models import Notification
+from momcare_platform.core.organization.features import features_for
 from momcare_platform.core.patients.baseline import clinical_baseline
 from momcare_platform.modules.pregnancy.adherence import services as adherence
 from momcare_platform.modules.pregnancy.appointments.api.serializers import MyAppointmentSerializer
@@ -134,9 +135,19 @@ class MyHomeView(HerView):
         today = local_today(pregnancy)
         age = calculate_gestational_age(pregnancy.edd, today)
         week = age.weeks if age else None
+        # Phase 16 (design A2): what her hospital has switched on, as her app
+        # sees it (the global rollout switch too); a switched-off feature's
+        # piece of the home screen is left out rather than shown and refused.
+        features = features_for(request.user.organization_id, for_app=True)
+        today_block = _today(pregnancy)
+        if not features["appointments"]:
+            today_block["appointments_today"], today_block["next_appointment"] = [], None
+        if not features["lab_documents"]:
+            today_block["pending_lab_reviews"] = None
         return Response(
             {
                 "enrolled": True,
+                "features": features,
                 "pregnancy": {
                     "id": str(pregnancy.pk),
                     "edd": pregnancy.edd,
@@ -147,7 +158,7 @@ class MyHomeView(HerView):
                 "latest_vitals": _latest_vitals(pregnancy),
                 "risk": _risk(pregnancy),
                 "band": _band(pregnancy),
-                "today": _today(pregnancy),
+                "today": today_block,
                 "unread_notifications": unread,
                 "unread_instructions": PatientInstruction.objects.filter(
                     pregnancy=pregnancy, is_active=True, read_at__isnull=True

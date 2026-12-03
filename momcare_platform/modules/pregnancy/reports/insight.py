@@ -23,6 +23,9 @@ from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 
 from momcare_platform.core.ai import services as ai_services
+from momcare_platform.core.ai.models import AIUsageEvent
+from momcare_platform.core.ai.usage import ai_usage
+from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.adherence.models import MedicationMissedFlag
 from momcare_platform.modules.pregnancy.alerts.models import Alert
@@ -183,12 +186,14 @@ def generate_insight(insight: PopulationInsight) -> PopulationInsight:
         return insight
     stats = population_stats(insight.user)
     content, source, model = None, PopulationInsight.SOURCE_STATISTICS, ""
-    if stats["patients"]:
+    # Phase 16: switched off for her hospital -> the plain statistics paragraph, no AI call.
+    if stats["patients"] and feature_enabled("population_insight", insight.user.organization_id):
         try:
             config = ai_services.get_ai_config()
-            content = ai_services.generate_with_retries(
-                build_prompt(stats), model=config.current_model, max_tokens=MAX_WORDS * 2 + 100
-            )
+            with ai_usage(AIUsageEvent.FEATURE_POPULATION_INSIGHT, organization_id=insight.user.organization_id):
+                content = ai_services.generate_with_retries(
+                    build_prompt(stats), model=config.current_model, max_tokens=MAX_WORDS * 2 + 100
+                )
             model = config.current_model
         except Exception:
             logger.exception("Population insight AI call failed")

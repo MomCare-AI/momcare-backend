@@ -26,6 +26,9 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
+from momcare_platform.core.ai.models import AIUsageEvent
+from momcare_platform.core.ai.usage import ai_usage
+from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.common.obstetrics import calculate_gestational_age, trimester_for
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media import services as media_services
@@ -387,10 +390,15 @@ def analyse_photo(photo: MealPhoto) -> MealPhoto:
     if not _photo_usable(photo) or not asset.mime_type.startswith("image/"):
         _set_analysis(photo, MealPhoto.ANALYSIS_FAILED, {"failure": "not_a_usable_photo"})
         return photo
+    # Phase 16: switched off for her hospital while it was queued -- nothing is sent.
+    if not feature_enabled("meal_photo_ai", photo.organization_id):
+        _set_analysis(photo, MealPhoto.ANALYSIS_NOT_RUN)
+        return photo
     try:
         with asset.file.open("rb") as handle:
             image = handle.read()
-        detected = engine.recognise(image, asset.mime_type)
+        with ai_usage(AIUsageEvent.FEATURE_MEAL_PHOTO, organization_id=photo.organization_id):
+            detected = engine.recognise(image, asset.mime_type)
         items = photo_analysis.analyse_items(detected)
     except recognition.RecognitionFailed as exc:
         logger.warning("Meal photo %s: recognition failed (%s)", photo.pk, exc)

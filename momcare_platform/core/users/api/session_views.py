@@ -16,8 +16,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.users import auth_events
 from momcare_platform.core.users import sessions as auth_sessions
-from momcare_platform.core.users.models import AuthSession
+from momcare_platform.core.users.models import AuthEvent, AuthSession
 
 
 class AuthSessionSerializer(serializers.ModelSerializer):
@@ -80,6 +81,8 @@ class MySessionRevokeView(MySessionsMixin, APIView):
         except AuthSession.DoesNotExist, DjangoValidationError, ValueError:
             return Response({"detail": "Session not found."}, status=status.HTTP_404_NOT_FOUND)
         changed = auth_sessions.revoke(session, AuthSession.REVOKED_BY_USER)
+        if changed:
+            auth_events.record(AuthEvent.KIND_SESSION_REVOKED, request=request, user=request.user, reason="one_device")
         context = {"current_session_id": self.current_session_id(request)}
         return Response(
             {
@@ -101,4 +104,6 @@ class MySessionRevokeAllView(MySessionsMixin, APIView):
             return Response({"keep_current": ["Must be true or false."]}, status=status.HTTP_400_BAD_REQUEST)
         current = self.current_session_id(request) if keep_current else None
         count = auth_sessions.revoke_all(request.user, AuthSession.REVOKED_ALL, except_session_id=current)
+        if count:
+            auth_events.record(AuthEvent.KIND_SESSION_REVOKED, request=request, user=request.user, reason="everywhere")
         return Response({"detail": "Signed out.", "revoked": count, "kept_current": bool(current)})

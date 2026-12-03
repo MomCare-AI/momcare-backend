@@ -24,6 +24,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.countries import is_country_code
+from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalStaff, IsNgoMember, IsPatient
 from momcare_platform.core.common.rls import bypass_rls
@@ -553,12 +554,15 @@ def _phase_10b_counts(user, now) -> dict:
 # ── Her app ─────────────────────────────────────────────────────────────────
 
 
-class MyBandApplicationView(APIView):
+class MyBandApplicationView(FeatureGatedView, APIView):
     """``GET /api/my-band-applications/``; ``POST {ngo, admin1, admin2?,
     country_code?, note?, consent: true}`` -- "Apply for a Band". Allowed
     before she is enrolled at any hospital (D18). Runs under the bypass and
     filters on her own account: she may have no hospital, and an NGO row is no
     hospital's."""
+
+    # Phase 16 switch: her hospital's, once she is enrolled (before, nothing to switch).
+    feature_key = "ngo_band_applications"
 
     permission_classes = [IsAuthenticated, IsPatient]
 
@@ -621,10 +625,12 @@ def hospital_application_payload(application: BandApplication, ngo_name: str) ->
     }
 
 
-class HospitalBandApplicationView(OrganizationScopedQuerysetMixin, APIView):
+class HospitalBandApplicationView(FeatureGatedView, OrganizationScopedQuerysetMixin, APIView):
     """``GET /api/band-applications/`` -- this hospital's applications;
     ``POST {patient, ngo, note?, consent_confirmed?}`` -- apply for one of its
     patients (her consent on record, or confirmed now and recorded via staff)."""
+
+    feature_key = "ngo_band_applications"
 
     permission_classes = [IsAuthenticated, IsHospitalStaff]
 

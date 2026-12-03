@@ -23,7 +23,10 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from momcare_platform.core.ai import openrouter_client
+from momcare_platform.core.ai.models import AIUsageEvent
 from momcare_platform.core.ai.services import get_ai_config
+from momcare_platform.core.ai.usage import ai_usage, bind_context
+from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.common.obstetrics import (
     calculate_gestational_age,
     care_plan_month,
@@ -339,7 +342,9 @@ def run_section_requests(requests: dict[str, SectionRequest]) -> dict:
     if len(requests) < 2:
         return {section: run_section_request(req) for section, req in requests.items()}
     with ThreadPoolExecutor(max_workers=len(requests), thread_name_prefix="care-plan") as pool:
-        futures = {section: pool.submit(run_section_request, req) for section, req in requests.items()}
+        # Each thread runs in a copy of this context, so its AI calls are
+        # recorded under the caller's ai_usage() block (Phase 16).
+        futures = {section: pool.submit(bind_context(run_section_request), req) for section, req in requests.items()}
         return {section: future.result() for section, future in futures.items()}
 
 
@@ -476,7 +481,18 @@ def generate_week_plan(
         )
         for section in sections
     }
-    results = run_section_requests(requests)
+    organization_id = pregnancy.patient.organization_id
+    if feature_enabled("ai_care_plans", organization_id):
+        with ai_usage(AIUsageEvent.FEATURE_CARE_PLAN, organization_id=organization_id):
+            results = run_section_requests(requests)
+    else:
+        # Phase 16: the hospital switched AI care plans off. Nothing is sent to
+        # the AI service; the week gets each section's safe generic baseline
+        # (a retry writes nothing, so the sweep does not pile up copies).
+        results = {
+            section: (safe_fallback(section, req.risk, req.excluded), [], req.model, True)
+            for section, req in requests.items()
+        }
     if retry:
         # A retry that failed again writes nothing: no pile of identical generic versions.
         results = {sec: res for sec, res in results.items() if not res[3]}
@@ -605,22 +621,26 @@ def generate_reading_advice(plan: CarePlan, week: CareWeek, pregnancy: Pregnancy
     )
     content, is_fallback = None, False
     plan_sources = _plan_sources(plan)
-    for attempt in (1, 2):
-        raw = openrouter_client.generate(
-            prompt, model=config.current_model, max_tokens=ADVICE_MAX_TOKENS, timeout=ADVICE_TIMEOUT_SECONDS
-        )
-        if raw is None:
-            break
-        try:
-            content = finalize_advice(
-                raw,
-                risk=state.risk,
-                allergens=excluded_foods(state.allergies, state.dietary_preference),
-                sources=plan_sources,
+    organization_id = pregnancy.patient.organization_id
+    # Phase 16: with AI care plans switched off, the fallback advice below, no AI call.
+    attempts = (1, 2) if feature_enabled("ai_care_plans", organization_id) else ()
+    with ai_usage(AIUsageEvent.FEATURE_READING_ADVICE, organization_id=organization_id):
+        for attempt in attempts:
+            raw = openrouter_client.generate(
+                prompt, model=config.current_model, max_tokens=ADVICE_MAX_TOKENS, timeout=ADVICE_TIMEOUT_SECONDS
             )
-            break
-        except InvalidPlan as exc:
-            logger.warning("reading advice rejected (attempt %s): %s", attempt, exc)
+            if raw is None:
+                break
+            try:
+                content = finalize_advice(
+                    raw,
+                    risk=state.risk,
+                    allergens=excluded_foods(state.allergies, state.dietary_preference),
+                    sources=plan_sources,
+                )
+                break
+            except InvalidPlan as exc:
+                logger.warning("reading advice rejected (attempt %s): %s", attempt, exc)
     if content is None:
         content, is_fallback = fallback_advice(state.risk), True
     return ReadingAdvice.objects.create(

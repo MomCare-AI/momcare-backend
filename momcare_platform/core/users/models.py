@@ -383,3 +383,64 @@ class MFARecoveryCode(UUIDPrimaryKeyModel):
 
     class Meta:
         indexes = [models.Index(fields=["user", "used_at"])]
+
+
+class AuthEvent(UUIDPrimaryKeyModel):
+    """One sign-in-related event, for the security centre (Phase 16, design
+    A6/X11 -- recorded now so Phase 23's dashboard starts with history).
+
+    What happened, to which account (when it is known), the role and portal
+    at the time, web or mobile, and the network the request came from cut to
+    a prefix (IPv4 /24, IPv6 /48). **Never the email address**: ``email_hash``
+    is HMAC-SHA256 of the lowercased address with ``SECRET_KEY``, enough to see
+    that one address is being tried again and again without storing it (and
+    without a plain hash anyone could reverse with a list of addresses).
+
+    Platform-only RLS (``users.0012``, like the two-factor tables): only the
+    bypass reads or writes it; a hospital session sees nothing. UPDATE is
+    refused by trigger (append-only); rows older than 90 days are deleted by
+    ``manage.py prune_auth_events``. Written by ``core/users/auth_events.py``.
+    """
+
+    KIND_LOGIN_SUCCEEDED = "login_succeeded"
+    KIND_LOGIN_FAILED = "login_failed"
+    KIND_LOGIN_LOCKED_OUT = "login_locked_out"
+    KIND_MFA_FAILED = "mfa_failed"
+    KIND_REFRESH_REPLAY = "refresh_replay"
+    KIND_SESSION_REVOKED = "session_revoked"
+    KIND_PASSWORD_RESET_REQUESTED = "password_reset_requested"
+    KIND_PASSWORD_CHANGED = "password_changed"
+    # Phase 23 (admin IP allow-list) writes this one.
+    KIND_IP_REFUSED = "ip_refused"
+    KIND_CHOICES = [
+        (KIND_LOGIN_SUCCEEDED, "Signed in"),
+        (KIND_LOGIN_FAILED, "Sign-in failed"),
+        (KIND_LOGIN_LOCKED_OUT, "Sign-in locked out"),
+        (KIND_MFA_FAILED, "Two-factor code refused"),
+        (KIND_REFRESH_REPLAY, "Refresh token replayed"),
+        (KIND_SESSION_REVOKED, "Session signed out"),
+        (KIND_PASSWORD_RESET_REQUESTED, "Password reset requested"),
+        (KIND_PASSWORD_CHANGED, "Password changed"),
+        (KIND_IP_REFUSED, "Refused by IP rule"),
+    ]
+
+    kind = models.CharField(max_length=30, choices=KIND_CHOICES, db_index=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    email_hash = models.CharField(max_length=64, blank=True, db_index=True)
+    role = models.CharField(max_length=50, blank=True)
+    portal = models.CharField(max_length=20, blank=True)
+    client_type = models.CharField(max_length=10, blank=True)
+    ip_prefix = models.CharField(max_length=50, blank=True)
+    # A short code saying why (``invalid_credentials``, ``inactive``,
+    # ``logout``, ...): never free text, never anything the person typed.
+    reason = models.CharField(max_length=40, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["kind", "created_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.created_at:%Y-%m-%d %H:%M}"

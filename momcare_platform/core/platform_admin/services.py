@@ -20,8 +20,9 @@ from momcare_platform.core.organization.models import OrganizationDeactivationRe
 from momcare_platform.core.organization.services import approve_deactivation_request, dismiss_deactivation_request
 from momcare_platform.core.platform_admin import audit
 from momcare_platform.core.platform_admin.models import PlatformAuditLog
+from momcare_platform.core.users import auth_events
 from momcare_platform.core.users import sessions as auth_sessions
-from momcare_platform.core.users.models import AuthSession
+from momcare_platform.core.users.models import AuthEvent, AuthSession
 from momcare_platform.core.users.passwords import send_reset_link
 
 
@@ -184,6 +185,7 @@ def revoke_user_sessions(target, *, by, note: str = "", request=None) -> int:
     _guard(target, by)
     with transaction.atomic():
         ended = auth_sessions.end_all(target, AuthSession.REVOKED_BY_PLATFORM_ADMIN)
+        auth_events.record(AuthEvent.KIND_SESSION_REVOKED, request=request, user=target, reason="platform_admin")
         _user_audit(
             by,
             target,
@@ -193,3 +195,58 @@ def revoke_user_sessions(target, *, by, note: str = "", request=None) -> int:
             request=request,
         )
     return ended
+
+
+# ── Feature switches (Phase 16) ──────────────────────────────────────────────
+
+
+class FeatureSwitchRefused(Exception):
+    def __init__(self, message: str, code: str):
+        super().__init__(message)
+        self.code = code
+
+
+def set_feature(organization, key: str, *, enabled: bool, reason: str = "", by, request=None):
+    """Switch one feature on or off for one hospital (design X6). A locked
+    feature can never be switched off; switching off needs a reason (the
+    hospital reads it). Audited. Returns the stored ``ModuleRegistry`` row."""
+    from django.utils import timezone  # noqa: PLC0415
+
+    from momcare_platform.core.organization import features  # noqa: PLC0415
+    from momcare_platform.core.organization.models import ModuleRegistry  # noqa: PLC0415
+
+    feature = features.get(key)  # UnknownFeature for a key not in the catalogue
+    reason = (reason or "").strip()
+    if feature.locked and not enabled:
+        raise FeatureSwitchRefused(
+            f"{feature.label} is a safety feature and can never be switched off.", "feature_locked"
+        )
+    if not enabled and not reason:
+        raise FeatureSwitchRefused(
+            "Say why the feature is being switched off; the hospital will see it.", "reason_required"
+        )
+    with transaction.atomic():
+        row = ModuleRegistry.objects.select_for_update().filter(organization=organization, module_key=key).first()
+        previous = row.is_active if row is not None else True
+        if row is None:
+            row = ModuleRegistry(organization=organization, module_key=key, display_name=feature.label)
+        row.display_name = feature.label
+        row.is_active = enabled
+        row.reason = reason[:500]
+        row.changed_by = by
+        row.changed_at = timezone.now()
+        if enabled and not previous:
+            row.activated_on = row.changed_at
+        row.save()
+        audit.record(
+            actor=by,
+            action="hospital.feature_enabled" if enabled else "hospital.feature_disabled",
+            target_type=PlatformAuditLog.TARGET_ORGANIZATION,
+            target_id=organization.pk,
+            target_label=organization.name,
+            organization=organization,
+            note=reason,
+            metadata={"feature": key, "from": previous, "to": enabled},
+            request=request,
+        )
+    return row

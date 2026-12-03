@@ -136,7 +136,9 @@ def test_the_ai_request_carries_the_prompt_and_the_image_and_nothing_about_her(c
         photo_id = send_photo(client, clinic).json()["id"]
     kwargs = call.call_args.kwargs
     body = kwargs["json"]
-    assert set(body) == {"model", "max_tokens", "temperature", "response_format", "messages"}
+    # Phase 16: plus OpenRouter's usage-accounting flag (a fixed value, nothing about her).
+    assert set(body) == {"model", "max_tokens", "temperature", "response_format", "messages", "usage"}
+    assert body["usage"] == {"include": True}
     assert body["model"] == "google/gemini-2.5-flash"
     (message,) = body["messages"]
     text, image = message["content"]

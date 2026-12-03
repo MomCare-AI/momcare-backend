@@ -74,6 +74,7 @@ from momcare_platform.core.notifications.api.views import (
     NotificationPreferenceView,
     NotificationUnreadCountView,
 )
+from momcare_platform.core.organization.api.feature_views import MyFeaturesView
 from momcare_platform.core.organization.api.views import (
     MyOrganizationView,
     OrganizationAuditLogView,
@@ -128,6 +129,11 @@ from momcare_platform.core.platform_admin.api.console_views import (
     OverviewView,
     PlatformSettingsView,
     SystemHealthView,
+)
+from momcare_platform.core.platform_admin.api.feature_views import (
+    FeatureCatalogueView,
+    HospitalFeatureListView,
+    HospitalFeatureSwitchView,
 )
 from momcare_platform.core.platform_admin.api.views import (
     AIAvailableModelsView,
@@ -1760,9 +1766,26 @@ phase_13_urlpatterns = [
     ),
 ]
 
+# Phase 16: feature switches (console + the hospital's own read-only view).
+phase_16_urlpatterns = [
+    re_path(r"^platform-admin/features/?$", FeatureCatalogueView.as_view(), name="platform-admin-features"),
+    re_path(
+        rf"^platform-admin/hospitals/(?P<organization_id>{_ID})/features/?$",
+        HospitalFeatureListView.as_view(),
+        name="platform-admin-hospital-features",
+    ),
+    re_path(
+        rf"^platform-admin/hospitals/(?P<organization_id>{_ID})/features/(?P<key>[a-z_]{{1,50}})/?$",
+        HospitalFeatureSwitchView.as_view(),
+        name="platform-admin-hospital-feature",
+    ),
+    re_path(r"^organization/me/features/?$", MyFeaturesView.as_view(), name="organization-me-features"),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
+    + phase_16_urlpatterns
     + core_urlpatterns
     + document_urlpatterns
     + clinical_workflow_urlpatterns

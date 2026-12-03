@@ -36,6 +36,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.media import links
 from momcare_platform.core.media.api.views import UPLOAD_THROTTLES, rejected
 from momcare_platform.core.media.validation import UploadRejected
@@ -122,7 +123,9 @@ class NutritionRequirementsView(APIView):
 # ── Hers ──────────────────────────────────────────────────────────────────────
 
 
-class MyFoodSearchView(HerView):
+class MyFoodSearchView(FeatureGatedView, HerView):
+    feature_key = "nutrition"
+
     def get(self, request):
         query = (request.query_params.get("q") or "").strip()
         if len(query) < MIN_QUERY:
@@ -130,7 +133,9 @@ class MyFoodSearchView(HerView):
         return Response(foods.search(query[:100]))
 
 
-class MyFoodDetailView(HerView):
+class MyFoodDetailView(FeatureGatedView, HerView):
+    feature_key = "nutrition"
+
     def get(self, request, provider, food_id):
         source = foods.provider_named(provider)
         if source is None:
@@ -147,7 +152,10 @@ class MyFoodDetailView(HerView):
         return Response(food.as_dict())
 
 
-class MyNutritionView(HerView):
+class MyNutritionView(FeatureGatedView, HerView):
+    # Phase 16: the hospital's switch (the photo views below use meal_photo_ai).
+    feature_key = "nutrition"
+
     def my_entries(self):
         return self.her_rows(MealEntry.objects.filter(is_deleted=False))
 
@@ -271,6 +279,8 @@ class MyScoreHistoryView(MyNutritionView):
 
 
 class MyPhotoUploadView(MyNutritionView):
+    feature_key = "meal_photo_ai"
+
     parser_classes = [MultiPartParser, FormParser]
     throttle_classes = UPLOAD_THROTTLES
 
@@ -299,6 +309,8 @@ class MyPhotoUploadView(MyNutritionView):
 
 
 class MyPhotoDetailView(MyNutritionView):
+    feature_key = "meal_photo_ai"
+
     def get(self, request, photo_id):
         photo = self.my_photo(photo_id)
         if photo is None:
@@ -309,6 +321,8 @@ class MyPhotoDetailView(MyNutritionView):
 
 
 class MyPhotoConfirmView(MyNutritionView):
+    feature_key = "meal_photo_ai"
+
     def post(self, request, photo_id):
         photo = self.my_photo(photo_id)
         if photo is None:
@@ -342,6 +356,8 @@ def _entry_totals(entries) -> dict:
 
 
 class MyPhotoAnalyseView(MyNutritionView):
+    feature_key = "meal_photo_ai"
+
     throttle_classes = UPLOAD_THROTTLES
 
     def post(self, request, photo_id):
@@ -356,6 +372,8 @@ class MyPhotoAnalyseView(MyNutritionView):
 
 
 class MyPhotoEstimateView(MyNutritionView):
+    feature_key = "meal_photo_ai"
+
     def post(self, request, photo_id):
         photo = self.my_photo(photo_id)
         if photo is None:
@@ -370,6 +388,8 @@ class MyPhotoEstimateView(MyNutritionView):
 
 
 class MyPhotoDiscardView(MyNutritionView):
+    feature_key = "meal_photo_ai"
+
     def post(self, request, photo_id):
         photo = self.my_photo(photo_id)
         if photo is None:
@@ -382,6 +402,8 @@ class MyPhotoDiscardView(MyNutritionView):
 
 
 class MyPhotoFileLinkView(MyNutritionView):
+    feature_key = "meal_photo_ai"
+
     def get(self, request, photo_id):
         photo = self.my_photo(photo_id)
         if photo is None or not photo.asset.has_file:
@@ -392,7 +414,9 @@ class MyPhotoFileLinkView(MyNutritionView):
 # ── Staff ─────────────────────────────────────────────────────────────────────
 
 
-class NutritionLogView(StaffScopedView):
+class NutritionLogView(FeatureGatedView, StaffScopedView):
+    feature_key = "nutrition"
+
     def get(self, request, pregnancy_id):
         pregnancy = self.scoped_pregnancy(pregnancy_id)
         if pregnancy is None:
@@ -433,7 +457,9 @@ class NutritionLogView(StaffScopedView):
         )
 
 
-class NutritionScoreView(StaffScopedView):
+class NutritionScoreView(FeatureGatedView, StaffScopedView):
+    feature_key = "nutrition"
+
     def get(self, request, pregnancy_id):
         pregnancy = self.scoped_pregnancy(pregnancy_id)
         if pregnancy is None:

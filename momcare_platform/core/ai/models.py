@@ -102,3 +102,65 @@ class AISummaryTemplate(UUIDPrimaryKeyModel, TimeStampedModel):
 
     def __str__(self) -> str:
         return self.name
+
+
+class AIUsageEvent(UUIDPrimaryKeyModel):
+    """One call to the AI provider, for the cost and usage dashboard (Phase 16,
+    design A3/X11 -- recorded now so Phase 23's dashboard starts with history).
+
+    **Never the prompt and never the answer**: only which feature asked, for
+    which hospital, which model, whether it worked, the token counts and the
+    cost the provider reported (null when it did not report one -- never
+    estimated), and how long it took. Written by ``core/ai/usage.py`` only,
+    under the bypass, after the surrounding transaction commits (a request
+    that rolls back undercounts; accepted). Every attempt is a row, retries
+    included: each one is billed.
+
+    RLS (``ai.0016``): a hospital session sees its own rows; NULL-hospital rows
+    (a platform-side call such as the template review) only through the bypass.
+    """
+
+    FEATURE_SUMMARY = "summary"
+    FEATURE_READING_ADVICE = "reading_advice"
+    FEATURE_NOTE_ENHANCE = "note_enhance"
+    FEATURE_CARE_PLAN = "care_plan"
+    FEATURE_CARE_PLAN_RESEARCH = "care_plan_research"
+    FEATURE_POPULATION_INSIGHT = "population_insight"
+    FEATURE_MEAL_PHOTO = "meal_photo"
+    FEATURE_TEMPLATE_ENHANCE = "template_enhance"
+    # A call made outside any ``ai_usage()`` block: recorded, never dropped,
+    # so a forgotten call site shows up on the dashboard instead of vanishing.
+    FEATURE_UNATTRIBUTED = "unattributed"
+    FEATURE_CHOICES = [
+        (FEATURE_SUMMARY, "Patient summary"),
+        (FEATURE_READING_ADVICE, "Reading advice"),
+        (FEATURE_NOTE_ENHANCE, "Note wording"),
+        (FEATURE_CARE_PLAN, "Weekly care plan"),
+        (FEATURE_CARE_PLAN_RESEARCH, "Weekly care plan (web search)"),
+        (FEATURE_POPULATION_INSIGHT, "Population insight"),
+        (FEATURE_MEAL_PHOTO, "Meal photo recognition"),
+        (FEATURE_TEMPLATE_ENHANCE, "Summary template review"),
+        (FEATURE_UNATTRIBUTED, "Unattributed"),
+    ]
+
+    organization = models.ForeignKey(
+        "organization.Organization", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    feature = models.CharField(max_length=30, choices=FEATURE_CHOICES, db_index=True)
+    model = models.CharField(max_length=200)
+    ok = models.BooleanField()
+    status_code = models.PositiveSmallIntegerField(null=True, blank=True)
+    prompt_tokens = models.PositiveIntegerField(null=True, blank=True)
+    completion_tokens = models.PositiveIntegerField(null=True, blank=True)
+    total_tokens = models.PositiveIntegerField(null=True, blank=True)
+    # In the provider's credits (OpenRouter: US dollars), as reported.
+    cost = models.DecimalField(max_digits=12, decimal_places=8, null=True, blank=True)
+    latency_ms = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["organization", "created_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.feature} {self.model} ({'ok' if self.ok else 'failed'})"

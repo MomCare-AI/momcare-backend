@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
+from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import EMAIL, IN_APP, EmailContent, notify
@@ -302,6 +303,10 @@ def send_appointment_reminders(*, now: datetime | None = None) -> int:
                     .first()
                 )
                 if appointment is None:
+                    continue
+                # Phase 16: a hospital that switched appointments off sends no
+                # reminders (the row stays unclaimed, so switching back on resumes).
+                if not feature_enabled("appointments", appointment.organization_id):
                     continue
                 appointment.reminder_sent_at = now
                 appointment.save(update_fields=["reminder_sent_at", "updated_at"])
