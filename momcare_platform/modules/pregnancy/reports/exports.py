@@ -25,7 +25,7 @@ from momcare_platform.core.common.pdf import render_pdf  # Phase 16: moved to co
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.media.services import store_generated
-from momcare_platform.modules.pregnancy.reports import anc, executive, patient_list
+from momcare_platform.modules.pregnancy.reports import alert_response, anc, executive, patient_list
 from momcare_platform.modules.pregnancy.reports.models import ReportExport
 from momcare_platform.modules.pregnancy.reports.scope import ReportScope, resolve_period
 
@@ -36,6 +36,7 @@ TITLES = {
     ReportExport.REPORT_EXECUTIVE: "Executive report",
     ReportExport.REPORT_ANC_INDICATORS: "WHO ANC indicators",
     ReportExport.REPORT_PATIENT_LIST: "Patient list",
+    ReportExport.REPORT_ALERT_RESPONSE: "Alert response times",
 }
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -85,6 +86,44 @@ EXECUTIVE_SECTIONS = [
     "lab_reviews",
     "appointments",
 ]
+ALERT_RESPONSE_HEADER = [
+    "Group",
+    "Alerts",
+    "Acknowledged",
+    "Median minutes to acknowledge",
+    "P90 minutes to acknowledge",
+    "Resolved by a clinician",
+    "Median minutes to resolve",
+    "P90 minutes to resolve",
+    "Resolved by recovery",
+    "Resolved without acknowledgement",
+    "Still open",
+    "Highest tier",
+    "Reached tier 3",
+]
+
+
+def alert_response_rows(report: dict) -> list[list[str]]:
+    def cells(label: str, row: dict) -> list[str]:
+        values = [
+            row["alerts"],
+            row["acknowledged"],
+            row["time_to_acknowledge"]["median_minutes"],
+            row["time_to_acknowledge"]["p90_minutes"],
+            row["resolved_by_clinician"],
+            row["time_to_resolve"]["median_minutes"],
+            row["time_to_resolve"]["p90_minutes"],
+            row["resolved_by_recovery"],
+            row["resolved_without_acknowledgement"],
+            row["still_open"],
+            row["highest_tier"],
+            row["reached_tier_3"],
+        ]
+        return [label, *("" if v is None else str(v) for v in values)]
+
+    return [cells(group["label"], group) for group in report["groups"]] + [cells("All alerts", report["totals"])]
+
+
 ANC_HEADER = ["Indicator", "Computable", "Numerator", "Denominator", "Percent", "Definition or reason", "Sources"]
 
 
@@ -118,6 +157,12 @@ def build_tables(export: ReportExport) -> tuple[list[str], list[tuple[list[str],
         return [scope_line, f"Patients: {len(rows)}"], [(patient_list.HEADER, rows)]
     period = resolve_period(export.filters.get("from"), export.filters.get("to"), tz=tz)
     lines = [f"Period: {period.start} to {period.end} ({export.timezone})", scope_line]
+    if export.report == ReportExport.REPORT_ALERT_RESPONSE:
+        group_by = alert_response.resolve_group_by(export.filters.get("group_by"))
+        report = alert_response.build_alert_response(scope, period, group_by)
+        return lines + [f"Grouped by: {group_by}", *report["notes"]], [
+            (ALERT_RESPONSE_HEADER, alert_response_rows(report))
+        ]
     if export.report == ReportExport.REPORT_EXECUTIVE:
         report = executive.build_executive(scope, period)
         flat = [list(row) for row in flatten(report, EXECUTIVE_SECTIONS)]

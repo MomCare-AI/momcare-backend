@@ -19,10 +19,12 @@ class ReportExport(UUIDPrimaryKeyModel, TimeStampedModel):
     REPORT_EXECUTIVE = "executive"
     REPORT_ANC_INDICATORS = "anc_indicators"
     REPORT_PATIENT_LIST = "patient_list"
+    REPORT_ALERT_RESPONSE = "alert_response"  # Phase 17
     REPORT_CHOICES = [
         (REPORT_EXECUTIVE, "Executive report"),
         (REPORT_ANC_INDICATORS, "WHO ANC indicators"),
         (REPORT_PATIENT_LIST, "Patient list"),
+        (REPORT_ALERT_RESPONSE, "Alert response times"),
     ]
 
     FORMAT_CSV = "csv"
@@ -46,8 +48,8 @@ class ReportExport(UUIDPrimaryKeyModel, TimeStampedModel):
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     report = models.CharField(max_length=20, choices=REPORT_CHOICES)
     format = models.CharField(max_length=5, choices=FORMAT_CHOICES)
-    # {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "location": uuid|None}, as
-    # validated at the request.
+    # {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "location": uuid|None} (+
+    # "group_by" for the alert response report), as validated at the request.
     filters = models.JSONField(default=dict, blank=True)
     # The caller's reach, frozen when asked: null = the whole hospital, else
     # the branches (a location manager's own). The worker has no request to

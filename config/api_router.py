@@ -364,6 +364,7 @@ from momcare_platform.modules.pregnancy.reminders.api.views import (
     ReminderTaskView,
 )
 from momcare_platform.modules.pregnancy.reports.api.views import (
+    AlertResponseView,
     AncIndicatorsView,
     ExecutiveReportView,
     ExportDetailView,
@@ -1863,6 +1864,7 @@ phase_17_urlpatterns = [
         HandoverAcknowledgeView.as_view(),
         name="handover-acknowledge",
     ),
+    re_path(r"^reports/alert-response/?$", AlertResponseView.as_view(), name="report-alert-response"),
 ]
 
 urlpatterns = (

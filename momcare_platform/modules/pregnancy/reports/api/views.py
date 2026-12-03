@@ -2,6 +2,7 @@
 
 - ``GET  /api/reports/executive/?from=&to=&location=``
 - ``GET  /api/reports/anc-indicators/?from=&to=&location=``
+- ``GET  /api/reports/alert-response/?from=&to=&location=&group_by=`` (Phase 17)
 - ``POST /api/reports/exports/`` {report, format, filters} -> 202
 - ``GET  /api/reports/exports/`` (the caller's own) and ``/exports/{id}/``
 - ``GET  /api/reports/population-insight/`` (clinicians: their own patients)
@@ -33,7 +34,7 @@ from momcare_platform.core.common.permissions import IsClinician, IsHospitalStaf
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media import links
-from momcare_platform.modules.pregnancy.reports import anc, executive, exports
+from momcare_platform.modules.pregnancy.reports import alert_response, anc, executive, exports
 from momcare_platform.modules.pregnancy.reports.insight import generate_insight
 from momcare_platform.modules.pregnancy.reports.models import PopulationInsight, ReportExport
 from momcare_platform.modules.pregnancy.reports.scope import ScopeError, resolve_period, resolve_scope
@@ -79,6 +80,21 @@ class AncIndicatorsView(ReportView):
         return anc.build_anc_indicators(scope, period)
 
 
+class AlertResponseView(ReportView):
+    """Alert response times by clinician, location, level or source (Phase 17,
+    design C8). Reach exactly as the other reports (``scope.py``)."""
+
+    def get(self, request):
+        try:
+            self.group_by = alert_response.resolve_group_by(request.query_params.get("group_by"))
+        except alert_response.GroupByError as exc:
+            return Response({"group_by": [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+        return super().get(request)
+
+    def build_report(self, scope, period):
+        return alert_response.build_alert_response(scope, period, self.group_by)
+
+
 # ── Exports ──────────────────────────────────────────────────────────────────
 
 
@@ -87,6 +103,8 @@ class ExportFiltersSerializer(serializers.Serializer):
     # same way the on-screen report does.
     to = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     location = serializers.UUIDField(required=False, allow_null=True)
+    # Phase 17: the alert response report's grouping (ignored by the others).
+    group_by = serializers.ChoiceField(choices=list(alert_response.GROUP_FIELDS), required=False, allow_null=True)
 
     def get_fields(self):
         fields = super().get_fields()
@@ -170,6 +188,8 @@ class ExportListCreateView(ExportBase):
             if data["report"] != ReportExport.REPORT_PATIENT_LIST:
                 period = resolve_period(filters.get("from"), filters.get("to"), tz=tz)
                 normalised |= {"from": period.start.isoformat(), "to": period.end.isoformat()}
+            if data["report"] == ReportExport.REPORT_ALERT_RESPONSE:
+                normalised["group_by"] = alert_response.resolve_group_by(filters.get("group_by"))
         except ScopeError as exc:
             if exc.field:
                 return Response({"filters": exc.body()}, status=exc.status)
