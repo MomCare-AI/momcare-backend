@@ -1,4 +1,5 @@
 import importlib
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -6,11 +7,14 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from momcare_platform.core.common.formatting import humanize_days_ago
+from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS, body_mass_index
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.validators import (
+    BODY_MEASURE_LIMITS,
     GLUCOSE_CONTEXT_CHOICES,
     VITAL_LIMITS,
     ValidatedFieldsMixin,
+    body_measure_message,
     check_gravida_para,
     validate_recorded_at,
     vital_range_message,
@@ -25,6 +29,7 @@ from momcare_platform.core.patients.models import (
     Pregnancy,
 )
 from momcare_platform.core.patients.profile import ADDRESS_FIELDS
+from momcare_platform.core.patients.risk_factors import risk_factor_count, risk_factors
 from momcare_platform.core.staff.api.serializers import SecondaryProviderBriefSerializer
 from momcare_platform.core.staff.models import Staff
 from momcare_platform.core.users.models import User
@@ -66,6 +71,35 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     unanswered_factors = serializers.ListField(read_only=True)
     # MC-013 48-hour watch after a clinician resolved an alert; ends on its own.
     on_watch = serializers.BooleanField(read_only=True)
+    # Phase 16 (design C6): the history as flags, with the derived
+    # interpregnancy interval. Display only -- the risk engine never reads it.
+    risk_factors = serializers.SerializerMethodField()
+    # Phase 16 (design C2): derived from height and pre-pregnancy weight.
+    pre_pregnancy_bmi = serializers.SerializerMethodField()
+    height_cm = serializers.DecimalField(
+        max_digits=4,
+        decimal_places=1,
+        required=False,
+        allow_null=True,
+        min_value=BODY_MEASURE_LIMITS["height_cm"][0],
+        max_value=BODY_MEASURE_LIMITS["height_cm"][1],
+        error_messages={
+            "min_value": body_measure_message("height_cm"),
+            "max_value": body_measure_message("height_cm"),
+        },
+    )
+    pre_pregnancy_weight_kg = serializers.DecimalField(
+        max_digits=4,
+        decimal_places=1,
+        required=False,
+        allow_null=True,
+        min_value=BODY_MEASURE_LIMITS["pre_pregnancy_weight_kg"][0],
+        max_value=BODY_MEASURE_LIMITS["pre_pregnancy_weight_kg"][1],
+        error_messages={
+            "min_value": body_measure_message("pre_pregnancy_weight_kg"),
+            "max_value": body_measure_message("pre_pregnancy_weight_kg"),
+        },
+    )
 
     class Meta:
         model = Pregnancy
@@ -97,6 +131,12 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             *Pregnancy.FACTOR_FIELDS,
             "present_factors",
             "unanswered_factors",
+            "previous_birth_date",
+            "risk_factors",
+            "height_cm",
+            "pre_pregnancy_weight_kg",
+            "pre_pregnancy_weight_source",
+            "pre_pregnancy_bmi",
             "watch_until",
             "on_watch",
             "created_at",
@@ -115,9 +155,22 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "gestational_age_display",
             "present_factors",
             "unanswered_factors",
+            "risk_factors",
+            "pre_pregnancy_bmi",
             "created_at",
             "updated_at",
         ]
+
+    def get_risk_factors(self, obj) -> dict:
+        return risk_factors(obj)
+
+    def get_pre_pregnancy_bmi(self, obj) -> float | None:
+        return body_mass_index(obj.height_cm, obj.pre_pregnancy_weight_kg)
+
+    def validate_previous_birth_date(self, value):
+        if value is not None and value > timezone.localdate():
+            raise serializers.ValidationError("The end of her previous pregnancy cannot be in the future.")
+        return value
 
     def get_gestational_age_weeks(self, obj) -> int | None:
         age = obj.gestational_age
@@ -152,6 +205,21 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             attrs.get("gravida", getattr(self.instance, "gravida", None)),
             attrs.get("para", getattr(self.instance, "para", None)),
         )
+        previous_birth = attrs.get("previous_birth_date", getattr(self.instance, "previous_birth_date", None))
+        if previous_birth is not None:
+            start = lmp or (edd - timedelta(days=PREGNANCY_LENGTH_DAYS) if edd else None)
+            if start is not None and previous_birth > start:
+                errors["previous_birth_date"] = "The previous pregnancy must have ended before this one began."
+        weight = attrs.get("pre_pregnancy_weight_kg", getattr(self.instance, "pre_pregnancy_weight_kg", None))
+        weight_source = attrs.get(
+            "pre_pregnancy_weight_source", getattr(self.instance, "pre_pregnancy_weight_source", "")
+        )
+        if weight is not None and not weight_source:
+            # Where the number came from decides how far the weight-gain chart
+            # can be trusted (design C2): never left to be guessed.
+            errors["pre_pregnancy_weight_source"] = (
+                "Say where the pre-pregnancy weight came from: measured, self_reported or booking_proxy."
+            )
         if errors:
             raise serializers.ValidationError(errors)
         return attrs
@@ -286,6 +354,9 @@ class PatientListSerializer(serializers.ModelSerializer):
     needs_low_confidence_review = serializers.SerializerMethodField()
     last_reading_display = serializers.SerializerMethodField()
     last_monitoring_contact_display = serializers.SerializerMethodField()
+    # Phase 16 (design C6): how many history flags her current pregnancy
+    # carries (answered "yes" plus derived), from the row already loaded.
+    risk_factor_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Patient
@@ -317,10 +388,15 @@ class PatientListSerializer(serializers.ModelSerializer):
             "last_reading_display",
             "monitoring_seconds_this_month",
             "monitoring_time_display",
+            "risk_factor_count",
             "is_active",
             "created_at",
         ]
         read_only_fields = fields
+
+    def get_risk_factor_count(self, obj) -> int | None:
+        pregnancy = self._pregnancy(obj)
+        return risk_factor_count(pregnancy) if pregnancy else None
 
     def _pregnancy(self, obj):
         """Prefer the prefetched active pregnancy over a fresh query.

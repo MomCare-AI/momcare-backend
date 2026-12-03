@@ -75,6 +75,8 @@ _DENORMALISED: tuple[tuple[str, str, str], ...] = (
     # MediaAsset moves with the other documents above).
     ("nutrition", "MealEntry", "patient"),
     ("nutrition", "MealPhoto", "patient"),
+    # Phase 16: her antenatal visits are her clinical record (design 4.2).
+    ("visits", "ClinicalVisit", "pregnancy"),
 )
 # Rows reached through another moved row rather than the patient.
 _DENORMALISED_VIA: tuple[tuple[str, str, str, str, str], ...] = (

@@ -158,9 +158,18 @@ def _pregnancies(pregnancies) -> list[dict]:
                         "chronic_hypertension",
                         "diabetes",
                         "multiple_pregnancy",
+                        # Phase 16 (C6).
+                        "previous_pph",
+                        "previous_stillbirth",
+                        "chronic_kidney_disease",
+                        "autoimmune_disease",
                     )
                     if hasattr(p, name)
                 },
+                "previous_birth_date": plain(getattr(p, "previous_birth_date", None)),
+                "height_cm": plain(getattr(p, "height_cm", None)),
+                "pre_pregnancy_weight_kg": plain(getattr(p, "pre_pregnancy_weight_kg", None)),
+                "pre_pregnancy_weight_source": getattr(p, "pre_pregnancy_weight_source", ""),
                 "created_at": plain(p.created_at),
             }
         )
@@ -327,6 +336,37 @@ def build_snapshot(transfer: PatientTransfer, patient, *, at) -> TransferredPati
         pick(c, ("name", "relation", "phone", "email", "is_primary", "is_active"))
         for c in EmergencyContact.objects.filter(patient=patient).order_by("created_at")
     ]
+    # Phase 16: her antenatal visits, as summaries (the measurements; the
+    # visit's vitals are the linked reading, copied with the readings below).
+    ClinicalVisit = apps.get_model("visits", "ClinicalVisit")
+    visits = [
+        {
+            **pick(
+                v,
+                (
+                    "kind",
+                    "visited_at",
+                    "contact_number",
+                    "weight_kg",
+                    "fundal_height_cm",
+                    "fetal_heart_rate_bpm",
+                    "fetal_heart_not_heard",
+                    "fetal_movements",
+                    "presentation",
+                    "oedema",
+                    "urine_protein",
+                    "urine_glucose",
+                    "notes",
+                ),
+            ),
+            "pregnancy_id": str(v.pregnancy_id),
+            "reading_id": str(v.reading_id) if v.reading_id else None,
+            "by": _name(v.recorded_by),
+        }
+        for v in ClinicalVisit.objects.filter(pregnancy_id__in=pregnancy_ids)
+        .select_related("recorded_by")
+        .order_by("visited_at")
+    ]
 
     data = {
         "patient": identity(patient),
@@ -345,6 +385,7 @@ def build_snapshot(transfer: PatientTransfer, patient, *, at) -> TransferredPati
         "data_bounds": bounds,
         "consents": consents,
         "emergency_contacts": contacts,
+        "clinical_visits": visits,
         "transfer": {
             "id": str(transfer.id),
             "to_hospital": transfer.to_organization_name,

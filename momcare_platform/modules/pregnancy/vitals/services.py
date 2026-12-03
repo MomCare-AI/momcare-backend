@@ -331,6 +331,60 @@ def current_risk(pregnancy) -> RiskAssessment | None:
     ).first()
 
 
+# ── Recording a staff reading (the one manual path) ─────────────────────────
+
+
+def record_manual_reading(pregnancy, data: dict, *, by) -> tuple[VitalReading, dict]:
+    """Save one staff-entered reading and say what it did to her risk.
+
+    The body of ``POST /api/pregnancies/{id}/readings/`` since Phase 16, moved
+    here unchanged so the antenatal visit (design C2) records its vitals
+    through exactly the same code: creating the reading fires the
+    ``post_save`` signal that scores it (``reassess_risk``) and syncs alerts in
+    the same transaction, for this path like any other. ``data`` is
+    ``VitalReadingCreateSerializer.validated_data``. Returns the reading and
+    the risk block the reading endpoint adds to its response.
+    """
+    # Captured before the write so the response can still say whether risk
+    # changed, without this function being what triggers the check.
+    previous_assessment = current_risk(pregnancy)
+
+    reading = VitalReading.objects.create(
+        pregnancy=pregnancy,
+        age=data.get("age"),
+        systolic_bp=data.get("systolic_bp"),
+        diastolic_bp=data.get("diastolic_bp"),
+        heart_rate=data.get("heart_rate"),
+        body_temp_f=data.get("body_temp_f"),
+        hemoglobin=data.get("hemoglobin"),
+        blood_glucose=data.get("blood_glucose"),
+        stress_score=data.get("stress_score"),
+        phys_activity_score=data.get("phys_activity_score"),
+        spo2=data.get("spo2"),
+        respiratory_rate=data.get("respiratory_rate"),
+        glucose_context=data.get("glucose_context", ""),
+        source=data["source"],
+        recorded_at=data.get("recorded_at") or timezone.now(),
+        device=pregnancy.devices.filter(status=Device.STATUS_ASSIGNED).first(),
+        recorded_by=by,
+    )
+
+    # The assessment written for THIS reading (Phase 3 scores the reading
+    # just saved, so a backdated one has its own row too).
+    assessment = reading.risk_assessments.order_by("-assessed_at").first()
+    if assessment is not None and (previous_assessment is None or assessment.id != previous_assessment.id):
+        risk_changed, risk_level = True, assessment.final_risk_level
+    else:
+        risk_changed, risk_level = False, None
+    return reading, {
+        "risk_changed": risk_changed,
+        "risk_level": risk_level,
+        "level_changed": bool(assessment and assessment.level_changed),
+        "final_source": assessment.final_source if assessment else None,
+        "safety_net_level": (assessment.safety_net_level or None) if assessment else None,
+    }
+
+
 # ── Patient-list roster filters ──────────────────────────────────────────────
 # ``?workflow=risk_review``/``?workflow=low_confidence`` on GET /api/patients/,
 # matching Neuro_RPM's own query-param-on-one-endpoint convention. Root on

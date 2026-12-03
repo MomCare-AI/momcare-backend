@@ -40,6 +40,11 @@ _FACTOR_LABELS = {
     "chronic_hypertension": "Chronic hypertension",
     "diabetes": "Diabetes",
     "multiple_pregnancy": "Multiple pregnancy",
+    # Phase 16 (C6): the new history answers (Pregnancy.FACTOR_FIELDS).
+    "previous_pph": "Previous postpartum haemorrhage",
+    "previous_stillbirth": "Previous stillbirth",
+    "chronic_kidney_disease": "Chronic kidney disease",
+    "autoimmune_disease": "Autoimmune disease",
 }
 
 

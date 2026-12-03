@@ -300,6 +300,25 @@ VITAL_LIMITS: dict[str, tuple[Decimal, Decimal, str, str]] = {
     "respiratory_rate": (Decimal("4"), Decimal("60"), "/min", "Respiratory rate"),
 }
 
+# Phase 16 (antenatal visit, design C2). Plausibility again, never alarm lines
+# (builder's call): a weight outside 30-200 kg, a height outside 100-220 cm, a
+# fundal height outside 5-50 cm or a fetal heart rate outside 50-220 bpm is a
+# typing error. The FHR display flag (110-160, FIGO 2015) is in
+# modules/pregnancy/visits/flags.py, not here.
+BODY_MEASURE_LIMITS: dict[str, tuple[Decimal, Decimal, str, str]] = {
+    "weight_kg": (Decimal("30"), Decimal("200"), "kg", "Weight"),
+    "pre_pregnancy_weight_kg": (Decimal("30"), Decimal("200"), "kg", "Pre-pregnancy weight"),
+    "height_cm": (Decimal("100"), Decimal("220"), "cm", "Height"),
+    "fundal_height_cm": (Decimal("5"), Decimal("50"), "cm", "Fundal height"),
+    "fetal_heart_rate_bpm": (Decimal("50"), Decimal("220"), "bpm", "Fetal heart rate"),
+}
+
+
+def body_measure_message(field: str) -> str:
+    low, high, unit, label = BODY_MEASURE_LIMITS[field]
+    return f"{label} must be between {low:f} and {high:f} {unit}. Please correct it."
+
+
 # When a glucose value was taken, which decides the safety net's bands
 # (momcare_model.safety_net.GLUCOSE_METRIC_BY_CONTEXT). "unknown" is scored
 # with the random bands, never the fasting ones.
@@ -476,4 +495,10 @@ def rules_payload() -> dict[str, Any]:
             "glucose_context only with a blood_glucose value; defaults to unknown",
         ],
         "glucose_contexts": [code for code, _label in GLUCOSE_CONTEXT_CHOICES],
+        # Phase 16: the antenatal visit's measurements and the pregnancy's
+        # height / pre-pregnancy weight (plausibility only).
+        "body_measures": {
+            field: {"min": float(low), "max": float(high), "unit": unit, "label": label}
+            for field, (low, high, unit, label) in BODY_MEASURE_LIMITS.items()
+        },
     }

@@ -155,6 +155,9 @@ LOCAL_APPS = [
     "momcare_platform.modules.pregnancy.privacy",
     # Phase 14: her daily food log, food search, meal photos, Nutrition Score.
     "momcare_platform.modules.pregnancy.nutrition",
+    # Phase 16: the structured antenatal visit and IOM weight gain. A visit's
+    # vitals become an ordinary staff reading (one reading path).
+    "momcare_platform.modules.pregnancy.visits",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 

@@ -111,6 +111,7 @@ from momcare_platform.core.patients.api.views import (
     PatientWorklistView,
     PregnancyDetailView,
     PregnancyListCreateView,
+    PregnancyPrefillView,
 )
 from momcare_platform.core.platform_admin.api.console_views import (
     AccountActionView,
@@ -372,6 +373,12 @@ from momcare_platform.modules.pregnancy.transfers.api.views import (
     TransferredPatientDetailView,
     TransferredPatientListView,
     TransferredPatientReadingsView,
+)
+from momcare_platform.modules.pregnancy.visits.api.views import (
+    MyVisitListView,
+    PregnancyVisitListCreateView,
+    VisitDetailView,
+    WeightGainView,
 )
 from momcare_platform.modules.pregnancy.vitals.api.bound_views import (
     DataBoundHistoryView,
@@ -1766,7 +1773,8 @@ phase_13_urlpatterns = [
     ),
 ]
 
-# Phase 16: feature switches (console + the hospital's own read-only view).
+# Phase 16: feature switches (console + the hospital's own read-only view),
+# the pregnancy history prefill, and the structured antenatal visit.
 phase_16_urlpatterns = [
     re_path(r"^platform-admin/features/?$", FeatureCatalogueView.as_view(), name="platform-admin-features"),
     re_path(
@@ -1780,6 +1788,23 @@ phase_16_urlpatterns = [
         name="platform-admin-hospital-feature",
     ),
     re_path(r"^organization/me/features/?$", MyFeaturesView.as_view(), name="organization-me-features"),
+    re_path(
+        rf"^patients/(?P<patient_id>{_ID})/pregnancies/prefill/?$",
+        PregnancyPrefillView.as_view(),
+        name="patient-pregnancy-prefill",
+    ),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/visits/?$",
+        PregnancyVisitListCreateView.as_view(),
+        name="pregnancy-visits",
+    ),
+    re_path(rf"^visits/(?P<visit_id>{_ID})/?$", VisitDetailView.as_view(), name="visit-detail"),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/weight-gain/?$",
+        WeightGainView.as_view(),
+        name="pregnancy-weight-gain",
+    ),
+    re_path(r"^my-visits/?$", MyVisitListView.as_view(), name="my-visits"),
 ]
 
 urlpatterns = (

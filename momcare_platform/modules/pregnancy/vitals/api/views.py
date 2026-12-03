@@ -7,7 +7,6 @@ hospital, so a reading can never be filed against another tenant's patient.
 from collections.abc import Callable
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -27,7 +26,7 @@ from momcare_platform.modules.pregnancy.vitals.api.serializers import (
     VitalReadingSerializer,
 )
 from momcare_platform.modules.pregnancy.vitals.devices import hospital_devices
-from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment, VitalReading
+from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment
 from momcare_platform.modules.pregnancy.vitals.services import (
     MonitoringError,
     assign_device,
@@ -38,6 +37,7 @@ from momcare_platform.modules.pregnancy.vitals.services import (
     latest_readings,
     readings_in_window,
     reassess_risk,
+    record_manual_reading,
     review_risk,
     unassign_device,
 )
@@ -118,50 +118,14 @@ class ReadingListCreateView(MonitoringView):
 
         serializer = VitalReadingCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
 
-        # Captured before the write so the response can still say whether
-        # risk changed, without this view being the one thing responsible
-        # for triggering the check — see vitals/signals.py: creating the
-        # reading below fires a post_save signal that scores it
-        # automatically, inside this same transaction, for any code path
-        # that creates a VitalReading, not just this one.
-        previous_assessment = current_risk(pregnancy)
-
-        reading = VitalReading.objects.create(
-            pregnancy=pregnancy,
-            age=data.get("age"),
-            systolic_bp=data.get("systolic_bp"),
-            diastolic_bp=data.get("diastolic_bp"),
-            heart_rate=data.get("heart_rate"),
-            body_temp_f=data.get("body_temp_f"),
-            hemoglobin=data.get("hemoglobin"),
-            blood_glucose=data.get("blood_glucose"),
-            stress_score=data.get("stress_score"),
-            phys_activity_score=data.get("phys_activity_score"),
-            spo2=data.get("spo2"),
-            respiratory_rate=data.get("respiratory_rate"),
-            glucose_context=data.get("glucose_context", ""),
-            source=data["source"],
-            recorded_at=data.get("recorded_at") or timezone.now(),
-            device=pregnancy.devices.filter(status=Device.STATUS_ASSIGNED).first(),
-            recorded_by=request.user,
-        )
-
-        # The assessment written for THIS reading (Phase 3 scores the reading
-        # just saved, so a backdated one has its own row too).
-        assessment = reading.risk_assessments.order_by("-assessed_at").first()
-        if assessment is not None and (previous_assessment is None or assessment.id != previous_assessment.id):
-            risk_changed, risk_level = True, assessment.final_risk_level
-        else:
-            risk_changed, risk_level = False, None
-
+        # One path for every staff reading (Phase 16): the antenatal visit
+        # records its vitals through the same function. Creating the reading
+        # fires the post_save signal that scores it (vitals/signals.py) inside
+        # this same transaction.
+        reading, risk = record_manual_reading(pregnancy, serializer.validated_data, by=request.user)
         body = VitalReadingSerializer(reading).data
-        body["risk_changed"] = risk_changed
-        body["risk_level"] = risk_level
-        body["level_changed"] = bool(assessment and assessment.level_changed)
-        body["final_source"] = assessment.final_source if assessment else None
-        body["safety_net_level"] = (assessment.safety_net_level or None) if assessment else None
+        body.update(risk)
         return Response(body, status=status.HTTP_201_CREATED)
 
 

@@ -158,3 +158,18 @@ def pregnancy_week_bounds(edd: date, week_number: int) -> tuple[date, date]:
     day_one = edd - timedelta(days=PREGNANCY_LENGTH_DAYS)
     start = day_one + timedelta(days=week_number * 7)
     return start, start + timedelta(days=6)
+
+
+# ── Body mass index (Phase 16, design C2) ──────────────────────────────────
+
+
+def body_mass_index(height_cm, weight_kg) -> float | None:
+    """BMI = kg / m^2, one decimal; None when either value is missing or zero.
+    Derived on read from the pregnancy's height and pre-pregnancy weight,
+    never stored (the categories that use it are in visits/weight_gain.py)."""
+    if height_cm is None or weight_kg is None:
+        return None
+    metres = float(height_cm) / 100
+    if metres <= 0:
+        return None
+    return round(float(weight_kg) / (metres * metres), 1)

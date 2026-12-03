@@ -370,6 +370,14 @@ class Pregnancy(UUIDPrimaryKeyModel, TimeStampedModel):
         "chronic_hypertension",
         "diabetes",
         "multiple_pregnancy",
+        # Phase 16 (design C6): previous postpartum haemorrhage and stillbirth,
+        # and the two conditions that complete the WHO/NICE aspirin high-risk
+        # list (chronic kidney disease, autoimmune disease). Display, care
+        # activities and reminders only -- the risk engine does not read them.
+        "previous_pph",
+        "previous_stillbirth",
+        "chronic_kidney_disease",
+        "autoimmune_disease",
     ]
 
     previous_c_section = models.CharField(max_length=10, choices=ANSWER_CHOICES, default=UNKNOWN)
@@ -379,6 +387,30 @@ class Pregnancy(UUIDPrimaryKeyModel, TimeStampedModel):
     chronic_hypertension = models.CharField(max_length=10, choices=ANSWER_CHOICES, default=UNKNOWN)
     diabetes = models.CharField(max_length=10, choices=ANSWER_CHOICES, default=UNKNOWN)
     multiple_pregnancy = models.CharField(max_length=10, choices=ANSWER_CHOICES, default=UNKNOWN)
+    previous_pph = models.CharField(max_length=10, choices=ANSWER_CHOICES, default=UNKNOWN)
+    previous_stillbirth = models.CharField(max_length=10, choices=ANSWER_CHOICES, default=UNKNOWN)
+    chronic_kidney_disease = models.CharField(max_length=10, choices=ANSWER_CHOICES, default=UNKNOWN)
+    autoimmune_disease = models.CharField(max_length=10, choices=ANSWER_CHOICES, default=UNKNOWN)
+    # When her last pregnancy ended (birth or loss). The interpregnancy
+    # interval is derived from it and this pregnancy's LMP (risk_factors.py),
+    # never stored. Unknown stays unknown: no date, no interval.
+    previous_birth_date = models.DateField(null=True, blank=True)
+
+    # ── Weight gain (Phase 16, design C2, IOM 2009) ───────────────────────────
+    # Height and the weight before this pregnancy; BMI is derived on read.
+    # Where the pre-pregnancy weight came from matters to how far the chart can
+    # be trusted, so it is recorded rather than assumed.
+    WEIGHT_MEASURED = "measured"
+    WEIGHT_SELF_REPORTED = "self_reported"
+    WEIGHT_BOOKING_PROXY = "booking_proxy"
+    WEIGHT_SOURCE_CHOICES = [
+        (WEIGHT_MEASURED, "Measured before pregnancy"),
+        (WEIGHT_SELF_REPORTED, "Her own report"),
+        (WEIGHT_BOOKING_PROXY, "Weight at booking (first trimester)"),
+    ]
+    height_cm = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True)
+    pre_pregnancy_weight_kg = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True)
+    pre_pregnancy_weight_source = models.CharField(max_length=20, choices=WEIGHT_SOURCE_CHOICES, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

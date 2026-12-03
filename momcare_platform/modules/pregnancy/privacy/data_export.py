@@ -52,6 +52,8 @@ from momcare_platform.modules.pregnancy.care_plans.models import CarePlan
 from momcare_platform.modules.pregnancy.labs.models import LabResult
 from momcare_platform.modules.pregnancy.nutrition.models import NUTRIENT_FIELDS, MealEntry
 from momcare_platform.modules.pregnancy.privacy.models import PatientDataExport
+from momcare_platform.modules.pregnancy.visits.api.serializers import my_visit_payload
+from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit
 from momcare_platform.modules.pregnancy.vitals.api.serializers import plain_reason
 from momcare_platform.modules.pregnancy.vitals.models import RiskAssessment, VitalReading
 
@@ -97,7 +99,24 @@ PATIENT_FIELDS = [
     "country",
     "created_at",
 ]
-PREGNANCY_FIELDS = ["id", "lmp", "edd", "edd_source", "gravida", "para", "status", "outcome_date", "created_at"]
+PREGNANCY_FIELDS = [
+    "id",
+    "lmp",
+    "edd",
+    "edd_source",
+    "gravida",
+    "para",
+    "status",
+    "outcome_date",
+    # Phase 16: the obstetric history her hospital recorded (C6) and the
+    # weight-gain baseline (C2).
+    *Pregnancy.FACTOR_FIELDS,
+    "previous_birth_date",
+    "height_cm",
+    "pre_pregnancy_weight_kg",
+    "pre_pregnancy_weight_source",
+    "created_at",
+]
 READING_FIELDS = [
     "id",
     "pregnancy_id",
@@ -263,6 +282,18 @@ def build_sections(user) -> list[tuple[str, object]]:
             "created_at",
         ],
     )
+    # Phase 16: her antenatal visits as her app shows them (no clinician notes).
+    visit_rows = list(
+        ClinicalVisit.objects.filter(pregnancy_id__in=pregnancy_ids)
+        .prefetch_related("location")
+        .order_by("visited_at")
+    )
+    visit_readings = {
+        r.pk: r for r in VitalReading.objects.filter(pk__in=[v.reading_id for v in visit_rows if v.reading_id])
+    }
+    visits = [
+        my_visit_payload(v, reading=visit_readings.get(v.reading_id) if v.reading_id else None) for v in visit_rows
+    ]
     readings = (
         VitalReading.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("recorded_at").values(*READING_FIELDS)
     )
@@ -287,6 +318,7 @@ def build_sections(user) -> list[tuple[str, object]]:
         ("lab_results", labs),
         ("documents", documents),
         ("food_log", food_log),
+        ("antenatal_visits", visits),
         ("readings", readings.iterator(chunk_size=2000)),
     ]
 

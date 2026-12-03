@@ -57,6 +57,7 @@ from momcare_platform.core.patients.models import (
     PatientJoinRequest,
     Pregnancy,
 )
+from momcare_platform.core.patients.risk_factors import prefill_suggestions
 from momcare_platform.core.patients.services import (
     AlreadyOnboardedError,
     OnboardingError,
@@ -789,6 +790,21 @@ class PregnancyListCreateView(PatientScopedView):
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(PregnancySerializer(pregnancy).data, status=status.HTTP_201_CREATED)
+
+
+class PregnancyPrefillView(PatientScopedView):
+    """``GET /api/patients/{id}/pregnancies/prefill/`` (Phase 16, design C6):
+    history answers suggested from her earlier pregnancies on this record.
+    Suggestions only -- nothing is saved here."""
+
+    def get(self, request, patient_id):
+        _, error = self.hospital_or_error(request)
+        if error:
+            return error
+        patient, missing = self.get_patient_or_404(patient_id)
+        if missing:
+            return missing
+        return Response(prefill_suggestions(patient))
 
 
 class PregnancyDetailView(PatientScopedView):
