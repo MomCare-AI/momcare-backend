@@ -279,12 +279,13 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOBILE_REFRESH_TOKEN_DAYS` | Life of a patient-app refresh token, sliding on every refresh (Phase 4). Default `30`. |
 | `DJANGO_MOMCARE_MOBILE_APP_LINK_BASE` | Where links in **patient** emails (password reset, email confirmation) open: `momcare://` (default) or a universal link such as `https://momcare.solutions/app/`. Empty = web link only. Staff emails always use `DJANGO_FRONTEND_URL`. |
 | `DJANGO_MOMCARE_APP_MIN_SUPPORTED_VERSION` / `DJANGO_MOMCARE_APP_LATEST_VERSION` | Served by `GET /api/app/config/`; below the minimum the app must update. Default `1.0.0` / `1.0.0`. |
-| `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`). Default: none. Switch one on only after its backend phase ships. |
+| `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`, Phase 18 `mental_health_self_screening`). Default: none. Switch one on only after its backend phase ships. |
 | `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. **Before Phase 13, setting it would have crashed `web` at start-up** (the settings passed `send_default_pii`, which the locked sentry-sdk 3.x refuses); fixed. Events are scrubbed of query strings, bodies, cookies, most headers, frame variables and SQL details (`core/common/observability.py`). |
 | `DJANGO_MOMCARE_OPS_ALERT_EMAIL` | Phase 13: one operator address told when alert escalation stops (`check_heartbeats`). Empty = log only. Not behind `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED`; at most one email per `DJANGO_MOMCARE_HEARTBEAT_ALERT_COOLDOWN_MINUTES` (60). `DJANGO_MOMCARE_HEARTBEAT_STALE_MINUTES` (10) is how old the heartbeat may get. |
 | `DJANGO_MOMCARE_SLOW_REQUEST_MS` | Phase 13: requests slower than this (default `1000`) are logged again at WARNING on `momcare_platform.slow_requests` (path only). `0` turns it off. |
 | `DJANGO_MOMCARE_DATA_EXPORT_HOURS` / `DJANGO_THROTTLE_DATA_EXPORT` | Phase 13: her data export file lives 24 h; 5 exports a day per account. |
 | `DJANGO_MOMCARE_NOTIFICATION_RETENTION_DAYS` | Phase 13: `prune_notifications` removes notifications read more than this many days ago (default `180`). |
+| `DJANGO_MOMCARE_PRINTOUT_HOURS` | Phase 18: an antenatal card or discharge summary PDF can be downloaded for this many hours (default `24`); `cleanup_media` (hourly beat; the `cleanup_media` command where there is no beat) then removes its bytes. |
 | `DJANGO_MOMCARE_AUTH_EVENT_RETENTION_DAYS` | Phase 16: sign-in events (`AuthEvent`, the security centre's raw data) are deleted after this many days by `prune_auth_events` (default `90`). |
 | `DJANGO_CACHE_MAX_ENTRIES` | Phase 13: the database cache's size before it culls (default `100000`; Django's own 300 let a cull delete the escalation heartbeat and deadlocked under load). Irrelevant once Redis is the cache. |
 | `DJANGO_FATSECRET_CLIENT_ID` / `DJANGO_FATSECRET_CLIENT_SECRET` | Phase 14: food search through the FatSecret Platform API (OAuth 2.0 client credentials, scope `basic`). Both empty = the local USDA SR28 table answers and every search response says `provider: "local"`, `fallback_reason: "no_api_key"`. FatSecret's developer console can restrict API calls to registered IP addresses and Railway's egress IP is not fixed: check that setting before relying on it (a refused call falls back to the local table, `provider_unavailable`). Read FatSecret's terms on storing its data before enabling it: an entry stores the nutrient numbers she logged. |
@@ -467,6 +468,40 @@ privileges. Run `scripts/verify_rls.py` after the migrate.
   admin revokes them: check the console's Device Models list once after the deploy.
 - `manage.py replay_band_recording` reads a file and touches no database; it is for the team's workstation (runbook
   `docs/band-hardware-runbook.md`), not a production job.
+
+### Birth, postnatal care, EPDS/PHQ-9, printouts (Phase 18)
+
+**Migrations:** `patients.0032` (discharge columns on `patients_pregnancy`, all nullable/blank -- no backfill),
+`delivery.0001–0002` (`delivery_birthrecord`, `delivery_newborn`; RLS), `visits.0003` (postnatal columns on
+`visits_clinicalvisit`, blank defaults), `mental_health.0001–0002` (screenings and follow-ups; RLS and an append-only
+trigger reusing `momcare_refuse_change_except_tenant()`), `reports.0004–0005` (`reports_patientprintout`; RLS),
+`alerts.0009`, `reminders.0003`, `media.0008` (choice lists only). New tables are empty. Run `scripts/verify_rls.py`
+after the migrate (new checks: the five tables scoped 0 / own 1, the screening tables' UPDATE/DELETE refused even
+through the bypass, their tenant move allowed).
+
+- **Behaviour change for the live portal:** `PATCH /api/patients/{id}/pregnancies/{id}/` with a `status` other than
+  `active` now ends the episode through `end_episode()` and **answers 409 `live_alerts`** (with `alert_ids`) while the
+  pregnancy has a live alert -- the portal must show "resolve her alerts first". A hospital band on her is returned
+  when the episode ends. The portal should move to `POST /api/pregnancies/{id}/discharge/` (it takes a reason and the
+  follow-up text the discharge summary prints).
+- **Check once after the deploy (read-only):** open alerts of pregnancies ended before this release no longer
+  escalate (the sweep logs `N open alert(s) belong to ended pregnancies; not escalated`). In a Django shell on
+  Railway: `Alert.objects.filter(status="open").exclude(pregnancy__status="active").count()` -- any found are shown
+  in the portal's alert list for a clinician to resolve; nothing closes them automatically.
+- **No new service, cron or periodic job.** The postnatal schedule, the screen reminder and the three new care
+  activities are computed on read; printouts build inline without a broker (queue `default` with one); expired
+  printout files go with the existing `cleanup_media`.
+- **New switchable keys** (on after the deploy: no row = on): `mental_health_screening` and `printouts`; the locked
+  key `postnatal_care` is listed and cannot be switched off. Her app shows her self-screening only once
+  `mental_health_self_screening` is added to `DJANGO_MOMCARE_APP_FEATURES_ENABLED` -- do that only after the EPDS
+  licence for commercial digital use is confirmed with the Royal College of Psychiatrists (design §9).
+- **Alert emails:** a mental-health screening alert is High, so (with `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED`) the
+  care team is emailed as for any High alert -- the email names no patient and says only that a screening answer
+  needs a call today. Her family is never emailed for it, whatever her consent.
+- **What the portal will see on day one:** `epds_screen_due` counts every antenatal woman not yet screened (the
+  honest state); pregnancies ended through the old PATCH before this release have no birth record, so they never
+  appear postnatal.
+- PDFs stay English (the Urdu spike's result is in the design doc); nothing to install.
 
 ### ANC schedule, reminders, tasks and handovers, alert response times (Phase 17)
 

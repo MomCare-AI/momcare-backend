@@ -9,6 +9,7 @@ must never touch a real deployment's data. Idempotent: re-running reuses the
 hospital (looked up by its admin's email) and adds nothing twice.
 """
 
+import importlib
 import json
 from datetime import date, timedelta
 from decimal import Decimal
@@ -220,6 +221,7 @@ class Command(BaseCommand):
         phase15 = self._seed_phase15(org)
         phase16 = self._seed_phase16(pregnancy, staff[settings.ROLE_PROVIDER].user)
         phase17 = self._seed_phase17(org, location, staff, patient)
+        phase18 = self._seed_phase18(org, location, staff)
 
         return {
             "password": PASSWORD,
@@ -233,6 +235,7 @@ class Command(BaseCommand):
                 "ngo_admin": phase10a.pop("_ngo_admin_email"),
                 "ngo_coordinator": phase10a.pop("_ngo_coordinator_email"),
                 "receiving_admin": phase11.pop("_receiving_admin_email"),
+                "postnatal_mother": phase18.pop("_postnatal_mother_email"),
             },
             "vars": {
                 "organization_id": str(org.id),
@@ -260,6 +263,7 @@ class Command(BaseCommand):
                 **phase15,
                 **phase16,
                 **phase17,
+                **phase18,
             },
         }
 
@@ -1005,4 +1009,98 @@ class Command(BaseCommand):
             "cancel_task_id": str(cancel_task.pk),
             "ack_handover_id": str(handover.pk),
             "task_due_at": (timezone.now() + timedelta(days=2)).replace(microsecond=0).isoformat(),
+        }
+
+    def _seed_phase18(self, org, location, staff) -> dict:
+        """Phase 18: a mother three days after her birth (her own app account,
+        ``postnatal@apicheck.test``: the runner signs My Birth Record in as
+        her) with a live-born baby and a calm and a positive screening (one
+        with a self-harm answer, which raised the High mental_health alert --
+        her family is never emailed for it); and a mother after her birth with
+        no live alert, kept for Discharge Pregnancy. Never the run's main
+        mother, whose antenatal visits the web folders still record. Module
+        models through apps.get_model; screenings through their own service
+        (the alert comes from the real path)."""
+        # importlib: core never imports modules (the import-linter contract).
+        screening_services = importlib.import_module("momcare_platform.modules.pregnancy.mental_health.services")
+
+        Patient = apps.get_model("patients", "Patient")
+        Pregnancy = apps.get_model("patients", "Pregnancy")
+        BirthRecord = apps.get_model("delivery", "BirthRecord")
+        Newborn = apps.get_model("delivery", "Newborn")
+        Screening = apps.get_model("mental_health", "MentalHealthScreening")
+        provider = staff[settings.ROLE_PROVIDER].user
+
+        def mother(first: str, last: str, *, weeks: int, born_hours_ago: int):
+            patient = Patient.objects.filter(organization=org, first_name=first, last_name=last).first()
+            if patient is None:
+                patient = onboard_patient(
+                    organization=org,
+                    patient_data={
+                        "first_name": first,
+                        "last_name": last,
+                        "date_of_birth": timezone.now().date() - timedelta(days=365 * 27),
+                    },
+                    pregnancy_data={"lmp": timezone.now().date() - timedelta(weeks=weeks)},
+                )
+            # Her latest pregnancy: a re-run finds Nadia's already discharged by the run.
+            pregnancy = Pregnancy.objects.filter(patient=patient).order_by("-created_at").first()
+            assert pregnancy is not None  # noqa: S101 - onboarding opened one
+            birth = BirthRecord.objects.filter(pregnancy=pregnancy).first()
+            if birth is None:
+                birth = BirthRecord.objects.create(
+                    organization=org,
+                    patient=patient,
+                    pregnancy=pregnancy,
+                    delivered_at=timezone.now() - timedelta(hours=born_hours_ago),
+                    place="this_facility",
+                    mode="spontaneous_vaginal",
+                    attended_by="midwife",
+                    estimated_blood_loss_ml=350,
+                    recorded_by=provider,
+                )
+                Newborn.objects.create(
+                    organization=org,
+                    pregnancy=pregnancy,
+                    birth_record=birth,
+                    outcome="live_birth",
+                    sex="female",
+                    birth_weight_g=3050,
+                    apgar_1=8,
+                    apgar_5=9,
+                    resuscitated="no",
+                    breastfed_within_1h="yes",
+                    birth_doses={"bcg": "given", "opv0": "given", "hepb_birth": "given", "vitamin_k": "given"},
+                )
+            return patient, pregnancy, birth
+
+        patient, pregnancy, birth = mother("Saima", "Postnatal", weeks=40, born_hours_ago=72)
+        account = _user("postnatal@apicheck.test", settings.ROLE_PATIENT, org, first="Saima", last="Postnatal")
+        if patient.user_id != account.pk:
+            patient.user = account
+            patient.save(update_fields=["user", "updated_at"])
+        newborn = Newborn.objects.get(pregnancy=pregnancy, order=1)
+        calm = [0, 0, 3, 0, 3, 3, 3, 3, 3, 3]  # EPDS option indexes: 0 points, item 10 "Never"
+        positive = Screening.objects.filter(pregnancy=pregnancy, self_harm_item_score__gt=0).first()
+        if positive is None:
+            screening_services.record_screening(
+                pregnancy, instrument="epds", answers=calm, mode="interview", by=provider
+            )
+            # Item 10 "Hardly ever" (1 point): a self-harm answer, so the High
+            # alert is raised and the screen waits for a follow-up.
+            answers = [3, 3, 3, 3, 3, 3, 3, 3, 3, 2]
+            positive, _ = screening_services.record_screening(
+                pregnancy, instrument="epds", answers=answers, mode="interview", by=provider
+            )
+        _p, discharge_pregnancy, _b = mother("Nadia", "Discharge", weeks=40, born_hours_ago=24 * 40)
+        return {
+            "pnc_patient_id": str(patient.pk),
+            "pnc_pregnancy_id": str(pregnancy.pk),
+            "newborn_id": str(newborn.pk),
+            "screening_id": str(positive.pk),
+            "discharge_pregnancy_id": str(discharge_pregnancy.pk),
+            "pnc_visited_at": timezone.now().replace(microsecond=0).isoformat(),
+            # Record Birth re-sends the seeded time: a correction within 72 hours (200).
+            "pnc_delivered_at": birth.delivered_at.isoformat(),
+            "_postnatal_mother_email": account.email,
         }

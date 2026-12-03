@@ -36,7 +36,12 @@ def test_seeds_once_and_is_idempotent(settings):
         "ngo_coordinator",
         # Phase 11: the second hospital that accepts a transfer.
         "receiving_admin",
+        # Phase 18: the mother after her birth (her birth record in the app).
+        "postnatal_mother",
     }
+    # Phase 18: the second run adds no second birth, baby or screening.
+    for key in ("pnc_pregnancy_id", "newborn_id", "screening_id", "discharge_pregnancy_id"):
+        assert a["vars"][key] == b["vars"][key], key
     # Phase 11: the second run refers no woman twice.
     for key in ("receiving_hospital_id", "transfer_patient_id", "cancel_transfer_id", "decline_transfer_id"):
         assert a["vars"][key] == b["vars"][key], key

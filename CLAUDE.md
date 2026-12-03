@@ -83,6 +83,10 @@ Phase 17: ClinicalReminderAction → organization (copied from her patient; move
   except organization_id) ; ClinicalTask, ShiftHandover, HandoverItem → organization + branch reach in
   clinical_tasks/services.py (admin all; provider/nurse/care_manager their User.locations + assigned/written by them;
   drafts author-only) ; kept with the sender on transfer (her open tasks cancelled)
+Phase 18: BirthRecord, Newborn → organization (copied from her patient; moved on transfer) ; MentalHealthScreening,
+  ScreeningFollowUp → organization (append-only trigger except organization_id; moved on transfer, NEVER in the
+  sender's snapshot) + views IsClinician only (never hospital_admin) + her views ALWAYS patient__user ;
+  PatientPrintout → organization (kept with the sender) + her views ALWAYS patient__user AND requested_by=her
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -150,6 +154,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   Phase 12: `reports` (executive report, WHO ANC indicators, exports, population insight).
   Phase 16: `visits` (ClinicalVisit, IOM weight gain; Phase 17 `schedule.py`, the WHO 8-contact schedule).
   Phase 17: `reminders` (clinical reminders), `clinical_tasks` (task inbox, SBAR handovers).
+  Phase 18: `delivery` (BirthRecord, Newborn, WHO postnatal schedule, `end_episode()`), `mental_health` (EPDS/PHQ-9
+  instruments, screenings, follow-ups); `reports/printouts.py` (antenatal card, discharge summary PDFs).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
   links, the OCR engine interface and the field parsers (`ocr/parsers.py`).
 - `momcare_model/` — separate top-level, **framework-free** package (no django / momcare_platform
@@ -325,7 +331,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   every 5 min) or the beat task `alerts.escalate_due_alerts` (every minute, under `bypass_rls()`);
   both write the escalation heartbeat `/health/` reports. Idempotent, tier computed from the clock.
   `AlertEvent` is append-only (Phase 3: events carry `reading` + `rule`). `Alert.source` =
-  vitals/symptom/lab/sos, one live alert per pregnancy **per source**; only vitals alerts follow
+  vitals/symptom/lab/sos/mental_health (Phase 18), one live alert per pregnancy **per source**; only vitals alerts follow
   scoring. **Steady alerts (D17)**: a vitals alert closes "recovered" only after 30 min AND 6+ Low
   readings after its newest abnormal reading (`last_trigger_recorded_at`); an older reading never
   closes it. A carried value a clinician already handled does not re-raise. Resolving by a clinician
@@ -359,7 +365,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   endpoints (consolidated 26–27 Sep 2026 — do not recreate the queue endpoints):
   `?workflow=risk_review|low_confidence|care_plan_review|care_plan_missing|lab_review`, `?care_activity=monitoring_follow_up|unseen_readings|reading_reminder|medication_missed|appointment_no_show`
   (Phase 17, `SWITCHABLE_CARE_ACTIVITIES`: `anc_contact_overdue|gdm_screen_due|aspirin_review_due|td_due|ifa_review_due`
-  — feature off: 403 on the list, `null` count),
+  + Phase 18 `epds_screen_due|mental_health_follow_up|postnatal_contact_due` — feature off: 403 on the list, `null` count),
   plus `?location=`/`?is_active=`/`?care_manager=`/`?provider=`/`?nurse=`/`?assigned_to=me`.
   Combined counts: `GET /api/patients/dashboard-kpis/`; org-wide totals (always org-scoped,
   never location-narrowed): `GET /api/patients/quick-lookup-kpis/`. Condition functions live in
@@ -559,7 +565,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
 - **Shared helpers (Phase 16)**: `core/common/sync.py` (X7 offline batches: client_id UUID idempotency,
   ≤100 items/1 MB gzip, per-item savepoint, created|duplicate|rejected|conflict, client time −30 d..+5 min,
   `base_updated_at` conflicts; band uploads share its `read_json_body`); `core/common/pdf.py` (X8: every PDF,
-  embedded DejaVu Sans, Latin-extended OK, **Urdu not shaped** — English PDFs until the Phase 18 spike).
+  embedded DejaVu Sans, Latin-extended OK, **Urdu not shaped** — English PDFs; the Phase 18 spike found ReportLab +
+  uharfbuzz + Noto Naskh shapes pure Urdu but crashes on some strings and breaks mixed-script punctuation: not shipped).
 - **Obstetric history (C6)**: `Pregnancy.FACTOR_FIELDS` + `previous_pph`, `previous_stillbirth`,
   `chronic_kidney_disease`, `autoimmune_disease` (tri-state), `previous_birth_date`; `core/patients/risk_factors.py`
   derives the interpregnancy interval (<24 months flagged, WHO 2005; unknown without dates, never "no"). Pregnancy
@@ -591,6 +598,36 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
 - **Alert response times (Phase 17, C8)**: `GET /api/reports/alert-response/?group_by=clinician|location|level|source`,
   reach = `reports/scope.py`, DB aggregates (fixed query count), durations from `escalation_clock_start`; export
   `report=alert_response`.
+- **The episode and its end (Phase 18, X1, `docs/design/2026-12-03-phase-18-birth-postnatal-design.md`)**: the
+  episode runs to postnatal **discharge**; `status` stays `active` after the birth. A `BirthRecord` (reverse
+  `pregnancy.birth_record`, `select_related` it on lists) makes `phase` postnatal — derived in `obstetrics.py`, never
+  stored; gestational age is **frozen at the birth**; risk payloads add `phase`; **the risk engine is unchanged**.
+  **`delivery.services.end_episode()` is the only way an episode ends** — `POST /api/pregnancies/{id}/discharge/` AND
+  the pregnancy PATCH when `status` leaves active (core via importlib): **409 `live_alerts`** while any alert is live
+  (never closed silently; `RESOLUTION_PREGNANCY_ENDED` stays unused), returns a hospital band (NGO loan stays), stamps
+  `discharged_*`. No new alert is raised on an ended episode (`alerts.services._episode_open`, FOR KEY SHARE vs the
+  discharge's FOR UPDATE; `raise_source_alert` returns None, never raises — an SOS must not fail) and the sweep skips
+  ended pregnancies. Antenatal-only consumers check the phase (ANC schedule, the four Phase 17 reminders, weekly AI
+  care plan, tips; an ANC visit after the birth is 409). After discharge her home is `enrolled: true, pregnancy: null`.
+- **Birth and postnatal care (Phase 18, C3, `modules/pregnancy/delivery`, locked feature `postnatal_care`)**:
+  `PUT /api/pregnancies/{id}/birth-record/` (clinicians; 72 h corrections; babies by `order`, never removed); the
+  newborn is not a patient. Postnatal visit = `ClinicalVisit(kind=pnc)` (needs the birth; findings, per-baby checks,
+  FP counselling = a record, never a prescription; gated by kind, not by `antenatal_visits`). WHO 2022 contacts
+  (`pnc_schedule.py`, status rule ours) + `pregnancies_with_pnc_contact_due` SQL (tested equal). Danger signs are
+  phase-aware (`?phase=antenatal|postnatal|newborn`, none = antenatal as before); a baby's sign raises a symptom alert
+  on HER pregnancy ("Newborn: …"); what she may report follows her phase (400 `sign_not_for_phase`).
+- **EPDS / PHQ-9 (Phase 18, C4, `modules/pregnancy/mental_health`, feature `mental_health_screening`)**: instruments in
+  code with their licence notices (EPDS English only — no home-made translation; PHQ-9 official Urdu still to be
+  transcribed); answers = option indexes, append-only. A self-harm answer > 0 (EPDS 10 / PHQ-9 9) → High alert,
+  **source `mental_health`: never emailed to family** (`email_family` returns first), her app reads "Your care team
+  will contact you", the reason never says what she answered. Totals ≥ threshold (EPDS 13, PHQ-9 10) → care activity
+  `mental_health_follow_up` until a clinician records a `ScreeningFollowUp` of that screen. Clinicians only; she sees
+  answers + date, never a score/label; executive report counts 1–4 as "<5". `epds_screen` reminder: once antenatal
+  (from booking), once postnatal (from day 14); `pnc_contact_due` is a derived, action-less reminder row.
+- **Printouts (Phase 18, C9, feature `printouts`)**: `POST /api/pregnancies/{id}/printouts/` (any staff), her
+  `/api/my-printouts/` (antenatal card any time, discharge summary once discharged, only her own requests): PDF via
+  `core/common/pdf.py`, `MediaAsset(category=clinical_printout)` with **no patient**, signed link, expires
+  `MOMCARE_PRINTOUT_HOURS`. **Screening answers are never printed.** English only.
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred).
 
 ## Conventions & testing

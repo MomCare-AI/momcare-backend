@@ -191,6 +191,11 @@ def main() -> int:
                     cur.execute(f'GRANT UPDATE ON users_authevent TO "{ROLE}"')
                     # Phase 17: the same for the reminder history's own trigger.
                     cur.execute(f'GRANT UPDATE, DELETE ON reminders_clinicalreminderaction TO "{ROLE}"')
+                    # Phase 18: and for the screening tables' append-only trigger.
+                    cur.execute(
+                        "GRANT UPDATE, DELETE ON mental_health_mentalhealthscreening, "
+                        f'mental_health_screeningfollowup TO "{ROLE}"'
+                    )
 
                 # Two tenants, one patient each - the minimum needed to tell
                 # isolation from coincidence. Built through Django's own ORM,
@@ -649,6 +654,58 @@ def main() -> int:
                     HandoverItem.objects.create(
                         organization_id=org_id, handover=handover, patient=patient, patient_name="Verify"
                     )
+                    # Phase 18: one birth record, newborn, screening, follow-up
+                    # and printout per hospital (rows written directly: no
+                    # alert, no PDF build needed to probe the policies).
+                    from momcare_platform.modules.pregnancy.delivery.models import (  # noqa: PLC0415
+                        BirthRecord,
+                        Newborn,
+                    )
+                    from momcare_platform.modules.pregnancy.mental_health.models import (  # noqa: PLC0415
+                        MentalHealthScreening,
+                        ScreeningFollowUp,
+                    )
+                    from momcare_platform.modules.pregnancy.reports.models import PatientPrintout  # noqa: PLC0415
+
+                    birth = BirthRecord.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        delivered_at=now - datetime.timedelta(hours=6),
+                        place="this_facility",
+                        mode="spontaneous_vaginal",
+                        recorded_by=clinician,
+                    )
+                    Newborn.objects.create(
+                        organization_id=org_id, pregnancy=pregnancy, birth_record=birth, outcome="live_birth"
+                    )
+                    screening = MentalHealthScreening.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        phase="postnatal",
+                        instrument="phq9",
+                        mode="interview",
+                        answers=[2] * 9,
+                        total_score=18,
+                        self_harm_item_score=2,
+                        submitted_by=clinician,
+                        completed_at=now,
+                    )
+                    ScreeningFollowUp.objects.create(
+                        organization_id=org_id,
+                        pregnancy=pregnancy,
+                        screening=screening,
+                        outcome="contacted",
+                        recorded_by=clinician,
+                    )
+                    PatientPrintout.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        kind="antenatal_card",
+                        requested_by=clinician,
+                    )
                 # Phase 9: one review decision per hospital (tenant table), and
                 # the platform-only tables: an audit row naming hospital A, a
                 # TOTP device and a recovery code. No hospital session may see
@@ -968,6 +1025,12 @@ def main() -> int:
                         "clinical_tasks_clinicaltask",
                         "clinical_tasks_shifthandover",
                         "clinical_tasks_handoveritem",
+                        # Phase 18: births, newborns, screenings, follow-ups, printouts.
+                        "delivery_birthrecord",
+                        "delivery_newborn",
+                        "mental_health_mentalhealthscreening",
+                        "mental_health_screeningfollowup",
+                        "reports_patientprintout",
                         # Phase 9: the hospital review history.
                         "organization_organizationdecision",
                         "care_plans_careplan",
@@ -1165,6 +1228,31 @@ def main() -> int:
                     moved = cur.rowcount
                     conn.rollback()
                     check("reminders_clinicalreminderaction: a transfer's tenant move is allowed (bypass)", moved == 1)
+                    # Phase 18: her screening answers and their follow-ups are
+                    # append-only the same way (a transfer may move them).
+                    for table, column in (
+                        ("mental_health_mentalhealthscreening", "total_score = 0"),
+                        ("mental_health_screeningfollowup", "outcome = 'declined'"),
+                    ):
+                        for statement in (f"UPDATE {table} SET {column}", f"DELETE FROM {table}"):
+                            refused = False
+                            try:
+                                cur.execute("BEGIN")
+                                cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                                cur.execute(statement)
+                            except psycopg.errors.InsufficientPrivilege:
+                                refused = True
+                            conn.rollback()
+                            check(f"{table}: refused even through the bypass: {statement}", refused)
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                        cur.execute(
+                            f"UPDATE {table} SET organization_id = %s WHERE organization_id = %s",
+                            [str(theirs), str(ours)],
+                        )
+                        moved = cur.rowcount
+                        conn.rollback()
+                        check(f"{table}: a transfer's tenant move is allowed (bypass)", moved == 1)
                     for table in ("platform_admin_platformauditlog", "organization_organizationdecision"):
                         refused = False
                         try:

@@ -1820,6 +1820,82 @@
             "description": "The daily nutrient requirements the Nutrition Score uses, with their named sources (IOM/NASEM DRIs, ADA Standards of Care 2025 section 15, WHO 2024 haemoglobin cutoffs, NICE NG133), the condition rules and what is deliberately not scored (energy, supplements). Not reviewed by an obstetrician or a dietitian.\n\nPermissions: IsAuthenticated (any role).\n\nResponse 200: `{reviewed_by_clinician: false, note, base [requirement], adolescent_calcium_mg, adolescent_max_age, conditions {anaemia, hypertension, diabetes}, not_scored, weights_note, sources {key: citation}}`."
           },
           "response": []
+        },
+        {
+          "name": "List Screening Instruments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/screening-instruments/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "screening-instruments",
+                ""
+              ]
+            },
+            "description": "The screening questionnaires: `{instruments [{code, name, short_name, languages}], language_note}`. EPDS (Cox, Holden & Sagovsky 1987, (c) Royal College of Psychiatrists: reproduced with the citation; commercial digital use to be confirmed) and PHQ-9 (Kroenke, Spitzer & Williams 2001; Pfizer: no permission required). English only in this phase.\n\nPermissions: IsAuthenticated (any role)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Screening Instrument",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/screening-instruments/epds/?language=en",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "screening-instruments",
+                "epds",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "en"
+                }
+              ]
+            },
+            "description": "One questionnaire: `{code, name, short_name, languages, language, instructions, items [{number, text, scored, required, options [{index, text, score}]}], max_score, threshold, threshold_note, citation, notice, licence, language_note}`. Send each answer as the option's `index`.\n\nPermissions: IsAuthenticated.\n\nOptional: `?language=` (`en`).\n\nErrors: 400 `language_not_available` (EPDS stays English until a validated Urdu version is sourced; the official PHQ-9 Urdu text is still to be transcribed), 404 unknown code."
+          },
+          "response": []
+        },
+        {
+          "name": "List Danger Signs (Postnatal)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/danger-signs/?phase=postnatal",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "danger-signs",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "phase",
+                  "value": "postnatal"
+                }
+              ]
+            },
+            "description": "Phase 18: `?phase=antenatal|postnatal|newborn`. `postnatal`: her signs after the birth (PCPNC section D: heavy bleeding, calf pain or swelling, chest pain or breathlessness are emergencies; breast, perineum, urine and discharge problems urgent; fits, severe headache with blurred vision, fever, abdominal pain, fast breathing as before the birth). `newborn`: her baby's signs (WHO 2022 newborn danger signs, PCPNC J-K), reported by her and raising a symptom alert on HER pregnancy (\"Newborn: ...\"). Each sign carries `phases`. No `phase` = the antenatal list exactly as before.\n\nPermissions: IsAuthenticated.\n\nErrors: 400 unknown phase. Not reviewed by an obstetrician or a paediatrician; Urdu unreviewed."
+          },
+          "response": []
         }
       ],
       "description": "Public reference data for every client, before and after sign-in: the input rules the server enforces and the address pickers (decision D23). No auth; rate limited per IP (`meta` scope, 120/min)."
@@ -2500,7 +2576,7 @@
                 }
               ]
             },
-            "description": "**Permissions:** patient accounts only; her own alerts (none before enrolment).\n\n**Optional query:** `status` (`live`, `open`, `acknowledged`, `resolved`).\n\n**Response 200:** the paginated envelope; each: `id`, `raised_at`, `level` (`medium`/`high`), `status`, `status_text` (e.g. \"Your care team is looking into it.\"), `reasons` (plain sentences, e.g. \"Your blood pressure was higher than the safe range.\"), `resolved_at`.\n\n**Errors:** 401; 403 not a patient account."
+            "description": "**Permissions:** patient accounts only; her own alerts (none before enrolment).\n\n**Optional query:** `status` (`live`, `open`, `acknowledged`, `resolved`).\n\n**Response 200:** the paginated envelope; each: `id`, `raised_at`, `level` (`medium`/`high`), `status`, `status_text` (e.g. \"Your care team is looking into it.\"), `reasons` (plain sentences, e.g. \"Your blood pressure was higher than the safe range.\"), `resolved_at`.\n\n**Errors:** 401; 403 not a patient account.\n\nPhase 18: a mental-health screening alert reads only \"Your care team will contact you.\""
           },
           "response": []
         }
@@ -2531,7 +2607,7 @@
                 ""
               ]
             },
-            "description": "Tell her care team how she feels. An `emergency` sign raises a High symptom alert, an `urgent` one a Medium alert (closed only by a clinician); with no sign the care team still sees it. Her risk level never changes because of a symptom (D19). Her latest reading is stored with it.\n\nPermissions: IsAuthenticated + patient (her own record only).\n\nRequired: at least one of `signs` (codes from List Danger Signs, up to 12) and `note` (<=1000).\n\nResponse 201: Report: `id`, `signs` [{code, label_en, label_ur, severity, source}], `note`, `severity` (emergency|urgent|none), `advice` {en, ur} (what to do now), `care_team_alerted`, `reported_at`.\n\nErrors: 400 validation; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18).",
+            "description": "Tell her care team how she feels. An `emergency` sign raises a High symptom alert, an `urgent` one a Medium alert (closed only by a clinician); with no sign the care team still sees it. Her risk level never changes because of a symptom (D19). Her latest reading is stored with it.\n\nPermissions: IsAuthenticated + patient (her own record only).\n\nRequired: at least one of `signs` (codes from List Danger Signs, up to 12) and `note` (<=1000).\n\nResponse 201: Report: `id`, `signs` [{code, label_en, label_ur, severity, source}], `note`, `severity` (emergency|urgent|none), `advice` {en, ur} (what to do now), `care_team_alerted`, `reported_at`.\n\nErrors: 400 validation; 403 `enrolment_required` before her hospital has enrolled her pregnancy (D18).\n\nPhase 18: the codes she may send follow her episode's phase -- before the birth the antenatal list, after it her postnatal list and her baby's (`GET /api/meta/danger-signs/?phase=postnatal|newborn`); anything else is 400 `sign_not_for_phase`. A baby's sign raises the symptom alert on her pregnancy (\"Newborn: ...\") and the advice speaks of the baby.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"signs\": [\n    \"severe_headache_blurred_vision\"\n  ],\n  \"note\": \"Since this morning, and my feet are swollen.\"\n}",
@@ -3130,7 +3206,7 @@
                 ""
               ]
             },
-            "description": "Permissions: IsAuthenticated + patient (her own record only).\n\nEnrolled: `enrolled: true`, `pregnancy` {id, edd, gestational_age, week, trimester}, `latest_vitals` {reading, status_labels {blood_pressure, heart_rate, temperature, blood_glucose, hemoglobin}} or null, `risk` {level, reason (plain words), assessed_at, contact_care_team, contact_message, notice} or null, `band` {device, open_notices}, `today` {date, medicines [...], appointments_today [...], next_appointment, exercise [...], pending_lab_reviews}, `unread_notifications`, `unread_instructions`, `profile` {complete, missing [{field, label}], message: \"Visit your doctor to complete your profile.\" until the baseline is entered}, `tips` (this week's).\n\nBefore enrolment: `enrolled: false`, `unread_notifications`, `message`. Absent values are null, never a normal-looking default.\n\n**Phase 16:** once she is enrolled the response adds `features` `{key: bool}` -- what her hospital has switched on, as her app sees it (a feature with a global app switch also needs it on in `/api/app/config/`). Hide a switched-off feature's screens; its endpoints answer 403 `feature_disabled`.\n\nPhase 17: `next_contact` -- her next WHO check-up `{number, target_week, target_date, status, label {en, ur}, message {en, ur}}`, or null (none left, or antenatal visits switched off)."
+            "description": "Permissions: IsAuthenticated + patient (her own record only).\n\nEnrolled: `enrolled: true`, `pregnancy` {id, edd, gestational_age, week, trimester}, `latest_vitals` {reading, status_labels {blood_pressure, heart_rate, temperature, blood_glucose, hemoglobin}} or null, `risk` {level, reason (plain words), assessed_at, contact_care_team, contact_message, notice} or null, `band` {device, open_notices}, `today` {date, medicines [...], appointments_today [...], next_appointment, exercise [...], pending_lab_reviews}, `unread_notifications`, `unread_instructions`, `profile` {complete, missing [{field, label}], message: \"Visit your doctor to complete your profile.\" until the baseline is entered}, `tips` (this week's).\n\nBefore enrolment: `enrolled: false`, `unread_notifications`, `message`. Absent values are null, never a normal-looking default.\n\n**Phase 16:** once she is enrolled the response adds `features` `{key: bool}` -- what her hospital has switched on, as her app sees it (a feature with a global app switch also needs it on in `/api/app/config/`). Hide a switched-off feature's screens; its endpoints answer 403 `feature_disabled`.\n\nPhase 17: `next_contact` -- her next WHO check-up `{number, target_week, target_date, status, label {en, ur}, message {en, ur}}`, or null (none left, or antenatal visits switched off).\n\nPhase 18: `pregnancy` gains `phase`, `delivered_at`, `postnatal_day`; after the birth `week` and `trimester` are null, the gestational age is frozen at the birth, `tips` is [] and `next_contact` is her next postnatal check-up. After her discharge: `{enrolled: true, features, pregnancy: null, active_pregnancy: null, last_episode {id, status, outcome_date, discharged_at}, unread_notifications, message}`."
           },
           "response": []
         }
@@ -3674,6 +3750,213 @@
         }
       ],
       "description": "Phase 14: her daily food log, food search, meal photos and her daily Nutrition Score."
+    },
+    {
+      "name": "My Birth Record",
+      "item": [
+        {
+          "name": "Get My Birth Record",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-birth-record/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-birth-record",
+                ""
+              ]
+            },
+            "description": "Her most recent birth at her hospital (also after her discharge): the date, how her baby was born, each baby's weight, her postnatal check-ups. No clinician's notes, Apgar scores or complications.\n\nPermissions: the patient (enrolled).\n\nResponse 200: `{delivered_at, postnatal_day, mode, mode_display, babies [{order, sex, birth_weight_g, outcome}], pnc_schedule [{number, label {en, ur}, from, until, status, status_label {en, ur}}], next_check_up {..., message {en, ur}} | null}`.\n\nErrors: 403 `enrolment_required`, 404 `no_birth_record`."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 18: her birth and her postnatal check-ups (read-only)."
+    },
+    {
+      "name": "My Screening",
+      "item": [
+        {
+          "name": "Submit My Screening",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-mental-health-screenings/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-mental-health-screenings",
+                ""
+              ]
+            },
+            "description": "Her answers to one questionnaire (`mode: self`). Append-only; offline-safe with `client_id`.\n\nPermissions: the patient (enrolled, open episode).\n\nRequired: `instrument` (`epds`/`phq9`), `answers` (each question's chosen option `index`, in order).\nOptional: `language` (`en`), `completed_at` (30 days back to 5 minutes ahead), `client_id` (UUID: a replay returns the stored one, 200).\n\nResponse 201: MyScreening: `{id, instrument, instrument_name, completed_at, answers [{number, question, answer}], message {en, ur} (\"Completed on ... your care team will look at it\"), support {care_team_will_contact_you, crisis_text {en, ur}} | null}`.\n\nErrors: 400 `invalid_answers`/`language_not_available`, 403 `enrolment_required`/`feature_disabled`, 409 `pregnancy_not_active`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrument\": \"epds\",\n  \"answers\": [\n    0,\n    0,\n    3,\n    1,\n    3,\n    3,\n    3,\n    2,\n    3,\n    3\n  ],\n  \"language\": \"en\",\n  \"client_id\": \"6f1f8a52-2c1d-4c8e-9a51-3f4b8d2e7c10\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List My Screenings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-mental-health-screenings/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-mental-health-screenings",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Her own screenings, newest first.\n\nPermissions: the patient.\n\nResponse: the pagination envelope of MyScreening: `{id, instrument, instrument_name, completed_at, answers [{number, question, answer}], message {en, ur} (\"Completed on ... your care team will look at it\"), support {care_team_will_contact_you, crisis_text {en, ur}} | null}`.\n\nErrors: 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 18: her own EPDS / PHQ-9 in the app. She sees her answers and the date, never a score or a label. A self-harm answer shows the crisis text (her hospital's phone) and tells her care team (High alert); her family is never told. Feature `mental_health_screening` (her app's map also needs the global `mental_health_self_screening` rollout)."
+    },
+    {
+      "name": "My Printouts",
+      "item": [
+        {
+          "name": "Request My Printout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-printouts/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-printouts",
+                ""
+              ]
+            },
+            "description": "Ask for her own PDF. She sees only the printouts she asked for.\n\nPermissions: the patient (enrolled).\n\nRequired: `kind` (`antenatal_card`/`discharge_summary` -- the latter only once her episode has ended).\nOptional: `pregnancy` (default: her open episode, else her latest).\n\nResponse 202: Printout: `{id, kind, pregnancy_id, status (`queued`/`ready`/`failed`/`expired`), error, created_at, finished_at, expires_at, filename, download {url, expires_in, mime_type, filename} | null, language: \"en\"}`.\n\nErrors: 400, 403, 404, 409 `not_discharged`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"antenatal_card\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_my_printout_id = b.id;",
+                  "  if (v_my_printout_id) {",
+                  "    pm.collectionVariables.set('my_printout_id', v_my_printout_id);",
+                  "    try { pm.environment.set('my_printout_id', v_my_printout_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List My Printouts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-printouts/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-printouts",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Her printouts, newest first.\n\nPermissions: the patient.\n\nResponse: the pagination envelope of Printout: `{id, kind, pregnancy_id, status (`queued`/`ready`/`failed`/`expired`), error, created_at, finished_at, expires_at, filename, download {url, expires_in, mime_type, filename} | null, language: \"en\"}`."
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Printout",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-printouts/{{my_printout_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-printouts",
+                "{{my_printout_id}}",
+                ""
+              ]
+            },
+            "description": "Poll one of her printouts; the signed link while the file exists.\n\nPermissions: the patient.\n\nResponse: Printout: `{id, kind, pregnancy_id, status (`queued`/`ready`/`failed`/`expired`), error, created_at, finished_at, expires_at, filename, download {url, expires_in, mime_type, filename} | null, language: \"en\"}`.\n\nErrors: 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 18: her own antenatal card any time, her discharge summary once discharged."
     },
     {
       "name": "My Data",
@@ -4269,6 +4552,14 @@
     },
     {
       "key": "handover_id",
+      "value": ""
+    },
+    {
+      "key": "printout_id",
+      "value": ""
+    },
+    {
+      "key": "my_printout_id",
       "value": ""
     }
   ]

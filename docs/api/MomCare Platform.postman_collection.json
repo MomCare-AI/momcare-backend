@@ -1873,7 +1873,7 @@
                 ""
               ]
             },
-            "description": "The single combined Dashboard KPIs endpoint, matching Neuro_RPM's own `dashboard-kpis` shape with MomCare's own three workflows/care-activities instead of theirs: `{total_patients, active_patients, inactive_patients, pending_join_requests, risk: {latest, this_month}, workflow: {risk_review, low_confidence, care_plan_review, care_plan_missing}, care_activities: {monitoring_follow_up, unseen_readings, reading_reminder}}`.\n\nNo `priority_list`/`manage_careplans` keys -- Neuro_RPM's Priority Patients is a billing-cycle compliance score with no MomCare equivalent (explicitly declined),. (MomCare's own monthly Care Plan is a different thing: see the Care Plans folder; `care_plan_review` / `care_plan_missing` count it here.)\n\n`total_patients`/`active_patients`/`inactive_patients` and both `workflow`/`care_activities` counts respect the same `location`/`is_active`/`care_manager`/`provider`/`nurse` filters as List / Search Patients above (`apply_roster_filters`, shared so the two can never disagree about scope), via the same underlying condition functions the `?workflow=`/`?care_activity=` filters on that same endpoint use -- a number here can never disagree with what that filter actually returns.\n\n`pending_join_requests` is a top-level sibling, not nested in `workflow`/`care_activities` -- a `PatientJoinRequest` isn't a `Patient` yet (no row exists until a hospital approves it). Scoped only by organization, not affected by the roster filters above (a join request has no location/care-team assignment for those to narrow). No Neuro_RPM equivalent.\n\nPhase 6: `workflow.lab_review` = patients with a lab report waiting for a clinician (same condition as List / Search Patients `?workflow=lab_review`).\n\nPhase 8: `care_activities` also has `medication_missed` and `appointment_no_show`.\n\nPhase 17: `care_activities` also carries `anc_contact_overdue`, `gdm_screen_due`, `aspirin_review_due`, `td_due`, `ifa_review_due` -- `null` (absent, never 0) when their feature is switched off for the hospital."
+            "description": "The single combined Dashboard KPIs endpoint, matching Neuro_RPM's own `dashboard-kpis` shape with MomCare's own three workflows/care-activities instead of theirs: `{total_patients, active_patients, inactive_patients, pending_join_requests, risk: {latest, this_month}, workflow: {risk_review, low_confidence, care_plan_review, care_plan_missing}, care_activities: {monitoring_follow_up, unseen_readings, reading_reminder}}`.\n\nNo `priority_list`/`manage_careplans` keys -- Neuro_RPM's Priority Patients is a billing-cycle compliance score with no MomCare equivalent (explicitly declined),. (MomCare's own monthly Care Plan is a different thing: see the Care Plans folder; `care_plan_review` / `care_plan_missing` count it here.)\n\n`total_patients`/`active_patients`/`inactive_patients` and both `workflow`/`care_activities` counts respect the same `location`/`is_active`/`care_manager`/`provider`/`nurse` filters as List / Search Patients above (`apply_roster_filters`, shared so the two can never disagree about scope), via the same underlying condition functions the `?workflow=`/`?care_activity=` filters on that same endpoint use -- a number here can never disagree with what that filter actually returns.\n\n`pending_join_requests` is a top-level sibling, not nested in `workflow`/`care_activities` -- a `PatientJoinRequest` isn't a `Patient` yet (no row exists until a hospital approves it). Scoped only by organization, not affected by the roster filters above (a join request has no location/care-team assignment for those to narrow). No Neuro_RPM equivalent.\n\nPhase 6: `workflow.lab_review` = patients with a lab report waiting for a clinician (same condition as List / Search Patients `?workflow=lab_review`).\n\nPhase 8: `care_activities` also has `medication_missed` and `appointment_no_show`.\n\nPhase 17: `care_activities` also carries `anc_contact_overdue`, `gdm_screen_due`, `aspirin_review_due`, `td_due`, `ifa_review_due` -- `null` (absent, never 0) when their feature is switched off for the hospital.\n\nPhase 18: `care_activities` gains `epds_screen_due`, `mental_health_follow_up` and `postnatal_contact_due` (null when the feature is switched off)."
           },
           "response": []
         },
@@ -2159,7 +2159,7 @@
                 ""
               ]
             },
-            "description": "Correct the dating, close the episode (`status` + `outcome_date`), or change the care team. THIS is how a clinician is reassigned -- there is no separate care-team endpoint.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nCare-team fields get the same three checks as at onboarding (same hospital, role matches the slot, not over capacity). Re-sending the SAME staff member who is already in that slot is not treated as a new assignment, so saving an unrelated field never trips a capacity check nobody asked for. Send `null` to unassign.\n\nNo DELETE -- a pregnancy is historical clinical fact, corrected rather than removed (405).\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.\n\n**Phase 16 (obstetric history, weight-gain baseline).** Optional, on create and update: the tri-state (`yes`/`no`/`unknown`, default unknown -- never a boolean) `previous_pph`, `previous_stillbirth`, `chronic_kidney_disease`, `autoimmune_disease` (beside the seven earlier ones); `previous_birth_date` (when her last pregnancy ended; not in the future, not after this pregnancy began); `height_cm` (100-220), `pre_pregnancy_weight_kg` (30-200) and `pre_pregnancy_weight_source` (`measured` / `self_reported` / `booking_proxy`, required with a weight). The response adds `risk_factors` `{present, unanswered, derived (e.g. short_interpregnancy_interval), interpregnancy_interval {months, days, short, threshold_months: 24}, sources, affects_risk_score: false}` and `pre_pregnancy_bmi` (derived). Display only: the risk engine never reads the history (not reviewed by an obstetrician).",
+            "description": "Correct the dating, close the episode (`status` + `outcome_date`), or change the care team. THIS is how a clinician is reassigned -- there is no separate care-team endpoint.\n\nPermissions: IsAuthenticated + any hospital-side role.\n\nCare-team fields get the same three checks as at onboarding (same hospital, role matches the slot, not over capacity). Re-sending the SAME staff member who is already in that slot is not treated as a new assignment, so saving an unrelated field never trips a capacity check nobody asked for. Send `null` to unassign.\n\nNo DELETE -- a pregnancy is historical clinical fact, corrected rather than removed (405).\n\n**Validation (Phase 1).** Field rules are the shared ones served by `GET /api/meta/validation-rules/`: person names 2-60 letters (any alphabet, space - ' .; start with a letter; no digits; no doubled punctuation); city/state 2-80 letters; organisation/location names 2-200 with at least one letter (letters, digits, & . , ' ( ) / -); address lines 3-200; postal code 3-10; registration/licence/serial numbers 3-40; phone 7-15 digits (digits, spaces, - ( ) and one leading +; not all the same digit; blank -> null where optional); email: strict standard check (P4), max 254, stored lowercase; dates of birth not in the future and at most 120 years ago. Address: send `country_code` (ISO 3166-1 alpha-2, e.g. `PK`) or a `country` name (matched exactly, case-insensitive); optional `admin1` (province/state id) and `admin2` (district id) from `GET /api/meta/admin-areas/`; the district must be in the province, both in the country. A chosen `admin1` fills a blank `state`. Each failure is a 400 with the message under the field's own key.\n\n**Pregnancy rules (Phase 1).** `lmp` not in the future and at most 44 weeks ago (only checked when it changes); `gravida` 1-20, `para` 0-20, `para` not above `gravida`.\n\n**Phase 16 (obstetric history, weight-gain baseline).** Optional, on create and update: the tri-state (`yes`/`no`/`unknown`, default unknown -- never a boolean) `previous_pph`, `previous_stillbirth`, `chronic_kidney_disease`, `autoimmune_disease` (beside the seven earlier ones); `previous_birth_date` (when her last pregnancy ended; not in the future, not after this pregnancy began); `height_cm` (100-220), `pre_pregnancy_weight_kg` (30-200) and `pre_pregnancy_weight_source` (`measured` / `self_reported` / `booking_proxy`, required with a weight). The response adds `risk_factors` `{present, unanswered, derived (e.g. short_interpregnancy_interval), interpregnancy_interval {months, days, short, threshold_months: 24}, sources, affects_risk_score: false}` and `pre_pregnancy_bmi` (derived). Display only: the risk engine never reads the history (not reviewed by an obstetrician).\n\n**Phase 18 (the end of the episode).** A `status` leaving `active` now ends the episode through the same service as `POST /api/pregnancies/{id}/discharge/` (reason `outcome_recorded`): **409 `live_alerts`** (with `alert_ids`) while any alert is live -- a clinician resolves them first -- and a hospital band is returned. Re-opening (`status: active`) clears the discharge stamp. The response adds `phase` (antenatal/postnatal, derived from the birth record), `delivered_at`, `postnatal_day`, `discharged_at`, `discharge_reason`, `discharge_note` (read-only); after a recorded birth the gestational age is frozen at the birth date.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"nurse\": \"{{nurse_staff_id}}\",\n  \"status\": \"active\",\n  \"notes\": \"Reassigned nurse.\",\n  \"previous_pph\": \"yes\",\n  \"height_cm\": \"158.0\",\n  \"pre_pregnancy_weight_kg\": \"55.0\",\n  \"pre_pregnancy_weight_source\": \"self_reported\"\n}",
@@ -2735,7 +2735,7 @@
                 }
               ]
             },
-            "description": "The patient list filtered by one care activity -- the same endpoint as List / Search Patients, shown here with a Phase 17 value. Phase 17 care activities (each needs its feature; switched off: 403 `feature_disabled`): `anc_contact_overdue` (a WHO contact overdue today, antenatal_visits), `gdm_screen_due` (due or overdue), `aspirin_review_due`, `td_due`, `ifa_review_due` (clinical_reminders).\n\nPermissions: any hospital staff role.\n\nResponse: the patient list's pagination envelope.\n\nErrors: 403 `feature_disabled`."
+            "description": "The patient list filtered by one care activity -- the same endpoint as List / Search Patients, shown here with a Phase 17 value. Phase 17 care activities (each needs its feature; switched off: 403 `feature_disabled`): `anc_contact_overdue` (a WHO contact overdue today, antenatal_visits), `gdm_screen_due` (due or overdue), `aspirin_review_due`, `td_due`, `ifa_review_due` (clinical_reminders).\n\nPhase 18: `epds_screen_due` (the depression screen due in this phase: from booking, and from postnatal day 14; clinical_reminders), `mental_health_follow_up` (a positive EPDS/PHQ-9 nobody has followed up; mental_health_screening), `postnatal_contact_due` (a WHO postnatal contact due or overdue; always on).\n\nPermissions: any hospital staff role.\n\nResponse: the patient list's pagination envelope.\n\nErrors: 403 `feature_disabled`."
           },
           "response": []
         }
@@ -6964,7 +6964,7 @@
                 ""
               ]
             },
-            "description": "The app's \"How are you feeling?\" list: antenatal danger signs from WHO PCPNC 3rd ed. (2015) C15 'Advise on danger signs' (plus C7: reduced fetal movement, waters breaking), each with `code`, `label_en`, `label_ur`, `severity` (`emergency` = go to hospital now, raises a High symptom alert; `urgent` = see a health worker soon, raises a Medium one) and `source`. Also `severities`, the patient `advice` text per severity (en/ur), `source` and `notice`.\n\nPermissions: IsAuthenticated (any role).\n\nUrdu labels are an unreviewed translation. Clinical content is not reviewed by an obstetrician."
+            "description": "The app's \"How are you feeling?\" list: antenatal danger signs from WHO PCPNC 3rd ed. (2015) C15 'Advise on danger signs' (plus C7: reduced fetal movement, waters breaking), each with `code`, `label_en`, `label_ur`, `severity` (`emergency` = go to hospital now, raises a High symptom alert; `urgent` = see a health worker soon, raises a Medium one) and `source`. Also `severities`, the patient `advice` text per severity (en/ur), `source` and `notice`.\n\nPermissions: IsAuthenticated (any role).\n\nUrdu labels are an unreviewed translation. Clinical content is not reviewed by an obstetrician.\n\nPhase 18: `?phase=antenatal|postnatal|newborn`. `postnatal`: her signs after the birth (PCPNC section D: heavy bleeding, calf pain or swelling, chest pain or breathlessness are emergencies; breast, perineum, urine and discharge problems urgent; fits, severe headache with blurred vision, fever, abdominal pain, fast breathing as before the birth). `newborn`: her baby's signs (WHO 2022 newborn danger signs, PCPNC J-K), reported by her and raising a symptom alert on HER pregnancy (\"Newborn: ...\"). Each sign carries `phases`. No `phase` = the antenatal list exactly as before.\n\nPermissions: IsAuthenticated.\n\nErrors: 400 unknown phase. Not reviewed by an obstetrician or a paediatrician; Urdu unreviewed."
           },
           "response": []
         },
@@ -6986,6 +6986,82 @@
               ]
             },
             "description": "The daily nutrient requirements the Nutrition Score uses, with their named sources (IOM/NASEM DRIs, ADA Standards of Care 2025 section 15, WHO 2024 haemoglobin cutoffs, NICE NG133), the condition rules and what is deliberately not scored (energy, supplements). Not reviewed by an obstetrician or a dietitian.\n\nPermissions: IsAuthenticated (any role).\n\nResponse 200: `{reviewed_by_clinician: false, note, base [requirement], adolescent_calcium_mg, adolescent_max_age, conditions {anaemia, hypertension, diabetes}, not_scored, weights_note, sources {key: citation}}`."
+          },
+          "response": []
+        },
+        {
+          "name": "List Screening Instruments",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/screening-instruments/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "screening-instruments",
+                ""
+              ]
+            },
+            "description": "The screening questionnaires: `{instruments [{code, name, short_name, languages}], language_note}`. EPDS (Cox, Holden & Sagovsky 1987, (c) Royal College of Psychiatrists: reproduced with the citation; commercial digital use to be confirmed) and PHQ-9 (Kroenke, Spitzer & Williams 2001; Pfizer: no permission required). English only in this phase.\n\nPermissions: IsAuthenticated (any role)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Screening Instrument",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/screening-instruments/epds/?language=en",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "screening-instruments",
+                "epds",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "language",
+                  "value": "en"
+                }
+              ]
+            },
+            "description": "One questionnaire: `{code, name, short_name, languages, language, instructions, items [{number, text, scored, required, options [{index, text, score}]}], max_score, threshold, threshold_note, citation, notice, licence, language_note}`. Send each answer as the option's `index`.\n\nPermissions: IsAuthenticated.\n\nOptional: `?language=` (`en`).\n\nErrors: 400 `language_not_available` (EPDS stays English until a validated Urdu version is sourced; the official PHQ-9 Urdu text is still to be transcribed), 404 unknown code."
+          },
+          "response": []
+        },
+        {
+          "name": "List Danger Signs (Postnatal)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/danger-signs/?phase=postnatal",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "danger-signs",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "phase",
+                  "value": "postnatal"
+                }
+              ]
+            },
+            "description": "Phase 18: `?phase=antenatal|postnatal|newborn`. `postnatal`: her signs after the birth (PCPNC section D: heavy bleeding, calf pain or swelling, chest pain or breathlessness are emergencies; breast, perineum, urine and discharge problems urgent; fits, severe headache with blurred vision, fever, abdominal pain, fast breathing as before the birth). `newborn`: her baby's signs (WHO 2022 newborn danger signs, PCPNC J-K), reported by her and raising a symptom alert on HER pregnancy (\"Newborn: ...\"). Each sign carries `phases`. No `phase` = the antenatal list exactly as before.\n\nPermissions: IsAuthenticated.\n\nErrors: 400 unknown phase. Not reviewed by an obstetrician or a paediatrician; Urdu unreviewed."
           },
           "response": []
         }
@@ -9302,7 +9378,7 @@
                 }
               ]
             },
-            "description": "The hospital executive report for a period: risk distribution, enrolment trend, alert metrics, staff workload, device coverage, lab-review turnaround and appointments. A fixed number of database queries whatever the hospital's size.\n\nPermissions: ROLE_HOSPITAL_ADMIN (the whole hospital; `location` narrows to one of its branches) or a location manager (any staff account set as `location_manager` of an active branch: only the branches they manage). Other hospital staff 403, patients 403, anonymous 401. Every figure is scoped to the caller's hospital and branches before it is counted: another hospital's branch id is 404, never 403; a location manager naming a branch they do not manage gets 404.\n\nOptional query: `from`, `to` (YYYY-MM-DD, inclusive, in the caller's display time zone; default the last six calendar months including this one; at most 366 days), `location` (a branch id).\n\nResponse 200: `period` {from, to, days, timezone}, `scope` {location_ids: null = whole hospital}, `generated_at`, `risk` {current: {low, medium, high, not_assessed, total, needing_attention} over active pregnancies by their standing final level; period: {assessments, by_final_level {low, medium, high}, level_changes, flagged_low_confidence, raised_by_safety_net, pregnancies_by_peak_level {low, medium, high}}}, `enrolment` {trend: [{month YYYY-MM, new_pregnancies, new_patients, transferred_in, transferred_out}], totals, active_pregnancies_now, pregnancies_by_status} -- a mother transferred out is counted only in transferred_out (from the sender's frozen copy), `alerts` {raised, by_level {medium, high}, by_source {vitals, symptom, lab, sos}, acknowledged, resolved, still_open, by_resolution, time_to_acknowledge {alerts, median_minutes, p90_minutes} (from the ladder's start), escalations_by_tier {2, 3}, alerts_that_reached_tier {2, 3}, live_now {open, acknowledged}}, `staff_workload` {members: [{staff_id, user_id, name, role, active_patients, alerts_acknowledged}], active_pregnancies_without {provider, nurse, care_manager}, care_team_assignments, alerts_acknowledged_by_others}, `device_coverage` {patient_days, band_reading_days, any_reading_days, band_coverage_percent, any_reading_coverage_percent, active_pregnancies_with_band_now}, `lab_reviews` {submitted, verified, rejected, pending_now, submit_to_verify {reviews, median_hours, p90_hours}}, `appointments` {by_status, kept, no_show, kept_percent, past_still_unmarked}, `notes`. A rate with no denominator is null, never 0.\n\nErrors: 400 `from`/`to` not a date, start after end, or a period over 366 days; 401; 403 not an administrator or location manager; 404 unknown branch."
+            "description": "The hospital executive report for a period: risk distribution, enrolment trend, alert metrics, staff workload, device coverage, lab-review turnaround and appointments. A fixed number of database queries whatever the hospital's size.\n\nPermissions: ROLE_HOSPITAL_ADMIN (the whole hospital; `location` narrows to one of its branches) or a location manager (any staff account set as `location_manager` of an active branch: only the branches they manage). Other hospital staff 403, patients 403, anonymous 401. Every figure is scoped to the caller's hospital and branches before it is counted: another hospital's branch id is 404, never 403; a location manager naming a branch they do not manage gets 404.\n\nOptional query: `from`, `to` (YYYY-MM-DD, inclusive, in the caller's display time zone; default the last six calendar months including this one; at most 366 days), `location` (a branch id).\n\nResponse 200: `period` {from, to, days, timezone}, `scope` {location_ids: null = whole hospital}, `generated_at`, `risk` {current: {low, medium, high, not_assessed, total, needing_attention} over active pregnancies by their standing final level; period: {assessments, by_final_level {low, medium, high}, level_changes, flagged_low_confidence, raised_by_safety_net, pregnancies_by_peak_level {low, medium, high}}}, `enrolment` {trend: [{month YYYY-MM, new_pregnancies, new_patients, transferred_in, transferred_out}], totals, active_pregnancies_now, pregnancies_by_status} -- a mother transferred out is counted only in transferred_out (from the sender's frozen copy), `alerts` {raised, by_level {medium, high}, by_source {vitals, symptom, lab, sos}, acknowledged, resolved, still_open, by_resolution, time_to_acknowledge {alerts, median_minutes, p90_minutes} (from the ladder's start), escalations_by_tier {2, 3}, alerts_that_reached_tier {2, 3}, live_now {open, acknowledged}}, `staff_workload` {members: [{staff_id, user_id, name, role, active_patients, alerts_acknowledged}], active_pregnancies_without {provider, nurse, care_manager}, care_team_assignments, alerts_acknowledged_by_others}, `device_coverage` {patient_days, band_reading_days, any_reading_days, band_coverage_percent, any_reading_coverage_percent, active_pregnancies_with_band_now}, `lab_reviews` {submitted, verified, rejected, pending_now, submit_to_verify {reviews, median_hours, p90_hours}}, `appointments` {by_status, kept, no_show, kept_percent, past_still_unmarked}, `notes`. A rate with no denominator is null, never 0.\n\nErrors: 400 `from`/`to` not a date, start after end, or a period over 366 days; 401; 403 not an administrator or location manager; 404 unknown branch.\n\nPhase 18: `births` {births, by_mode, caesarean_percent, babies, by_outcome, low_birth_weight {babies, of_weighed, percent, line_g: 2500}, pnc_within_24h {births, of, percent}, pnc_48_72h {...}, definition} (births recorded in the period; a contact's denominator is the births at least 24/72 hours old) and `mental_health_screening` {screenings, positive, self_harm_answers, positive_followed_up} -- counts only, 1-4 shown as \"<5\". `alerts.by_source` gains `mental_health`."
           },
           "response": []
         },
@@ -14296,7 +14372,7 @@
                 ""
               ]
             },
-            "description": "Record an antenatal visit. Its vitals become ONE staff reading (`source: manual`, `recorded_at` = the visit time) through the reading endpoint's own path, scored and alerted like any manual reading; the visit links to it.\n\nPermissions: clinicians (provider, nurse, care_manager); not hospital_admin (a visit is a clinical record).\n\nVisit body (all optional): `visited_at` (ISO 8601; default now; not in the future, not before the pregnancy began), `contact_number` (1-8, the WHO 2016 contact; defaulted from the gestational age at the visit), `appointment` (her booked appointment's id: completed by the visit; a completed one is just linked), `weight_kg` (30-200), `fundal_height_cm` (5-50), `fetal_heart_rate_bpm` (50-220) or `fetal_heart_not_heard` (not both), `fetal_movements` (`felt`/`reduced`/`absent`/`not_asked`), `presentation` (`cephalic`/`breech`/`transverse`/`unknown`; from 36 weeks), `oedema` (`none`/`feet_ankles`/`legs`/`face_or_generalised`; blank = not examined), `urine_protein` and `urine_glucose` (`negative`/`trace`/`1+`..`4+`/`not_tested`), `notes` (max 2000), `vitals` (`systolic_bp`+`diastolic_bp`, `heart_rate`, `body_temp_f`, `spo2`, `respiratory_rate`, `hemoglobin`, `blood_glucose`, `glucose_context` -- the reading endpoint's own rules). `checklist` (Phase 17): `{code: answer}` with codes from the WHO contact checklist (`ifa_supplementation`, `hb_test`, `urine_culture`, `ipv_enquiry`, `tobacco_enquiry`, `substance_use_enquiry`, `hiv_syphilis_test`, `glucose_screen`, `ultrasound_before_24_weeks`, `tetanus_vaccination`) and answers `done`/`not_done`/`declined`/`not_applicable` (any other key or answer: 400). Unknown keys: 400.\n\nResponse 201: Visit: `{id, kind: \"anc\", patient_id, pregnancy_id, visited_at, gestational_age {weeks, days, display}, contact_number, location {id, name}, appointment_id, reading_id, reading (the reading as the readings endpoint shows it; on create also `risk_changed`, `risk_level`, `level_changed`, `final_source`, `safety_net_level`), weight_kg, fundal_height_cm, fetal_heart_rate_bpm, fetal_heart_not_heard, fetal_movements, presentation, oedema, urine_protein, urine_glucose, notes, checklist, flags [{code, detail, source}] (display prompts, never alerts: `fetal_heart_rate_outside_110_160` (FIGO 2015), `proteinuria_with_raised_bp` (dipstick 1+ or more with the visit's BP >= 140/90; WHO 2011 / NICE NG133), `fetal_heart_not_heard`), recorded_by {id, name}, updated_by, created_at, updated_at, editable_until, is_editable}`.\n\nErrors: 400 (field errors; `vitals` errors nested under `vitals`; `code`: `pregnancy_not_active`, `before_pregnancy`, `appointment_not_found`, `appointment_mismatch`, `appointment_not_bookable`, `appointment_not_completable`), 403, 403 `feature_disabled`, 404.",
+            "description": "Record an antenatal visit. Its vitals become ONE staff reading (`source: manual`, `recorded_at` = the visit time) through the reading endpoint's own path, scored and alerted like any manual reading; the visit links to it.\n\nPermissions: clinicians (provider, nurse, care_manager); not hospital_admin (a visit is a clinical record).\n\nVisit body (all optional): `visited_at` (ISO 8601; default now; not in the future, not before the pregnancy began), `contact_number` (1-8, the WHO 2016 contact; defaulted from the gestational age at the visit), `appointment` (her booked appointment's id: completed by the visit; a completed one is just linked), `weight_kg` (30-200), `fundal_height_cm` (5-50), `fetal_heart_rate_bpm` (50-220) or `fetal_heart_not_heard` (not both), `fetal_movements` (`felt`/`reduced`/`absent`/`not_asked`), `presentation` (`cephalic`/`breech`/`transverse`/`unknown`; from 36 weeks), `oedema` (`none`/`feet_ankles`/`legs`/`face_or_generalised`; blank = not examined), `urine_protein` and `urine_glucose` (`negative`/`trace`/`1+`..`4+`/`not_tested`), `notes` (max 2000), `vitals` (`systolic_bp`+`diastolic_bp`, `heart_rate`, `body_temp_f`, `spo2`, `respiratory_rate`, `hemoglobin`, `blood_glucose`, `glucose_context` -- the reading endpoint's own rules). `checklist` (Phase 17): `{code: answer}` with codes from the WHO contact checklist (`ifa_supplementation`, `hb_test`, `urine_culture`, `ipv_enquiry`, `tobacco_enquiry`, `substance_use_enquiry`, `hiv_syphilis_test`, `glucose_screen`, `ultrasound_before_24_weeks`, `tetanus_vaccination`) and answers `done`/`not_done`/`declined`/`not_applicable` (any other key or answer: 400). Unknown keys: 400.\n\nResponse 201: Visit: `{id, kind: \"anc\", patient_id, pregnancy_id, visited_at, gestational_age {weeks, days, display}, contact_number, location {id, name}, appointment_id, reading_id, reading (the reading as the readings endpoint shows it; on create also `risk_changed`, `risk_level`, `level_changed`, `final_source`, `safety_net_level`), weight_kg, fundal_height_cm, fetal_heart_rate_bpm, fetal_heart_not_heard, fetal_movements, presentation, oedema, urine_protein, urine_glucose, notes, checklist, flags [{code, detail, source}] (display prompts, never alerts: `fetal_heart_rate_outside_110_160` (FIGO 2015), `proteinuria_with_raised_bp` (dipstick 1+ or more with the visit's BP >= 140/90; WHO 2011 / NICE NG133), `fetal_heart_not_heard`), recorded_by {id, name}, updated_by, created_at, updated_at, editable_until, is_editable}`.\n\nErrors: 400 (field errors; `vitals` errors nested under `vitals`; `code`: `pregnancy_not_active`, `before_pregnancy`, `appointment_not_found`, `appointment_mismatch`, `appointment_not_bookable`, `appointment_not_completable`), 403, 403 `feature_disabled`, 404.\n\nPhase 18: `kind` `anc` (default; before the recorded birth -- after it 409 `postnatal_phase`) or `pnc` (see Delivery & Postnatal -> Create Postnatal Visit).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"contact_number\": 3,\n  \"weight_kg\": \"61.5\",\n  \"fundal_height_cm\": \"24\",\n  \"fetal_heart_rate_bpm\": 142,\n  \"fetal_movements\": \"felt\",\n  \"oedema\": \"feet_ankles\",\n  \"urine_protein\": \"negative\",\n  \"urine_glucose\": \"negative\",\n  \"notes\": \"Mild ankle swelling in the evenings. Advised rest with feet raised.\",\n  \"vitals\": {\n    \"systolic_bp\": 124,\n    \"diastolic_bp\": 78,\n    \"heart_rate\": 88,\n    \"hemoglobin\": \"11.2\"\n  },\n  \"checklist\": {\n    \"ifa_supplementation\": \"done\",\n    \"tobacco_enquiry\": \"done\",\n    \"glucose_screen\": \"not_done\"\n  }\n}",
@@ -14453,7 +14529,7 @@
                 ""
               ]
             },
-            "description": "Her clinical reminders, derived on read: `gdm_screen` (24+0-28+6 weeks; not applicable with diabetes before pregnancy; overdue after; ADA 2025 s.2, WHO 2013 criteria, WHO ANC B.1.4), `aspirin_review` (12+0-19+6 weeks; due when a high-risk factor -- previous pre-eclampsia, chronic hypertension, diabetes, kidney disease, autoimmune disease, multiple pregnancy -- is yes OR unanswered; not applicable when all six are no; missed after 19+6; WHO 2021/2011, USPSTF 2021, NICE NG133), `td_vaccination` (from booking; WHO ANC C.5, WHO 2017 position paper, Pakistan EPI), `ifa_counselling` (from booking; WHO ANC A.2.1). A reminder never prescribes, orders or closes itself: only a clinician's recorded action changes it. Not reviewed by an obstetrician.\n\nPermissions: any hospital staff role (clinicians act); her hospital only.\n\nResponse: `{pregnancy_id, as_of, gestational_age, reminders [Reminder], sources {key: citation}, affects_risk_score: false, never_prescribes: true, clinical_review}`. Reminder: `{code, label, purpose, state (`not_yet`/`due`/`overdue`/`missed`/`deferred`/`done`/`next_dose_scheduled`/`not_indicated`/`declined`/`not_applicable`/`unknown`), reason, window {from, until ('24+0'), from_date, until_date, after_window} | null, care_activity, context, current_action Action | null, history [Action] (newest first), open_task {id, status, priority, due_at} | null, never_does, sources [keys]}`. Action: `{id, code, action, done_on, deferred_until, dose_number, next_due_on, lab_result_id, note, recorded_by {id, name} | null, created_at}`. Context: gdm_screen `{glucose_readings [{id, recorded_at, blood_glucose_mg_dl, glucose_context, source}], glucose_lab_results [{id, analyte, value, unit, collected_on, glucose_context}], note}` (possible evidence only); aspirin_review `{high_risk_factors [{field, label}], unanswered_factors [...]}`; td_vaccination `{doses [{dose_number, done_on, next_due_on}]}`.\n\nErrors: 403 `feature_disabled` (clinical_reminders off), 404."
+            "description": "Her clinical reminders, derived on read: `gdm_screen` (24+0-28+6 weeks; not applicable with diabetes before pregnancy; overdue after; ADA 2025 s.2, WHO 2013 criteria, WHO ANC B.1.4), `aspirin_review` (12+0-19+6 weeks; due when a high-risk factor -- previous pre-eclampsia, chronic hypertension, diabetes, kidney disease, autoimmune disease, multiple pregnancy -- is yes OR unanswered; not applicable when all six are no; missed after 19+6; WHO 2021/2011, USPSTF 2021, NICE NG133), `td_vaccination` (from booking; WHO ANC C.5, WHO 2017 position paper, Pakistan EPI), `ifa_counselling` (from booking; WHO ANC A.2.1). A reminder never prescribes, orders or closes itself: only a clinician's recorded action changes it. Not reviewed by an obstetrician.\n\nPermissions: any hospital staff role (clinicians act); her hospital only.\n\nResponse: `{pregnancy_id, as_of, gestational_age, reminders [Reminder], sources {key: citation}, affects_risk_score: false, never_prescribes: true, clinical_review}`. Reminder: `{code, label, purpose, state (`not_yet`/`due`/`overdue`/`missed`/`deferred`/`done`/`next_dose_scheduled`/`not_indicated`/`declined`/`not_applicable`/`unknown`), reason, window {from, until ('24+0'), from_date, until_date, after_window} | null, care_activity, context, current_action Action | null, history [Action] (newest first), open_task {id, status, priority, due_at} | null, never_does, sources [keys]}`. Action: `{id, code, action, done_on, deferred_until, dose_number, next_due_on, lab_result_id, note, recorded_by {id, name} | null, created_at}`. Context: gdm_screen `{glucose_readings [{id, recorded_at, blood_glucose_mg_dl, glucose_context, source}], glucose_lab_results [{id, analyte, value, unit, collected_on, glucose_context}], note}` (possible evidence only); aspirin_review `{high_risk_factors [{field, label}], unanswered_factors [...]}`; td_vaccination `{doses [{dose_number, done_on, next_due_on}]}`.\n\nErrors: 403 `feature_disabled` (clinical_reminders off), 404.\n\nPhase 18: `epds_screen` (depression screen once in pregnancy from booking and once after the birth from postnatal day 14; a screening completed in the phase marks it done; WHO 2022, ACOG CO 757 / CPG 4) and a derived `pnc_contact_due` row (from the WHO postnatal schedule; `actions_allowed: false`, closed by a postnatal visit). After a recorded birth the four antenatal reminders read `not_applicable` unless an action closed them. Every reminder gains `phase` and `actions_allowed`; the response gains `phase`."
           },
           "response": []
         },
@@ -15030,6 +15106,414 @@
         }
       ],
       "description": "Phase 17 (design C7): SBAR shift handovers -- a deterministic prefill (not AI), draft -> submitted (immutable) -> acknowledged; `handover_received` in-app. Feature key `clinical_tasks`. Runs as the nurse in the API check (Acknowledge Handover uses the seed's handover addressed to her)."
+    },
+    {
+      "name": "Delivery & Postnatal",
+      "item": [
+        {
+          "name": "Get Birth Record",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pnc_pregnancy_id}}/birth-record/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pnc_pregnancy_id}}",
+                "birth-record",
+                ""
+              ]
+            },
+            "description": "Her birth record and babies.\n\nPermissions: any hospital staff role; her hospital only.\n\nResponse 200: BirthRecord: `{id, pregnancy_id, patient_id, delivered_at, gestational_age_at_birth {weeks, days, display}, postnatal_day, place, facility_name, mode, mode_display, estimated_blood_loss_ml, complications [codes], complications_other, attended_by, notes, newborns [Newborn], flags (`blood_loss_500_ml_or_more`: display only; WHO 2012 PPH line), recorded_by {id, name}, updated_by, created_at, updated_at, editable_until, is_editable, sources, clinical_review}`. Newborn: `{id, order, outcome, outcome_display, sex, birth_weight_g, apgar_1, apgar_5, resuscitated, breastfed_within_1h, birth_doses {code: given|not_given|unknown}, notes, birth_weight_category (`normal`/`low` < 2500 g/`very_low` < 1500/`extremely_low` < 1000; WHO), preterm (< 37 weeks by dates; null without an EDD)}`.\n\nErrors: 404 `no_birth_record` (nothing recorded yet), 404 (another hospital's pregnancy -- never 403)."
+          },
+          "response": []
+        },
+        {
+          "name": "Record Birth",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pnc_pregnancy_id}}/birth-record/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pnc_pregnancy_id}}",
+                "birth-record",
+                ""
+              ]
+            },
+            "description": "Record the birth (201) or correct it within 72 hours of saving (200). The episode becomes postnatal; nothing else changes on the pregnancy (it stays active). Babies are matched by `order`: one already recorded cannot be left out (400 `newborn_removed`: a newborn is never deleted, correct it instead).\n\nPermissions: clinicians (provider, nurse, care_manager); not hospital_admin.\n\nRequired: `delivered_at` (ISO 8601; not in the future, not before the pregnancy began, not after a recorded postnatal visit), `place` (`this_facility`/`other_facility`/`home`/`in_transit`), `mode` (`spontaneous_vaginal`/`assisted_vaginal`/`caesarean_elective`/`caesarean_emergency`), `newborns` (1-6): each `outcome` (`live_birth`/`fresh_stillbirth`/`macerated_stillbirth`/`early_neonatal_death`).\nOptional: `facility_name` (only with other_facility), `estimated_blood_loss_ml` (0-5000), `complications` (`pph`, `eclampsia`, `obstructed_labour`, `perineal_tear_3_4`, `retained_placenta`, `sepsis`, `other` -- `other` needs `complications_other`), `attended_by` (`doctor`/`midwife`/`nurse`/`lady_health_visitor`/`traditional_birth_attendant`/`relative_or_none`/`unknown`), `notes`; per baby `order` (default 1), `sex` (`female`/`male`/`indeterminate`), `birth_weight_g` (300-6500), `apgar_1`, `apgar_5` (0-10), `resuscitated`, `breastfed_within_1h` (`yes`/`no`/`unknown`; born alive only), `birth_doses` (`bcg`, `opv0`, `hepb_birth`, `vitamin_k` -> `given`/`not_given`/`unknown`; born alive only), `notes`. Unknown keys are refused.\n\nResponse 201/200: BirthRecord.\n\nErrors: 400 (field named), 403 clinicians only, 404, 409 `birth_record_locked` (after 72 hours), 409 `pregnancy_not_active`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"delivered_at\": \"{{pnc_delivered_at}}\",\n  \"place\": \"this_facility\",\n  \"mode\": \"spontaneous_vaginal\",\n  \"attended_by\": \"midwife\",\n  \"estimated_blood_loss_ml\": 350,\n  \"complications\": [],\n  \"notes\": \"Uncomplicated birth; placenta complete.\",\n  \"newborns\": [\n    {\n      \"order\": 1,\n      \"outcome\": \"live_birth\",\n      \"sex\": \"female\",\n      \"birth_weight_g\": 3050,\n      \"apgar_1\": 8,\n      \"apgar_5\": 9,\n      \"resuscitated\": \"no\",\n      \"breastfed_within_1h\": \"yes\",\n      \"birth_doses\": {\n        \"bcg\": \"given\",\n        \"opv0\": \"given\",\n        \"hepb_birth\": \"given\",\n        \"vitamin_k\": \"given\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Postnatal Visit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pnc_pregnancy_id}}/visits/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pnc_pregnancy_id}}",
+                "visits",
+                ""
+              ]
+            },
+            "description": "A postnatal contact: `kind: \"pnc\"` on the visits endpoint (Phase 16's visit, same reading path: its vitals become ONE staff reading, scored by the unchanged engine). Needs a recorded birth (409 `no_birth_record`), after the birth (400 `before_birth`). Not behind the antenatal_visits switch (the episode is locked).\n\nPermissions: clinicians.\n\nOptional: `visited_at`, `contact_number` (1-4, the WHO 2022 contact; default from the hours since the birth), `weight_kg`, `urine_protein`/`urine_glucose`, `oedema`, `notes`, `vitals` (as on an antenatal visit), and the postnatal findings (blank = not examined): `uterus` (`well_contracted`/`soft_or_tender`), `lochia` (`normal`/`heavy`/`foul_smelling`), `perineum` (`healing`/`painful`/`infected_or_breakdown`/`not_applicable`), `breasts` (`normal`/`engorged`/`sore_nipples`/`red_tender`), `breastfeeding` (`exclusive_breastfeeding`/`mixed`/`not_breastfeeding`), `mood` (`no_concern`/`concern` = offer EPDS/PHQ-9/`not_asked`), `newborn_checks` [{`newborn` (her baby's id, born alive), `weight_g` (300-8000), `feeding` (`well`/`poorly`/`not_feeding`/`not_assessed`), `cord` (`clean_dry`/`red_or_discharge`/`not_checked`), `jaundice` (`none`/`present`/`not_checked`), `danger_signs_checked`, `danger_signs_found` [newborn danger-sign codes]}], `fp_counselling_done`, `fp_method_chosen` (record of her choice, never a prescription; needs the counselling: `lam`, `progestin_only_pill`, `implant`, `injectable`, `copper_iud`, `lng_iud`, `combined_hormonal`, `condoms`, `female_sterilisation`, `partner_vasectomy`, `fertility_awareness`, `undecided`, `declined`). Fetal measurements and the ANC checklist are refused (400).\n\nResponse 201: the visit (`kind: \"pnc\"`, `postnatal {hours_after_birth, postnatal_day}`, `gestational_age: null`, the findings, `flags` such as `lochia_foul_smelling`, `breasts_red_tender`, `mood_concern`, `newborn_danger_sign` -- prompts, never alerts).\n\nErrors: 400, 403, 404, 409.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"pnc\",\n  \"visited_at\": \"{{pnc_visited_at}}\",\n  \"vitals\": {\n    \"systolic_bp\": 124,\n    \"diastolic_bp\": 80,\n    \"heart_rate\": 84\n  },\n  \"weight_kg\": \"61.5\",\n  \"uterus\": \"well_contracted\",\n  \"lochia\": \"normal\",\n  \"perineum\": \"healing\",\n  \"breasts\": \"normal\",\n  \"breastfeeding\": \"exclusive_breastfeeding\",\n  \"mood\": \"no_concern\",\n  \"newborn_checks\": [\n    {\n      \"newborn\": \"{{newborn_id}}\",\n      \"weight_g\": 2980,\n      \"feeding\": \"well\",\n      \"cord\": \"clean_dry\",\n      \"jaundice\": \"none\",\n      \"danger_signs_checked\": true,\n      \"danger_signs_found\": []\n    }\n  ],\n  \"fp_counselling_done\": true,\n  \"fp_method_chosen\": \"lam\",\n  \"notes\": \"Day 3 check at home visit.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get PNC Schedule",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pnc_pregnancy_id}}/pnc-schedule/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pnc_pregnancy_id}}",
+                "pnc-schedule",
+                ""
+              ]
+            },
+            "description": "The four WHO 2022 postnatal contacts (within 24 h, 48-72 h, days 7-14, week 6 = days 35-42) and their status, from the recorded birth time and her postnatal visits. Our rule (labelled `rule`): due inside the window, overdue until the next window opens (the fourth until discharge), missed once the next opens or a later contact is done, not_applicable after discharge.\n\nPermissions: any hospital staff role.\n\nResponse: `{pregnancy_id, pregnancy_status, phase, delivered_at, contacts [{number, label, window {opens_at, closes_at, missed_from}, status, visits [{id, visited_at, fp_counselling_done, fp_method_chosen}]}] ([] before a birth), next_contact, counts, rule, source, clinical_review}`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Discharge Pregnancy",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{discharge_pregnancy_id}}/discharge/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{discharge_pregnancy_id}}",
+                "discharge",
+                ""
+              ]
+            },
+            "description": "End the episode -- the ONE way an episode ends (the pregnancy-form PATCH goes through the same service). One transaction: refused with **409 `live_alerts`** (and their `alert_ids`) while any alert is live -- a clinician resolves them first, nothing is closed silently; then `status`, `outcome_date` (the birth date when a birth is recorded), `discharged_at`/`discharge_reason`/`discharged_by` and the follow-up text; a hospital band is returned (an NGO band lent to her stays). Reminders and schedules stop by themselves.\n\nPermissions: clinicians.\n\nRequired: `reason` (`postnatal_care_completed`/`care_moved_elsewhere`/`lost_to_follow_up`/`pregnancy_loss`/`maternal_death`/`other`).\nOptional: `status` (default `delivered` when a birth is recorded -- then only `delivered`/`stillbirth`; required without one), `outcome_date` (no birth: not in the future), `follow_up` (shown on the discharge summary).\n\nResponse 200: `{pregnancy_id, status, outcome_date, discharged_at, discharge_reason, follow_up, returned_devices [{id, serial_number}]}`.\n\nErrors: 400 `status_required`/`status_conflicts_with_birth`/`future_date`, 403, 404, 409 `live_alerts`, 409 `episode_ended`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"postnatal_care_completed\",\n  \"follow_up\": \"Recheck blood pressure and haemoglobin at 3 months.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 18 (design C3): the birth, its babies, the WHO postnatal contacts and the end of the episode. The pregnancy stays `active` after the birth (the episode runs to postnatal discharge); `phase` (antenatal/postnatal) is derived from the birth record. Locked feature `postnatal_care`. Not reviewed by an obstetrician."
+    },
+    {
+      "name": "Mental Health Screening",
+      "item": [
+        {
+          "name": "List Mental Health Screenings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pnc_pregnancy_id}}/mental-health-screenings/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pnc_pregnancy_id}}",
+                "mental-health-screenings",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Her screenings on this pregnancy, newest first (paginated).\n\nPermissions: clinicians only (403 for hospital_admin).\n\nResponse: the pagination envelope of Screening. Screening: `{id, patient_id, pregnancy_id, instrument, instrument_name, mode (`interview`/`self`), language, phase (antenatal/postnatal at completion), completed_at, answers [{number, question, answer, option_index, score}], total_score, max_score, self_harm_item_score, interpretation {threshold, above_threshold, severity_band (PHQ-9), self_harm_answered, threshold_source, note} (computed on read), alert_id, needs_follow_up, follow_up_pending, follow_ups [{id, outcome, outcome_display, note, recorded_by, created_at}], submitted_by, citation, notice, clinical_review}`.\n\nErrors: 403 (role, `feature_disabled`), 404 (another hospital's pregnancy)."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Mental Health Screening",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pnc_pregnancy_id}}/mental-health-screenings/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pnc_pregnancy_id}}",
+                "mental-health-screenings",
+                ""
+              ]
+            },
+            "description": "Record a screening asked at a visit (`mode: interview`). Append-only: never edited.\n\nPermissions: clinicians only.\n\nRequired: `instrument` (`epds`/`phq9`), `answers` (the chosen option's `index` for each question, in order, from `GET /api/meta/screening-instruments/{code}/`: EPDS 10; PHQ-9 9, plus an optional unscored 10th).\nOptional: `language` (`en` only in this phase), `completed_at` (30 days back to 5 minutes ahead), `client_id` (UUID; a replay returns the stored row, 200).\n\nResponse 201: Screening.\n\nErrors: 400 `invalid_answers`/`language_not_available`, 403, 404, 409 `pregnancy_not_active`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrument\": \"epds\",\n  \"answers\": [\n    0,\n    0,\n    3,\n    1,\n    3,\n    3,\n    3,\n    2,\n    3,\n    3\n  ],\n  \"language\": \"en\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Mental Health Screening",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mental-health-screenings/{{screening_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "mental-health-screenings",
+                "{{screening_id}}",
+                ""
+              ]
+            },
+            "description": "One screening with its answers and follow-ups.\n\nPermissions: clinicians only.\n\nResponse: Screening: `{id, patient_id, pregnancy_id, instrument, instrument_name, mode (`interview`/`self`), language, phase (antenatal/postnatal at completion), completed_at, answers [{number, question, answer, option_index, score}], total_score, max_score, self_harm_item_score, interpretation {threshold, above_threshold, severity_band (PHQ-9), self_harm_answered, threshold_source, note} (computed on read), alert_id, needs_follow_up, follow_up_pending, follow_ups [{id, outcome, outcome_display, note, recorded_by, created_at}], submitted_by, citation, notice, clinical_review}`.\n\nErrors: 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Record Screening Follow-up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/mental-health-screenings/{{screening_id}}/follow-ups/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "mental-health-screenings",
+                "{{screening_id}}",
+                "follow-ups",
+                ""
+              ]
+            },
+            "description": "What a clinician did about a positive screen (append-only). Takes her off the `mental_health_follow_up` care activity for this screening; a later calm screening never does.\n\nPermissions: clinicians only.\n\nRequired: `outcome` (`contacted`/`referred`/`already_in_care`/`declined`/`no_further_action`).\nOptional: `note` (max 2000).\n\nResponse 201: the Screening with its follow-ups.\n\nErrors: 400, 403, 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"outcome\": \"referred\",\n  \"note\": \"Called her the same day; referred to the hospital psychologist.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 18 (design C4): EPDS and PHQ-9, asked by a clinician or completed in her app. Clinicians only (provider, nurse, care manager) -- never the hospital administrator (counts only, in reports), never an NGO or family. A self-harm answer above zero (EPDS 10, PHQ-9 9) raises the High `mental_health` alert (never emailed to her family); EPDS >= 13 or PHQ-9 >= 10 puts her on the `mental_health_follow_up` care activity. Feature `mental_health_screening`. Not reviewed by an obstetrician or a psychiatrist."
+    },
+    {
+      "name": "Printouts",
+      "item": [
+        {
+          "name": "Create Printout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/printouts/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "printouts",
+                ""
+              ]
+            },
+            "description": "Build her antenatal card (identity with the national ID masked, dating, history flags, visits, WHO contacts, reminders done, latest labs, emergency contacts) or discharge summary (birth, babies, complications, postnatal contacts with family planning, care-plan medicines, the discharge follow-up).\n\nPermissions: any hospital staff role.\n\nRequired: `kind` (`antenatal_card`/`discharge_summary`).\n\nResponse 202: Printout: `{id, kind, pregnancy_id, status (`queued`/`ready`/`failed`/`expired`), error, created_at, finished_at, expires_at, filename, download {url, expires_in, mime_type, filename} | null, language: \"en\"}`.\n\nErrors: 400, 403 `feature_disabled`, 404, 409 `nothing_yet` (a discharge summary with no birth and an open episode).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"antenatal_card\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_printout_id = b.id;",
+                  "  if (v_printout_id) {",
+                  "    pm.collectionVariables.set('printout_id', v_printout_id);",
+                  "    try { pm.environment.set('printout_id', v_printout_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create Discharge Summary",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pnc_pregnancy_id}}/printouts/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pnc_pregnancy_id}}",
+                "printouts",
+                ""
+              ]
+            },
+            "description": "The same endpoint for a discharge summary (here for the seed's mother after her birth).\n\nPermissions: any hospital staff role.\n\nRequired: `kind`.\n\nResponse 202: Printout: `{id, kind, pregnancy_id, status (`queued`/`ready`/`failed`/`expired`), error, created_at, finished_at, expires_at, filename, download {url, expires_in, mime_type, filename} | null, language: \"en\"}`.\n\nErrors: as Create Printout.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"discharge_summary\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Printout",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/printouts/{{printout_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "printouts",
+                "{{printout_id}}",
+                ""
+              ]
+            },
+            "description": "Poll one printout; the signed link is minted (and audited) only while the file exists.\n\nPermissions: any hospital staff role; her hospital only.\n\nResponse: Printout: `{id, kind, pregnancy_id, status (`queued`/`ready`/`failed`/`expired`), error, created_at, finished_at, expires_at, filename, download {url, expires_in, mime_type, filename} | null, language: \"en\"}`.\n\nErrors: 403, 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 18 (design C9): a printable antenatal card or discharge summary (PDF, English; Urdu shaping is not supported yet). Built inline without a broker (202 + poll with a broker); the file leaves only through a 5-minute signed link, expires after MOMCARE_PRINTOUT_HOURS (24). Screening answers are never printed. Feature `printouts`."
     }
   ],
   "auth": {
@@ -15489,6 +15973,14 @@
     },
     {
       "key": "task_due_at",
+      "value": ""
+    },
+    {
+      "key": "printout_id",
+      "value": ""
+    },
+    {
+      "key": "my_printout_id",
       "value": ""
     }
   ]

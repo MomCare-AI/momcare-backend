@@ -96,8 +96,17 @@ FOLDER_ROLE = {
         "Clinical Reminders": "provider",
         "Tasks": "nurse",
         "Handovers": "nurse",
+        # Phase 18: the birth, postnatal visits, discharge and screenings are
+        # clinicians' work; printouts are any staff role's (the nurse: the
+        # administrator's session is signed out by the Sessions folder before it).
+        "Delivery & Postnatal": "provider",
+        "Mental Health Screening": "provider",
+        "Printouts": "nurse",
     },
-    "mobile": {},
+    # Phase 18: her birth record is read as the seed's mother after her birth
+    # (the run's main mother is still pregnant: the web folders record her
+    # antenatal visits).
+    "mobile": {"My Birth Record": "postnatal_mother"},
 }
 SKIP_FOLDERS = {"Auth", "Patient Signup"}
 # Single requests that need a different role from their folder's.

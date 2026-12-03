@@ -92,6 +92,9 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Create Device Model Validation": [("device_model_validation_id", "b.id")],
     # Phase 16: the antenatal visit Get/Update Visit read.
     "Create Pregnancy Visit": [("visit_id", "b.id")],
+    # Phase 18: printouts (web, then her app).
+    "Create Printout": [("printout_id", "b.id")],
+    "Request My Printout": [("my_printout_id", "b.id")],
     # Phase 17: a task and a draft handover for their Get/Update/Complete/Submit.
     "Create Task": [("task_id", "b.id")],
     "Create Handover": [("handover_id", "b.id")],

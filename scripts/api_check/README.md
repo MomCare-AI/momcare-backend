@@ -123,6 +123,14 @@ judge. On a fresh database (2 Dec 2026, Phase 15: 470 ok across both collections
   mother at 28+3 weeks first seen nine weeks ago (`anc_patient_id`: WHO contact 3 overdue, GDM screen due), an open
   task to cancel (`cancel_task_id`), a submitted handover from the provider to the nurse (`ack_handover_id`) and a
   due time two days ahead (`task_due_at`; a task's due time cannot be in the past).
+- **Birth, postnatal care and mental health (Phase 18):** every new request -- web `Delivery & Postnatal` and `Mental
+  Health Screening` (as the provider), `Printouts` (as the nurse: the administrator's session is signed out by the
+  earlier Sessions folder), the new `Meta` requests; mobile `My Birth Record` (as the seed's postnatal mother,
+  `postnatal@apicheck.test`), `My Screening`, `My Printouts` and `Meta` -- answers 2xx on a fresh database. The seed
+  adds Saima Postnatal (birth 72 h ago, a live-born baby `newborn_id`, a calm EPDS and one with an item-10 answer that
+  raised the High `mental_health` alert: `screening_id`), Nadia Discharge (birth 40 days ago, no live alert:
+  `discharge_pregnancy_id`), `pnc_delivered_at` (Record Birth re-sends it: a correction, 200) and `pnc_visited_at`.
+  The mobile `My Data` and `My Sessions` folders stay last.
 
 ## Run it as production does
 
