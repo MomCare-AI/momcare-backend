@@ -109,3 +109,47 @@ class PopulationInsight(UUIDPrimaryKeyModel, TimeStampedModel):
 
     def __str__(self) -> str:
         return f"Population insight {self.user_id} {self.day}"
+
+
+class PatientPrintout(UUIDPrimaryKeyModel, TimeStampedModel):
+    """A printable antenatal card or discharge summary (Phase 18, design C9).
+
+    Built by ``enqueue()`` task ``reports.build_printout`` (inline without a
+    broker) into a ``MediaAsset(category=clinical_printout)`` through
+    ``store_generated`` -- no patient on the asset, so it never joins her
+    document list or moves with her record -- that expires after
+    ``MOMCARE_PRINTOUT_HOURS`` and leaves only by the 5-minute signed link.
+
+    Who sees one: hospital staff see their hospital's printouts; she sees only
+    those she asked for herself (``requested_by``). Kept with the sender on a
+    transfer (a generated file that expires within a day).
+    """
+
+    KIND_ANTENATAL_CARD = "antenatal_card"
+    KIND_DISCHARGE_SUMMARY = "discharge_summary"
+    KIND_CHOICES = [(KIND_ANTENATAL_CARD, "Antenatal card"), (KIND_DISCHARGE_SUMMARY, "Discharge summary")]
+
+    STATUS_QUEUED = "queued"
+    STATUS_READY = "ready"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = [(STATUS_QUEUED, "Queued"), (STATUS_READY, "Ready"), (STATUS_FAILED, "Failed")]
+
+    organization = models.ForeignKey("organization.Organization", on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="+")
+    pregnancy = models.ForeignKey("patients.Pregnancy", on_delete=models.PROTECT, related_name="+")
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_QUEUED, db_index=True)
+    error = models.CharField(max_length=255, blank=True)
+    asset = models.ForeignKey("media.MediaAsset", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["organization", "pregnancy", "-created_at"]),
+            models.Index(fields=["requested_by", "-created_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.pk} ({self.status})"

@@ -15,7 +15,12 @@ from __future__ import annotations
 from django.utils import timezone
 from rest_framework.response import Response
 
-from momcare_platform.core.common.obstetrics import calculate_gestational_age, trimester_for
+from momcare_platform.core.common.obstetrics import (
+    PHASE_POSTNATAL,
+    calculate_gestational_age,
+    postnatal_day,
+    trimester_for,
+)
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.notifications.models import Notification
@@ -24,6 +29,8 @@ from momcare_platform.core.patients.baseline import clinical_baseline
 from momcare_platform.modules.pregnancy.adherence import services as adherence
 from momcare_platform.modules.pregnancy.appointments.api.serializers import MyAppointmentSerializer
 from momcare_platform.modules.pregnancy.appointments.models import Appointment
+from momcare_platform.modules.pregnancy.delivery import pnc_schedule
+from momcare_platform.modules.pregnancy.delivery import services as delivery
 from momcare_platform.modules.pregnancy.guidance import services as guidance
 from momcare_platform.modules.pregnancy.guidance.api.serializers import TipSerializer
 from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction
@@ -122,11 +129,62 @@ def _today(pregnancy) -> dict:
     }
 
 
+def _ended_episode(request) -> dict | None:
+    """Phase 18 (design C3): her last episode at her hospital when none is
+    open -- discharged, so still enrolled there (before, a discharged woman
+    looked "not enrolled")."""
+    from momcare_platform.core.patients.models import Pregnancy  # noqa: PLC0415
+
+    org_id = request.user.organization_id
+    if org_id is None:
+        return None
+    last = (
+        Pregnancy.objects.filter(patient__location__organization_id=org_id, patient__user=request.user)
+        .exclude(status=Pregnancy.STATUS_ACTIVE)
+        .order_by("-discharged_at", "-updated_at")
+        .first()
+    )
+    if last is None:
+        return None
+    return {
+        "id": str(last.pk),
+        "status": last.status,
+        "outcome_date": last.outcome_date,
+        "discharged_at": last.discharged_at,
+    }
+
+
+def _next_contact(pregnancy, today, features) -> dict | None:
+    """Her next check-up: the WHO antenatal schedule before the birth (while
+    visits are on), the postnatal contacts after it (always: the episode)."""
+    if pregnancy.phase == PHASE_POSTNATAL:
+        rows = delivery.pnc_rows(pregnancy, pregnancy.birth, delivery.pnc_visits(pregnancy))
+        return pnc_schedule.her_next_contact(rows)
+    if not features["antenatal_visits"]:
+        return None
+    return anc_schedule.her_next_contact(
+        visit_services.contact_rows(pregnancy, visit_services.anc_visits(pregnancy), today=today)
+    )
+
+
 class MyHomeView(HerView):
     def get(self, request):
         pregnancy = self.her_pregnancy()
         unread = _unread_notifications(request.user)
         if pregnancy is None:
+            ended = _ended_episode(request)
+            if ended is not None:
+                return Response(
+                    {
+                        "enrolled": True,
+                        "features": features_for(request.user.organization_id, for_app=True),
+                        "pregnancy": None,
+                        "active_pregnancy": None,
+                        "last_episode": ended,
+                        "unread_notifications": unread,
+                        "message": "Your care episode at your hospital has ended.",
+                    }
+                )
             return Response(
                 {
                     "enrolled": False,
@@ -135,8 +193,11 @@ class MyHomeView(HerView):
                 }
             )
         today = local_today(pregnancy)
-        age = calculate_gestational_age(pregnancy.edd, today)
-        week = age.weeks if age else None
+        # Phase 18: after the birth her gestational age is frozen at the birth
+        # (design X1) and her day after the birth is shown instead of a week.
+        postnatal = pregnancy.phase == PHASE_POSTNATAL
+        age = calculate_gestational_age(pregnancy.edd, pregnancy.delivered_on or today)
+        week = age.weeks if age and not postnatal else None
         # Phase 16 (design A2): what her hospital has switched on, as her app
         # sees it (the global rollout switch too); a switched-off feature's
         # piece of the home screen is left out rather than shown and refused.
@@ -155,7 +216,10 @@ class MyHomeView(HerView):
                     "edd": pregnancy.edd,
                     "gestational_age": str(age) if age else None,
                     "week": week,
-                    "trimester": trimester_for(age),
+                    "trimester": trimester_for(age) if not postnatal else None,
+                    "phase": pregnancy.phase,
+                    "delivered_at": pregnancy.delivered_at,
+                    "postnatal_day": postnatal_day(pregnancy.delivered_on, today),
                 },
                 "latest_vitals": _latest_vitals(pregnancy),
                 "risk": _risk(pregnancy),
@@ -163,18 +227,14 @@ class MyHomeView(HerView):
                 "today": today_block,
                 # Phase 17 (design C1): her next WHO check-up, in plain words;
                 # None when visits are switched off or nothing is left to plan.
-                "next_contact": (
-                    anc_schedule.her_next_contact(
-                        visit_services.contact_rows(pregnancy, visit_services.anc_visits(pregnancy), today=today)
-                    )
-                    if features["antenatal_visits"]
-                    else None
-                ),
+                # Phase 18: after the birth, her next postnatal check-up.
+                "next_contact": _next_contact(pregnancy, today, features),
                 "unread_notifications": unread,
                 "unread_instructions": PatientInstruction.objects.filter(
                     pregnancy=pregnancy, is_active=True, read_at__isnull=True
                 ).count(),
                 "profile": clinical_baseline(pregnancy.patient, pregnancy),
+                # Pregnancy tips are weekly antenatal content: none after the birth.
                 "tips": TipSerializer(guidance.tips_for_week(min(max(week, 1), 42)), many=True).data
                 if week is not None
                 else [],

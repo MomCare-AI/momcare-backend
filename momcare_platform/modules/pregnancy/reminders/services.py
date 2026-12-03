@@ -13,10 +13,15 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from django.db import transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import DateField, Exists, OuterRef, Q, Subquery
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS, calculate_gestational_age
+from momcare_platform.core.common.obstetrics import (
+    PREGNANCY_LENGTH_DAYS,
+    calculate_gestational_age,
+    postnatal_day,
+)
 from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.reminders import catalogue
@@ -41,9 +46,25 @@ def _ga_days(pregnancy, today: date) -> int | None:
     return (today - (pregnancy.edd - timedelta(days=PREGNANCY_LENGTH_DAYS))).days
 
 
-def state_of(spec: ReminderSpec, pregnancy, latest: ClinicalReminderAction | None, today: date):
+def state_of(
+    spec: ReminderSpec,
+    pregnancy,
+    latest: ClinicalReminderAction | None,
+    today: date,
+    *,
+    delivered_on: date | None = None,
+    screened: bool = False,
+):
     """(state, reason) of one reminder on ``today``. A recorded action wins
-    over the window: only a clinician closes a reminder."""
+    over the window: only a clinician closes a reminder.
+
+    Phase 18: ``delivered_on`` is the recorded birth's day (None before it).
+    An antenatal reminder still open at the birth becomes not applicable. The
+    depression screen runs once per phase: ``latest`` is then the latest
+    action recorded in the current phase, and ``screened`` says whether a
+    screening was completed in it (the act itself marks it done)."""
+    if spec.phase == catalogue.PHASE_BOTH and screened:
+        return catalogue.DONE, "A screening was completed in this phase."
     if latest is not None:
         if latest.action == catalogue.ACTION_DONE:
             if spec.allows_dose and latest.next_due_on is not None:
@@ -64,9 +85,16 @@ def state_of(spec: ReminderSpec, pregnancy, latest: ClinicalReminderAction | Non
             return catalogue.DEFERRED, f"Deferred until {latest.deferred_until:%d %b %Y}."
     if not pregnancy.is_active:
         return catalogue.NOT_APPLICABLE, "The pregnancy has ended."
+    if delivered_on is not None and spec.phase == catalogue.PHASE_ANTENATAL:
+        return catalogue.NOT_APPLICABLE, "After the birth (an antenatal reminder)."
     reason = catalogue.not_applicable_reason(spec, pregnancy)
     if reason:
         return catalogue.NOT_APPLICABLE, reason
+    if spec.phase == catalogue.PHASE_BOTH and delivered_on is not None:
+        day = postnatal_day(delivered_on, today)
+        if day is None or day < catalogue.POSTNATAL_SCREEN_FROM_DAY:
+            return catalogue.NOT_YET, f"After the birth, due from day {catalogue.POSTNATAL_SCREEN_FROM_DAY}."
+        return catalogue.DUE, None
     if spec.window_from_days is None:
         return catalogue.DUE, None
     ga = _ga_days(pregnancy, today)
@@ -82,9 +110,59 @@ def state_of(spec: ReminderSpec, pregnancy, latest: ClinicalReminderAction | Non
 # ── The care activities, as SQL ──────────────────────────────────────────────
 
 
+def _birth_day():
+    from momcare_platform.modules.pregnancy.delivery.models import BirthRecord  # noqa: PLC0415
+
+    return Subquery(
+        BirthRecord.objects.filter(pregnancy=OuterRef("pk")).annotate(day=TruncDate("delivered_at")).values("day")[:1],
+        output_field=DateField(),
+    )
+
+
+def _open_action_q(prefix: str, today: date) -> Q:
+    return Q(**{f"{prefix}_action__isnull": True}) | Q(
+        **{f"{prefix}_action": catalogue.ACTION_DEFERRED, f"{prefix}_deferred__lte": today}
+    )
+
+
+def pregnancies_with_due_screen(pregnancies, *, today: date):
+    """The depression screen (Phase 18) as SQL: before the birth, no screening
+    and no closing action yet; from postnatal day 14, no screening and no
+    closing action since the birth."""
+    from momcare_platform.modules.pregnancy.delivery.models import BirthRecord  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.mental_health.models import MentalHealthScreening  # noqa: PLC0415
+
+    birth_at = Subquery(BirthRecord.objects.filter(pregnancy=OuterRef("pk")).values("delivered_at")[:1])
+    actions = ClinicalReminderAction.objects.filter(pregnancy=OuterRef("pk"), code=catalogue.EPDS_SCREEN)
+    since_birth = actions.filter(created_at__gte=OuterRef("_birth_at")).order_by(*LATEST_FIRST)
+    latest = actions.order_by(*LATEST_FIRST)
+    queryset = pregnancies.filter(status=Pregnancy.STATUS_ACTIVE).annotate(
+        _birth_at=birth_at,
+        _birth_day=_birth_day(),
+        _a_action=Subquery(latest.values("action")[:1]),
+        _a_deferred=Subquery(latest.values("deferred_until")[:1]),
+        _p_action=Subquery(since_birth.values("action")[:1]),
+        _p_deferred=Subquery(since_birth.values("deferred_until")[:1]),
+    )
+    screenings = MentalHealthScreening.objects.filter(pregnancy=OuterRef("pk"))
+    antenatal = Q(_birth_at__isnull=True) & ~Q(Exists(screenings)) & _open_action_q("_a", today)
+    postnatal = (
+        Q(_birth_day__lte=today - timedelta(days=catalogue.POSTNATAL_SCREEN_FROM_DAY))
+        & ~Q(Exists(screenings.filter(completed_at__gte=OuterRef("_birth_at"))))
+        & _open_action_q("_p", today)
+    )
+    return queryset.filter(antenatal | postnatal)
+
+
 def pregnancies_with_due_reminder(pregnancies, spec: ReminderSpec, *, today: date):
     """Active pregnancies whose ``spec`` reminder is in one of
     ``spec.care_activity_states`` today -- ``state_of`` written as SQL."""
+    if spec.phase == catalogue.PHASE_BOTH:
+        return pregnancies_with_due_screen(pregnancies, today=today)
+    from momcare_platform.modules.pregnancy.delivery.models import BirthRecord  # noqa: PLC0415
+
+    # Phase 18: an antenatal reminder is never due after the recorded birth.
+    pregnancies = pregnancies.exclude(Exists(BirthRecord.objects.filter(pregnancy=OuterRef("pk"))))
     latest = ClinicalReminderAction.objects.filter(pregnancy=OuterRef("pk"), code=spec.code).order_by(*LATEST_FIRST)
     queryset = pregnancies.filter(status=Pregnancy.STATUS_ACTIVE).annotate(
         _r_action=Subquery(latest.values("action")[:1]),
@@ -116,7 +194,8 @@ def pregnancies_with_due_reminder(pregnancies, spec: ReminderSpec, *, today: dat
 
 def patients_with_due_reminder(queryset, code: str, today: date | None = None):
     """``?care_activity=gdm_screen_due|aspirin_review_due|td_due|ifa_review_due``
-    and their dashboard counts (resolved from core.patients via importlib)."""
+    (+ Phase 18 ``epds_screen_due``) and their dashboard counts (resolved from
+    core.patients via importlib)."""
     from django.db.models import Exists  # noqa: PLC0415
 
     today = today or timezone.localdate()
@@ -260,9 +339,51 @@ def open_tasks_by_code(pregnancy) -> dict[str, dict]:
     }
 
 
+def _screening_context(pregnancy, delivered_at) -> dict:
+    """The depression screen's context: her screenings' dates per phase (no
+    answers, no scores -- those are on the screening, for clinicians)."""
+    from momcare_platform.modules.pregnancy.mental_health.models import MentalHealthScreening  # noqa: PLC0415
+
+    rows = list(
+        MentalHealthScreening.objects.filter(pregnancy=pregnancy)
+        .only("id", "instrument", "completed_at", "phase", "pregnancy_id")
+        .order_by("-completed_at")
+    )
+    return {
+        "screenings": [
+            {"id": str(r.pk), "instrument": r.instrument, "completed_at": r.completed_at, "phase": r.phase}
+            for r in rows
+        ],
+        "phase": "postnatal" if delivered_at is not None else "antenatal",
+        "postnatal_due_from_day": catalogue.POSTNATAL_SCREEN_FROM_DAY,
+        "screened_this_phase": any(
+            (delivered_at is None and r.completed_at is not None)
+            or (delivered_at is not None and r.completed_at >= delivered_at)
+            for r in rows
+        ),
+    }
+
+
 def reminder_payload(spec, pregnancy, rows, *, today, organization_id, open_task=None) -> dict:
-    latest = rows[0] if rows else None
-    state, reason = state_of(spec, pregnancy, latest, today)
+    birth = pregnancy.birth
+    delivered_at = birth.delivered_at if birth is not None else None
+    context = (
+        _screening_context(pregnancy, delivered_at)
+        if spec.phase == catalogue.PHASE_BOTH
+        else _context(spec, pregnancy, rows, organization_id)
+    )
+    current = rows
+    if spec.phase == catalogue.PHASE_BOTH and delivered_at is not None:
+        current = [r for r in rows if r.created_at >= delivered_at]
+    latest = current[0] if current else None
+    state, reason = state_of(
+        spec,
+        pregnancy,
+        latest,
+        today,
+        delivered_on=birth.delivered_on if birth is not None else None,
+        screened=bool(context.get("screened_this_phase")),
+    )
     return {
         "code": spec.code,
         "label": spec.label,
@@ -271,12 +392,61 @@ def reminder_payload(spec, pregnancy, rows, *, today, organization_id, open_task
         "reason": reason,
         "window": _window(spec, pregnancy),
         "care_activity": spec.care_activity,
-        "context": _context(spec, pregnancy, rows, organization_id),
+        "context": context,
         "current_action": action_payload(latest) if latest else None,
         "history": [action_payload(r) for r in rows],
         "open_task": open_task,
         "never_does": spec.never_does,
         "sources": list(spec.sources),
+        "phase": spec.phase,
+        "actions_allowed": True,
+    }
+
+
+def pnc_contact_payload(pregnancy, *, now) -> dict:
+    """Phase 18 (design C5 ``pnc_contact_due``): the postnatal contacts as a
+    reminder row. Derived from the WHO postnatal schedule and closed only by a
+    postnatal visit -- there is no action to record on it."""
+    from momcare_platform.modules.pregnancy.delivery import pnc_schedule  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.delivery import services as delivery  # noqa: PLC0415
+
+    birth = pregnancy.birth
+    rows = delivery.pnc_rows(pregnancy, birth, delivery.pnc_visits(pregnancy), now=now) if birth else []
+    nxt = pnc_schedule.next_contact(rows)
+    if not pregnancy.is_active:
+        state, reason = catalogue.NOT_APPLICABLE, "The episode has ended."
+    elif birth is None:
+        state, reason = catalogue.NOT_YET, "After the birth is recorded."
+    elif nxt is None:
+        state, reason = catalogue.DONE, "Every postnatal contact is settled."
+    elif nxt["status"] in (pnc_schedule.DUE, pnc_schedule.OVERDUE):
+        state = catalogue.OVERDUE if nxt["status"] == pnc_schedule.OVERDUE else catalogue.DUE
+        reason = f"Postnatal contact {nxt['number']}: {nxt['label'].lower()}."
+    else:
+        state, reason = catalogue.NOT_YET, f"Next: postnatal contact {nxt['number']} ({nxt['label'].lower()})."
+    return {
+        "code": catalogue.PNC_CONTACT_DUE,
+        "label": "WHO postnatal contact",
+        "purpose": "At least four postnatal contacts: within 24 hours, at 48-72 hours, on days 7-14 and in week 6. "
+        "Closed by recording a postnatal visit.",
+        "state": state,
+        "reason": reason,
+        "window": None,
+        "care_activity": "postnatal_contact_due",
+        "context": {
+            "next_contact": (
+                {"number": nxt["number"], "label": nxt["label"], "status": nxt["status"], **nxt["window"]}
+                if nxt
+                else None
+            )
+        },
+        "current_action": None,
+        "history": [],
+        "open_task": None,
+        "never_does": "Derived from her visits; nothing to record here.",
+        "sources": ["WHO-PNC22"],
+        "phase": "postnatal",
+        "actions_allowed": False,
     }
 
 
@@ -288,16 +458,20 @@ def reminders_for(pregnancy, *, today: date, organization_id) -> dict:
         "pregnancy_id": str(pregnancy.pk),
         "as_of": today,
         "gestational_age": {"weeks": age.weeks, "days": age.days, "display": str(age)} if age else None,
+        "phase": pregnancy.phase,
         "reminders": [
-            reminder_payload(
-                spec,
-                pregnancy,
-                grouped.get(spec.code, []),
-                today=today,
-                organization_id=organization_id,
-                open_task=tasks.get(spec.code),
-            )
-            for spec in catalogue.REMINDERS
+            *(
+                reminder_payload(
+                    spec,
+                    pregnancy,
+                    grouped.get(spec.code, []),
+                    today=today,
+                    organization_id=organization_id,
+                    open_task=tasks.get(spec.code),
+                )
+                for spec in catalogue.REMINDERS
+            ),
+            pnc_contact_payload(pregnancy, now=timezone.now()),
         ],
         "sources": catalogue.SOURCES,
         "affects_risk_score": False,
@@ -329,7 +503,13 @@ def record_action(pregnancy, spec: ReminderSpec, data: dict, *, by, today: date)
                 "It cannot be done before this pregnancy began.", code="before_pregnancy", field="done_on"
             )
     deferred_until = data.get("deferred_until")
-    if deferred_until is not None and pregnancy.edd is not None and deferred_until > pregnancy.edd:
+    postnatal_screen = spec.phase == catalogue.PHASE_BOTH and pregnancy.birth is not None
+    if (
+        deferred_until is not None
+        and pregnancy.edd is not None
+        and deferred_until > pregnancy.edd
+        and not postnatal_screen  # after the birth the screen is deferred past the EDD by nature
+    ):
         raise ReminderError(
             "That is after her due date: record it as not indicated or declined instead.",
             code="deferred_past_edd",

@@ -76,6 +76,11 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     risk_factors = serializers.SerializerMethodField()
     # Phase 16 (design C2): derived from height and pre-pregnancy weight.
     pre_pregnancy_bmi = serializers.SerializerMethodField()
+    # Phase 18 (design X1): the episode's phase, derived from the birth record
+    # (never stored), and the discharge that ended it (end_episode only).
+    phase = serializers.CharField(read_only=True)
+    delivered_at = serializers.DateTimeField(read_only=True)
+    postnatal_day = serializers.IntegerField(read_only=True, allow_null=True)
     height_cm = serializers.DecimalField(
         max_digits=4,
         decimal_places=1,
@@ -139,6 +144,12 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "pre_pregnancy_bmi",
             "watch_until",
             "on_watch",
+            "phase",
+            "delivered_at",
+            "postnatal_day",
+            "discharged_at",
+            "discharge_reason",
+            "discharge_note",
             "created_at",
             "updated_at",
         ]
@@ -147,6 +158,12 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "patient",
             "watch_until",
             "on_watch",
+            "phase",
+            "delivered_at",
+            "postnatal_day",
+            "discharged_at",
+            "discharge_reason",
+            "discharge_note",
             "edd_confirmed_at",
             "provider_is_active",
             "has_responsible_clinician",

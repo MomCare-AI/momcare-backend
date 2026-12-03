@@ -311,6 +311,10 @@ BODY_MEASURE_LIMITS: dict[str, tuple[Decimal, Decimal, str, str]] = {
     "height_cm": (Decimal("100"), Decimal("220"), "cm", "Height"),
     "fundal_height_cm": (Decimal("5"), Decimal("50"), "cm", "Fundal height"),
     "fetal_heart_rate_bpm": (Decimal("50"), Decimal("220"), "bpm", "Fetal heart rate"),
+    # Phase 18 (design C3): plausibility, not clinical lines (builder's call).
+    "birth_weight_g": (Decimal("300"), Decimal("6500"), "g", "Birth weight"),
+    "newborn_weight_g": (Decimal("300"), Decimal("8000"), "g", "Baby's weight"),
+    "estimated_blood_loss_ml": (Decimal("0"), Decimal("5000"), "ml", "Estimated blood loss"),
 }
 
 

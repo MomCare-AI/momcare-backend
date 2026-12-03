@@ -49,7 +49,11 @@ from momcare_platform.modules.pregnancy.alerts.api.serializers import MyAlertSer
 from momcare_platform.modules.pregnancy.alerts.models import Alert
 from momcare_platform.modules.pregnancy.care_plans.api.serializers import plan_payload
 from momcare_platform.modules.pregnancy.care_plans.models import CarePlan
+from momcare_platform.modules.pregnancy.delivery import services as delivery_services
+from momcare_platform.modules.pregnancy.delivery.api.serializers import my_birth_payload
+from momcare_platform.modules.pregnancy.delivery.models import BirthRecord, Newborn
 from momcare_platform.modules.pregnancy.labs.models import LabResult
+from momcare_platform.modules.pregnancy.mental_health.models import MentalHealthScreening
 from momcare_platform.modules.pregnancy.nutrition.models import NUTRIENT_FIELDS, MealEntry
 from momcare_platform.modules.pregnancy.privacy.models import PatientDataExport
 from momcare_platform.modules.pregnancy.visits import schedule as anc_schedule_rules
@@ -247,7 +251,13 @@ def build_sections(user) -> list[tuple[str, object]]:
     documents = _rows(
         MediaAsset.objects.filter(is_deleted=False)
         .filter(_documents_filter(user, patient_ids))
-        .exclude(category__in=(MediaAsset.CATEGORY_DATA_EXPORT, MediaAsset.CATEGORY_REPORT_EXPORT))
+        .exclude(
+            category__in=(
+                MediaAsset.CATEGORY_DATA_EXPORT,
+                MediaAsset.CATEGORY_REPORT_EXPORT,
+                MediaAsset.CATEGORY_CLINICAL_PRINTOUT,
+            )
+        )
         .order_by("created_at"),
         ["id", "category", "original_filename", "mime_type", "size_bytes", "description", "created_at"],
     )
@@ -294,7 +304,38 @@ def build_sections(user) -> list[tuple[str, object]]:
         r.pk: r for r in VitalReading.objects.filter(pk__in=[v.reading_id for v in visit_rows if v.reading_id])
     }
     visits = [
-        my_visit_payload(v, reading=visit_readings.get(v.reading_id) if v.reading_id else None) for v in visit_rows
+        my_visit_payload(v, reading=visit_readings.get(v.reading_id) if v.reading_id else None)
+        for v in visit_rows
+        if v.kind == ClinicalVisit.KIND_ANC
+    ]
+    # Phase 18: her postnatal visits, birth records (as her app shows them) and
+    # her own screening answers with their dates -- never a score or a label.
+    postnatal_visits = [
+        my_visit_payload(v, reading=visit_readings.get(v.reading_id) if v.reading_id else None)
+        for v in visit_rows
+        if v.kind == ClinicalVisit.KIND_PNC
+    ]
+    births = []
+    for record in BirthRecord.objects.filter(pregnancy_id__in=pregnancy_ids).select_related("pregnancy"):
+        pregnancy = record.pregnancy
+        rows = delivery_services.pnc_rows(pregnancy, record, delivery_services.pnc_visits(pregnancy))
+        births.append(
+            {
+                "pregnancy_id": record.pregnancy_id,
+                **my_birth_payload(record, pregnancy, list(Newborn.objects.filter(birth_record=record)), rows),
+            }
+        )
+    screenings = [
+        {
+            "pregnancy_id": row.pregnancy_id,
+            "instrument": row.definition.short_name,
+            "completed_at": row.completed_at,
+            "answers": [
+                {"number": item.number, "question": item.text, "answer": item.options[index].text}
+                for item, index in zip(row.definition.items, row.answers, strict=False)
+            ],
+        }
+        for row in MentalHealthScreening.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("completed_at")
     ]
     # Phase 17: her WHO check-up plan per pregnancy, as her app shows it.
     anc_schedule = [
@@ -337,6 +378,9 @@ def build_sections(user) -> list[tuple[str, object]]:
         ("food_log", food_log),
         ("antenatal_visits", visits),
         ("anc_schedule", anc_schedule),
+        ("births", births),
+        ("postnatal_visits", postnatal_visits),
+        ("mental_health_screenings", screenings),
         ("readings", readings.iterator(chunk_size=2000)),
     ]
 

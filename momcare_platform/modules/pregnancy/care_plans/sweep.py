@@ -50,6 +50,8 @@ def _start_weeks() -> int:
         ids = list(
             Pregnancy.objects.filter(status=Pregnancy.STATUS_ACTIVE, patient__is_active=True)
             .filter(pk__in=has_readings.values("pregnancy"))
+            # Phase 18 (design X1): the weekly plan is antenatal content.
+            .filter(birth_record__isnull=True)
             .values_list("pk", flat=True)
         )
     started = 0
@@ -83,6 +85,7 @@ def _retry_fallback_weeks() -> int:
             CareWeek.objects.filter(
                 care_plan__pregnancy__status=Pregnancy.STATUS_ACTIVE,
                 care_plan__pregnancy__patient__is_active=True,
+                care_plan__pregnancy__birth_record__isnull=True,
             )
             .annotate(
                 nutrition_fallback=newest_is_fallback("nutrition"),

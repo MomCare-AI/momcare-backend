@@ -100,7 +100,11 @@ def download(request, asset_id):
     response = FileResponse(handle, content_type=asset.mime_type)
     # A report export (Phase 12) or her data export (Phase 13) is a file to
     # save; a document is shown in place.
-    saved = (MediaAsset.CATEGORY_REPORT_EXPORT, MediaAsset.CATEGORY_DATA_EXPORT)
+    saved = (
+        MediaAsset.CATEGORY_REPORT_EXPORT,
+        MediaAsset.CATEGORY_DATA_EXPORT,
+        MediaAsset.CATEGORY_CLINICAL_PRINTOUT,  # Phase 18
+    )
     disposition = "attachment" if asset.category in saved else "inline"
     response["Content-Disposition"] = f'{disposition}; filename="{asset.original_filename or "document"}"'
     response["Content-Length"] = str(asset.size_bytes)

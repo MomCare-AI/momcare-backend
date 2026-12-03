@@ -128,4 +128,5 @@ def test_query_count_does_not_grow_with_patients(client, hospital):
         mother.refresh_from_db()
         reading(mother.current_pregnancy, **HIGH)
     assert count() == before
-    assert before <= 40
+    # Phase 18: +3 (births, their babies, the screening counts).
+    assert before <= 43

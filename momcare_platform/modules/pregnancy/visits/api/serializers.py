@@ -17,10 +17,13 @@ from momcare_platform.core.common.validators import (
     body_measure_message,
     validate_recorded_at,
 )
+from momcare_platform.modules.pregnancy.delivery import catalogue as pnc
+from momcare_platform.modules.pregnancy.delivery.pnc_schedule import CONTACT_COUNT as PNC_CONTACT_COUNT
+from momcare_platform.modules.pregnancy.symptoms.catalogue import NEWBORN_CODES
 from momcare_platform.modules.pregnancy.visits import schedule
 from momcare_platform.modules.pregnancy.visits.flags import visit_flags
 from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit
-from momcare_platform.modules.pregnancy.visits.services import EDITABLE_FIELDS, visit_day
+from momcare_platform.modules.pregnancy.visits.services import ANC_FIELDS, EDITABLE_FIELDS, PNC_FIELDS, visit_day
 from momcare_platform.modules.pregnancy.vitals.api.serializers import VitalReadingSerializer
 
 # What a visit may carry as vitals (design C2): the reading endpoint's own
@@ -88,6 +91,16 @@ class VisitFieldsSerializer(StrictSerializer):
     # Phase 17 (design C1): the WHO contact checklist, keyed by the codes in
     # ``schedule.CHECKLIST``; each value one of ``schedule.CHECKLIST_VALUES``.
     checklist = serializers.DictField(required=False, allow_empty=True)
+    # Phase 18 (design C3): the postnatal contact (kind pnc only).
+    uterus = serializers.ChoiceField(choices=pnc.UTERUS_CHOICES, required=False, allow_blank=True)
+    lochia = serializers.ChoiceField(choices=pnc.LOCHIA_CHOICES, required=False, allow_blank=True)
+    perineum = serializers.ChoiceField(choices=pnc.PERINEUM_CHOICES, required=False, allow_blank=True)
+    breasts = serializers.ChoiceField(choices=pnc.BREAST_CHOICES, required=False, allow_blank=True)
+    breastfeeding = serializers.ChoiceField(choices=pnc.FEEDING_CHOICES, required=False, allow_blank=True)
+    mood = serializers.ChoiceField(choices=pnc.MOOD_CHOICES, required=False, allow_blank=True)
+    newborn_checks = serializers.ListField(child=serializers.DictField(), required=False, max_length=6)
+    fp_counselling_done = serializers.BooleanField(required=False)
+    fp_method_chosen = serializers.ChoiceField(choices=pnc.FP_METHOD_CHOICES, required=False, allow_blank=True)
 
     def validate_checklist(self, value):
         unknown = sorted(set(value) - set(schedule.CHECKLIST_BY_CODE))
@@ -102,8 +115,111 @@ class VisitFieldsSerializer(StrictSerializer):
             )
         return dict(value)
 
+    def validate_newborn_checks(self, value):
+        """One check per baby of hers born alive (by the newborn's id): weight,
+        feeding, cord, jaundice, whether danger signs were checked and which
+        were found (the newborn danger-sign codes). Unknown keys refused."""
+        from momcare_platform.modules.pregnancy.delivery.models import Newborn  # noqa: PLC0415
+
+        pregnancy = self.context.get("pregnancy")
+        babies = (
+            {str(b.pk): b for b in Newborn.objects.filter(pregnancy=pregnancy, outcome__in=pnc.BORN_ALIVE_OUTCOMES)}
+            if pregnancy is not None
+            else {}
+        )
+        allowed = {
+            "newborn",
+            "weight_g",
+            "feeding",
+            "cord",
+            "jaundice",
+            "danger_signs_checked",
+            "danger_signs_found",
+        }
+        low, high, _unit, _label = BODY_MEASURE_LIMITS["newborn_weight_g"]
+        cleaned, seen = [], set()
+        for index, check in enumerate(value, start=1):
+            where = f"Check {index}"
+            unknown = sorted(set(check) - allowed)
+            if unknown:
+                raise serializers.ValidationError(f"{where}: unknown field(s) {', '.join(unknown)}.")
+            baby = babies.get(str(check.get("newborn")))
+            if baby is None:
+                raise serializers.ValidationError(f"{where}: name one of her babies born alive (newborn id).")
+            if baby.pk in seen:
+                raise serializers.ValidationError(f"{where}: this baby is already checked in this visit.")
+            seen.add(baby.pk)
+            weight = check.get("weight_g")
+            if weight is not None and (
+                isinstance(weight, bool) or not isinstance(weight, int) or not low <= weight <= high
+            ):
+                raise serializers.ValidationError(f"{where}: {body_measure_message('newborn_weight_g')}")
+            for key, options in (
+                ("feeding", pnc.NEWBORN_FEEDING_CHOICES),
+                ("cord", pnc.NEWBORN_CORD_CHOICES),
+                ("jaundice", pnc.NEWBORN_JAUNDICE_CHOICES),
+            ):
+                if key in check and check[key] not in options:
+                    raise serializers.ValidationError(f"{where}: {key} is one of {', '.join(options)}.")
+            checked = check.get("danger_signs_checked", False)
+            if not isinstance(checked, bool):
+                raise serializers.ValidationError(f"{where}: danger_signs_checked is true or false.")
+            found = check.get("danger_signs_found") or []
+            if not isinstance(found, list) or any(code not in NEWBORN_CODES for code in found):
+                raise serializers.ValidationError(
+                    f"{where}: danger_signs_found lists newborn danger-sign codes (GET "
+                    "/api/meta/danger-signs/?phase=newborn)."
+                )
+            if found and not checked:
+                raise serializers.ValidationError(f"{where}: a sign was found, so the signs were checked.")
+            cleaned.append(
+                {
+                    "newborn": str(baby.pk),
+                    "order": baby.order,
+                    "weight_g": weight,
+                    "feeding": check.get("feeding", "not_assessed"),
+                    "cord": check.get("cord", "not_checked"),
+                    "jaundice": check.get("jaundice", "not_checked"),
+                    "danger_signs_checked": checked,
+                    "danger_signs_found": list(dict.fromkeys(found)),
+                }
+            )
+        return cleaned
+
+    def _kind(self) -> str:
+        instance = self.context.get("instance")
+        if instance is not None:
+            return instance.kind
+        data = self.initial_data if hasattr(self.initial_data, "get") else {}
+        return data.get("kind") or ClinicalVisit.KIND_ANC
+
+    def _check_kind_fields(self, attrs) -> None:
+        """Phase 18: an antenatal visit takes no postnatal findings and a
+        postnatal one no fetal measurements or ANC checklist (refused, never
+        dropped silently)."""
+        kind = self._kind()
+        sent = set(self.initial_data) if hasattr(self.initial_data, "keys") else set()
+        other = ANC_FIELDS if kind == ClinicalVisit.KIND_PNC else PNC_FIELDS
+        wrong = sorted(sent & set(other))
+        if wrong:
+            label = "a postnatal" if kind == ClinicalVisit.KIND_PNC else "an antenatal"
+            raise serializers.ValidationError({key: [f"Not part of {label} visit."] for key in wrong})
+        number = attrs.get("contact_number")
+        if kind == ClinicalVisit.KIND_PNC and number is not None and number > PNC_CONTACT_COUNT:
+            raise serializers.ValidationError(
+                {"contact_number": [f"A postnatal contact is numbered 1 to {PNC_CONTACT_COUNT}."]}
+            )
+        instance = self.context.get("instance")
+        method = attrs.get("fp_method_chosen", getattr(instance, "fp_method_chosen", ""))
+        counselled = attrs.get("fp_counselling_done", getattr(instance, "fp_counselling_done", False))
+        if method and not counselled:
+            raise serializers.ValidationError(
+                {"fp_method_chosen": ["Record the method she chose with the counselling (fp_counselling_done)."]}
+            )
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        self._check_kind_fields(attrs)
         instance = self.context.get("instance")
         fhr = attrs.get("fetal_heart_rate_bpm", getattr(instance, "fetal_heart_rate_bpm", None))
         not_heard = attrs.get("fetal_heart_not_heard", getattr(instance, "fetal_heart_not_heard", False))
@@ -177,6 +293,18 @@ def gestational_age_at(visit) -> dict:
     return {"weeks": age.weeks, "days": age.days, "display": str(age)} if age else {"weeks": None, "days": None}
 
 
+def postnatal_at(visit) -> dict | None:
+    """Phase 18: how long after the birth a postnatal visit was (hours and
+    days); None for an antenatal visit."""
+    if visit.kind != ClinicalVisit.KIND_PNC:
+        return None
+    delivered_at = visit.pregnancy.delivered_at
+    if delivered_at is None:
+        return None
+    hours = int((visit.visited_at - delivered_at).total_seconds() // 3600)
+    return {"hours_after_birth": hours, "postnatal_day": hours // 24}
+
+
 def visit_payload(visit: ClinicalVisit, *, reading=None, risk: dict | None = None) -> dict:
     """The staff view of one visit. ``reading`` is the linked reading (looked
     up by the caller, in its tenant); ``risk`` the reading's risk block when
@@ -193,7 +321,8 @@ def visit_payload(visit: ClinicalVisit, *, reading=None, risk: dict | None = Non
         "patient_id": str(visit.patient_id),
         "pregnancy_id": str(visit.pregnancy_id),
         "visited_at": visit.visited_at,
-        "gestational_age": gestational_age_at(visit),
+        "gestational_age": gestational_age_at(visit) if visit.kind == ClinicalVisit.KIND_ANC else None,
+        "postnatal": postnatal_at(visit),
         "contact_number": visit.contact_number,
         "location": {"id": str(location.pk), "name": location.name} if location else None,
         "appointment_id": str(visit.appointment_id) if visit.appointment_id else None,

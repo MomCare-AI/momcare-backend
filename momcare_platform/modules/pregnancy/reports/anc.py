@@ -75,12 +75,13 @@ from django.db.models import (
     When,
 )
 from django.db.models.fields import DateField
-from django.db.models.functions import Least, TruncDate
+from django.db.models.functions import Coalesce, Least, TruncDate
 from django.utils import timezone
 
 from momcare_model.safety_net import HB_SEVERE, HB_T1_T3_NORMAL_MIN, HB_T2_NORMAL_MIN, T2_FIRST_WEEK, T3_FIRST_WEEK
 from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS
 from momcare_platform.core.patients.models import Pregnancy
+from momcare_platform.modules.pregnancy.delivery.models import BirthRecord
 from momcare_platform.modules.pregnancy.reports.aggregates import DaysBetween, percent
 from momcare_platform.modules.pregnancy.reports.executive import pregnancies
 from momcare_platform.modules.pregnancy.reports.scope import Period, ReportScope
@@ -192,6 +193,38 @@ def _indicator(code, name, definition, numerator, denominator, sources, *, exclu
     }
 
 
+def _birth_day(period: Period):
+    """Phase 18: the day of her recorded birth (in the report's zone), or NULL."""
+    return Subquery(
+        BirthRecord.objects.filter(pregnancy=OuterRef("pk"))
+        .annotate(day=TruncDate("delivered_at", tzinfo=period.tz))
+        .values("day")[:1],
+        output_field=DateField(),
+    )
+
+
+def _delivered_in(queryset, period: Period):
+    """Pregnancies delivered in the period, annotated with ``_delivered_on``.
+
+    Phase 18 (design X1): the episode now stays active after the birth, so a
+    delivery is a recorded birth in the period; a pregnancy ended "delivered"
+    without a birth record (before Phase 18, or through the old form) counts
+    by its outcome date as before."""
+    return (
+        queryset.annotate(_birth_on=_birth_day(period))
+        .annotate(_delivered_on=Coalesce(F("_birth_on"), F("outcome_date")))
+        .filter(
+            Q(_birth_on__gte=period.start, _birth_on__lte=period.end)
+            | Q(
+                _birth_on__isnull=True,
+                status=Pregnancy.STATUS_DELIVERED,
+                outcome_date__gte=period.start,
+                outcome_date__lte=period.end,
+            )
+        )
+    )
+
+
 def _contact_counts(scope: ReportScope, period: Period) -> dict:
     """4+ / 8+ contacts among pregnancies delivered in the period, and BP at
     every contact among pregnancies seen in the period: three queries."""
@@ -199,7 +232,7 @@ def _contact_counts(scope: ReportScope, period: Period) -> dict:
         ClinicalVisit.objects.filter(
             pregnancy=OuterRef("pk"),
             kind=ClinicalVisit.KIND_ANC,
-            visited_at__date__lte=OuterRef("outcome_date"),
+            visited_at__date__lte=OuterRef("_delivered_on"),
         )
         .annotate(day=TruncDate("visited_at", tzinfo=period.tz))
         .order_by()
@@ -208,12 +241,7 @@ def _contact_counts(scope: ReportScope, period: Period) -> dict:
         .values("n")
     )
     delivered = (
-        pregnancies(scope)
-        .filter(
-            status=Pregnancy.STATUS_DELIVERED,
-            outcome_date__gte=period.start,
-            outcome_date__lte=period.end,
-        )
+        _delivered_in(pregnancies(scope), period)
         .annotate(contacts=Subquery(visit_days, output_field=IntegerField()))
         .aggregate(
             delivered=Count("pk"),
@@ -262,7 +290,8 @@ def build_anc_indicators(scope: ReportScope, period: Period) -> dict:
     first_hb = VitalReading.objects.filter(pregnancy=OuterRef("pk"), hemoglobin__isnull=False).order_by("recorded_at")
     annotated = cohort.annotate(
         t3_start=ExpressionWrapper(F("edd") - timedelta(days=third_trimester_offset), output_field=DateField()),
-        care_end=Least(F("outcome_date"), Value(today, output_field=DateField())),
+        # Phase 18: antenatal care ends at the recorded birth.
+        care_end=Least(Coalesce(_birth_day(period), F("outcome_date")), Value(today, output_field=DateField())),
         has_bp_t3=Exists(bp_in_t3),
         has_hb=Exists(any_hb),
         first_hb=Subquery(first_hb.values("hemoglobin")[:1], output_field=DecimalField()),

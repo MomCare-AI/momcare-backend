@@ -14,12 +14,26 @@ from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS, calcu
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.appointments import services as appointment_services
 from momcare_platform.modules.pregnancy.appointments.models import Appointment
+from momcare_platform.modules.pregnancy.delivery import pnc_schedule
+from momcare_platform.modules.pregnancy.delivery.models import BirthRecord
 from momcare_platform.modules.pregnancy.visits import schedule
 from momcare_platform.modules.pregnancy.visits.contacts import default_contact_number
 from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit
 from momcare_platform.modules.pregnancy.vitals.models import VitalReading
 from momcare_platform.modules.pregnancy.vitals.services import record_manual_reading
 
+# Phase 18 (design C3): what only a postnatal visit records.
+PNC_FIELDS = (
+    "uterus",
+    "lochia",
+    "perineum",
+    "breasts",
+    "breastfeeding",
+    "mood",
+    "newborn_checks",
+    "fp_counselling_done",
+    "fp_method_chosen",
+)
 # The visit's own fields a clinician may correct within the 24-hour window.
 # Not the reading (immutable like every reading), not when or for which
 # appointment the visit happened.
@@ -37,6 +51,17 @@ EDITABLE_FIELDS = (
     # Phase 17: the WHO contact checklist (codes in schedule.CHECKLIST).
     "checklist",
     "notes",
+    # Phase 18 (design C3): the postnatal contact's findings.
+    *PNC_FIELDS,
+)
+# The antenatal-only measurements (refused on a postnatal visit).
+ANC_FIELDS = (
+    "fundal_height_cm",
+    "fetal_heart_rate_bpm",
+    "fetal_heart_not_heard",
+    "fetal_movements",
+    "presentation",
+    "checklist",
 )
 
 
@@ -73,17 +98,44 @@ def _check_appointment(appointment: Appointment | None, pregnancy, *, by) -> Non
         raise VisitError(str(exc), code="appointment_not_completable", field="appointment") from exc
 
 
+def _check_phase(pregnancy, kind: str, visited_at) -> None:
+    """An antenatal visit happens before the birth, a postnatal one after it
+    (Phase 18, design X1): the recorded birth decides."""
+    birth = pregnancy.birth
+    if kind == ClinicalVisit.KIND_PNC:
+        if birth is None:
+            raise VisitError(
+                "Record the birth first: a postnatal visit follows a recorded birth.",
+                code="no_birth_record",
+                status=409,
+            )
+        if visited_at < birth.delivered_at:
+            raise VisitError("A postnatal visit cannot be before the birth.", code="before_birth", field="visited_at")
+    elif birth is not None and visited_at >= birth.delivered_at:
+        raise VisitError(
+            "The birth is recorded: a visit after it is a postnatal visit (kind pnc).",
+            code="postnatal_phase",
+            status=409,
+            field="kind",
+        )
+
+
 def record_visit(pregnancy, data: dict, *, vitals: dict | None, by) -> tuple[ClinicalVisit, dict | None]:
     """Save a visit; its vitals (if any) become one staff reading through
     ``record_manual_reading`` in the same transaction, so that reading is
     scored by the normal signal -- exactly one reading and one assessment.
-    Returns the visit and the reading's risk block (None without vitals)."""
+    Returns the visit and the reading's risk block (None without vitals).
+
+    Phase 18: ``kind`` is ``anc`` (before the birth) or ``pnc`` (after it);
+    postnatal vitals are scored by the same, unchanged engine (design X3)."""
     if not pregnancy.is_active:
         raise VisitError("Visits can only be recorded against an active pregnancy.", code="pregnancy_not_active")
+    kind = data.get("kind") or ClinicalVisit.KIND_ANC
     visited_at = data.get("visited_at") or timezone.now()
     start = pregnancy.lmp or (pregnancy.edd - timedelta(days=PREGNANCY_LENGTH_DAYS) if pregnancy.edd else None)
     if start is not None and visit_day(visited_at) < start:
         raise VisitError("A visit cannot be before this pregnancy began.", code="before_pregnancy", field="visited_at")
+    _check_phase(pregnancy, kind, visited_at)
 
     patient = pregnancy.patient
     with transaction.atomic():
@@ -96,14 +148,16 @@ def record_visit(pregnancy, data: dict, *, vitals: dict | None, by) -> tuple[Cli
                 by=by,
             )
         contact_number = data.get("contact_number")
-        if contact_number is None:
+        if contact_number is None and kind == ClinicalVisit.KIND_PNC:
+            contact_number = pnc_schedule.default_contact_number(pregnancy.delivered_at, visited_at)
+        elif contact_number is None:
             contact_number = default_contact_number(calculate_gestational_age(pregnancy.edd, visit_day(visited_at)))
         visit = ClinicalVisit.objects.create(
             organization_id=patient.organization_id,
             patient=patient,
             pregnancy=pregnancy,
             location_id=patient.location_id,
-            kind=ClinicalVisit.KIND_ANC,
+            kind=kind,
             visited_at=visited_at,
             contact_number=contact_number,
             appointment=data.get("appointment"),
@@ -176,13 +230,17 @@ def anc_visits(pregnancy):
 
 
 def contact_rows(pregnancy, visits, *, today: date, readings_by_id: dict | None = None) -> list[dict]:
+    """Phase 18: the antenatal schedule ends at the recorded birth (design X1)
+    -- statuses are taken on the birth day and anything still open becomes
+    ``not_applicable``, exactly as for an ended pregnancy."""
+    born_on = pregnancy.delivered_on
     return schedule.contact_statuses(
         edd=pregnancy.edd,
         today=today,
         visits=visit_facts(visits, readings_by_id),
         booked_on=booked_on(pregnancy, visits),
-        ended_on=pregnancy.outcome_date,
-        is_active=pregnancy.is_active,
+        ended_on=born_on or pregnancy.outcome_date,
+        is_active=pregnancy.is_active and born_on is None,
     )
 
 
@@ -226,6 +284,8 @@ def pregnancies_with_overdue_contact(pregnancies, *, today: date):
         condition |= in_window & ~Exists(held) & Q(_booked_on__lt=_closes_on(window))
     return (
         pregnancies.filter(status=Pregnancy.STATUS_ACTIVE, edd__isnull=False)
+        # Phase 18: after the birth no antenatal contact is overdue.
+        .exclude(Exists(BirthRecord.objects.filter(pregnancy=OuterRef("pk"))))
         .annotate(_booked_on=Least(TruncDate("created_at"), first_visit_day))
         .filter(condition)
     )

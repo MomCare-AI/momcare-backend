@@ -70,4 +70,47 @@ def visit_flags(visit, reading=None) -> list[dict]:
                     "source": SOURCES["proteinuria_with_raised_bp"],
                 }
             )
+    flags.extend(postnatal_flags(visit))
+    return flags
+
+
+# Phase 18 (design C3): postnatal findings that need a clinician's action,
+# shown as prompts on the visit (never an alert -- the clinician is at the
+# visit). WHO PCPNC 3rd ed. (2015), section D (postpartum care) and sections
+# J-K (newborn care), page codes to be confirmed in the source check.
+_PNC_PROMPTS = {
+    ("lochia", "foul_smelling"): "Foul-smelling lochia: assess for infection.",
+    ("lochia", "heavy"): "Heavy lochia: assess the bleeding.",
+    ("uterus", "soft_or_tender"): "Uterus soft or tender: assess for bleeding or infection.",
+    ("perineum", "infected_or_breakdown"): "Perineum or wound infected or breaking down: assess and treat.",
+    ("breasts", "red_tender"): "Red, tender breast: assess for mastitis.",
+}
+
+
+def postnatal_flags(visit) -> list[dict]:
+    if visit.kind != "pnc":
+        return []
+    flags: list[dict[str, str | None]] = []
+    for (field, value), detail in _PNC_PROMPTS.items():
+        if getattr(visit, field) == value:
+            flags.append({"code": f"{field}_{value}", "detail": detail, "source": "WHO PCPNC 3rd ed. (2015), D"})
+    if visit.mood == "concern":
+        flags.append(
+            {
+                "code": "mood_concern",
+                "detail": "Mood concern noted: offer the EPDS or PHQ-9 screening.",
+                "source": "WHO 2022 postnatal recommendations (screening for postnatal depression)",
+            }
+        )
+    for check in visit.newborn_checks or []:
+        if check.get("danger_signs_found"):
+            flags.append(
+                {
+                    "code": "newborn_danger_sign",
+                    "detail": f"Danger sign found in baby {check.get('order') or ''}: refer the baby now.".replace(
+                        "  ", " "
+                    ),
+                    "source": "WHO PCPNC 3rd ed. (2015), J-K",
+                }
+            )
     return flags

@@ -84,6 +84,11 @@ def test_shape_with_an_empty_roster(client, make_hospital, auth):
             "aspirin_review_due": 0,
             "td_due": 0,
             "ifa_review_due": 0,
+            # Phase 18: the depression screen, positive screens to follow up,
+            # postnatal contacts due.
+            "epds_screen_due": 0,
+            "mental_health_follow_up": 0,
+            "postnatal_contact_due": 0,
         },
     }
 

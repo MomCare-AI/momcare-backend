@@ -357,6 +357,16 @@ def build_snapshot(transfer: PatientTransfer, patient, *, at) -> TransferredPati
                     "urine_protein",
                     "urine_glucose",
                     "notes",
+                    # Phase 18: a postnatal contact's findings.
+                    "uterus",
+                    "lochia",
+                    "perineum",
+                    "breasts",
+                    "breastfeeding",
+                    "mood",
+                    "newborn_checks",
+                    "fp_counselling_done",
+                    "fp_method_chosen",
                 ),
             ),
             "pregnancy_id": str(v.pregnancy_id),
@@ -366,6 +376,50 @@ def build_snapshot(transfer: PatientTransfer, patient, *, at) -> TransferredPati
         for v in ClinicalVisit.objects.filter(pregnancy_id__in=pregnancy_ids)
         .select_related("recorded_by")
         .order_by("visited_at")
+    ]
+
+    # Phase 18 (design 4.2): the birth record and its babies are copied; her
+    # mental-health screenings are NOT (a hospital no longer caring for her
+    # keeps no copy of her most sensitive answers).
+    BirthRecord = apps.get_model("delivery", "BirthRecord")
+    Newborn = apps.get_model("delivery", "Newborn")
+    births = [
+        {
+            **pick(
+                b,
+                (
+                    "delivered_at",
+                    "place",
+                    "facility_name",
+                    "mode",
+                    "estimated_blood_loss_ml",
+                    "complications",
+                    "complications_other",
+                    "attended_by",
+                    "notes",
+                ),
+            ),
+            "pregnancy_id": str(b.pregnancy_id),
+            "by": _name(b.recorded_by),
+            "newborns": [
+                pick(
+                    n,
+                    (
+                        "order",
+                        "outcome",
+                        "sex",
+                        "birth_weight_g",
+                        "apgar_1",
+                        "apgar_5",
+                        "resuscitated",
+                        "breastfed_within_1h",
+                        "birth_doses",
+                    ),
+                )
+                for n in Newborn.objects.filter(birth_record=b).order_by("order")
+            ],
+        }
+        for b in BirthRecord.objects.filter(pregnancy_id__in=pregnancy_ids).select_related("recorded_by")
     ]
 
     data = {
@@ -386,6 +440,7 @@ def build_snapshot(transfer: PatientTransfer, patient, *, at) -> TransferredPati
         "consents": consents,
         "emergency_contacts": contacts,
         "clinical_visits": visits,
+        "births": births,
         "transfer": {
             "id": str(transfer.id),
             "to_hospital": transfer.to_organization_name,

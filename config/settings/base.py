@@ -162,6 +162,10 @@ LOCAL_APPS = [
     # clinician's task inbox with SBAR shift handovers.
     "momcare_platform.modules.pregnancy.reminders",
     "momcare_platform.modules.pregnancy.clinical_tasks",
+    # Phase 18: the birth, newborns and the end of the episode (delivery), and
+    # EPDS / PHQ-9 screening with its follow-up (mental_health).
+    "momcare_platform.modules.pregnancy.delivery",
+    "momcare_platform.modules.pregnancy.mental_health",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -611,6 +615,9 @@ MOMCARE_APP_FEATURE_KEYS = [
     "documents",
     "family_alerts",
     "symptom_reports",
+    # Phase 18: her own EPDS/PHQ-9 in the app (the hospital switch is
+    # ``mental_health_screening``; this is the global rollout).
+    "mental_health_self_screening",
 ]
 MOMCARE_APP_FEATURES_ENABLED = env.list("DJANGO_MOMCARE_APP_FEATURES_ENABLED", default=[])
 
@@ -682,6 +689,9 @@ MOMCARE_POPULATION_INSIGHT_RETRY_MINUTES = env.int("DJANGO_MOMCARE_POPULATION_IN
 # Phase 13: her own data export (JSON) can be downloaded for this long, then
 # cleanup_media removes its bytes (the export row stays, marked expired).
 MOMCARE_DATA_EXPORT_HOURS = env.int("DJANGO_MOMCARE_DATA_EXPORT_HOURS", default=24)
+# Phase 18 (design C9): a printable antenatal card or discharge summary can be
+# downloaded for this long, then cleanup_media removes its bytes.
+MOMCARE_PRINTOUT_HOURS = env.int("DJANGO_MOMCARE_PRINTOUT_HOURS", default=24)
 # Phase 13: prune_notifications removes notifications that were read more than
 # this many days ago (unread ones are kept whatever their age).
 MOMCARE_NOTIFICATION_RETENTION_DAYS = env.int("DJANGO_MOMCARE_NOTIFICATION_RETENTION_DAYS", default=180)

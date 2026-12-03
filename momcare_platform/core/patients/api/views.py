@@ -11,6 +11,7 @@ import uuid
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Case, Count, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.utils import timezone
 from rest_framework import status
@@ -198,7 +199,8 @@ def _active_pregnancy_prefetch() -> Prefetch:
 
     active = (
         Pregnancy.objects.filter(status=Pregnancy.STATUS_ACTIVE)
-        .select_related("provider__user", "nurse__user", "care_manager__user")
+        # Phase 18: the birth record rides along (frozen gestational age, phase).
+        .select_related("provider__user", "nurse__user", "care_manager__user", "birth_record")
         .annotate(
             # final_risk_level: the level actually acted on, not the model's
             # pre-escalation answer.
@@ -278,6 +280,27 @@ SWITCHABLE_CARE_ACTIVITIES = {
         "momcare_platform.modules.pregnancy.reminders.services",
         "patients_with_due_reminder",
         "ifa_counselling",
+    ),
+    # Phase 18 (designs C3, C4, C5): the depression screen due in this phase,
+    # a positive screen nobody has followed up, a WHO postnatal contact due or
+    # overdue (``postnatal_care`` is locked: always on).
+    "epds_screen_due": (
+        "clinical_reminders",
+        "momcare_platform.modules.pregnancy.reminders.services",
+        "patients_with_due_reminder",
+        "epds_screen",
+    ),
+    "mental_health_follow_up": (
+        "mental_health_screening",
+        "momcare_platform.modules.pregnancy.mental_health.services",
+        "patients_needing_mental_health_follow_up",
+        None,
+    ),
+    "postnatal_contact_due": (
+        "postnatal_care",
+        "momcare_platform.modules.pregnancy.delivery.services",
+        "patients_with_pnc_contact_due",
+        None,
     ),
 }
 
@@ -697,7 +720,7 @@ class PatientWorklistView(PatientScopedView):
 
         pregnancies = self.scope_to_organization(
             Pregnancy.objects.filter(status=Pregnancy.STATUS_ACTIVE),
-        ).select_related("patient", "provider__user")
+        ).select_related("patient", "provider__user", "birth_record")
         pregnancies = scope_to_assigned_staff(pregnancies, request, path_prefix="")
 
         latest_reading = VitalReading.objects.filter(pregnancy=OuterRef("pk")).order_by("-recorded_at")
@@ -911,6 +934,34 @@ class PregnancyDetailView(PatientScopedView):
             context={"request": request},
         )
         serializer.is_valid(raise_exception=True)
+        new_status = serializer.validated_data.get("status")
+        if pregnancy.is_active and new_status and new_status != Pregnancy.STATUS_ACTIVE:
+            # Phase 18 (design X1, gap 1 of §1.2): a status leaving "active" is the
+            # end of the episode, so it goes through the one service that ends one
+            # -- refused (409 ``live_alerts``) while an alert is live, and a
+            # hospital band returned. Before this, the PATCH ended the pregnancy
+            # with no side effects and its alerts kept escalating. Resolved via
+            # importlib: core never imports modules.
+            delivery = importlib.import_module("momcare_platform.modules.pregnancy.delivery.services")
+            outcome_date = serializer.validated_data.get("outcome_date")
+            try:
+                with transaction.atomic():
+                    serializer.save(status=Pregnancy.STATUS_ACTIVE, outcome_date=pregnancy.outcome_date)
+                    delivery.end_episode(
+                        serializer.instance,
+                        status=new_status,
+                        reason=Pregnancy.DISCHARGE_OUTCOME_RECORDED,
+                        by=request.user,
+                        outcome_date=outcome_date,
+                    )
+            except delivery.EpisodeError as exc:
+                return Response(exc.body(), status=exc.status)
+            serializer.instance.refresh_from_db()
+            return Response(PregnancySerializer(serializer.instance).data)
+        if not pregnancy.is_active and new_status == Pregnancy.STATUS_ACTIVE:
+            # Re-opening an ended episode is a correction: its discharge stamp goes.
+            serializer.save(discharged_at=None, discharge_reason="", discharged_by=None, discharge_note="")
+            return Response(PregnancySerializer(serializer.instance).data)
         serializer.save()
         return Response(PregnancySerializer(serializer.instance).data)
 

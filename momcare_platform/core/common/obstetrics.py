@@ -173,3 +173,64 @@ def body_mass_index(height_cm, weight_kg) -> float | None:
     if metres <= 0:
         return None
     return round(float(weight_kg) / (metres * metres), 1)
+
+
+# ── The episode's phase (Phase 18, design X1) ──────────────────────────────
+# The pregnancy episode runs from enrolment to postnatal discharge. A birth
+# record marks the change from antenatal to postnatal; the phase is derived
+# from it on read (here, one home) and never stored. After the birth the
+# gestational age is frozen at the birth date, and the postnatal day counts
+# from it (the day of the birth is day 0).
+
+PHASE_ANTENATAL = "antenatal"
+PHASE_POSTNATAL = "postnatal"
+PHASE_CHOICES = [(PHASE_ANTENATAL, "Antenatal"), (PHASE_POSTNATAL, "Postnatal")]
+
+
+def episode_phase(delivered_at, at=None) -> str:
+    """``postnatal`` from the moment of the birth, ``antenatal`` before it or
+    without one. ``at`` (a datetime) asks about a past moment -- a reading's or
+    a screening's time; None means now."""
+    if delivered_at is None:
+        return PHASE_ANTENATAL
+    if at is not None and at < delivered_at:
+        return PHASE_ANTENATAL
+    return PHASE_POSTNATAL
+
+
+def postnatal_day(delivered_on: date | None, on_date: date | None = None) -> int | None:
+    """Days since the birth (the day of the birth is day 0); None before it or
+    without one -- never a made-up zero."""
+    if delivered_on is None:
+        return None
+    on_date = on_date or date.today()
+    days = (on_date - delivered_on).days
+    return days if days >= 0 else None
+
+
+def gestational_age_at_birth(edd: date | None, delivered_on: date | None) -> GestationalAge | None:
+    """Gestational age on the day of the birth, from the EDD (one home for
+    dating, so a scan-corrected EDD flows through). None without either."""
+    if edd is None or delivered_on is None:
+        return None
+    return calculate_gestational_age(edd, delivered_on)
+
+
+# Preterm birth: before 37 completed weeks (WHO; the same line ``is_term``
+# uses). Low birth weight: under 2500 g (WHO, ICD-10 P07); very low under
+# 1500 g; extremely low under 1000 g. Display flags only.
+LOW_BIRTH_WEIGHT_G = 2500
+VERY_LOW_BIRTH_WEIGHT_G = 1500
+EXTREMELY_LOW_BIRTH_WEIGHT_G = 1000
+
+
+def birth_weight_category(grams: int | None) -> str | None:
+    if grams is None:
+        return None
+    if grams < EXTREMELY_LOW_BIRTH_WEIGHT_G:
+        return "extremely_low"
+    if grams < VERY_LOW_BIRTH_WEIGHT_G:
+        return "very_low"
+    if grams < LOW_BIRTH_WEIGHT_G:
+        return "low"
+    return "normal"

@@ -463,6 +463,34 @@ class DeviceStatusPingSerializer(DeviceVersionsMixin):
     connected = serializers.BooleanField(required=False)
 
 
+def _birth_times(serializer, obj) -> dict:
+    """{pregnancy id: birth time or None} for every assessment the root
+    serializer is rendering -- one query per response, not per row."""
+    from django.db.models import QuerySet  # noqa: PLC0415
+
+    from momcare_platform.modules.pregnancy.delivery.models import BirthRecord  # noqa: PLC0415
+
+    context = serializer.context
+    times = context.get("_birth_times")
+    if times is None or obj.pregnancy_id not in times:
+        root = serializer.root.instance
+        items = root if isinstance(root, list | tuple | QuerySet) else [obj]
+        ids = {pk for item in items if (pk := getattr(item, "pregnancy_id", None)) is not None} | {obj.pregnancy_id}
+        found = dict(BirthRecord.objects.filter(pregnancy_id__in=ids).values_list("pregnancy_id", "delivered_at"))
+        times = {**(times or {}), **{pk: found.get(pk) for pk in ids}}
+        context["_birth_times"] = times
+    return times
+
+
+def assessment_phase(serializer, obj) -> str:
+    """Phase 18 (design X3): antenatal or postnatal at the reading's time. The
+    engine scoring it is unchanged either way; this only says which it was."""
+    from momcare_platform.core.common.obstetrics import episode_phase  # noqa: PLC0415
+
+    moment = obj.reading.recorded_at if obj.reading_id and obj.reading is not None else obj.assessed_at
+    return episode_phase(_birth_times(serializer, obj).get(obj.pregnancy_id), moment)
+
+
 class RiskAssessmentSerializer(serializers.ModelSerializer):
     risk_level_display = serializers.CharField(source="get_risk_level_display", read_only=True)
     final_risk_level_display = serializers.CharField(source="get_final_risk_level_display", read_only=True)
@@ -477,6 +505,8 @@ class RiskAssessmentSerializer(serializers.ModelSerializer):
     # assessment gets the reading with it, not just a reading_id it has to
     # look up separately.
     reading = VitalReadingSerializer(read_only=True)
+    # Phase 18: antenatal / postnatal at the reading's time (read-only).
+    phase = serializers.SerializerMethodField()
 
     class Meta:
         model = RiskAssessment
@@ -513,8 +543,12 @@ class RiskAssessmentSerializer(serializers.ModelSerializer):
             "inputs_used",
             "bounds_snapshot",
             "level_changed",
+            "phase",
         ]
         read_only_fields = fields
+
+    def get_phase(self, obj) -> str:
+        return assessment_phase(self, obj)
 
 
 class PatientRiskAssessmentSerializer(serializers.ModelSerializer):
@@ -525,6 +559,7 @@ class PatientRiskAssessmentSerializer(serializers.ModelSerializer):
     final_risk_level_display = serializers.CharField(source="get_final_risk_level_display", read_only=True)
     reading = PatientVitalReadingSerializer(read_only=True)
     reason = serializers.SerializerMethodField()
+    phase = serializers.SerializerMethodField()
 
     class Meta:
         model = RiskAssessment
@@ -540,11 +575,15 @@ class PatientRiskAssessmentSerializer(serializers.ModelSerializer):
             "hemoglobin_category",
             "assessed_at",
             "reading",
+            "phase",
         ]
         read_only_fields = fields
 
     def get_reason(self, obj) -> str:
         return plain_reason(obj)
+
+    def get_phase(self, obj) -> str:
+        return assessment_phase(self, obj)
 
 
 # Worded for her; raw rule data (thresholds, sources, bounds) stays staff-side.

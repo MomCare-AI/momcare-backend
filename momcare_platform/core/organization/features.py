@@ -59,6 +59,14 @@ FEATURES: tuple[Feature, ...] = (
     Feature("consents", "Consents", "Recording and withdrawing her consents.", locked=True),
     Feature("data_rights", "Data export and account closure", "Her data export and account closure.", locked=True),
     Feature("notifications", "Notifications", "In-app notifications and alert emails.", locked=True),
+    # Phase 18 (design C3): the birth record, newborns, postnatal contacts and
+    # discharge are the episode itself -- listed, never switchable.
+    Feature(
+        "postnatal_care",
+        "Birth, postnatal care and discharge",
+        "The birth record and newborns, postnatal visits and their WHO schedule, and ending the episode.",
+        locked=True,
+    ),
     # ── Switchable (existing features, registered in Phase 16) ────────────────
     Feature("nutrition", "Daily food log", "Her food log and nutrition score; the staff food-log views."),
     Feature(
@@ -107,6 +115,19 @@ FEATURES: tuple[Feature, ...] = (
         "clinical_tasks",
         "Task inbox and shift handover",
         "Clinicians' tasks (assigned, due, completed) and SBAR shift handovers.",
+    ),
+    # ── Phase 18 ──────────────────────────────────────────────────────────────
+    Feature(
+        "mental_health_screening",
+        "Mental-health screening",
+        "EPDS and PHQ-9 screening (by a clinician, and hers in the app), their follow-up and care activity. "
+        "Off: no new screening; a self-harm answer already given has raised its alert as usual.",
+        app_key="mental_health_self_screening",
+    ),
+    Feature(
+        "printouts",
+        "Printable antenatal card and discharge summary",
+        "PDF antenatal cards and discharge summaries, for staff and for her own copy.",
     ),
 )
 

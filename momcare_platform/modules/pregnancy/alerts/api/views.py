@@ -58,6 +58,8 @@ class AlertScopedView(OrganizationScopedQuerysetMixin, APIView):
             .select_related(
                 "pregnancy__patient",
                 "pregnancy__provider__user",
+                # Phase 18: the gestational age shown is frozen at a recorded birth.
+                "pregnancy__birth_record",
                 "assessment",
                 "acknowledged_by",
             )

@@ -714,6 +714,11 @@ def _run(assessment) -> None:
     )
     if pregnancy.status != Pregnancy.STATUS_ACTIVE or not pregnancy.patient.is_active:
         return
+    if pregnancy.birth is not None:
+        # Phase 18 (design X1): the weekly AI plan is antenatal content; after
+        # the birth her readings are still scored, but no pregnancy-week plan
+        # is written (a postnatal plan is not part of this phase).
+        return
     found = ensure_week(pregnancy)
     if found is None:
         return
@@ -1246,5 +1251,7 @@ def patients_missing_care_plan(queryset):
     missing = Pregnancy.objects.filter(
         patient=OuterRef("pk"),
         status=Pregnancy.STATUS_ACTIVE,
+        # Phase 18: no weekly antenatal plan is written after the birth.
+        birth_record__isnull=True,
     ).exclude(Exists(_current_week_exists()))
     return queryset.filter(Exists(missing))

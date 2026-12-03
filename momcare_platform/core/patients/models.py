@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex, OpClass
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import models
 from django.db.models import Value
 from django.db.models.functions import Concat, Lower, Upper
@@ -10,7 +11,9 @@ from momcare_platform.core.common.models import AddressMixin, Deactivatable, Tim
 from momcare_platform.core.common.obstetrics import (
     calculate_gestational_age,
     edd_from_lmp,
+    episode_phase,
     gestational_age_long_display,
+    postnatal_day,
 )
 
 DIETARY_PREFERENCE_CHOICES = [
@@ -412,6 +415,39 @@ class Pregnancy(UUIDPrimaryKeyModel, TimeStampedModel):
     pre_pregnancy_weight_kg = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True)
     pre_pregnancy_weight_source = models.CharField(max_length=20, choices=WEIGHT_SOURCE_CHOICES, blank=True)
 
+    # ── Discharge: the end of the episode (Phase 18, design X1 / C3) ──────────
+    # The episode now runs to postnatal discharge, not to the birth: ``status``
+    # stays ``active`` through the postnatal weeks and a ``BirthRecord``
+    # (delivery app) marks the change of phase. Ending the episode -- by the
+    # discharge endpoint or by the old status PATCH -- goes through one
+    # service, ``delivery.services.end_episode``, which refuses while an alert
+    # is live and returns a hospital band. These columns say when, why and by
+    # whom it ended; ``discharge_note`` is the follow-up the clinician wrote for
+    # the discharge summary.
+    DISCHARGE_POSTNATAL_CARE_COMPLETED = "postnatal_care_completed"
+    DISCHARGE_CARE_MOVED_ELSEWHERE = "care_moved_elsewhere"
+    DISCHARGE_LOST_TO_FOLLOW_UP = "lost_to_follow_up"
+    DISCHARGE_PREGNANCY_LOSS = "pregnancy_loss"
+    DISCHARGE_MATERNAL_DEATH = "maternal_death"
+    DISCHARGE_OUTCOME_RECORDED = "outcome_recorded"
+    DISCHARGE_OTHER = "other"
+    DISCHARGE_REASON_CHOICES = [
+        (DISCHARGE_POSTNATAL_CARE_COMPLETED, "Postnatal care completed"),
+        (DISCHARGE_CARE_MOVED_ELSEWHERE, "Care moved off the platform"),
+        (DISCHARGE_LOST_TO_FOLLOW_UP, "Lost to follow-up"),
+        (DISCHARGE_PREGNANCY_LOSS, "Pregnancy loss"),
+        (DISCHARGE_MATERNAL_DEATH, "Maternal death"),
+        # The old path: the status changed on the pregnancy form, no reason given.
+        (DISCHARGE_OUTCOME_RECORDED, "Outcome recorded on the pregnancy form"),
+        (DISCHARGE_OTHER, "Other"),
+    ]
+    discharged_at = models.DateTimeField(null=True, blank=True)
+    discharge_reason = models.CharField(max_length=30, choices=DISCHARGE_REASON_CHOICES, blank=True)
+    discharged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    discharge_note = models.TextField(blank=True)
+
     class Meta:
         ordering = ["-created_at"]
         verbose_name_plural = "pregnancies"
@@ -450,9 +486,45 @@ class Pregnancy(UUIDPrimaryKeyModel, TimeStampedModel):
         """
         return self.patient.organization.region
 
+    # ── The episode's phase (Phase 18, design X1) ────────────────────────────
+    @property
+    def birth(self):
+        """Her birth record (delivery app), or None before the birth. A reverse
+        one-to-one: lists ``select_related("birth_record")`` so this costs no
+        query per row."""
+        try:
+            return self.birth_record
+        except ObjectDoesNotExist:
+            return None
+
+    @property
+    def delivered_at(self):
+        birth = self.birth
+        return birth.delivered_at if birth is not None else None
+
+    @property
+    def delivered_on(self):
+        birth = self.birth
+        return birth.delivered_on if birth is not None else None
+
+    @property
+    def phase(self) -> str:
+        """``antenatal`` until a birth is recorded, ``postnatal`` after it --
+        derived (core/common/obstetrics.py), never stored."""
+        return episode_phase(self.delivered_at)
+
+    @property
+    def postnatal_day(self) -> int | None:
+        return postnatal_day(self.delivered_on, timezone.localdate())
+
     @property
     def gestational_age(self):
-        """Live from the EDD — never stored, so it can never go stale."""
+        """Live from the EDD — never stored, so it can never go stale. After a
+        recorded birth it is frozen at the birth date (Phase 18, X1): a woman
+        ten days after the birth is not "41 weeks pregnant"."""
+        delivered_on = self.delivered_on
+        if delivered_on is not None:
+            return calculate_gestational_age(self.edd, delivered_on)
         return calculate_gestational_age(self.edd)
 
     @property

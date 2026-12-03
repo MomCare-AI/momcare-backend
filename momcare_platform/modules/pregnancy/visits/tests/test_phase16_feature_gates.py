@@ -52,6 +52,11 @@ GATED = [
     ("clinical_reminders", "provider_auth", "/api/pregnancies/{pregnancy}/reminders/"),
     ("clinical_tasks", "nurse_auth", "/api/tasks/"),
     ("clinical_tasks", "provider_auth", "/api/handovers/"),
+    # Phase 18: screening (clinicians, and hers) and printouts.
+    ("mental_health_screening", "provider_auth", "/api/pregnancies/{pregnancy}/mental-health-screenings/"),
+    ("mental_health_screening", "mother_auth", "/api/my-mental-health-screenings/"),
+    ("printouts", "nurse_auth", "/api/printouts/{random}/"),
+    ("printouts", "mother_auth", "/api/my-printouts/"),
 ]
 
 

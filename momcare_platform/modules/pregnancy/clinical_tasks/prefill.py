@@ -114,7 +114,8 @@ def handover_prefill(location, *, today: date | None = None) -> dict:
             _open_task=Exists(open_task),
         )
         .filter(candidate)
-        .select_related("patient")
+        # Phase 18: the ANC schedule ends at a recorded birth (one join).
+        .select_related("patient", "birth_record")
         .prefetch_related(
             Prefetch(
                 "alerts",

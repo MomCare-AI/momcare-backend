@@ -81,6 +81,14 @@ _DENORMALISED: tuple[tuple[str, str, str], ...] = (
     # doses, ...) is her record too. Append-only in the database except for
     # exactly this column (reminders.0002).
     ("reminders", "ClinicalReminderAction", "pregnancy"),
+    # Phase 18 (design 4.2): her birth and babies, and her screenings with
+    # their follow-ups, are her clinical record. The screening tables are
+    # append-only except for exactly this column (mental_health.0002); they are
+    # never copied into the sender's snapshot.
+    ("delivery", "BirthRecord", "pregnancy"),
+    ("delivery", "Newborn", "pregnancy"),
+    ("mental_health", "MentalHealthScreening", "pregnancy"),
+    ("mental_health", "ScreeningFollowUp", "pregnancy"),
 )
 # Rows reached through another moved row rather than the patient.
 _DENORMALISED_VIA: tuple[tuple[str, str, str, str, str], ...] = (
@@ -128,6 +136,9 @@ KEPT_WITH_SENDER = {
     # record. Both carry her name as copied when written.
     ("clinical_tasks", "ClinicalTask"): "the sender's staff work; her open tasks are cancelled",
     ("clinical_tasks", "HandoverItem"): "the sender's shift record",
+    # Phase 18 (design 4.2): a generated PDF that expires within a day; its file
+    # has no patient on it.
+    ("reports", "PatientPrintout"): "a generated file of the sender's, expiring within a day",
 }
 
 

@@ -274,6 +274,12 @@ from momcare_platform.modules.pregnancy.clinical_tasks.api.views import (
     TaskDetailView,
     TaskListCreateView,
 )
+from momcare_platform.modules.pregnancy.delivery.api.views import (
+    BirthRecordView,
+    DischargeView,
+    MyBirthRecordView,
+    PncScheduleView,
+)
 from momcare_platform.modules.pregnancy.emergencies.api.views import (
     AmbulanceDeactivateView,
     AmbulanceDetailView,
@@ -313,6 +319,14 @@ from momcare_platform.modules.pregnancy.labs.api.views import (
     MyDocumentListCreateView,
     MyLabResultListView,
     MyLabTrendView,
+)
+from momcare_platform.modules.pregnancy.mental_health.api.views import (
+    InstrumentDetailView,
+    InstrumentListView,
+    MyScreeningListCreateView,
+    PregnancyScreeningListCreateView,
+    ScreeningDetailView,
+    ScreeningFollowUpView,
 )
 from momcare_platform.modules.pregnancy.nutrition.api.views import (
     MyEntryDetailView,
@@ -362,6 +376,12 @@ from momcare_platform.modules.pregnancy.reminders.api.views import (
     PregnancyReminderListView,
     ReminderActionView,
     ReminderTaskView,
+)
+from momcare_platform.modules.pregnancy.reports.api.printout_views import (
+    MyPrintoutDetailView,
+    MyPrintoutListCreateView,
+    PregnancyPrintoutCreateView,
+    PrintoutDetailView,
 )
 from momcare_platform.modules.pregnancy.reports.api.views import (
     AlertResponseView,
@@ -1867,11 +1887,67 @@ phase_17_urlpatterns = [
     re_path(r"^reports/alert-response/?$", AlertResponseView.as_view(), name="report-alert-response"),
 ]
 
+# Phase 18: the birth, postnatal schedule and discharge; EPDS / PHQ-9
+# screening; printable antenatal card and discharge summary.
+phase_18_urlpatterns = [
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/birth-record/?$",
+        BirthRecordView.as_view(),
+        name="pregnancy-birth-record",
+    ),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/pnc-schedule/?$",
+        PncScheduleView.as_view(),
+        name="pregnancy-pnc-schedule",
+    ),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/discharge/?$",
+        DischargeView.as_view(),
+        name="pregnancy-discharge",
+    ),
+    re_path(r"^my-birth-record/?$", MyBirthRecordView.as_view(), name="my-birth-record"),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/mental-health-screenings/?$",
+        PregnancyScreeningListCreateView.as_view(),
+        name="pregnancy-mental-health-screenings",
+    ),
+    re_path(
+        rf"^mental-health-screenings/(?P<screening_id>{_ID})/?$",
+        ScreeningDetailView.as_view(),
+        name="mental-health-screening-detail",
+    ),
+    re_path(
+        rf"^mental-health-screenings/(?P<screening_id>{_ID})/follow-ups/?$",
+        ScreeningFollowUpView.as_view(),
+        name="mental-health-screening-follow-ups",
+    ),
+    re_path(r"^meta/screening-instruments/?$", InstrumentListView.as_view(), name="meta-screening-instruments"),
+    re_path(
+        r"^meta/screening-instruments/(?P<code>[a-z0-9]{1,10})/?$",
+        InstrumentDetailView.as_view(),
+        name="meta-screening-instrument",
+    ),
+    re_path(
+        r"^my-mental-health-screenings/?$",
+        MyScreeningListCreateView.as_view(),
+        name="my-mental-health-screenings",
+    ),
+    re_path(
+        rf"^pregnancies/(?P<pregnancy_id>{_ID})/printouts/?$",
+        PregnancyPrintoutCreateView.as_view(),
+        name="pregnancy-printouts",
+    ),
+    re_path(rf"^printouts/(?P<printout_id>{_ID})/?$", PrintoutDetailView.as_view(), name="printout-detail"),
+    re_path(r"^my-printouts/?$", MyPrintoutListCreateView.as_view(), name="my-printouts"),
+    re_path(rf"^my-printouts/(?P<printout_id>{_ID})/?$", MyPrintoutDetailView.as_view(), name="my-printout-detail"),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
     + phase_16_urlpatterns
     + phase_17_urlpatterns
+    + phase_18_urlpatterns
     + core_urlpatterns
     + document_urlpatterns
     + clinical_workflow_urlpatterns

@@ -46,7 +46,25 @@ def vitals_snapshot(pregnancy) -> dict | None:
 
 
 def alert_reason(codes: list[str]) -> str:
-    return f"Reported danger sign: {', '.join(catalogue.labels(codes))}"
+    """Her signs, then her baby's (Phase 18: a newborn sign is reported on her
+    pregnancy, worded "Newborn: ..." so the care team knows whose it is)."""
+    hers = [c for c in codes if c not in catalogue.NEWBORN_CODES]
+    baby = [c for c in codes if c in catalogue.NEWBORN_CODES]
+    parts = []
+    if hers:
+        parts.append(f"Reported danger sign: {', '.join(catalogue.labels(hers))}")
+    if baby:
+        parts.append(f"Newborn: {', '.join(catalogue.labels(baby))}")
+    return "; ".join(parts)
+
+
+class SignNotForPhase(ValueError):
+    def __init__(self, codes: list[str], phase: str):
+        super().__init__(
+            f"Not a sign for {'after the birth' if phase == catalogue.POSTNATAL else 'pregnancy'}: {', '.join(codes)}."
+        )
+        self.codes = codes
+        self.phase = phase
 
 
 @transaction.atomic
@@ -58,6 +76,11 @@ def create_report(pregnancy, *, signs: list[str], note: str, by) -> SymptomRepor
     """
     patient = pregnancy.patient
     codes = list(dict.fromkeys(signs))  # keep her order, drop repeats
+    # Phase 18: the list she may report from depends on the episode's phase.
+    allowed = catalogue.allowed_codes(pregnancy.phase)
+    wrong = [c for c in codes if c not in allowed]
+    if wrong:
+        raise SignNotForPhase(wrong, pregnancy.phase)
     severity = catalogue.worst_severity(codes)
     report = SymptomReport.objects.create(
         organization_id=patient.organization_id,
@@ -87,7 +110,7 @@ def create_report(pregnancy, *, signs: list[str], note: str, by) -> SymptomRepor
     notify(
         recipients.patient_user(patient),
         notification_type=Notification.TYPE_SYMPTOM_RECEIVED,
-        text=catalogue.ADVICE[severity]["en"],
+        text=catalogue.advice_for(codes, severity)["en"],
         target_kind=Notification.TARGET_SYMPTOM_REPORT,
         target_id=report.pk,
     )

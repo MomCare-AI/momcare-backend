@@ -18,8 +18,10 @@ reads the receiver's live rows.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from django.conf import settings
-from django.db.models import Count, F, OuterRef, Q, Subquery, Sum, Value
+from django.db.models import Count, DateTimeField, Exists, ExpressionWrapper, F, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.fields import DateField
 from django.db.models.functions import Coalesce, Greatest, Least, TruncDate, TruncMonth
 from django.utils import timezone
@@ -28,7 +30,14 @@ from momcare_platform.core.patients.models import Patient, Pregnancy
 from momcare_platform.core.staff.models import Staff
 from momcare_platform.modules.pregnancy.alerts.models import Alert, AlertEvent
 from momcare_platform.modules.pregnancy.appointments.models import Appointment
+from momcare_platform.modules.pregnancy.delivery import catalogue
+from momcare_platform.modules.pregnancy.delivery.models import BirthRecord, Newborn
 from momcare_platform.modules.pregnancy.labs.models import LabReview
+from momcare_platform.modules.pregnancy.mental_health.models import (
+    MentalHealthScreening,
+    ScreeningFollowUp,
+    positive_screen_q,
+)
 from momcare_platform.modules.pregnancy.reports.aggregates import (
     DaysBetween,
     Percentile,
@@ -40,6 +49,7 @@ from momcare_platform.modules.pregnancy.reports.aggregates import (
 )
 from momcare_platform.modules.pregnancy.reports.scope import Period, ReportScope
 from momcare_platform.modules.pregnancy.transfers.models import PatientTransfer, TransferredPatientSnapshot
+from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit
 from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment, VitalReading
 
 LEVELS = (RiskAssessment.LEVEL_LOW, RiskAssessment.LEVEL_MEDIUM, RiskAssessment.LEVEL_HIGH)
@@ -433,6 +443,103 @@ def appointment_section(scope: ReportScope, period: Period) -> dict:
     }
 
 
+# ── Phase 18: births, postnatal contacts and screening counts ────────────────
+
+SUPPRESS_BELOW = 5  # mental-health counts of 1-4 are shown as "<5"
+
+
+def _small(n: int) -> int | str:
+    """A mental-health count of 1-4 could point at one woman in a small branch:
+    the administrator is not her clinician, so it is shown as "<5"."""
+    return "<5" if 0 < n < SUPPRESS_BELOW else n
+
+
+def birth_section(scope: ReportScope, period: Period) -> dict:
+    """Births recorded in the period (design C3), by mode and outcome, and the
+    WHO 2022 postnatal contacts within 24 hours and at 48-72 hours. Two
+    queries. A contact's denominator is the births old enough to have had it
+    (24 h / 72 h before now) -- a birth this morning has not missed anything."""
+    now = timezone.now()
+    births = scope.narrow(
+        BirthRecord.objects.filter(
+            organization_id=scope.organization_id, delivered_at__gte=period.since, delivered_at__lt=period.until
+        ),
+        "pregnancy__patient__location_id",
+    )
+    pnc = ClinicalVisit.objects.filter(pregnancy=OuterRef("pregnancy"), kind=ClinicalVisit.KIND_PNC)
+    within_24h = pnc.filter(visited_at__lt=_hours_after(OuterRef("delivered_at"), 24))
+    at_48_72h = pnc.filter(
+        visited_at__gte=_hours_after(OuterRef("delivered_at"), 48),
+        visited_at__lte=_hours_after(OuterRef("delivered_at"), 72),
+    )
+    counts = births.annotate(_pnc24=Exists(within_24h), _pnc72=Exists(at_48_72h)).aggregate(
+        births=Count("pk"),
+        **{f"mode_{code}": Count("pk", filter=Q(mode=code)) for code, _ in catalogue.MODE_CHOICES},
+        eligible_24h=Count("pk", filter=Q(delivered_at__lte=now - timedelta(hours=24))),
+        pnc_24h=Count("pk", filter=Q(delivered_at__lte=now - timedelta(hours=24), _pnc24=True)),
+        eligible_72h=Count("pk", filter=Q(delivered_at__lte=now - timedelta(hours=72))),
+        pnc_48_72h=Count("pk", filter=Q(delivered_at__lte=now - timedelta(hours=72), _pnc72=True)),
+    )
+    babies = Newborn.objects.filter(birth_record__in=births.values("pk")).aggregate(
+        babies=Count("pk"),
+        **{f"outcome_{code}": Count("pk", filter=Q(outcome=code)) for code, _ in catalogue.OUTCOME_CHOICES},
+        weighed=Count("pk", filter=Q(birth_weight_g__isnull=False)),
+        low_birth_weight=Count("pk", filter=Q(birth_weight_g__lt=2500)),
+    )
+    caesarean = sum(counts[f"mode_{code}"] for code in catalogue.CAESAREAN_MODES)
+    return {
+        "births": counts["births"],
+        "by_mode": {code: counts[f"mode_{code}"] for code, _ in catalogue.MODE_CHOICES},
+        "caesarean_percent": percent(caesarean, counts["births"]),
+        "babies": babies["babies"],
+        "by_outcome": {code: babies[f"outcome_{code}"] for code, _ in catalogue.OUTCOME_CHOICES},
+        "low_birth_weight": {
+            "babies": babies["low_birth_weight"],
+            "of_weighed": babies["weighed"],
+            "percent": percent(babies["low_birth_weight"], babies["weighed"]),
+            "line_g": 2500,
+        },
+        "pnc_within_24h": {
+            "births": counts["pnc_24h"],
+            "of": counts["eligible_24h"],
+            "percent": percent(counts["pnc_24h"], counts["eligible_24h"]),
+        },
+        "pnc_48_72h": {
+            "births": counts["pnc_48_72h"],
+            "of": counts["eligible_72h"],
+            "percent": percent(counts["pnc_48_72h"], counts["eligible_72h"]),
+        },
+        "definition": "Births recorded here in the period; a postnatal contact is a postnatal visit recorded in "
+        "its WHO 2022 window (within 24 hours; 48-72 hours) of the recorded birth time. Undercounts contacts not "
+        "recorded as postnatal visits.",
+    }
+
+
+def mental_health_section(scope: ReportScope, period: Period) -> dict:
+    """Counts only (design C4: the administrator never sees a screening), 1-4
+    shown as "<5". One query."""
+    screenings = scope.narrow(
+        MentalHealthScreening.objects.filter(
+            organization_id=scope.organization_id, completed_at__gte=period.since, completed_at__lt=period.until
+        ),
+        "patient__location_id",
+    )
+    followed = ScreeningFollowUp.objects.filter(screening=OuterRef("pk"))
+    counts = screenings.annotate(_followed=Exists(followed)).aggregate(
+        screenings=Count("pk"),
+        positive=Count("pk", filter=positive_screen_q()),
+        self_harm_answers=Count("pk", filter=Q(self_harm_item_score__gt=0)),
+        positive_followed_up=Count("pk", filter=positive_screen_q() & Q(_followed=True)),
+    )
+    return {key: _small(value) for key, value in counts.items()} | {
+        "note": "Counts of 1 to 4 are shown as <5. Screening results are for clinicians; not a diagnosis."
+    }
+
+
+def _hours_after(expression, hours: int):
+    return ExpressionWrapper(expression + timedelta(hours=hours), output_field=DateTimeField())
+
+
 def build_executive(scope: ReportScope, period: Period) -> dict:
     return {
         "period": {"from": period.start, "to": period.end, "days": period.days, "timezone": str(period.tz)},
@@ -445,6 +552,9 @@ def build_executive(scope: ReportScope, period: Period) -> dict:
         "device_coverage": device_section(scope, period),
         "lab_reviews": lab_section(scope, period),
         "appointments": appointment_section(scope, period),
+        # Phase 18 (designs C3, C4).
+        "births": birth_section(scope, period),
+        "mental_health_screening": mental_health_section(scope, period),
         "notes": [
             "Risk levels are the platform's final level (model plus safety net), which an obstetrician has "
             "not reviewed.",

@@ -62,6 +62,21 @@ GDM_SCREEN = "gdm_screen"
 ASPIRIN_REVIEW = "aspirin_review"
 TD_VACCINATION = "td_vaccination"
 IFA_COUNSELLING = "ifa_counselling"
+# Phase 18 (design C5's deferred rows): depression screening once in
+# pregnancy and once after the birth, and the derived postnatal-contact row.
+EPDS_SCREEN = "epds_screen"
+PNC_CONTACT_DUE = "pnc_contact_due"
+
+# Which part of the episode a reminder belongs to (Phase 18, design X1): an
+# antenatal reminder becomes not applicable at the recorded birth (unless a
+# recorded action already closed it); "both" runs once in each phase.
+PHASE_ANTENATAL = "antenatal"
+PHASE_BOTH = "both"
+# The postnatal depression screen is due from this postnatal day (builder's
+# call, labelled ours): the "baby blues" of the first days usually pass within
+# two weeks, and the EPDS was validated at about six weeks after the birth
+# (Cox 1987). Before it the postnatal screen is "not yet".
+POSTNATAL_SCREEN_FROM_DAY = 14
 
 SOURCES = {
     "WHO-ANC16": "WHO recommendations on antenatal care for a positive pregnancy experience. Geneva: WHO, 2016 "
@@ -88,6 +103,17 @@ SOURCES = {
     "(the dose schedule for women of reproductive age by vaccination history).",
     "PK-EPI": "Federal Expanded Programme on Immunization (EPI), Pakistan: tetanus-diphtheria (Td) doses for "
     "women of child-bearing age (the national schedule document to be confirmed in the source check).",
+    "WHO-PNC22": "WHO recommendations on maternal and newborn care for a positive postnatal experience. Geneva: "
+    "WHO, 2022 (screening for postnatal depression and anxiety with a validated instrument; at least four "
+    "postnatal contacts). Licence CC BY-NC-SA 3.0 IGO: cited, our own wording.",
+    "ACOG-CO757": "ACOG Committee Opinion No. 757, Screening for Perinatal Depression. Obstet Gynecol "
+    "2018;132:e208-12 (screen at least once in the perinatal period with a standardised, validated tool). Facts "
+    "with citation.",
+    "ACOG-CPG4": "ACOG Clinical Practice Guideline No. 4, Screening and Diagnosis of Mental Health Conditions "
+    "During Pregnancy and Postpartum. Obstet Gynecol 2023;141:1232-61 (screen at the initial prenatal visit, "
+    "later in pregnancy and after the birth). Facts with citation.",
+    "EPDS-87": "Cox JL, Holden JM, Sagovsky R. Br J Psychiatry 1987;150:782-786 (validated around six weeks after "
+    "the birth).",
 }
 
 # The six answers WHO 2011 / USPSTF 2021 call high risk for pre-eclampsia.
@@ -131,6 +157,8 @@ class ReminderSpec:
     never_does: str
     allows_dose: bool = False
     allows_lab_result: bool = False
+    # Phase 18: antenatal (closed by the birth) or both (once in each phase).
+    phase: str = PHASE_ANTENATAL
 
 
 REMINDERS: tuple[ReminderSpec, ...] = (
@@ -187,6 +215,22 @@ REMINDERS: tuple[ReminderSpec, ...] = (
         (DUE,),
         ("WHO-ANC16",),
         "Never prescribes: a supplement is added to the care plan by the provider.",
+    ),
+    ReminderSpec(
+        EPDS_SCREEN,
+        "Depression screening (EPDS or PHQ-9), once in pregnancy and once after the birth",
+        "Offer a validated depression screen once during pregnancy (from booking) and once after the birth (from "
+        "postnatal day 14). A screening recorded in that phase -- by a clinician or by her in the app -- marks it "
+        "done; a clinician may also record it as done elsewhere, not indicated, declined or deferred.",
+        "epds_screen_due",
+        None,
+        None,
+        None,
+        (DUE,),
+        ("WHO-PNC22", "ACOG-CO757", "ACOG-CPG4", "EPDS-87"),
+        "Never diagnoses: the screening's answers are read by a clinician; a positive screen goes to the "
+        "mental-health follow-up care activity.",
+        phase=PHASE_BOTH,
     ),
 )
 BY_CODE = {spec.code: spec for spec in REMINDERS}

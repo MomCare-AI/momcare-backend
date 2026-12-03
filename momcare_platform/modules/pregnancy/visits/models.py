@@ -27,14 +27,17 @@ from django.db import models
 from django.utils import timezone
 
 from momcare_platform.core.common.models import TimeStampedModel, UUIDPrimaryKeyModel
+from momcare_platform.modules.pregnancy.delivery import catalogue as pnc
 
 EDIT_WINDOW = timedelta(hours=24)
 
 
 class ClinicalVisit(UUIDPrimaryKeyModel, TimeStampedModel):
     KIND_ANC = "anc"
-    # Phase 18 adds "pnc" (postnatal) to these choices.
-    KIND_CHOICES = [(KIND_ANC, "Antenatal visit")]
+    # Phase 18 (design C3): a postnatal contact. Same table, same reading
+    # path for its vitals; its own findings below. Needs a recorded birth.
+    KIND_PNC = "pnc"
+    KIND_CHOICES = [(KIND_ANC, "Antenatal visit"), (KIND_PNC, "Postnatal visit")]
 
     MOVEMENTS_FELT = "felt"
     MOVEMENTS_REDUCED = "reduced"
@@ -116,6 +119,22 @@ class ClinicalVisit(UUIDPrimaryKeyModel, TimeStampedModel):
     # not_applicable; the API refuses any other key or answer.
     checklist = models.JSONField(default=dict, blank=True)
     notes = models.TextField(blank=True)
+
+    # ── Postnatal contact (kind=pnc, Phase 18, design C3) ─────────────────────
+    # Her findings (blank = not examined, never read as normal), each baby's
+    # check, and family-planning counselling -- a record of what was discussed
+    # and what she chose, never a prescription.
+    uterus = models.CharField(max_length=20, choices=pnc.UTERUS_CHOICES, blank=True)
+    lochia = models.CharField(max_length=20, choices=pnc.LOCHIA_CHOICES, blank=True)
+    perineum = models.CharField(max_length=25, choices=pnc.PERINEUM_CHOICES, blank=True)
+    breasts = models.CharField(max_length=20, choices=pnc.BREAST_CHOICES, blank=True)
+    breastfeeding = models.CharField(max_length=25, choices=pnc.FEEDING_CHOICES, blank=True)
+    mood = models.CharField(max_length=15, choices=pnc.MOOD_CHOICES, blank=True)
+    # [{newborn, weight_g, feeding, cord, jaundice, danger_signs_checked,
+    #   danger_signs_found}] -- one per baby of hers, validated by the API.
+    newborn_checks = models.JSONField(default=list, blank=True)
+    fp_counselling_done = models.BooleanField(default=False)
+    fp_method_chosen = models.CharField(max_length=25, choices=pnc.FP_METHOD_CHOICES, blank=True)
 
     # NOT NULL author: after a transfer the reading hospital may not see this
     # user (Phase 11 rule) -- prefetch it, never select_related.

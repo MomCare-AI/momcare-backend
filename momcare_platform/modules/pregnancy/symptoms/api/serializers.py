@@ -75,7 +75,7 @@ class MySymptomReportSerializer(serializers.ModelSerializer):
         return _signs(obj.signs)
 
     def get_advice(self, obj) -> dict:
-        return catalogue.ADVICE.get(obj.severity, catalogue.ADVICE[catalogue.SEVERITY_NONE])
+        return catalogue.advice_for(obj.signs or [], obj.severity)
 
     def get_care_team_alerted(self, obj) -> bool:
         return obj.alert_id is not None

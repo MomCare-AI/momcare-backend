@@ -24,7 +24,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from momcare_platform.core.common.gating import FeatureGatedView
+from momcare_platform.core.common.gating import FeatureGatedView, require_feature
 from momcare_platform.core.common.obstetrics import calculate_gestational_age
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsClinician
@@ -68,7 +68,9 @@ def _with_people(queryset):
     people = User.objects.only("id", "first_name", "last_name", "email")
     # The visit's place too: after a transfer it is the sender's branch, which
     # the receiving hospital cannot read -- a join would drop the visit.
-    return queryset.select_related("pregnancy").prefetch_related(
+    # Phase 18: the birth record rides along (a postnatal visit's hours after
+    # the birth; the pregnancy's phase) -- one join, not a query per row.
+    return queryset.select_related("pregnancy", "pregnancy__birth_record").prefetch_related(
         "location", Prefetch("recorded_by", queryset=people), Prefetch("updated_by", queryset=people)
     )
 
@@ -88,7 +90,26 @@ class VisitStaffView(FeatureGatedView, StaffScopedView):
         return self.scope_to_organization(ClinicalVisit.objects.all())
 
 
-class PregnancyVisitListCreateView(VisitStaffView):
+def _asks_for_postnatal(request) -> bool:
+    if request.method == "GET":
+        return request.query_params.get("kind") == ClinicalVisit.KIND_PNC
+    data = request.data if hasattr(request.data, "get") else {}
+    return data.get("kind") == ClinicalVisit.KIND_PNC
+
+
+class KindGatedVisitView(VisitStaffView):
+    """Phase 18: a postnatal visit belongs to the locked ``postnatal_care``
+    feature (the episode itself), so switching the antenatal visit form off
+    never stops a postnatal contact being recorded or read. Antenatal visits
+    keep the ``antenatal_visits`` gate."""
+
+    def initial(self, request, *args, **kwargs):
+        if _asks_for_postnatal(request):
+            self.feature_key = ""
+        super().initial(request, *args, **kwargs)
+
+
+class PregnancyVisitListCreateView(KindGatedVisitView):
     def get_permissions(self):
         if self.request.method == "POST":
             return [IsAuthenticated(), IsClinician()]
@@ -134,7 +155,6 @@ class PregnancyVisitListCreateView(VisitStaffView):
 
         vitals = None
         raw_vitals = data.pop("vitals", None) or {}
-        data.pop("kind", None)
         if raw_vitals:
             # The reading endpoint's own validation, unchanged (one home).
             reading_input = VitalReadingCreateSerializer(data={**raw_vitals, "source": VitalReading.SOURCE_MANUAL})
@@ -152,6 +172,9 @@ class PregnancyVisitListCreateView(VisitStaffView):
 
 
 class VisitDetailView(VisitStaffView):
+    # Gated by the visit's own kind, after the scoped lookup (Phase 18).
+    feature_key = ""
+
     def get_permissions(self):
         if self.request.method == "PATCH":
             return [IsAuthenticated(), IsClinician()]
@@ -161,7 +184,10 @@ class VisitDetailView(VisitStaffView):
         pk = as_uuid(visit_id)
         if pk is None:
             return None
-        return _with_people(self.visits().filter(pk=pk)).first()
+        visit = _with_people(self.visits().filter(pk=pk)).first()
+        if visit is not None and visit.kind == ClinicalVisit.KIND_ANC:
+            require_feature(FEATURE, self.request.user.organization_id)
+        return visit
 
     def get(self, request, visit_id):
         visit = self._visit(visit_id)

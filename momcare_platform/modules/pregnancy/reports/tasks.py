@@ -34,3 +34,21 @@ def population_insight_task(insight_id: str) -> None:
         insight = PopulationInsight.objects.select_related("user").filter(pk=insight_id).first()
         if insight is not None:
             generate_insight(insight)
+
+
+@shared_task(name="reports.build_printout", soft_time_limit=2 * 60, time_limit=3 * 60)
+def build_printout_task(printout_id: str) -> None:
+    """Phase 18 (design C9): an antenatal card or discharge summary PDF. Loaded
+    by id under the bypass; everything it reads names the printout's own
+    hospital and pregnancy."""
+    from momcare_platform.modules.pregnancy.reports.models import PatientPrintout  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.reports.printouts import run_printout  # noqa: PLC0415
+
+    with bypass_rls():
+        printout = (
+            PatientPrintout.objects.select_related("organization", "patient", "pregnancy", "requested_by")
+            .filter(pk=printout_id)
+            .first()
+        )
+        if printout is not None:
+            run_printout(printout)

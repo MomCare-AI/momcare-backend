@@ -42,10 +42,17 @@ NOT_FOUND = {"detail": "Symptom report not found."}
 
 
 class DangerSignCatalogueView(APIView):
+    """``?phase=antenatal|postnatal|newborn`` (Phase 18); none = antenatal."""
+
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response(catalogue.catalogue_payload())
+        phase = request.query_params.get("phase") or None
+        if phase is not None and phase not in catalogue.PHASES:
+            return Response(
+                {"phase": [f"Choose one of: {', '.join(catalogue.PHASES)}."]}, status=status.HTTP_400_BAD_REQUEST
+            )
+        return Response(catalogue.catalogue_payload(phase))
 
 
 class SymptomReportStaffView(StaffScopedView):
@@ -98,12 +105,18 @@ class MySymptomListCreateView(HerView):
             return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
         serializer = SymptomReportCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        report = services.create_report(
-            pregnancy,
-            signs=serializer.validated_data.get("signs") or [],
-            note=serializer.validated_data.get("note") or "",
-            by=request.user,
-        )
+        try:
+            report = services.create_report(
+                pregnancy,
+                signs=serializer.validated_data.get("signs") or [],
+                note=serializer.validated_data.get("note") or "",
+                by=request.user,
+            )
+        except services.SignNotForPhase as exc:
+            return Response(
+                {"signs": [str(exc)], "code": "sign_not_for_phase", "phase": exc.phase},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return Response(MySymptomReportSerializer(report).data, status=status.HTTP_201_CREATED)
 
 

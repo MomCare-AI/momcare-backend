@@ -12,7 +12,7 @@ import logging
 from datetime import datetime, timedelta
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -161,6 +161,25 @@ def _on_watch(pregnancy) -> bool:
     return watch_until is not None and watch_until > timezone.now()
 
 
+def _episode_open(pregnancy) -> bool:
+    """Is her episode still open, read under a key-share lock on the pregnancy
+    row (Phase 18, gap 1 of the design's §1.2).
+
+    ``delivery.services.end_episode`` locks the same row FOR UPDATE and refuses
+    while an alert is live. Taking this lock before a *new* alert is created
+    orders the two: either the episode ends first (and no alert is raised on an
+    ended pregnancy), or the alert commits first (and the discharge sees it
+    live and answers 409). FOR KEY SHARE conflicts only with FOR UPDATE, so
+    ordinary saves of the pregnancy (a watch starting) never wait on it.
+
+    A row this session cannot read is treated as open: an alert is never
+    silenced because its pregnancy could not be read."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT status FROM patients_pregnancy WHERE id = %s FOR KEY SHARE", [pregnancy.pk])
+        row = cursor.fetchone()
+    return row is None or row[0] == "active"
+
+
 def _has_new_evidence(assessment) -> bool:
     """Whether this assessment says something a clinician has not already dealt with.
 
@@ -292,6 +311,11 @@ def sync_alert_for(assessment) -> Alert | None:
         if not watch and not _has_new_evidence(assessment):
             # Only standing, carried-forward values a clinician has already
             # dealt with: still part of the risk level, not a new alert.
+            return None
+        if not _episode_open(pregnancy):
+            # Phase 18: a reading filed on an ended episode is scored and kept,
+            # but raises nothing -- an alert nobody's episode owns would climb
+            # the ladder with no end (the assessment still shows the level).
             return None
         return _raise(pregnancy, assessment, level=level, watch=watch)
 
@@ -452,7 +476,7 @@ def _close(alert: Alert, *, resolution: str, detail: str, actor=None, reading=No
 
 
 @transaction.atomic
-def raise_source_alert(pregnancy, *, source: str, level: str, reason: str, actor=None) -> Alert:
+def raise_source_alert(pregnancy, *, source: str, level: str, reason: str, actor=None) -> Alert | None:
     """Raise -- or sharpen -- the pregnancy's live alert for a non-vitals source.
 
     Used by symptom reports (and later SOS). D19: these never touch the risk
@@ -472,6 +496,13 @@ def raise_source_alert(pregnancy, *, source: str, level: str, reason: str, actor
         .first()
     )
     if live is None:
+        if not _episode_open(pregnancy):
+            # Phase 18: every caller (her danger-sign report, her SOS, a
+            # screening) starts from her active pregnancy; this only closes the
+            # race with a discharge at the same moment. Never an error: an SOS
+            # must still reach its responders, only without a hospital alert.
+            logger.warning("No %s alert raised: pregnancy %s ended meanwhile", source, pregnancy.pk)
+            return None
         alert = Alert.objects.create(
             pregnancy=pregnancy,
             source=source,
@@ -628,8 +659,14 @@ def escalate_due_alerts(now: datetime | None = None) -> int:
     now = now or timezone.now()
     moved = 0
 
+    # Phase 18: an ended episode climbs nothing. ``end_episode`` refuses while
+    # an alert is live, so none can exist from now on; rows left from before
+    # that rule stay visible in the portal for a clinician to resolve.
+    stranded = Alert.objects.filter(status=Alert.STATUS_OPEN).exclude(pregnancy__status="active").count()
+    if stranded:
+        logger.warning("%s open alert(s) belong to ended pregnancies; not escalated", stranded)
     candidates = list(
-        Alert.objects.filter(status=Alert.STATUS_OPEN)
+        Alert.objects.filter(status=Alert.STATUS_OPEN, pregnancy__status="active")
         .select_related(
             "pregnancy__patient__location__organization",
             "pregnancy__provider__user",

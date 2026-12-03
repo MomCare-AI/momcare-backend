@@ -374,6 +374,14 @@ def test_only_one_active_pregnancy_at_a_time(client, make_hospital, auth):
     assert "already has an active pregnancy" in second.json()["detail"]
 
 
+def _resolve_live_alerts(pregnancy):
+    from momcare_platform.modules.pregnancy.alerts.models import Alert  # noqa: PLC0415
+
+    Alert.objects.filter(pregnancy=pregnancy, status__in=Alert.LIVE_STATUSES).update(
+        status=Alert.STATUS_RESOLVED, resolution=Alert.RESOLUTION_HANDLED
+    )
+
+
 def test_pregnancy_history_is_kept_after_one_ends(client, make_hospital, auth):
     hospital = make_hospital("History Hospital")
     headers = auth(hospital.admin.email)
@@ -383,13 +391,17 @@ def test_pregnancy_history_is_kept_after_one_ends(client, make_hospital, auth):
         pregnancy={"lmp": (RECENT_LMP - timedelta(weeks=20)).isoformat()},
     ).json()["id"]
     first = Patient.objects.get(id=patient_id).current_pregnancy
+    # Phase 18: an episode with a live alert cannot end (409 live_alerts) until
+    # a clinician resolves it; the first-visit labs may have raised one.
+    _resolve_live_alerts(first)
 
-    client.patch(
+    ended = client.patch(
         f"{PATIENTS}{patient_id}/pregnancies/{first.id}/",
         data=json.dumps({"status": Pregnancy.STATUS_DELIVERED}),
         content_type="application/json",
         **headers,
     )
+    assert ended.status_code == 200, ended.content
     client.post(
         f"{PATIENTS}{patient_id}/pregnancies/",
         data=json.dumps({"lmp": RECENT_LMP.isoformat()}),

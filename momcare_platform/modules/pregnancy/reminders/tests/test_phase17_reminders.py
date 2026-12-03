@@ -81,7 +81,16 @@ ALL_HIGH_RISK_NO = dict.fromkeys(catalogue.ASPIRIN_HIGH_RISK_FIELDS, Pregnancy.N
 def test_windows_on_every_boundary(client, clinic, weeks, days, gdm, aspirin):
     at_weeks(clinic.pregnancy, weeks, days)
     got = states(client, clinic.pregnancy, clinic.provider_auth)
-    assert got == {"gdm_screen": gdm, "aspirin_review": aspirin, "td_vaccination": "due", "ifa_counselling": "due"}
+    # Phase 18 added the depression screen (due from booking) and the derived
+    # postnatal-contact row (not yet: no birth) to the same list.
+    assert got == {
+        "gdm_screen": gdm,
+        "aspirin_review": aspirin,
+        "td_vaccination": "due",
+        "ifa_counselling": "due",
+        "epds_screen": "due",
+        "pnc_contact_due": "not_yet",
+    }
 
 
 def test_applicability_follows_her_recorded_history(client, clinic):

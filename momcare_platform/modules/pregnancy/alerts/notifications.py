@@ -13,7 +13,8 @@ notification per recipient and, where P1 allows, one email per recipient:
 - a Medium alert at its first rung is in-app only.
 
 ``email_family()`` sends her emergency contacts one email per High alert,
-only with her ``family_alerts`` consent (D22): who (her first name), which
+only with her ``family_alerts`` consent (D22), and never for a mental-health
+screening alert (Phase 18, design X2): who (her first name), which
 reading in plain words (no values), "please contact her or her care team",
 the doctor's phone and a one-time "I am with her" link.
 
@@ -48,6 +49,9 @@ NOTIFICATION_TYPE = {
 
 TARGET_KIND = "alert"
 
+# Phase 18 (design X2): the screening alert's source.
+MENTAL_HEALTH = "mental_health"
+
 _HIGHER = ("severe_high", "above_normal")
 _LOWER = ("severe_low", "below_normal")
 
@@ -67,6 +71,9 @@ def plain_reasons(alert) -> list[str]:
 
     Never the value, the unit, the guideline rule or the model's internals --
     this is what she reads in her app and what her family reads in an email."""
+    if alert.source == MENTAL_HEALTH:
+        # Neutral on purpose (design X2): no word of what she answered.
+        return ["Her care team will contact her."]
     if alert.source != "vitals":
         return [f"Her care team was alerted about {_SOURCE_TEXT.get(alert.source, 'a health concern')}."]
     assessment = alert.assessment
@@ -95,6 +102,8 @@ def _second_person(line: str) -> str:
 
 
 def plain_reasons_for_her(alert) -> list[str]:
+    if alert.source == MENTAL_HEALTH:
+        return ["Your care team will contact you."]
     return [_second_person(line) for line in plain_reasons(alert)]
 
 
@@ -165,7 +174,11 @@ def staff_body(alert, cause: str, tier: int, recipient) -> str:
         f"Alert level: {alert.level.title()}",
         f"Raised: {_local_time(alert, alert.raised_at)}",
         "What it is about:",
-        *(f"- {line}" for line in plain_reasons(alert)),
+        *(
+            ["- A mental-health screening answer needs a clinician's call today."]
+            if alert.source == MENTAL_HEALTH
+            else [f"- {line}" for line in plain_reasons(alert)]
+        ),
         "",
         "Please sign in to MomCare to see the patient and acknowledge the alert:",
         _portal_link(alert),
@@ -259,6 +272,10 @@ def email_family(alert, *, reason: str) -> list[EmailOutbox]:
     ``family_alerts`` consent (D22). Without consent each contact still gets an
     outbox row (``skipped_no_consent``) so the alert shows why nobody was told."""
     if alert.level != "high":
+        return []
+    if alert.source == MENTAL_HEALTH:
+        # Phase 18 (design X2): an email to her family would disclose a
+        # mental-health concern. Never sent, whatever her consent says.
         return []
     patient = _patient(alert)
     contacts = contacts_for(patient)

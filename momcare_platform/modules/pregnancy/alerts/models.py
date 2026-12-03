@@ -49,11 +49,16 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
     SOURCE_SYMPTOM = "symptom"
     SOURCE_LAB = "lab"
     SOURCE_SOS = "sos"
+    # Phase 18 (design X2, C4): an EPDS item 10 / PHQ-9 item 9 answer above
+    # zero -> High. Never emailed to family (it would disclose a mental-health
+    # concern); her app words it neutrally; family viewers never see it.
+    SOURCE_MENTAL_HEALTH = "mental_health"
     SOURCE_CHOICES = [
         (SOURCE_VITALS, "Vitals"),
         (SOURCE_SYMPTOM, "Symptom report"),
         (SOURCE_LAB, "Lab result"),
         (SOURCE_SOS, "SOS"),
+        (SOURCE_MENTAL_HEALTH, "Mental-health screening"),
     ]
 
     STATUS_OPEN = "open"

@@ -31,6 +31,9 @@ DESIGN_LOCKED = {
     "consents",
     "data_rights",
     "notifications",
+    # Phase 18 (design C3): the birth, postnatal care and discharge are the
+    # episode itself ("Feature key: none ... locked").
+    "postnatal_care",
 }
 
 
