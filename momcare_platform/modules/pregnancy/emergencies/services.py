@@ -458,6 +458,136 @@ def request_for_patient(
     return case
 
 
+# ── An NGO's own emergency, from a community referral (Phase 22, N4) ────────
+
+
+def open_from_referral(
+    referral,
+    *,
+    ngo_id,
+    by,
+    severity: str = SEVERITY_CRITICAL,
+    latitude: Decimal | None = None,
+    longitude: Decimal | None = None,
+    accuracy_m: int | None = None,
+    address: str = "",
+    callback_phone: str = "",
+) -> EmergencyCase:
+    """A coordinator opens an emergency case from one of its own **emergency**
+    community referrals (design N1 / N4): the woman its worker found with an
+    emergency sign needs an ambulance now. Owned by that NGO at once
+    (``accepted``, its access grant created) -- never routed to other NGOs; the
+    first-accept rules for every other case are untouched.
+
+    Her location for the case: the point the coordinator gives (where she is
+    now), else her registered home -- only with her NGO-side ``home_location``
+    consent. The basis recorded is her acknowledgement with the referral
+    (``ngo_recorded``): the case goes to the hospital she agreed to be referred
+    to, which can read it and its contact like any case of its own. When she
+    linked her app to the NGO's record, her app sees the case too (the NGO is
+    never told which account)."""
+    from momcare_platform.modules.pregnancy.community import services as community  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.community.models import (  # noqa: PLC0415
+        PURPOSE_COMMUNITY_OUTREACH,
+        PURPOSE_HOME_LOCATION,
+        URGENCY_EMERGENCY,
+    )
+
+    if referral.urgency != URGENCY_EMERGENCY:
+        raise EmergencyError(
+            "Only an emergency referral can open an emergency case.", "not_emergency_referral", status=409
+        )
+    if not referral.is_open:
+        raise EmergencyError("This referral is no longer open.", "referral_not_open", status=409)
+    member = referral.member
+    if member.is_deidentified or not community.has_consent(member, PURPOSE_COMMUNITY_OUTREACH):
+        raise EmergencyError(
+            "Her consent to the NGO keeping her details is withdrawn.", "consent_withdrawn", status=409
+        )
+    if severity not in (SEVERITY_CRITICAL, "urgent"):
+        raise EmergencyError("Choose urgent or critical.", "invalid_severity", field="severity")
+    if (latitude is None) != (longitude is None):
+        raise EmergencyError("Send latitude and longitude together.", field="latitude")
+    if latitude is None and member.home_latitude is not None and community.has_consent(member, PURPOSE_HOME_LOCATION):
+        latitude, longitude, accuracy_m = member.home_latitude, member.home_longitude, None
+    now = timezone.now()
+    with transaction.atomic():
+        if EmergencyCase.objects.filter(community_referral=referral, status__in=S.OPEN_STATUSES).exists():
+            raise EmergencyError(
+                "An emergency case from this referral is already in progress.", "case_already_open", status=409
+            )
+        try:
+            with transaction.atomic():
+                case = EmergencyCase.objects.create(
+                    source=S.SOURCE_NGO_FIELD,
+                    status=S.STATUS_ACCEPTED,
+                    severity=severity,
+                    country_code=member.country_code or "",
+                    admin1=member.admin1,
+                    admin2=member.admin2,
+                    patient_user_id=member.user_id,
+                    organization_id=referral.to_organization_id,
+                    destination_organization_id=referral.to_organization_id,
+                    destination_name=referral.hospital_name,
+                    requested_by=by,
+                    location_consent_basis=S.CONSENT_NGO_RECORDED,
+                    location_consent_at=referral.consent_acknowledged_at,
+                    location_consent_text_version=referral.consent_text_version,
+                    owner_ngo_id=ngo_id,
+                    requested_at=now,
+                    accepted_at=now,
+                    community_referral=referral,
+                )
+        except IntegrityError:
+            raise EmergencyError(
+                "She already has an emergency case in progress.", "case_already_open", status=409
+            ) from None
+        # The grant first: the contact row's policy admits this NGO only
+        # through it (the insert is checked against the same policy).
+        EmergencyAccessGrant.objects.create(
+            case=case,
+            ngo_id=ngo_id,
+            granted_at=now,
+            expires_at=now + timedelta(hours=settings.MOMCARE_EMERGENCY_GRANT_MAX_HOURS),
+        )
+        EmergencyContact.objects.create(
+            case=case,
+            latitude=latitude,
+            longitude=longitude,
+            accuracy_m=accuracy_m,
+            location_updated_at=now if latitude is not None else None,
+            address=(address or "").strip()[:255],
+            callback_phone=(callback_phone or member.phone or "")[:20],
+        )
+        name = ngo_name(ngo_id)
+        _event(
+            case,
+            EmergencyEvent.TYPE_REQUESTED,
+            side=S.SIDE_NGO,
+            actor=by,
+            ngo_id=ngo_id,
+            to_status=S.STATUS_REQUESTED,
+            note=f"Opened by {name} from an emergency community referral.",
+        )
+        _event(
+            case,
+            EmergencyEvent.TYPE_ACCEPTED,
+            side=S.SIDE_NGO,
+            actor=by,
+            ngo_id=ngo_id,
+            from_status=S.STATUS_REQUESTED,
+            to_status=S.STATUS_ACCEPTED,
+        )
+    _tell(
+        hospital_people(case),
+        f"{name} opened an emergency transport case for a woman it referred to you, and will bring her in.",
+        case,
+        Notification.TYPE_EMERGENCY_REQUESTED,
+    )
+    _tell_her(case, f"{name} is arranging an ambulance for you.")
+    return case
+
+
 # ── Routing (D15) ───────────────────────────────────────────────────────────
 
 

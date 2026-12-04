@@ -15,7 +15,8 @@
 from __future__ import annotations
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Q
+from django.db import IntegrityError, transaction
+from django.db.models import Prefetch, Q
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -23,7 +24,13 @@ from rest_framework.views import APIView
 
 from momcare_platform.core.common.countries import is_country_code
 from momcare_platform.core.common.pagination import DefaultPagination
-from momcare_platform.core.common.permissions import IsHospitalStaff, IsNgoMember, IsPatient, user_role_code
+from momcare_platform.core.common.permissions import (
+    NGO_TENANT_ROLE_CODES,
+    IsHospitalStaff,
+    IsNgoMember,
+    IsPatient,
+    user_role_code,
+)
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.scoping import (
     LOCATION_SCOPED_ROLE_CODES,
@@ -35,6 +42,7 @@ from momcare_platform.core.common.scoping import (
 )
 from momcare_platform.core.ngo.api.serializers import resolve_area
 from momcare_platform.core.patients.models import Patient
+from momcare_platform.core.users.models import User
 from momcare_platform.modules.pregnancy.emergencies import notes as coordination
 from momcare_platform.modules.pregnancy.emergencies import services
 from momcare_platform.modules.pregnancy.emergencies.api.serializers import (
@@ -211,6 +219,13 @@ class NgoEmergencyActionView(NgoEmergencyBase):
 
 # ── Ambulances and crews ────────────────────────────────────────────────────
 
+# Phase 22: a crew member may be linked to an account; one query for the lot.
+CREW_PREFETCH = Prefetch("crew", queryset=CrewMember.objects.select_related("user"))
+CREW_ACCOUNT_TAKEN = {
+    "user": ["This account is already linked to another active crew member."],
+    "code": "account_already_crew",
+}
+
 
 class NgoFleetBase(NgoScopedQuerysetMixin, APIView):
     permission_classes = [IsAuthenticated, IsNgoMember]
@@ -219,10 +234,19 @@ class NgoFleetBase(NgoScopedQuerysetMixin, APIView):
         return self.scope_to_ngo(Ambulance.objects.all()).select_related("base_admin1", "base_admin2")
 
     def crew(self):
-        return self.scope_to_ngo(CrewMember.objects.all())
+        return self.scope_to_ngo(CrewMember.objects.all()).select_related("user")
+
+    def crew_account(self, user_id):
+        """An active account of this NGO (any of its people: the crew's app
+        is the field app) -- anyone else is simply not found."""
+        return (
+            self.scope_to_ngo(User.objects.filter(is_active=True, role__code__in=NGO_TENANT_ROLE_CODES))
+            .filter(pk=user_id)
+            .first()
+        )
 
     def body(self, ambulance: Ambulance) -> dict:
-        ambulance = self.ambulances().prefetch_related("crew").get(pk=ambulance.pk)
+        ambulance = self.ambulances().prefetch_related(CREW_PREFETCH).get(pk=ambulance.pk)
         return ambulance_payload(ambulance, busy_ids=services.busy_ambulance_ids(self.request.user.ngo_id))
 
     def apply(self, ambulance: Ambulance, data: dict, *, partial: bool) -> Response | None:
@@ -263,7 +287,7 @@ class AmbulanceListView(NgoFleetBase):
 
     def get(self, request):
         busy = services.busy_ambulance_ids(request.user.ngo_id)
-        queryset = self.ambulances().prefetch_related("crew").order_by("registration_number")
+        queryset = self.ambulances().prefetch_related(CREW_PREFETCH).order_by("registration_number")
         active = request.query_params.get("is_active", "true")
         if active in ("true", "false"):
             queryset = queryset.filter(is_active=active == "true")
@@ -345,23 +369,34 @@ class CrewListView(NgoFleetBase):
         body = CrewSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         data = body.validated_data
-        ambulance = None
+        ambulance = account = None
         if data.get("ambulance"):
             ambulance = _get(self.ambulances().filter(is_active=True), data["ambulance"])
             if ambulance is None:
                 return Response({"ambulance": ["Choose an ambulance of your fleet."]}, status=400)
-        member = CrewMember.objects.create(
-            ngo_id=request.user.ngo_id,
-            ambulance=ambulance,
-            name=data["name"].strip(),
-            role=data["role"],
-            phone=data["phone"].strip(),
-        )
+        if data.get("user"):
+            account = self.crew_account(data["user"])
+            if account is None:
+                return Response({"user": ["Choose an active account of your NGO."]}, status=400)
+        try:
+            with transaction.atomic():
+                member = CrewMember.objects.create(
+                    ngo_id=request.user.ngo_id,
+                    ambulance=ambulance,
+                    name=data["name"].strip(),
+                    role=data["role"],
+                    phone=data["phone"].strip(),
+                    user=account,
+                )
+        except IntegrityError:
+            return Response(CREW_ACCOUNT_TAKEN, status=status.HTTP_409_CONFLICT)
         return Response(crew_payload(member), status=status.HTTP_201_CREATED)
 
 
 class CrewDetailView(NgoFleetBase):
-    """``GET``; ``PATCH {name?, role?, phone?, ambulance?}``."""
+    """``GET``; ``PATCH {name?, role?, phone?, ambulance?, user?}`` (``user``:
+    the account whose app posts this crew member's ambulance positions, or
+    null to unlink)."""
 
     def get(self, request, crew_id):
         member = _get(self.crew(), crew_id)
@@ -384,10 +419,22 @@ class CrewDetailView(NgoFleetBase):
                 if ambulance is None:
                     return Response({"ambulance": ["Choose an ambulance of your fleet."]}, status=400)
                 member.ambulance = ambulance
+        if "user" in data:
+            if data["user"] is None:
+                member.user = None
+            else:
+                account = self.crew_account(data["user"])
+                if account is None:
+                    return Response({"user": ["Choose an active account of your NGO."]}, status=400)
+                member.user = account
         for field in ("name", "role", "phone"):
             if field in data:
                 setattr(member, field, data[field].strip())
-        member.save()
+        try:
+            with transaction.atomic():
+                member.save()
+        except IntegrityError:
+            return Response(CREW_ACCOUNT_TAKEN, status=status.HTTP_409_CONFLICT)
         return Response(crew_payload(member))
 
 

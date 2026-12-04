@@ -88,6 +88,8 @@ class LocationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, serialize
             "location_manager_name",
             "date_format",
             "effective_date_format",
+            "latitude",
+            "longitude",
             "is_active",
             "deactivated_at",
             "deactivation_reason",
@@ -97,6 +99,10 @@ class LocationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, serialize
         ]
         read_only_fields = [
             "id",
+            # Phase 22: set only through PUT /api/locations/{id}/coordinates/
+            # (hospital admin), never by the location form.
+            "latitude",
+            "longitude",
             "location_manager_name",
             "effective_date_format",
             "is_active",
@@ -142,4 +148,19 @@ class MoveLocationPatientsSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"patient_ids": "patient_ids is required and cannot be empty when move_all is false."},
             )
+        return attrs
+
+
+class LocationCoordinatesSerializer(serializers.Serializer):
+    """Phase 22: where a site is (WGS 84), so an ambulance bringing a woman
+    there gets an ETA. Both, or both null to clear."""
+
+    latitude = serializers.DecimalField(max_digits=9, decimal_places=6, min_value=-90, max_value=90, allow_null=True)
+    longitude = serializers.DecimalField(
+        max_digits=9, decimal_places=6, min_value=-180, max_value=180, allow_null=True
+    )
+
+    def validate(self, attrs):
+        if (attrs["latitude"] is None) != (attrs["longitude"] is None):
+            raise serializers.ValidationError({"longitude": "Send latitude and longitude together (or both null)."})
         return attrs

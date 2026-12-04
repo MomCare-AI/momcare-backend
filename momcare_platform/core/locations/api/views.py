@@ -26,7 +26,11 @@ from rest_framework.views import APIView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalAdmin, IsHospitalStaff
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
-from momcare_platform.core.locations.api.serializers import LocationSerializer, MoveLocationPatientsSerializer
+from momcare_platform.core.locations.api.serializers import (
+    LocationCoordinatesSerializer,
+    LocationSerializer,
+    MoveLocationPatientsSerializer,
+)
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.locations.services import (
     LocationError,
@@ -324,3 +328,30 @@ class LocationPatientsView(LocationScopedView):
         page = paginator.paginate_queryset(patients, request, view=self)
         attach_risk_this_month(page)
         return paginator.get_paginated_response(PatientListSerializer(page, many=True).data)
+
+
+class LocationCoordinatesView(LocationScopedView):
+    """``PUT /api/locations/{id}/coordinates/ {latitude, longitude}`` (Phase
+    22, design N4) -- where this site is, so an ambulance bringing a woman here
+    gets an ETA (without them it answers ``destination_not_located``). Both
+    null clears them. Hospital admin only: the point steers emergency routing
+    for every NGO bringing women here."""
+
+    def put(self, request, location_id):
+        _, error = self.hospital_or_error(request)
+        if error:
+            return error
+        if not IsHospitalAdmin().has_permission(request, self):
+            return Response(
+                {"detail": "Only a hospital administrator can set a location's coordinates."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        location, missing = self.get_location_or_404(location_id)
+        if missing:
+            return missing
+        body = LocationCoordinatesSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        location.latitude = body.validated_data["latitude"]
+        location.longitude = body.validated_data["longitude"]
+        location.save(update_fields=["latitude", "longitude", "updated_at"])
+        return Response(LocationSerializer(location, context={"request": request}).data)

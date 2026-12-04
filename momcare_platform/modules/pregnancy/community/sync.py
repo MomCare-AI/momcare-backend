@@ -11,7 +11,12 @@ runs each in its own savepoint through ``core/common/sync.py``. Item types:
   ``referral`` to send;
 - ``screening``: a screening on its own;
 - ``referral``: a referral on its own;
-- ``survey_response``: an answer to one of the NGO's surveys.
+- ``survey_response``: an answer to one of the NGO's surveys;
+- ``camp_screening`` (Phase 22): one woman's measurements at one of the NGO's
+  camps -- a woman of the register (``member`` / ``member_client_id``) or an
+  anonymous walk-in (``walk_in: true``);
+- ``distribution`` (Phase 22): supplies handed out (to a woman, at a home
+  visit or at a camp), recorded in the NGO's stock ledger.
 
 A visit, screening, referral or answer may name a woman registered earlier --
 in this batch or an earlier one -- by the ``member_client_id`` the app gave
@@ -19,8 +24,6 @@ her. Every item carries its own ``client_id``; a replay answers ``duplicate``
 with the stored row's id (and, for a visit, the same advice). A refused item
 is ``rejected`` with its field errors and nothing of it is kept: the app keeps
 it to correct and resend.
-
-The phase-22 item ``distribution`` (supplies) is not accepted yet.
 """
 
 from __future__ import annotations
@@ -53,7 +56,16 @@ from momcare_platform.modules.pregnancy.community.models import (
 )
 from momcare_platform.modules.pregnancy.symptoms import catalogue
 
-ITEM_TYPES = ("member", "consent", "visit", "screening", "referral", "survey_response")
+ITEM_TYPES = (
+    "member",
+    "consent",
+    "visit",
+    "screening",
+    "referral",
+    "survey_response",
+    "camp_screening",
+    "distribution",
+)
 OUTCOMES = tuple(code for code, _ in HomeVisit.OUTCOME_CHOICES)
 
 
@@ -397,6 +409,116 @@ class FieldSync:
         except surveys.SurveyError as exc:
             raise ValidationError({exc.field or "detail": [str(exc)], "code": exc.code}) from None
         return sync.ItemResult(str(client_id), sync.CREATED if created else sync.DUPLICATE, id=str(response.pk))
+
+    # ── Phase 22: camps and supplies ────────────────────────────────────────
+
+    def _camp_of(self, item: dict):
+        from momcare_platform.modules.pregnancy.outreach.models import HealthCamp  # noqa: PLC0415
+
+        pk = sync.parse_client_id(item.get("camp"))
+        camp = HealthCamp.objects.filter(pk=pk, ngo=self.ngo).first() if pk else None
+        if camp is None:
+            raise ValidationError({"camp": ["Not one of your NGO's camps."]})
+        return camp
+
+    def _camp_screening(self, item: dict, client_id) -> sync.ItemResult:
+        from momcare_platform.modules.pregnancy.community import camps  # noqa: PLC0415
+
+        stored = ScreeningResult.objects.filter(ngo=self.ngo, worker=self.user, client_id=client_id).first()
+        if stored is not None:
+            return sync.ItemResult(str(client_id), sync.DUPLICATE, id=str(stored.pk), data=camps.result_data(stored))
+        camp = self._camp_of(item)
+        named = bool(item.get("member") or item.get("member_client_id"))
+        if named == (item.get("walk_in") is True):
+            raise ValidationError(
+                {"member": ["Name the woman (member or member_client_id), or send walk_in: true -- not both."]}
+            )
+        member = self.member_of(item) if named else None
+        values = _valid(ScreeningValuesSerializer(data=item))
+        measured_at = values.pop("measured_at", None)
+        if measured_at is None:
+            raise ValidationError({"measured_at": ["When she was measured (ISO 8601 with its zone)."]})
+        corrects = None
+        if item.get("corrects"):
+            pk = sync.parse_client_id(item["corrects"])
+            corrects = ScreeningResult.objects.filter(pk=pk, ngo=self.ngo, camp=camp).first() if pk else None
+            if corrects is None:
+                raise ValidationError({"corrects": ["The screening it corrects was not found at this camp."]})
+        screening, created = camps.screen(
+            camp,
+            worker=self.user,
+            client_id=client_id,
+            measured_at=measured_at,
+            values=values,
+            member=member,
+            corrects=corrects,
+        )
+        return sync.ItemResult(
+            str(client_id),
+            sync.CREATED if created else sync.DUPLICATE,
+            id=str(screening.pk),
+            data=camps.result_data(screening),
+        )
+
+    def _distribution(self, item: dict, client_id) -> sync.ItemResult:
+        from momcare_platform.modules.pregnancy.supplies import services as supplies  # noqa: PLC0415
+        from momcare_platform.modules.pregnancy.supplies.api.serializers import (  # noqa: PLC0415
+            DistributionItemSerializer,
+        )
+        from momcare_platform.modules.pregnancy.supplies.models import StockMovement, SupplyItem  # noqa: PLC0415
+
+        stored = StockMovement.objects.filter(ngo=self.ngo, recorded_by=self.user, client_id=client_id).first()
+        if stored is not None:
+            return sync.ItemResult(str(client_id), sync.DUPLICATE, id=str(stored.pk), data=_handed(stored))
+        body = _valid(DistributionItemSerializer(data=item))
+        supply = SupplyItem.objects.filter(pk=body["supply_item"], ngo=self.ngo, is_active=True).first()
+        if supply is None:
+            raise ValidationError({"supply_item": ["Not one of your NGO's supply items."]})
+        member = self.member_of(item) if (item.get("member") or item.get("member_client_id")) else None
+        visit = None
+        if item.get("visit") or item.get("visit_client_id"):
+            lookup = (
+                {"pk": sync.parse_client_id(item["visit"])}
+                if item.get("visit")
+                else {"client_id": sync.parse_client_id(item["visit_client_id"]), "worker": self.user}
+            )
+            visit = HomeVisit.objects.filter(ngo=self.ngo, **lookup).select_related("member").first()
+            if visit is None:
+                raise ValidationError({"visit": ["Home visit not found."]})
+            member = member or visit.member
+        camp = self._camp_of(item) if item.get("camp") else None
+        if member is None and camp is None:
+            raise ValidationError({"member": ["Name the woman, the home visit or the camp it was handed out at."]})
+        try:
+            movement, created = supplies.record_movement(
+                supply,
+                kind=StockMovement.KIND_DISTRIBUTE,
+                quantity=body["quantity"],
+                by=self.user,
+                via=StockMovement.VIA_FIELD_APP,
+                occurred_at=body["occurred_at"],
+                batch_number=body["batch_number"],
+                camp=camp,
+                member=member,
+                home_visit=visit,
+                note=body["note"],
+                client_id=client_id,
+                # Handed out offline already: kept, never lost (a negative
+                # balance shows for a coordinator to reconcile).
+                allow_negative=True,
+            )
+        except supplies.SupplyError as exc:
+            raise ValidationError({exc.field or "detail": [str(exc)], "code": exc.code}) from None
+        return sync.ItemResult(
+            str(client_id), sync.CREATED if created else sync.DUPLICATE, id=str(movement.pk), data=_handed(movement)
+        )
+
+
+def _handed(movement) -> dict:
+    from momcare_platform.modules.pregnancy.supplies import services as supplies  # noqa: PLC0415
+
+    item = movement.item
+    return {"item": item.name, "quantity": movement.quantity, "unit": item.unit, "on_hand": supplies.on_hand(item)}
 
 
 def send_from_input(ngo, member: CommunityMember, data: dict, *, by, client_id=None):

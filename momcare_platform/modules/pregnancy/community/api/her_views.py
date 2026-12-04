@@ -101,7 +101,40 @@ def her_payload(member: CommunityMember) -> dict:
             }
             for r in CommunityReferral.objects.filter(member=member).order_by("-sent_at")
         ],
+        # Phase 22: what the NGO measured at its camps and what it handed her.
+        "camp_screenings": [
+            {
+                "measured_at": s.measured_at,
+                "camp": s.camp.title if s.camp is not None else None,
+                "values": services.screening_payload(s)["values"],
+                "level": s.level or None,
+                "measured_by": member.ngo.name,
+            }
+            for s in ScreeningResult.objects.filter(member=member, context=ScreeningResult.CONTEXT_CAMP)
+            .select_related("camp")
+            .order_by("-measured_at")
+        ],
+        "supplies_received": [
+            {
+                "item": m.item.name,
+                "quantity": m.quantity,
+                "unit": m.item.unit,
+                "received_at": m.occurred_at,
+                "note": "A programme record of what the NGO handed you, not a prescription.",
+            }
+            for m in _supplies_for(member)
+        ],
     }
+
+
+def _supplies_for(member: CommunityMember):
+    from momcare_platform.modules.pregnancy.supplies.models import StockMovement  # noqa: PLC0415
+
+    return (
+        StockMovement.objects.filter(member=member, kind=StockMovement.KIND_DISTRIBUTE)
+        .select_related("item")
+        .order_by("-occurred_at")
+    )
 
 
 def her_community_export(user) -> list[dict]:

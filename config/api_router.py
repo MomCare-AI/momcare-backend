@@ -21,6 +21,7 @@ from momcare_platform.core.content.api.views import (
 from momcare_platform.core.geo.api.views import AdminAreaListView, CountryListView, ValidationRulesView
 from momcare_platform.core.locations.api.views import (
     LocationAssignmentStatusView,
+    LocationCoordinatesView,
     LocationDeactivateView,
     LocationDetailView,
     LocationListCreateView,
@@ -314,6 +315,10 @@ from momcare_platform.modules.pregnancy.clinical_tasks.api.views import (
     TaskDetailView,
     TaskListCreateView,
 )
+from momcare_platform.modules.pregnancy.community.api.camp_views import (
+    CampScreeningListView,
+    CampScreeningSummaryView,
+)
 from momcare_platform.modules.pregnancy.community.api.field_views import (
     FieldBootstrapView,
     FieldChangesView,
@@ -364,6 +369,23 @@ from momcare_platform.modules.pregnancy.delivery.api.views import (
     DischargeView,
     MyBirthRecordView,
     PncScheduleView,
+)
+from momcare_platform.modules.pregnancy.emergencies.api.rota_views import (
+    CrewShiftCancelView,
+    CrewShiftDetailView,
+    CrewShiftListView,
+    RotaView,
+    TrainingExpiringView,
+    TrainingRecordActionView,
+    TrainingRecordDetailView,
+    TrainingRecordListView,
+)
+from momcare_platform.modules.pregnancy.emergencies.api.tracking_views import (
+    AmbulancePositionsView,
+    FieldAmbulancePositionsView,
+    FieldAmbulanceView,
+    NgoEmergencyTrackView,
+    NgoReferralEmergencyView,
 )
 from momcare_platform.modules.pregnancy.emergencies.api.views import (
     AmbulanceDeactivateView,
@@ -458,6 +480,8 @@ from momcare_platform.modules.pregnancy.outreach.api.views import (
     CampActionView,
     CampDetailView,
     CampListView,
+    ImpactReportExportView,
+    ImpactReportView,
     NearbyCampListView,
     ProgrammeCloseView,
     ProgrammeDetailView,
@@ -495,6 +519,13 @@ from momcare_platform.modules.pregnancy.reports.api.views import (
     ExportDetailView,
     ExportListCreateView,
     PopulationInsightView,
+)
+from momcare_platform.modules.pregnancy.supplies.api.views import (
+    LowStockView,
+    SupplyDetailView,
+    SupplyListView,
+    SupplyMovementListView,
+    SupplyRetireView,
 )
 from momcare_platform.modules.pregnancy.symptoms.api.views import (
     DangerSignCatalogueView,
@@ -2328,6 +2359,80 @@ phase_21_urlpatterns = [
     ),
 ]
 
+# Phase 22: NGO operations -- camp screening, supplies, live ambulance
+# positions and the ETA (the crew's app under /ngo/field/, so a field worker
+# still reaches nothing else of the NGO's), an NGO-raised emergency, the crew
+# rota and training records, the donor/impact report; and a hospital site's
+# coordinates (the ETA's destination).
+phase_22_urlpatterns = [
+    re_path(
+        rf"^locations/(?P<location_id>{_ID})/coordinates/?$",
+        LocationCoordinatesView.as_view(),
+        name="location-coordinates",
+    ),
+    re_path(
+        rf"^ngo/camps/(?P<camp_id>{_ID})/screenings/?$", CampScreeningListView.as_view(), name="ngo-camp-screenings"
+    ),
+    re_path(
+        rf"^ngo/camps/(?P<camp_id>{_ID})/screenings/summary/?$",
+        CampScreeningSummaryView.as_view(),
+        name="ngo-camp-screening-summary",
+    ),
+    re_path(r"^ngo/supplies/?$", SupplyListView.as_view(), name="ngo-supplies"),
+    re_path(r"^ngo/supplies/low-stock/?$", LowStockView.as_view(), name="ngo-supplies-low-stock"),
+    re_path(rf"^ngo/supplies/(?P<item_id>{_ID})/?$", SupplyDetailView.as_view(), name="ngo-supply"),
+    re_path(
+        rf"^ngo/supplies/(?P<item_id>{_ID})/movements/?$",
+        SupplyMovementListView.as_view(),
+        name="ngo-supply-movements",
+    ),
+    re_path(rf"^ngo/supplies/(?P<item_id>{_ID})/retire/?$", SupplyRetireView.as_view(), name="ngo-supply-retire"),
+    re_path(
+        rf"^ngo/ambulances/(?P<ambulance_id>{_ID})/positions/?$",
+        AmbulancePositionsView.as_view(),
+        name="ngo-ambulance-positions",
+    ),
+    re_path(
+        rf"^ngo/emergencies/(?P<case_id>{_ID})/track/?$", NgoEmergencyTrackView.as_view(), name="ngo-emergency-track"
+    ),
+    re_path(
+        rf"^ngo/referrals/(?P<referral_id>{_ID})/emergency/?$",
+        NgoReferralEmergencyView.as_view(),
+        name="ngo-referral-emergency",
+    ),
+    re_path(r"^ngo/field/ambulance/?$", FieldAmbulanceView.as_view(), name="ngo-field-ambulance"),
+    re_path(
+        r"^ngo/field/ambulance/positions/?$",
+        FieldAmbulancePositionsView.as_view(),
+        name="ngo-field-ambulance-positions",
+    ),
+    re_path(r"^ngo/crew-shifts/?$", CrewShiftListView.as_view(), name="ngo-crew-shifts"),
+    re_path(rf"^ngo/crew-shifts/(?P<shift_id>{_ID})/?$", CrewShiftDetailView.as_view(), name="ngo-crew-shift"),
+    re_path(
+        rf"^ngo/crew-shifts/(?P<shift_id>{_ID})/cancel/?$", CrewShiftCancelView.as_view(), name="ngo-crew-shift-cancel"
+    ),
+    re_path(r"^ngo/rota/?$", RotaView.as_view(), name="ngo-rota"),
+    re_path(r"^ngo/training-records/?$", TrainingRecordListView.as_view(), name="ngo-training-records"),
+    re_path(
+        r"^ngo/training-records/expiring/?$", TrainingExpiringView.as_view(), name="ngo-training-records-expiring"
+    ),
+    re_path(
+        rf"^ngo/training-records/(?P<record_id>{_ID})/?$",
+        TrainingRecordDetailView.as_view(),
+        name="ngo-training-record",
+    ),
+    *[
+        re_path(
+            rf"^ngo/training-records/(?P<record_id>{_ID})/{slug}/?$",
+            TrainingRecordActionView.as_view(record_action=slug),
+            name=f"ngo-training-record-{slug}",
+        )
+        for slug in ("verify", "withdraw")
+    ],
+    re_path(r"^ngo/reports/impact/?$", ImpactReportView.as_view(), name="ngo-impact-report"),
+    re_path(r"^ngo/reports/impact/export/?$", ImpactReportExportView.as_view(), name="ngo-impact-report-export"),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
@@ -2337,6 +2442,7 @@ urlpatterns = (
     + phase_19_urlpatterns
     + phase_20_urlpatterns
     + phase_21_urlpatterns
+    + phase_22_urlpatterns
     + core_urlpatterns
     + document_urlpatterns
     + clinical_workflow_urlpatterns

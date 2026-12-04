@@ -35,6 +35,7 @@ from momcare_platform.core.patients.models import Patient
 from momcare_platform.core.users.models import User
 from momcare_platform.modules.pregnancy.bands import services
 from momcare_platform.modules.pregnancy.bands.api.serializers import (
+    TASK_RELATED,
     AddBandsSerializer,
     AllocateSerializer,
     EligibilitySerializer,
@@ -326,7 +327,7 @@ class NgoApplicationActionView(NgoApplicationBase):
 
 class NgoTaskBase(NgoView):
     def tasks(self):
-        return self.scope_to_ngo(NgoTask.objects.all()).select_related("device", "assigned_to", "community_member")
+        return self.scope_to_ngo(NgoTask.objects.all()).select_related(*TASK_RELATED)
 
     def get_task(self, task_id):
         return _get(self.tasks(), task_id)

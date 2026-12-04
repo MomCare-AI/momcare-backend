@@ -21,9 +21,10 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from momcare_platform.core.common.validators import ValidatedFieldsMixin
-from momcare_platform.modules.pregnancy.emergencies import services
+from momcare_platform.modules.pregnancy.emergencies import services, tracking
 from momcare_platform.modules.pregnancy.emergencies.models import (
     SEVERITY_CHOICES,
+    SEVERITY_CRITICAL,
     Ambulance,
     CoordinationNote,
     CrewMember,
@@ -131,6 +132,9 @@ def _base(case: EmergencyCase) -> dict[str, Any]:
         ),
         "eta_at": case.eta_at,
         "eta_minutes": _eta_minutes(case),
+        # Phase 22: "" = set by a person; else the routing provider that
+        # computed it from the ambulance's latest position.
+        "eta_provider": case.eta_provider or None,
         "transport_escalated_at": case.transport_escalated_at,
         "timings": timings_payload(case),
         "response_times": response_times_payload(case),
@@ -160,6 +164,14 @@ def ngo_case_payload(case: EmergencyCase, ngo_id, *, events: bool = False) -> di
             },
             "location": location_payload(contact),
             "callback_phone": (contact.callback_phone or None) if contact is not None else None,
+            # Phase 22: the live ETA (owner only; the fixes are read through the
+            # same grant as her location) and the referral it was opened from.
+            "eta": (
+                tracking.eta_for(case, position=tracking.latest_position(case), pickup=contact)
+                if grant is not None and case.status in case.VEHICLE_STATUSES
+                else None
+            ),
+            "community_referral_id": str(case.community_referral_id) if case.community_referral_id else None,
         }
     )
     if not is_owner:
@@ -201,8 +213,26 @@ def hospital_case_payload(case: EmergencyCase, *, events: bool = False) -> dict:
                 "at": case.location_consent_at,
             },
             "offered_to_ngos": _offer_count(case),
+            "community_referral_id": str(case.community_referral_id) if case.community_referral_id else None,
         }
     )
+    # Phase 22: the ETA and the latest fix while the vehicle is committed (the
+    # position table's policy admits the case's hospital only then); never the
+    # history of fixes.
+    position = tracking.latest_position(case) if case.status in case.VEHICLE_STATUSES else None
+    eta = tracking.eta_for(case, position=position, pickup=contact)
+    if eta is not None:
+        eta["ambulance_position"] = (
+            {
+                "latitude": float(position.latitude),
+                "longitude": float(position.longitude),
+                "accuracy_m": position.accuracy_m,
+                "recorded_at": position.recorded_at,
+            }
+            if position is not None
+            else None
+        )
+    body["eta"] = eta
     if events:
         body["events"] = [event_payload(e) for e in case.events.all().order_by("created_at", "id")]
     return body
@@ -243,6 +273,14 @@ def my_case_payload(case: EmergencyCase) -> dict:
         "ambulance": ambulance_brief(_ambulance(case)),
         "eta_at": case.eta_at,
         "eta_minutes": _eta_minutes(case),
+        "eta_provider": case.eta_provider or None,
+        # Phase 22: time, distance, provider and the last fix's age -- never
+        # where the ambulance is, never its track.
+        "eta": tracking.eta_for(
+            case,
+            position=tracking.latest_position(case) if case.status in case.VEHICLE_STATUSES else None,
+            pickup=contact,
+        ),
         "destination_hospital": case.destination_name or None,
         "hospital_asked_to_arrange_transport": case.transport_escalated_at is not None,
         "location_shared": location_payload(contact),
@@ -287,6 +325,13 @@ def crew_payload(member: CrewMember) -> dict:
         "role_label": member.get_role_display(),
         "phone": member.phone,
         "ambulance_id": str(member.ambulance_id) if member.ambulance_id else None,
+        # Phase 22: the field-worker account whose app posts this crew
+        # member's ambulance positions (None: the crew does not sign in).
+        "user": (
+            {"id": str(member.user.pk), "name": member.user.full_name or member.user.email}
+            if member.user is not None
+            else None
+        ),
         "is_active": member.is_active,
     }
 
@@ -312,6 +357,8 @@ class CrewSerializer(ValidatedFieldsMixin, serializers.Serializer):
     role = serializers.ChoiceField(choices=CrewMember.ROLE_CHOICES, default=CrewMember.ROLE_DRIVER)
     phone = serializers.CharField(max_length=20)
     ambulance = serializers.UUIDField(required=False, allow_null=True)
+    # Phase 22: an active account of the same NGO (a field worker).
+    user = serializers.UUIDField(required=False, allow_null=True)
 
 
 # ── Inputs ──────────────────────────────────────────────────────────────────
@@ -413,3 +460,99 @@ class NoteCreateSerializer(serializers.Serializer):
         if len(given) != 1:
             raise serializers.ValidationError({"case": "Name exactly one emergency case or one band loan."})
         return attrs
+
+
+# ── Phase 22: positions, the NGO-raised case, rota, training ────────────────
+
+
+def _client_time(value):
+    from momcare_platform.core.common import sync  # noqa: PLC0415
+
+    problem = sync.check_client_time(value)
+    if problem:
+        raise serializers.ValidationError(problem)
+    return value
+
+
+class CoordinateField(serializers.FloatField):
+    """A GPS coordinate as phones send it (often 7+ decimals), rounded to the
+    6 the column keeps (about 11 cm)."""
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        return Decimal(str(round(value, 6)))
+
+
+class PositionSerializer(serializers.Serializer):
+    """One fix in a positions batch (``{items: [...]}``, X7: each with the
+    app's ``client_id``)."""
+
+    client_id = serializers.UUIDField()
+    latitude = CoordinateField(min_value=-90, max_value=90)
+    longitude = CoordinateField(min_value=-180, max_value=180)
+    accuracy_m = serializers.IntegerField(min_value=0, max_value=100_000, required=False, allow_null=True)
+    speed_kmh = serializers.DecimalField(
+        max_digits=5, decimal_places=1, min_value=Decimal(0), max_value=Decimal(400), required=False, allow_null=True
+    )
+    heading_deg = serializers.IntegerField(min_value=0, max_value=359, required=False, allow_null=True)
+    recorded_at = serializers.DateTimeField(validators=[_client_time])
+
+    def to_internal_value(self, data):
+        # A phone's speed comes with many decimals; keep one.
+        if isinstance(data, dict) and isinstance(data.get("speed_kmh"), float):
+            data = {**data, "speed_kmh": round(data["speed_kmh"], 1)}
+        return super().to_internal_value(data)
+
+
+class ReferralEmergencySerializer(ValidatedFieldsMixin, LocationInputMixin):
+    field_rules = {"callback_phone": "phone"}
+
+    severity = serializers.ChoiceField(choices=SEVERITY_CHOICES, default=SEVERITY_CRITICAL)
+    callback_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+
+
+class ShiftSerializer(serializers.Serializer):
+    crew_member = serializers.UUIDField()
+    ambulance = serializers.UUIDField(required=False, allow_null=True)
+    role = serializers.ChoiceField(choices=CrewMember.ROLE_CHOICES, required=False)
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+
+
+class ShiftUpdateSerializer(serializers.Serializer):
+    ambulance = serializers.UUIDField(required=False, allow_null=True)
+    role = serializers.ChoiceField(choices=CrewMember.ROLE_CHOICES, required=False)
+    starts_at = serializers.DateTimeField(required=False)
+    ends_at = serializers.DateTimeField(required=False)
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True)
+
+
+class TrainingRecordSerializer(serializers.Serializer):
+    crew_member = serializers.UUIDField(required=False, allow_null=True)
+    user = serializers.UUIDField(required=False, allow_null=True)
+    course = serializers.CharField(max_length=150)
+    provider = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    certificate_number = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
+    completed_on = serializers.DateField()
+    expires_on = serializers.DateField(required=False, allow_null=True)
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+
+    def validate_course(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Name the course.")
+        return value
+
+    def validate(self, attrs):
+        if bool(attrs.get("crew_member")) == bool(attrs.get("user")):
+            raise serializers.ValidationError({"crew_member": "Name exactly one holder: crew_member or user."})
+        return attrs
+
+
+class TrainingRecordUpdateSerializer(serializers.Serializer):
+    course = serializers.CharField(max_length=150, required=False)
+    provider = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    certificate_number = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    completed_on = serializers.DateField(required=False)
+    expires_on = serializers.DateField(required=False, allow_null=True)
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True)

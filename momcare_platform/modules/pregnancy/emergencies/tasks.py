@@ -15,3 +15,15 @@ def escalate_unaccepted_task() -> int:
     # for alert escalation.
     with bypass_rls():
         return escalate_unaccepted()
+
+
+@shared_task(name="emergencies.prune_ambulance_positions")
+def prune_ambulance_positions_task() -> int:
+    """Phase 22: a finished case's GPS fixes past their retention, first and
+    last kept (``CELERY_BEAT_SCHEDULE["prune-ambulance-positions"]``, daily;
+    the ``prune_ambulance_positions`` command is the cron twin). Every NGO's
+    cases in one pass: only the bypass may delete a fix."""
+    from momcare_platform.modules.pregnancy.emergencies.tracking import prune  # noqa: PLC0415
+
+    with bypass_rls():
+        return prune()

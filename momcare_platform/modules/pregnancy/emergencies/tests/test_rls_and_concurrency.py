@@ -290,6 +290,10 @@ def test_policies_are_fail_closed_on_the_tenant_variables():
         # Phase 21: feedback surveys.
         "outreach_survey",
         "outreach_surveyresponse",
+        # Phase 22: live ambulance positions, the crew rota, training records.
+        "emergencies_ambulanceposition",
+        "emergencies_crewshift",
+        "emergencies_trainingrecord",
     }
     for table, qual in rows.items():
         if table == "emergencies_emergencyevent":

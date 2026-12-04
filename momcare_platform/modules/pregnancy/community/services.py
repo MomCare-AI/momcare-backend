@@ -716,22 +716,47 @@ def evaluate_screening(values: dict) -> tuple[str, list[dict]]:
     return result["level"] or "", reasons
 
 
-def create_screening(
-    *, ngo_id, member: CommunityMember, worker, client_id, measured_at, values: dict, visit=None, corrects=None
-) -> tuple[ScreeningResult, bool]:
-    stored = ScreeningResult.objects.filter(ngo_id=ngo_id, worker=worker, client_id=client_id).first()
-    if stored is not None:
-        return stored, False
+def check_values(values: dict) -> None:
     if not any(values.get(name) is not None for name in SCREENING_FIELDS):
         raise CommunityError("A screening needs at least one measurement.", "empty_screening", field="screening")
     if (values.get("systolic_bp") is None) != (values.get("diastolic_bp") is None):
         raise CommunityError("Blood pressure needs both numbers.", "bp_pair", field="systolic_bp")
+
+
+def create_screening(
+    *,
+    ngo_id,
+    member: CommunityMember | None,
+    worker,
+    client_id,
+    measured_at,
+    values: dict,
+    visit=None,
+    corrects=None,
+    camp=None,
+) -> tuple[ScreeningResult, bool]:
+    """One screening, levelled by the platform table. ``member`` may be None
+    only at a camp (a walk-in without consent: counts only) -- the caller
+    (``camps.screen``) holds the camp's own rules."""
+    stored = ScreeningResult.objects.filter(ngo_id=ngo_id, worker=worker, client_id=client_id).first()
+    if stored is not None:
+        return stored, False
+    if member is None and camp is None:
+        raise CommunityError("Name the woman this screening is for.", "member_required", field="member")
+    check_values(values)
     level, reasons = evaluate_screening(values)
+    if camp is not None:
+        context = ScreeningResult.CONTEXT_CAMP
+    elif visit is not None:
+        context = ScreeningResult.CONTEXT_HOME_VISIT
+    else:
+        context = ScreeningResult.CONTEXT_COMMUNITY
     screening = ScreeningResult.objects.create(
         ngo_id=ngo_id,
         member=member,
         home_visit=visit,
-        context=ScreeningResult.CONTEXT_HOME_VISIT if visit is not None else ScreeningResult.CONTEXT_COMMUNITY,
+        camp=camp,
+        context=context,
         worker=worker,
         client_id=client_id,
         measured_at=measured_at,
@@ -755,6 +780,7 @@ def screening_payload(screening: ScreeningResult) -> dict:
         "id": str(screening.pk),
         "context": screening.context,
         "home_visit_id": str(screening.home_visit_id) if screening.home_visit_id else None,
+        "camp_id": str(screening.camp_id) if screening.camp_id else None,
         "measured_at": screening.measured_at,
         "values": {name: _num(getattr(screening, name)) for name in SCREENING_FIELDS},
         "glucose_context": screening.glucose_context or None,

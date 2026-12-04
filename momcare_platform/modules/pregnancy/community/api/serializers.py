@@ -269,7 +269,18 @@ class OutcomeSerializer(serializers.Serializer):
 class FieldItemSerializer(serializers.Serializer):
     """Schema only: one sync item (``type`` + ``client_id`` + the type's fields)."""
 
-    type = serializers.ChoiceField(choices=["member", "consent", "visit", "screening", "referral", "survey_response"])
+    type = serializers.ChoiceField(
+        choices=[
+            "member",
+            "consent",
+            "visit",
+            "screening",
+            "referral",
+            "survey_response",
+            "camp_screening",
+            "distribution",
+        ]
+    )
     client_id = serializers.UUIDField()
 
 

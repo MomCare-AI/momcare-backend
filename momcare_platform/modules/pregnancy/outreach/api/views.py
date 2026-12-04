@@ -515,3 +515,74 @@ class ReportExportView(ReportBase):
         name = f"momcare-ngo-report-{report['period']['from']}-to-{report['period']['to']}.csv"
         response["Content-Disposition"] = f'attachment; filename="{name}"'
         return response
+
+
+# ── The donor and impact report (Phase 22, design N6) ──────────────────────
+
+
+class ImpactReportBase(NgoOutreachView):
+    def impact(self, request):
+        from momcare_platform.modules.pregnancy.outreach import impact  # noqa: PLC0415
+
+        params = request.query_params
+        for key in ("from", "to"):
+            if params.get(key) and parse_date(params[key]) is None:
+                raise services.OutreachError("Use dates like 2026-11-30.", field=key)
+        start, end = parse_date(params.get("from") or ""), parse_date(params.get("to") or "")
+        return impact.build_impact(request.user.ngo_id, start=start, end=end, programme_id=params.get("programme"))
+
+
+class ImpactReportView(ImpactReportBase):
+    """``GET /api/ngo/reports/impact/?from=&to=&programme=`` (default the last
+    30 days; at most 366) -- the donor report: de-identified counts (1-4 shown
+    as "<5"), SDG 3.1 as context with its two indicators ``not_computable``,
+    each section naming its scope (``ngo`` or ``programme``)."""
+
+    def get(self, request):
+        try:
+            return Response(self.impact(request))
+        except services.OutreachError as exc:
+            return _error(exc)
+
+
+class ImpactReportExportView(ImpactReportBase):
+    """``GET /api/ngo/reports/impact/export/?format=pdf|csv&from=&to=&programme=``
+    -- the same report as a file, built in the request (like the CSV export).
+    PDF: English, DejaVu Sans (``core/common/pdf.py``)."""
+
+    def perform_content_negotiation(self, request, force=False):
+        # ``?format=pdf|csv`` names the file to build, not one of DRF's
+        # renderers (DRF would otherwise answer 404 for an unknown format);
+        # errors still answer JSON.
+        from rest_framework.renderers import JSONRenderer  # noqa: PLC0415
+
+        renderer = JSONRenderer()
+        return renderer, renderer.media_type
+
+    def get(self, request):
+        from momcare_platform.modules.pregnancy.outreach import impact  # noqa: PLC0415
+
+        kind = request.query_params.get("format") or "pdf"
+        if kind not in ("pdf", "csv"):
+            return Response({"format": ["Choose pdf or csv."]}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            report = self.impact(request)
+        except services.OutreachError as exc:
+            return _error(exc)
+        name = f"momcare-impact-{report['period']['from']}-to-{report['period']['to']}"
+        if kind == "csv":
+            buffer = io.StringIO()
+            writer = csv.writer(buffer)
+            writer.writerow(["section", "measure", "value"])
+            for row in impact.rows(report):
+                # Survey titles and item names are the NGO's own text: never a
+                # formula in a spreadsheet.
+                writer.writerow(
+                    [cell if not str(cell).startswith(("=", "+", "-", "@")) else f"'{cell}" for cell in row]
+                )
+            response = HttpResponse(buffer.getvalue(), content_type="text/csv; charset=utf-8")
+            response["Content-Disposition"] = f'attachment; filename="{name}.csv"'
+            return response
+        response = HttpResponse(impact.render_pdf(report), content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="{name}.pdf"'
+        return response

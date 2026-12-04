@@ -266,7 +266,8 @@ def test_batches_are_bounded_and_gzip_is_accepted(client, field):
         f"{FIELD}/sync/", data=body, content_type="application/json", HTTP_CONTENT_ENCODING="gzip", **headers
     )
     assert response.status_code == 200 and response.json()["counts"]["created"] == 1
-    unknown = sync(client, headers, [{"type": "distribution", "client_id": cid()}]).json()["results"][0]
+    # (``distribution`` was unknown here until Phase 22 added it.)
+    unknown = sync(client, headers, [{"type": "teleport", "client_id": cid()}]).json()["results"][0]
     assert unknown["status"] == "rejected" and "type" in unknown["errors"]
 
 

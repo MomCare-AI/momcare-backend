@@ -303,6 +303,7 @@ def send(
                 member=member,
                 home_visit=home_visit,
                 client_id=client_id,
+                screening=screening,
                 to_organization_id=organization.pk,
                 to_location_id=location.pk if location else None,
                 ngo_name=ngo.name,

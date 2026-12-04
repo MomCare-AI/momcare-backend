@@ -35,6 +35,7 @@ from momcare_platform.core.common import sync
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsNgoFieldStaff
 from momcare_platform.core.common.scoping import NgoScopedQuerysetMixin
+from momcare_platform.modules.pregnancy.bands.api.serializers import TASK_RELATED
 from momcare_platform.modules.pregnancy.community import referrals, services
 from momcare_platform.modules.pregnancy.community.api.serializers import FieldSyncSerializer
 from momcare_platform.modules.pregnancy.community.models import (
@@ -158,9 +159,7 @@ class FieldBootstrapView(FieldView):
                 },
                 "tasks": [
                     task_payload(t)
-                    for t in tasks.filter(status__in=NgoTask.OPEN_STATUSES).select_related(
-                        "device", "assigned_to", "community_member"
-                    )
+                    for t in tasks.filter(status__in=NgoTask.OPEN_STATUSES).select_related(*TASK_RELATED)
                 ],
                 "surveys": [surveys.survey_payload(s) for s in self.open_surveys()],
                 "hospitals": referrals.accepting_hospitals(limit=100),
@@ -230,12 +229,7 @@ class FieldChangesView(FieldView):
                     referrals.ngo_payload(r)
                     for r in self.my_referrals().filter(updated_at__gt=since).select_related("member")
                 ],
-                "tasks": [
-                    task_payload(t)
-                    for t in tasks.filter(updated_at__gt=since).select_related(
-                        "device", "assigned_to", "community_member"
-                    )
-                ],
+                "tasks": [task_payload(t) for t in tasks.filter(updated_at__gt=since).select_related(*TASK_RELATED)],
                 "surveys": [
                     surveys.survey_payload(s)
                     for s in self.scope_to_ngo(Survey.objects.select_related("programme"))

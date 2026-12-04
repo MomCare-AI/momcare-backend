@@ -713,7 +713,117 @@ def generate_tasks(*, now: datetime | None = None) -> dict:
             due_at=due_at,
         )
         created[NgoTask.TYPE_RETURN_DUE] += 1
+    created.update(generate_supply_and_training_tasks(now=now))
     return created
+
+
+# Phase 22: a supply at or below its reorder level, and a training certificate
+# expiring within the warning window. Product thresholds (the NGO's own
+# reorder level; 30 days by default), stated in the design doc.
+LOW_STOCK_TASK_DUE = timedelta(days=2)
+CERTIFICATE_TASK_DUE = timedelta(days=1)
+
+
+def _tell_ngo(ngo_id, task: NgoTask, kind: str) -> None:
+    """The NGO's admins and coordinators hear of a new sweep task in their
+    feed (mutable: the task list is the record either way)."""
+    from momcare_platform.modules.pregnancy.emergencies.services import ngo_members  # noqa: PLC0415
+
+    notify(
+        ngo_members([ngo_id]),
+        notification_type=kind,
+        text=task.title[:255],
+        target_kind=Notification.TARGET_TASK,
+        target_id=task.pk,
+    )
+
+
+def generate_supply_and_training_tasks(*, now: datetime | None = None) -> dict:
+    """Open one ``low_stock`` task per low supply item and one
+    ``certification_expiring`` task per expiring certificate (idempotent: one
+    open task per subject and kind), and close the ones whose cause is gone
+    (restocked; renewed). Stock on hand and expiry are read live (design X9),
+    across every NGO under the caller's bypass. Counts only leave."""
+    from momcare_platform.modules.pregnancy.emergencies import rota  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.emergencies.models import TrainingRecord  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.supplies import services as supplies  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.supplies.models import SupplyItem  # noqa: PLC0415
+
+    now = now or timezone.now()
+    today = timezone.localdate(now)
+    counts = {
+        NgoTask.TYPE_LOW_STOCK: 0,
+        NgoTask.TYPE_CERTIFICATION_EXPIRING: 0,
+        "closed_restocked": 0,
+        "closed_renewed": 0,
+    }
+
+    low = list(supplies.low_stock(SupplyItem.objects.all()))
+    taken = set(
+        NgoTask.objects.filter(
+            task_type=NgoTask.TYPE_LOW_STOCK, status__in=NgoTask.OPEN_STATUSES, supply_item__in=[i.pk for i in low]
+        ).values_list("supply_item_id", flat=True)
+    )
+    for item in low:
+        if item.pk in taken:
+            continue
+        task = NgoTask.objects.create(
+            ngo_id=item.ngo_id,
+            task_type=NgoTask.TYPE_LOW_STOCK,
+            supply_item=item,
+            title=f"Reorder {item.name}: {item.on_hand} {item.unit}(s) left",
+            detail=f"At or below its reorder level of {item.reorder_level}. Record the delivery when it arrives.",
+            due_at=now + LOW_STOCK_TASK_DUE,
+        )
+        _tell_ngo(item.ngo_id, task, Notification.TYPE_LOW_STOCK)
+        counts[NgoTask.TYPE_LOW_STOCK] += 1
+    counts["closed_restocked"] = (
+        NgoTask.objects.filter(task_type=NgoTask.TYPE_LOW_STOCK, status__in=NgoTask.OPEN_STATUSES)
+        .exclude(supply_item__in=[i.pk for i in low])
+        .update(
+            status=NgoTask.STATUS_DONE,
+            completed_at=now,
+            resolution_note="Restocked above the reorder level",
+            updated_at=now,
+        )
+    )
+
+    due = list(rota.expiring(TrainingRecord.objects.all(), today=today).select_related("crew_member", "user"))
+    taken = set(
+        NgoTask.objects.filter(
+            task_type=NgoTask.TYPE_CERTIFICATION_EXPIRING,
+            status__in=NgoTask.OPEN_STATUSES,
+            training_record__in=[r.pk for r in due],
+        ).values_list("training_record_id", flat=True)
+    )
+    for record in due:
+        if record.pk in taken:
+            continue
+        assert record.expires_on is not None  # noqa: S101 - filtered above
+        expired = record.expires_on < today
+        when = f"expired on {record.expires_on:%d %b %Y}" if expired else f"expires on {record.expires_on:%d %b %Y}"
+        expiry_moment = timezone.make_aware(datetime.combine(record.expires_on, datetime.min.time()).replace(hour=9))
+        task = NgoTask.objects.create(
+            ngo_id=record.ngo_id,
+            task_type=NgoTask.TYPE_CERTIFICATION_EXPIRING,
+            training_record=record,
+            title=f"{rota.holder_name(record)}: {record.course} {when}"[:200],
+            detail="Arrange the refresher and record the new certificate (its new expiry date).",
+            due_at=now + CERTIFICATE_TASK_DUE if expired else max(expiry_moment, now + CERTIFICATE_TASK_DUE),
+        )
+        _tell_ngo(record.ngo_id, task, Notification.TYPE_CERTIFICATION_EXPIRING)
+        counts[NgoTask.TYPE_CERTIFICATION_EXPIRING] += 1
+    counts["closed_renewed"] = (
+        NgoTask.objects.filter(task_type=NgoTask.TYPE_CERTIFICATION_EXPIRING, status__in=NgoTask.OPEN_STATUSES)
+        .exclude(training_record__in=[r.pk for r in due])
+        .update(
+            status=NgoTask.STATUS_DONE,
+            completed_at=now,
+            resolution_note="Certificate renewed",
+            updated_at=now,
+        )
+    )
+    return counts
 
 
 TASK_UPDATABLE_STATUSES = (NgoTask.STATUS_OPEN, NgoTask.STATUS_IN_PROGRESS, NgoTask.STATUS_CANCELLED)

@@ -239,6 +239,25 @@ MOMCARE_EMERGENCY_ACCEPT_MINUTES = env.int("DJANGO_MOMCARE_EMERGENCY_ACCEPT_MINU
 # Hard cap on the owning NGO's access to her location and callback number,
 # even if the case is never closed (it normally ends at close / cancel).
 MOMCARE_EMERGENCY_GRANT_MAX_HOURS = env.int("DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_HOURS", default=12)
+# Phase 22 (design N4 / X12): the ambulance ETA. Without a routing server the
+# ETA is the straight-line distance times a road factor at an assumed average
+# speed -- both builder's calls (roads are rarely straight; 30 km/h is a
+# cautious ambulance average on mixed urban/rural roads), labelled
+# ``estimate: true`` in every answer. A self-hosted OSRM server
+# (``MOMCARE_ROUTING_OSRM_URL``) gives road routes instead; the public OSRM
+# demo server is not for production use, so there is no default.
+MOMCARE_ROUTING_OSRM_URL = env("DJANGO_MOMCARE_ROUTING_OSRM_URL", default="")
+MOMCARE_ROUTING_ROAD_FACTOR = env.float("DJANGO_MOMCARE_ROUTING_ROAD_FACTOR", default=1.4)
+MOMCARE_ROUTING_DEFAULT_SPEED_KMH = env.float("DJANGO_MOMCARE_ROUTING_DEFAULT_SPEED_KMH", default=30.0)
+# A position older than this is shown as stale with its ETA (the crew's phone
+# lost signal); the ETA is still given, from the last fix, saying how old it is.
+MOMCARE_AMBULANCE_POSITION_STALE_MINUTES = env.int("DJANGO_MOMCARE_AMBULANCE_POSITION_STALE_MINUTES", default=5)
+# Crew privacy (design N4): a finished case's GPS fixes are deleted after this
+# many days by ``prune_ambulance_positions``, keeping its first and last point.
+MOMCARE_AMBULANCE_POSITION_RETENTION_DAYS = env.int("DJANGO_MOMCARE_AMBULANCE_POSITION_RETENTION_DAYS", default=30)
+# Phase 22 (design N7): a training certificate expiring within this many days
+# shows as expiring and opens a ``certification_expiring`` NGO task.
+MOMCARE_TRAINING_EXPIRY_WARNING_DAYS = env.int("DJANGO_MOMCARE_TRAINING_EXPIRY_WARNING_DAYS", default=30)
 
 # PASSWORDS
 # ------------------------------------------------------------------------------
@@ -480,6 +499,9 @@ CELERY_BEAT_SCHEDULE = {
     "prune-notifications": {"task": "notifications.prune", "schedule": 24 * 60 * 60.0},
     # Phase 16: sign-in events older than MOMCARE_AUTH_EVENT_RETENTION_DAYS.
     "prune-auth-events": {"task": "users.prune_auth_events", "schedule": 24 * 60 * 60.0},
+    # Phase 22: a finished emergency's ambulance fixes past their retention
+    # (first and last kept). Daily is plenty for a 30-day rule.
+    "prune-ambulance-positions": {"task": "emergencies.prune_ambulance_positions", "schedule": 24 * 60 * 60.0},
 }
 # Phase 9: the OCR worker's own heartbeat (routed to the ocr queue by its name).
 # Opt-in, because with a broker but no OCR worker each beat would wait in Redis

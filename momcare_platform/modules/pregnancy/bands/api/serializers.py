@@ -129,8 +129,30 @@ def my_application_payload(application: BandApplication, ngo_name: str) -> dict:
     }
 
 
+# What every task list selects with its tasks (one query for the page).
+TASK_RELATED = (
+    "device",
+    "assigned_to",
+    "community_member",
+    "supply_item",
+    "training_record__crew_member",
+    "training_record__user",
+)
+
+
+def _subject(task: NgoTask) -> str:
+    if task.device_id:
+        return "band"
+    if task.community_member_id:
+        return "community_member"
+    if task.supply_item_id:
+        return "supply_item"
+    return "training_record"
+
+
 def task_payload(task: NgoTask) -> dict:
     assignee = task.assigned_to
+    record = task.training_record
     return {
         "id": str(task.pk),
         "type": task.task_type,
@@ -140,8 +162,9 @@ def task_payload(task: NgoTask) -> dict:
         "status": task.status,
         "due_at": task.due_at,
         "is_overdue": task.is_overdue,
-        # Phase 21: a task is about a band or a woman in the NGO's register.
-        "subject": "band" if task.device_id else "community_member",
+        # Phase 21: a task is about a band or a woman in the NGO's register;
+        # Phase 22: or a supply item, or a training record.
+        "subject": _subject(task),
         "band_id": str(task.device_id) if task.device_id else None,
         "band_serial": task.device.serial_number if task.device else None,
         "community_member": (
@@ -150,6 +173,25 @@ def task_payload(task: NgoTask) -> dict:
             else None
         ),
         "referral_id": str(task.referral_id) if task.referral_id else None,
+        "supply_item": (
+            {"id": str(task.supply_item.pk), "name": task.supply_item.name, "unit": task.supply_item.unit}
+            if task.supply_item
+            else None
+        ),
+        "training_record": (
+            {
+                "id": str(record.pk),
+                "course": record.course,
+                "holder": (
+                    record.crew_member.name
+                    if record.crew_member
+                    else (record.user.full_name or record.user.email if record.user else "")
+                ),
+                "expires_on": record.expires_on,
+            }
+            if record is not None
+            else None
+        ),
         "assigned_to": (
             {"id": str(assignee.pk), "name": assignee.full_name or assignee.email} if assignee is not None else None
         ),
