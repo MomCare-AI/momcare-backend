@@ -526,7 +526,11 @@ def schedule_patient_summary(patient, *, deactivated: bool = False) -> None:
     (which, running later, sees she is inactive and skips).
     """
     from momcare_platform.core.ai.tasks import generate_summary_task  # noqa: PLC0415
+    from momcare_platform.core.common.tasks import ai_deferred  # noqa: PLC0415
 
+    if ai_deferred() and not deactivated:
+        # Phase 23: a bulk import; the refresh sweep writes the missing summary.
+        return
     if not background_jobs_enabled():
         generate_patient_summary(patient, deactivated=deactivated)
         return

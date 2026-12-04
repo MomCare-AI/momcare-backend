@@ -26,8 +26,10 @@ the daily JWT blacklist cleanup.
 
 from __future__ import annotations
 
+import contextvars
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from celery import shared_task
@@ -41,6 +43,29 @@ logger = logging.getLogger(__name__)
 
 QUEUED = "queued"
 RAN_INLINE = "inline"
+
+
+_ai_deferred: contextvars.ContextVar[bool] = contextvars.ContextVar("momcare_ai_deferred", default=False)
+
+
+@contextmanager
+def ai_work_deferred() -> Iterator[None]:
+    """Phase 23 (bulk onboarding): inside this block, a new reading's AI work
+    -- the patient summary and the weekly care plan / reading advice -- is
+    **not** started here; the ``ai-sweeps`` cron writes each one that is
+    missing (within its 15 minutes). Without a broker that work runs inline,
+    and a file of 200 women must not make hundreds of AI calls inside one
+    request. Nothing clinical is deferred: the reading, its risk assessment,
+    the safety net and any alert happen at once, as always."""
+    token = _ai_deferred.set(True)
+    try:
+        yield
+    finally:
+        _ai_deferred.reset(token)
+
+
+def ai_deferred() -> bool:
+    return _ai_deferred.get()
 
 
 def background_jobs_enabled() -> bool:

@@ -23,7 +23,7 @@ from momcare_platform.core.patients.consents import record_consent
 from momcare_platform.core.patients.services import onboard_patient
 from momcare_platform.core.platform_admin.models import PlatformAdminIpRule, PlatformAuditLog, RetentionSetting
 from momcare_platform.core.platform_admin.tests.conftest import CONSOLE, post
-from momcare_platform.core.users import auth_events, mfa
+from momcare_platform.core.users import mfa
 from momcare_platform.core.users.models import AuthEvent
 
 pytestmark = pytest.mark.django_db

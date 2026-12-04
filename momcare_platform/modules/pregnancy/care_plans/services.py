@@ -759,8 +759,12 @@ def schedule_for_assessment(assessment) -> None:
     here, as before Phase 2. Never raises. The dispatch is
     ``core.common.tasks.enqueue``, which also runs the job inline if the broker
     is down at that moment -- better a slow reading than a patient with no plan."""
+    from momcare_platform.core.common.tasks import ai_deferred  # noqa: PLC0415
     from momcare_platform.modules.pregnancy.care_plans.tasks import process_assessment_task  # noqa: PLC0415
 
+    if ai_deferred():
+        # Phase 23: a bulk import; the weekly sweep writes the missing plan.
+        return
     try:
         enqueue(process_assessment_task, str(assessment.pk), inline=lambda: generate_for_assessment(assessment))
     except Exception:

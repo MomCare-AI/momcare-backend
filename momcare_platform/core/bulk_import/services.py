@@ -45,6 +45,7 @@ from rest_framework.exceptions import ErrorDetail
 from momcare_platform.core.bulk_import.models import ImportJob
 from momcare_platform.core.common import retention
 from momcare_platform.core.common.csvsafe import csv_bytes
+from momcare_platform.core.common.tasks import ai_work_deferred
 
 logger = logging.getLogger(__name__)
 
@@ -451,15 +452,18 @@ def _create(kind: str, serializer, request):
         )
         return staff
     patient_data, pregnancy_data = serializer.split()
-    onboard_patient(
-        organization=organization,
-        patient_data=patient_data,
-        pregnancy_data=pregnancy_data,
-        first_visit_labs=data.get("first_visit_labs"),
-        recorded_by=request.user,
-        emergency_contacts=data.get("emergency_contacts"),
-        schedule_summary=False,
-    )
+    # Her first-visit reading is scored and alerts at once, as from the form;
+    # only its AI work (summary, care plan) waits for the ai-sweeps cron.
+    with ai_work_deferred():
+        onboard_patient(
+            organization=organization,
+            patient_data=patient_data,
+            pregnancy_data=pregnancy_data,
+            first_visit_labs=data.get("first_visit_labs"),
+            recorded_by=request.user,
+            emergency_contacts=data.get("emergency_contacts"),
+            schedule_summary=False,
+        )
     return None
 
 
@@ -470,7 +474,9 @@ def run_job(job: ImportJob, request) -> ImportJob:
     from momcare_platform.core.patients.services import OnboardingError  # noqa: PLC0415
     from momcare_platform.core.staff.api.views import _set_password_url  # noqa: PLC0415
 
-    job = ImportJob.objects.select_for_update().select_related("file").get(pk=job.pk)
+    # Locked alone (``of=self``): the file is a nullable relation, and Postgres
+    # refuses FOR UPDATE on the nullable side of an outer join.
+    job = ImportJob.objects.select_for_update(of=("self",)).select_related("file").get(pk=job.pk)
     if job.has_run:
         raise ImportRefused("This import has already been run.", "already_run", status=409)
     if job.status != ImportJob.STATUS_VALIDATED:

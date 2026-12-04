@@ -71,6 +71,8 @@ GATED = [
     ("weekly_content", "mother_auth", "/api/my-weekly-content/"),
     # Phase 21: the hospital's inbox of NGOs' community referrals.
     ("community_referrals", "admin_auth", "/api/community-referrals/"),
+    # Phase 23: bulk onboarding by CSV (hospital administrators).
+    ("bulk_import", "admin_auth", "/api/bulk-imports/"),
 ]
 
 
