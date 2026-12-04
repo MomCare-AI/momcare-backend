@@ -35,16 +35,18 @@ def _who(user) -> dict | None:
     return {"id": str(user.pk), "name": user.full_name or user.email, "role_code": user.role_code}
 
 
-def consent_payload(purpose: str, row) -> dict:
+def consent_payload(purpose: str, row, current_version: str | None = None) -> dict:
     """One purpose's current state. ``status`` is ``not_recorded`` when she was
     never asked -- which ``has_consent`` treats as no, like a withdrawal."""
+    if current_version is None:
+        current_version = consent_service.current_text_version(purpose)
     return {
         "purpose": purpose,
         "label": consent_service.PURPOSE_LABELS[purpose],
         "status": row.status if row is not None else "not_recorded",
         "granted": row is not None and row.status == "granted",
         "text_version": row.text_version if row is not None else None,
-        "current_text_version": consent_service.current_text_version(purpose),
+        "current_text_version": current_version,
         "changed_at": row.changed_at if row is not None else None,
         "recorded_via": row.recorded_via if row is not None else None,
         "recorded_by": _who(row.recorded_by) if row is not None else None,
@@ -53,7 +55,12 @@ def consent_payload(purpose: str, row) -> dict:
 
 def state_payload(subject) -> dict:
     state = consent_service.current_state(subject)
-    results = [consent_payload(purpose, state[purpose]) for purpose in consent_service.PURPOSES]
+    # Phase 20: one read of the published text versions for every purpose.
+    versions = consent_service.all_text_versions()
+    results = [
+        consent_payload(purpose, state[purpose], (versions.get(purpose) or [""])[-1])
+        for purpose in consent_service.PURPOSES
+    ]
     return {"count": len(results), "results": results}
 
 

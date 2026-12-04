@@ -9,6 +9,10 @@ clinician (the same reasoning as alert acknowledgement).
 
 Mobile (hers): ``GET /api/my-instructions/``, ``POST /api/my-instructions/{id}/read/``
 and ``GET /api/my-tips/?week=``. **No reply endpoint exists, on purpose.**
+
+Phase 20: ``GET /api/my-weekly-content/`` -- this week's and next week's
+pregnancy (or postnatal) content, with a signed link to its Urdu recording when
+one exists. Tips and weekly content are overridable content (``core/content``).
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsClinician, IsPatient
 from momcare_platform.modules.pregnancy.guidance import services
@@ -24,9 +29,8 @@ from momcare_platform.modules.pregnancy.guidance.api.serializers import (
     InstructionCreateSerializer,
     InstructionSerializer,
     MyInstructionSerializer,
-    TipSerializer,
 )
-from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction
+from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction, WeeklyContent
 from momcare_platform.modules.pregnancy.shared import PREGNANCY_NOT_FOUND, HerView, StaffScopedView, as_uuid
 
 NOT_FOUND = {"detail": "Instruction not found."}
@@ -146,7 +150,76 @@ class MyTipsView(HerView):
         return Response(
             {
                 "week": week,
-                "tips": TipSerializer(services.tips_for_week(min(max(week, 1), 42)), many=True).data,
+                # Phase 20: the seeded tips with their published overrides.
+                "tips": services.tips_for_week(min(max(week, 1), 42)),
                 "notice": "General information, not medical advice for you. Not reviewed by an obstetrician.",
+            }
+        )
+
+
+WEEKLY_NOTICE = (
+    "General information, not medical advice for you. Not reviewed by an obstetrician. The Urdu text is an "
+    "unreviewed translation."
+)
+
+
+class MyWeeklyContentView(FeatureGatedView, HerView):
+    """This week's and next week's content for her stage: pregnancy weeks
+    4-42 from her EDD, postnatal weeks 1-6 from her birth. ``?stage=`` and
+    ``?week=`` look at another week. A week without content is ``null``."""
+
+    permission_classes = [IsAuthenticated, IsPatient]
+    feature_key = "weekly_content"
+
+    def get(self, request):
+        stage = request.query_params.get("stage") or None
+        raw = request.query_params.get("week")
+        if stage is not None and stage not in WeeklyContent.WEEKS:
+            return Response({"stage": ["pregnancy or postnatal."]}, status=status.HTTP_400_BAD_REQUEST)
+        if raw:
+            try:
+                week = int(raw)
+            except ValueError:
+                week = -1
+            stage = stage or WeeklyContent.STAGE_PREGNANCY
+            low, high = WeeklyContent.WEEKS[stage]
+            if not low <= week <= high:
+                return Response({"week": [f"A week from {low} to {high}."]}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            if stage is not None:
+                return Response({"week": ["Give the week with the stage."]}, status=status.HTTP_400_BAD_REQUEST)
+            pregnancy = self.her_pregnancy()
+            if pregnancy is None:
+                return Response(
+                    {
+                        "stage": None,
+                        "week": None,
+                        "this_week": None,
+                        "next_week": None,
+                        "detail": "Your weekly content starts once your hospital enrols your pregnancy.",
+                        "notice": WEEKLY_NOTICE,
+                    }
+                )
+            her_stage, her_week = services.her_week(pregnancy)
+            if her_stage is None or her_week is None:
+                return Response(
+                    {
+                        "stage": None,
+                        "week": None,
+                        "this_week": None,
+                        "next_week": None,
+                        "detail": "Your hospital has not recorded your due date yet.",
+                        "notice": WEEKLY_NOTICE,
+                    }
+                )
+            stage, week = her_stage, her_week
+        this_week, next_week = services.weekly_entries(stage, week, request=request)
+        return Response(
+            {
+                "stage": stage,
+                "week": week,
+                "this_week": this_week,
+                "next_week": next_week,
+                "notice": WEEKLY_NOTICE,
             }
         )

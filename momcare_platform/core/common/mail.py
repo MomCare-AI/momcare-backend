@@ -120,6 +120,21 @@ def _send(subject: str, body: str, to: str) -> EmailOutcome:
     return EmailOutcome.QUEUED
 
 
+def _first(user, fallback: str = "there") -> str:
+    return getattr(user, "first_name", "") or fallback
+
+
+def send_template(key: str, context: dict, to: str) -> EmailOutcome:
+    """Render email ``key`` (the published wording, or the code default:
+    ``email_templates.render``) and send it best-effort. Phase 20: every
+    overridable email goes through here; the alert, family and ops emails do
+    not (their wording is locked)."""
+    from momcare_platform.core.common import email_templates  # noqa: PLC0415
+
+    subject, body = email_templates.render(key, context)
+    return _send(subject=subject, body=body, to=to)
+
+
 def send_application_received(user, organization) -> EmailOutcome:
     """Confirms the application landed, and sets expectations about the wait.
 
@@ -141,62 +156,40 @@ def send_application_received(user, organization) -> EmailOutcome:
     address = (
         f"{address_line}\n{organization.city}, {organization.state} {organization.postal_code}\n{organization.country}"
     )
-
-    return _send(
-        subject=f"MomCare: we received your application for {organization.name}",
-        body=(
-            f"Hello {user.first_name or 'there'},\n\n"
-            f"Thank you for registering {organization.name} on MomCare.\n\n"
-            "What you submitted\n"
-            "-------------------\n"
-            f"Organization: {organization.name}\n"
-            f"Address: {address}\n"
-            f"Organization phone: {organization.phone}\n"
-            f"Organization email: {organization.email}\n"
-            f"Sign-in email: {user.email}\n\n"
-            "What happens next\n"
-            "-----------------\n"
-            "A platform administrator will verify your hospital before granting access.\n\n"
-            "You will not be able to sign in until that review is complete. We will "
-            "email you as soon as a decision is made.\n\n"
-            f"If any of the details above are wrong, or if you did not register this "
-            f"hospital, please contact {SUPPORT_EMAIL}.\n\n"
-            "— The MomCare team"
-        ),
-        to=user.email,
+    return send_template(
+        "hospital_application_received",
+        {
+            "first_name": _first(user),
+            "hospital_name": organization.name,
+            "address": address,
+            "hospital_phone": organization.phone,
+            "hospital_email": organization.email,
+            "sign_in_email": user.email,
+            "support_email": SUPPORT_EMAIL,
+        },
+        user.email,
     )
 
 
 def send_application_approved(user, organization) -> EmailOutcome:
-    return _send(
-        subject=f"MomCare: {organization.name} has been approved",
-        body=(
-            f"Hello {user.first_name or 'there'},\n\n"
-            f"{organization.name} has been approved. You can now sign in with "
-            f"{user.email} and begin onboarding your clinical team.\n\n"
-            "Doctors, nurses and care managers do not register themselves — you onboard "
-            "them from Doctors & Staff, and each new account's sign-in details are "
-            "emailed to them directly.\n\n"
-            "— The MomCare team"
-        ),
-        to=user.email,
+    return send_template(
+        "hospital_approved",
+        {"first_name": _first(user), "hospital_name": organization.name, "sign_in_email": user.email},
+        user.email,
     )
 
 
 def send_application_rejected(user, organization, note: str = "") -> EmailOutcome:
-    reason = f"\nReviewer's note:\n{note}\n" if note else ""
-    return _send(
-        subject=f"MomCare: application for {organization.name} was not approved",
-        body=(
-            f"Hello {user.first_name or 'there'},\n\n"
-            f"After review, the application for {organization.name} has not been approved, "
-            "so sign-in remains unavailable.\n"
-            f"{reason}\n"
-            f"If you believe this is a mistake, reply to {SUPPORT_EMAIL} with your licence "
-            "details and we will look again.\n\n"
-            "— The MomCare team"
-        ),
-        to=user.email,
+    return send_template(
+        "hospital_rejected",
+        {
+            "first_name": _first(user),
+            "hospital_name": organization.name,
+            "note_block": f"\nReviewer's note:\n{note}\n" if note else "",
+            "note": note or "",
+            "support_email": SUPPORT_EMAIL,
+        },
+        user.email,
     )
 
 
@@ -204,37 +197,32 @@ def send_hospital_suspended(user, organization, note: str = "") -> EmailOutcome:
     """Phase 9: a suspension used to send nothing, so a hospital found out at
     the sign-in screen, mid-shift, with no reason given. The reason is
     required for a suspension (``organization/review.py``) and is quoted."""
-    reason = f"\nReason given:\n{note}\n" if note else ""
-    return _send(
-        subject=f"MomCare: access for {organization.name} has been suspended",
-        body=(
-            f"Hello {user.first_name or 'there'},\n\n"
-            f"Access to MomCare for {organization.name} has been suspended by the platform "
-            "team. Nobody at the hospital can sign in until it is restored.\n"
-            f"{reason}\n"
-            "Patient records are kept unchanged while access is suspended.\n\n"
-            f"To resolve this, contact {SUPPORT_EMAIL}.\n\n"
-            "— The MomCare team"
-        ),
-        to=user.email,
+    return send_template(
+        "hospital_suspended",
+        {
+            "first_name": _first(user),
+            "hospital_name": organization.name,
+            "reason_block": f"\nReason given:\n{note}\n" if note else "",
+            "reason": note or "",
+            "support_email": SUPPORT_EMAIL,
+        },
+        user.email,
     )
 
 
 def send_hospital_reactivated(user, organization, note: str = "") -> EmailOutcome:
     """The suspension was lifted. Not the approval email: that one tells a new
     hospital to start onboarding staff, which this hospital already did."""
-    extra = f"\nNote from the platform team:\n{note}\n" if note else ""
-    return _send(
-        subject=f"MomCare: access for {organization.name} has been restored",
-        body=(
-            f"Hello {user.first_name or 'there'},\n\n"
-            f"The suspension of {organization.name} has been lifted. You and your team can "
-            "sign in to MomCare again.\n"
-            f"{extra}\n"
-            f"If you have any questions, contact {SUPPORT_EMAIL}.\n\n"
-            "— The MomCare team"
-        ),
-        to=user.email,
+    return send_template(
+        "hospital_reactivated",
+        {
+            "first_name": _first(user),
+            "hospital_name": organization.name,
+            "note_block": f"\nNote from the platform team:\n{note}\n" if note else "",
+            "note": note or "",
+            "support_email": SUPPORT_EMAIL,
+        },
+        user.email,
     )
 
 
@@ -261,23 +249,18 @@ def send_staff_invitation(user, invite_url: str, organization) -> EmailOutcome:
     token partly from the current password hash, so setting a password
     invalidates it.
     """
-    return _send(
-        subject=f"Activate your MomCare account for {organization.name}",
-        body=(
-            f"Hello {user.first_name or 'there'},\n\n"
-            f"An account has been created for you on MomCare, for {organization.name}, "
-            f"as {user.role.name}.\n\n"
-            "To finish setting it up, choose your own password here:\n\n"
-            f"{invite_url}\n\n"
-            f"The link can only be used once, and expires after {_invite_hours()} hours. If it has "
-            'expired by the time you get to it, use "Forgot password" on the sign-in '
-            f"screen with this address ({user.email}) and you will be sent a fresh one.\n\n"
-            "Nobody at MomCare — including your hospital administrator — can see your "
-            "password once you set it.\n\n"
-            f"If you were not expecting this account, contact {SUPPORT_EMAIL}.\n\n"
-            "— The MomCare team"
-        ),
-        to=user.email,
+    return send_template(
+        "staff_invitation",
+        {
+            "first_name": _first(user),
+            "hospital_name": organization.name,
+            "role_name": user.role.name,
+            "link": invite_url,
+            "link_hours": _invite_hours(),
+            "email": user.email,
+            "support_email": SUPPORT_EMAIL,
+        },
+        user.email,
     )
 
 
@@ -301,20 +284,10 @@ def send_password_reset(user, reset_url: str, app_url: str | None = None) -> Ema
         )
     else:
         links = f"Open the link below to choose a new one:\n\n{reset_url}\n\n"
-    return _send(
-        subject="Reset your MomCare password",
-        body=(
-            f"Hello {user.first_name or 'there'},\n\n"
-            "Someone asked to reset the password for the MomCare account using "
-            "this email address.\n\n"
-            f"{links}"
-            "The link works once and expires in one hour.\n\n"
-            "If this was not you, no action is needed — your password has not "
-            "changed and this link can be ignored. If you receive these "
-            f"repeatedly, contact {SUPPORT_EMAIL}.\n\n"
-            "— The MomCare team"
-        ),
-        to=user.email,
+    return send_template(
+        "password_reset",
+        {"first_name": _first(user), "links": links, "support_email": SUPPORT_EMAIL},
+        user.email,
     )
 
 
@@ -327,18 +300,8 @@ def send_email_otp(user, code: str) -> EmailOutcome:
     code filled in. The code alone still works -- the link is a shortcut."""
     app_url = mobile_app_link("verify-email", email=user.email, code=code)
     shortcut = f"Or open this link on your phone to confirm in the MomCare app:\n\n{app_url}\n\n" if app_url else ""
-    return _send(
-        subject="Confirm your MomCare account",
-        body=(
-            f"Hello {user.first_name or 'there'},\n\n"
-            "Use this code to confirm your email address and finish creating "
-            "your MomCare account:\n\n"
-            f"    {code}\n\n"
-            f"{shortcut}"
-            "It expires in 15 minutes. If you did not try to create an "
-            f"account, no action is needed — contact {SUPPORT_EMAIL} if you "
-            "receive these repeatedly.\n\n"
-            "— The MomCare team"
-        ),
-        to=user.email,
+    return send_template(
+        "email_verification",
+        {"first_name": _first(user), "code": code, "app_link_block": shortcut, "support_email": SUPPORT_EMAIL},
+        user.email,
     )

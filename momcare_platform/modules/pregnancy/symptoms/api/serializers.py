@@ -8,8 +8,10 @@ from momcare_platform.modules.pregnancy.symptoms.models import SymptomReport
 NOTE_MAX = 1000
 
 
-def _signs(codes) -> list[dict]:
-    return [catalogue.SIGNS_BY_CODE[c].as_dict() for c in codes if c in catalogue.SIGNS_BY_CODE]
+def _signs(codes, display=None) -> list[dict]:
+    return [
+        catalogue.sign_as_shown(catalogue.SIGNS_BY_CODE[c], display) for c in codes if c in catalogue.SIGNS_BY_CODE
+    ]
 
 
 class SymptomReportCreateSerializer(serializers.Serializer):
@@ -71,11 +73,13 @@ class MySymptomReportSerializer(serializers.ModelSerializer):
         fields = ["id", "signs", "note", "severity", "advice", "care_team_alerted", "reported_at"]
         read_only_fields = fields
 
+    # Phase 20: her own view reads the published wording (``display`` in the
+    # context, built once per request); staff serializers keep the code's.
     def get_signs(self, obj) -> list[dict]:
-        return _signs(obj.signs)
+        return _signs(obj.signs, self.context.get("display"))
 
     def get_advice(self, obj) -> dict:
-        return catalogue.advice_for(obj.signs or [], obj.severity)
+        return catalogue.advice_for(obj.signs or [], obj.severity, self.context.get("display"))
 
     def get_care_team_alerted(self, obj) -> bool:
         return obj.alert_id is not None

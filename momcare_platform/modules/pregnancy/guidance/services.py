@@ -5,11 +5,14 @@ from __future__ import annotations
 from django.db import transaction
 from django.utils import timezone
 
-from momcare_platform.core.common.obstetrics import calculate_gestational_age
+from momcare_platform.core.common.obstetrics import calculate_gestational_age, postnatal_day
+from momcare_platform.core.content.models import KIND_TIP, KIND_WEEKLY
+from momcare_platform.core.content.services import resolve_all
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import notify
 from momcare_platform.core.notifications.models import Notification
-from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction, PregnancyTip
+from momcare_platform.modules.pregnancy.guidance.content import served_tip, served_week
+from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction, WeeklyContent
 from momcare_platform.modules.pregnancy.shared import local_today
 
 
@@ -46,7 +49,43 @@ def current_week(pregnancy) -> int | None:
     return age.weeks if age else None
 
 
-def tips_for_week(week: int):
-    return PregnancyTip.objects.filter(is_active=True, week_from__lte=week, week_to__gte=week).order_by(
-        "order", "week_from"
-    )
+def tips_for_week(week: int) -> list[dict]:
+    """This week's tips as her app receives them. Phase 20: each seeded tip
+    with its published override laid over it (and tips that exist only as
+    published content), from ``core/content``; a broken override falls back to
+    the seeded tip. Two queries."""
+    tips = []
+    for key, payload in resolve_all(KIND_TIP).items():
+        if payload.get("active", True) and payload["week_from"] <= week <= payload["week_to"]:
+            tips.append(served_tip(key, payload) | {"_order": (payload.get("order", 0), payload["week_from"])})
+    tips.sort(key=lambda tip: (tip["_order"], tip["title_en"]))
+    return [{k: v for k, v in tip.items() if k != "_order"} for tip in tips]
+
+
+# ── Weekly content (Phase 20, design P5) ──────────────────────────────────────
+
+
+def her_week(pregnancy) -> tuple[str | None, int | None]:
+    """Which week of which stage she is in: ``("pregnancy", gestational
+    week)`` before the birth, ``("postnatal", week since the birth, 1-based)``
+    after it; ``(None, None)`` without dating."""
+    if pregnancy is None:
+        return None, None
+    delivered_on = pregnancy.delivered_on
+    if delivered_on is not None:
+        day = postnatal_day(delivered_on, local_today(pregnancy))
+        return (WeeklyContent.STAGE_POSTNATAL, day // 7 + 1) if day is not None else (None, None)
+    week = current_week(pregnancy)
+    return (WeeklyContent.STAGE_PREGNANCY, week) if week is not None else (None, None)
+
+
+def weekly_entries(stage: str, week: int, *, request=None) -> tuple[dict | None, dict | None]:
+    """This week's and next week's entries (None where there is none)."""
+    entries = resolve_all(KIND_WEEKLY)
+
+    def entry(n: int) -> dict | None:
+        key = f"{stage}-{n}"
+        payload = entries.get(key)
+        return served_week(key, payload, request=request) if payload else None
+
+    return entry(week), entry(week + 1)

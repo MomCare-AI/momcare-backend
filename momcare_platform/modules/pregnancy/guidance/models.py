@@ -70,3 +70,50 @@ class PregnancyTip(UUIDPrimaryKeyModel, TimeStampedModel):
 
     def __str__(self) -> str:
         return f"Weeks {self.week_from}-{self.week_to}: {self.title_en}"
+
+
+class WeeklyContent(UUIDPrimaryKeyModel, TimeStampedModel):
+    """Phase 20 (design P5): her week's pregnancy (or postnatal) content -- one
+    entry per gestational week 4-42 and per postnatal week 1-6, in English and
+    Urdu, with its source, and an optional Urdu recording.
+
+    Platform content like ``PregnancyTip`` (no RLS, not tenant data): this table
+    is the **code default** (seeded from ``weekly_seed.py``); the content
+    console overrides an entry through a published ``ContentVersion`` of kind
+    ``weekly_content`` (key ``pregnancy-24`` / ``postnatal-2``), approved first.
+    Never deleted (``is_active`` hides one)."""
+
+    STAGE_PREGNANCY = "pregnancy"
+    STAGE_POSTNATAL = "postnatal"
+    STAGE_CHOICES = [(STAGE_PREGNANCY, "Pregnancy week"), (STAGE_POSTNATAL, "Postnatal week")]
+    WEEKS = {STAGE_PREGNANCY: (4, 42), STAGE_POSTNATAL: (1, 6)}
+
+    stage = models.CharField(max_length=10, choices=STAGE_CHOICES)
+    week = models.PositiveSmallIntegerField()
+    title_en = models.CharField(max_length=120)
+    title_ur = models.CharField(max_length=120)
+    body_en = models.TextField()
+    body_ur = models.TextField()
+    source_name = models.CharField(max_length=200)
+    source_url = models.URLField(max_length=300)
+    # The Urdu recording (``MediaAsset`` category ``content_audio``), if any.
+    audio_ur = models.ForeignKey("media.MediaAsset", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["stage", "week"]
+        constraints = [
+            models.UniqueConstraint(fields=["stage", "week"], name="weekly_content_one_per_week"),
+            models.CheckConstraint(
+                condition=(models.Q(stage="pregnancy", week__gte=4, week__lte=42))
+                | (models.Q(stage="postnatal", week__gte=1, week__lte=6)),
+                name="weekly_content_week_range",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.key}: {self.title_en}"
+
+    @property
+    def key(self) -> str:
+        return f"{self.stage}-{self.week}"

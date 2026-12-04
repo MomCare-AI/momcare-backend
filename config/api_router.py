@@ -4,6 +4,20 @@ from rest_framework.routers import DefaultRouter, SimpleRouter
 
 from momcare_platform.core.ai.api.views import PatientAISummaryView
 from momcare_platform.core.common.programs import iter_programs
+from momcare_platform.core.content.api.meta_views import ConsentTextListView, CrisisHelplineView
+from momcare_platform.core.content.api.views import (
+    ContentApproveView,
+    ContentAudioUploadView,
+    ContentKeyDetailView,
+    ContentPreviewView,
+    ContentPublishView,
+    ContentRejectView,
+    ContentRetireView,
+    ContentSubmitView,
+    ContentTypeListView,
+    ContentVersionDetailView,
+    ContentVersionListView,
+)
 from momcare_platform.core.geo.api.views import AdminAreaListView, CountryListView, ValidationRulesView
 from momcare_platform.core.locations.api.views import (
     LocationAssignmentStatusView,
@@ -329,6 +343,7 @@ from momcare_platform.modules.pregnancy.guidance.api.views import (
     MyInstructionListView,
     MyInstructionReadView,
     MyTipsView,
+    MyWeeklyContentView,
 )
 from momcare_platform.modules.pregnancy.home.views import MyHomeView
 from momcare_platform.modules.pregnancy.labs.api.views import (
@@ -2031,6 +2046,42 @@ phase_19_urlpatterns = [
     ),
 ]
 
+# Phase 20: the content console (overrides with approval), public consent
+# texts and crisis helplines, her weekly content; announcements and the
+# support desk.
+_TYPE = r"(?P<type_code>[a-z_]{1,40})"
+_KEY = r"(?P<key>[A-Za-z0-9_.-]{1,80})"
+_CONTENT = rf"^platform-admin/content/{_TYPE}/{_KEY}"
+phase_20_urlpatterns = [
+    re_path(r"^platform-admin/content/?$", ContentTypeListView.as_view(), name="platform-admin-content"),
+    re_path(rf"{_CONTENT}/?$", ContentKeyDetailView.as_view(), name="platform-admin-content-key"),
+    re_path(rf"{_CONTENT}/versions/?$", ContentVersionListView.as_view(), name="platform-admin-content-versions"),
+    re_path(
+        rf"{_CONTENT}/versions/(?P<version_id>{_ID})/?$",
+        ContentVersionDetailView.as_view(),
+        name="platform-admin-content-version",
+    ),
+    *[
+        re_path(
+            rf"{_CONTENT}/versions/(?P<version_id>{_ID})/{slug}/?$",
+            view.as_view(),
+            name=f"platform-admin-content-version-{slug}",
+        )
+        for slug, view in (
+            ("submit", ContentSubmitView),
+            ("approve", ContentApproveView),
+            ("reject", ContentRejectView),
+            ("publish", ContentPublishView),
+            ("retire", ContentRetireView),
+            ("preview", ContentPreviewView),
+        )
+    ],
+    re_path(rf"{_CONTENT}/audio/?$", ContentAudioUploadView.as_view(), name="platform-admin-content-audio"),
+    re_path(r"^meta/consent-texts/?$", ConsentTextListView.as_view(), name="meta-consent-texts"),
+    re_path(r"^meta/crisis-helplines/?$", CrisisHelplineView.as_view(), name="meta-crisis-helplines"),
+    re_path(r"^my-weekly-content/?$", MyWeeklyContentView.as_view(), name="my-weekly-content"),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
@@ -2038,6 +2089,7 @@ urlpatterns = (
     + phase_17_urlpatterns
     + phase_18_urlpatterns
     + phase_19_urlpatterns
+    + phase_20_urlpatterns
     + core_urlpatterns
     + document_urlpatterns
     + clinical_workflow_urlpatterns

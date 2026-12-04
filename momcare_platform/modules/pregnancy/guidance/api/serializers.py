@@ -3,7 +3,7 @@ from __future__ import annotations
 from rest_framework import serializers
 
 from momcare_platform.core.common.people import related_or_none
-from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction, PregnancyTip
+from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction
 
 TEXT_MAX = 2000
 
@@ -47,21 +47,4 @@ class InstructionSerializer(serializers.ModelSerializer):
 class MyInstructionSerializer(InstructionSerializer):
     class Meta(InstructionSerializer.Meta):
         fields = ["id", "category", "category_display", "text", "created_by_name", "created_at", "read_at"]
-        read_only_fields = fields
-
-
-class TipSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = PregnancyTip
-        fields = [
-            "id",
-            "week_from",
-            "week_to",
-            "title_en",
-            "title_ur",
-            "body_en",
-            "body_ur",
-            "source_name",
-            "source_url",
-        ]
         read_only_fields = fields

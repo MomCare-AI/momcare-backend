@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
+from momcare_platform.core.common import email_templates
 from momcare_platform.core.common.gating import feature_enabled, require_feature
 from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.notifications import recipients
@@ -347,11 +348,7 @@ def _tell(appointment: Appointment, notification_type: str, *, by, what: str) ->
 # ── Reminders (MC-031) ────────────────────────────────────────────────────────
 
 
-def _reminder_subject(appointment) -> str:
-    return "Reminder: your appointment tomorrow"
-
-
-def _reminder_body(appointment, user) -> str:
+def _reminder_context(appointment, user) -> dict:
     # Her own appointment to her own address: the type, the time and the
     # place, nothing clinical. The same P1 outbox rules as alert email apply.
     when = local_when(appointment.starts_at, appointment.location)
@@ -361,13 +358,23 @@ def _reminder_body(appointment, user) -> str:
         if appointment.mode == MODE_VIDEO
         else f"at {appointment.location.name}"
     )
-    return (
-        f"Dear {user.first_name or 'patient'},\n\n"
-        f"This is a reminder of your {TYPE_LABELS[appointment.appointment_type].lower()} appointment on {when} "
-        f"{where}.\n\n"
-        "If you cannot come, please cancel or move it in the MomCare app so someone else can use the time.\n\n"
-        f"MomCare\n{settings.FRONTEND_URL}"
-    )
+    return {
+        "first_name": getattr(user, "first_name", "") or "patient",
+        "appointment_type": TYPE_LABELS[appointment.appointment_type].lower(),
+        "when": when,
+        "where": where,
+        "frontend_url": settings.FRONTEND_URL,
+    }
+
+
+def _reminder_subject(appointment, user=None) -> str:
+    # Phase 20: the wording is a template (``common/email_templates.py``,
+    # ``appointment_reminder``), overridable with approval; never the link.
+    return email_templates.render("appointment_reminder", _reminder_context(appointment, user))[0]
+
+
+def _reminder_body(appointment, user) -> str:
+    return email_templates.render("appointment_reminder", _reminder_context(appointment, user))[1]
 
 
 def send_appointment_reminders(*, now: datetime | None = None) -> int:
@@ -418,7 +425,7 @@ def _remind(appointment: Appointment) -> None:
         target_id=appointment.pk,
         channels=(IN_APP, EMAIL),
         email=EmailContent(
-            subject=lambda user: _reminder_subject(appointment),
+            subject=lambda user: _reminder_subject(appointment, user),
             body=lambda user: _reminder_body(appointment, user),
             target_kind=Notification.TARGET_APPOINTMENT,
             target_id=appointment.pk,

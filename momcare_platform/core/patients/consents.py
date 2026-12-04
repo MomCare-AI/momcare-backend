@@ -11,6 +11,8 @@ alike, and every change it makes appends a ``PatientConsentEvent``.
 
 from __future__ import annotations
 
+import logging
+
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
@@ -26,6 +28,8 @@ from momcare_platform.core.patients.models import (
     PatientConsentEvent,
 )
 
+logger = logging.getLogger(__name__)
+
 PURPOSES = [code for code, _ in CONSENT_PURPOSE_CHOICES]
 PURPOSE_LABELS = dict(CONSENT_PURPOSE_CHOICES)
 
@@ -36,8 +40,29 @@ PURPOSE_LABELS = dict(CONSENT_PURPOSE_CHOICES)
 consent_changed = Signal()
 
 
+def all_text_versions() -> dict[str, list[str]]:
+    """purpose -> the text versions she may be shown, the last one current.
+
+    The code's list (``MOMCARE_CONSENT_TEXT_VERSIONS``, wording held in the
+    apps) followed, since Phase 20, by the versions a platform admin published
+    through the content console (wording held on the server,
+    ``GET /api/meta/consent-texts/``). One query. If the content table cannot
+    be read, the code's list alone still answers (a consent must never fail
+    for want of a newer wording)."""
+    try:
+        from django.db import transaction  # noqa: PLC0415
+
+        from momcare_platform.core.content.public import consent_version_ids  # noqa: PLC0415
+
+        with transaction.atomic():
+            return consent_version_ids()
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not read the published consent texts; using the code's version list")
+        return {purpose: list(ids) for purpose, ids in settings.MOMCARE_CONSENT_TEXT_VERSIONS.items()}
+
+
 def text_versions(purpose: str) -> list[str]:
-    return list(settings.MOMCARE_CONSENT_TEXT_VERSIONS.get(purpose) or [])
+    return list(all_text_versions().get(purpose) or [])
 
 
 def current_text_version(purpose: str) -> str:

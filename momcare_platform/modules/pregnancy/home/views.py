@@ -32,7 +32,6 @@ from momcare_platform.modules.pregnancy.appointments.models import Appointment
 from momcare_platform.modules.pregnancy.delivery import pnc_schedule
 from momcare_platform.modules.pregnancy.delivery import services as delivery
 from momcare_platform.modules.pregnancy.guidance import services as guidance
-from momcare_platform.modules.pregnancy.guidance.api.serializers import TipSerializer
 from momcare_platform.modules.pregnancy.guidance.models import PatientInstruction
 from momcare_platform.modules.pregnancy.labs.models import LabReview
 from momcare_platform.modules.pregnancy.shared import HerView, local_today
@@ -235,8 +234,7 @@ class MyHomeView(HerView):
                 ).count(),
                 "profile": clinical_baseline(pregnancy.patient, pregnancy),
                 # Pregnancy tips are weekly antenatal content: none after the birth.
-                "tips": TipSerializer(guidance.tips_for_week(min(max(week, 1), 42)), many=True).data
-                if week is not None
-                else [],
+                # Phase 20: with their published content overrides.
+                "tips": guidance.tips_for_week(min(max(week, 1), 42)) if week is not None else [],
             }
         )

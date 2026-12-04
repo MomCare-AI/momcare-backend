@@ -32,7 +32,7 @@ from django.utils import timezone
 
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media.models import DocumentExtraction, MediaAsset
-from momcare_platform.core.media.validation import MIME_PDF, check_upload
+from momcare_platform.core.media.validation import MIME_PDF, check_audio_upload, check_upload
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +117,31 @@ def store_generated(
         expires_at=expires_at,
     )
     asset.file.save(f"export.{extension}", ContentFile(data), save=False)
+    asset.save()
+    return asset
+
+
+def store_content_audio(uploaded, *, uploaded_by) -> MediaAsset:
+    """Phase 20: a platform content recording from the console. Checked on its
+    bytes (``check_audio_upload``), stored under a random key like every
+    upload, **attached at once with no expiry** (it is referenced by a content
+    version, which is never deleted), and with no hospital, patient or owner:
+    only the content endpoints mint its signed link."""
+    clean = check_audio_upload(uploaded)
+    asset = MediaAsset(
+        uploaded_by=uploaded_by,
+        category=MediaAsset.CATEGORY_CONTENT_AUDIO,
+        purpose=MediaAsset.PURPOSE_CONTENT,
+        description="Platform content recording",
+        mime_type=clean.mime_type,
+        size_bytes=len(clean.data),
+        page_count=1,
+        sha256=clean.sha256,
+        original_filename=clean.filename,
+        attached_at=timezone.now(),
+        expires_at=None,
+    )
+    asset.file.save(f"audio.{clean.extension}", ContentFile(clean.data), save=False)
     asset.save()
     return asset
 

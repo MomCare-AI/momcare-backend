@@ -30,7 +30,22 @@ MIME_JPEG = "image/jpeg"
 MIME_PNG = "image/png"
 MIME_WEBP = "image/webp"
 MIME_PDF = "application/pdf"
-EXTENSIONS = {MIME_JPEG: "jpg", MIME_PNG: "png", MIME_WEBP: "webp", MIME_PDF: "pdf"}
+# Phase 20: audio for platform content (the weekly content's Urdu recording),
+# accepted ONLY by the console's content upload (``check_audio_upload``):
+# ``check_upload`` -- every document, photo and lab report -- never sniffs audio.
+MIME_MP3 = "audio/mpeg"
+MIME_M4A = "audio/mp4"
+MIME_OGG = "audio/ogg"
+AUDIO_MIMES = (MIME_MP3, MIME_M4A, MIME_OGG)
+EXTENSIONS = {
+    MIME_JPEG: "jpg",
+    MIME_PNG: "png",
+    MIME_WEBP: "webp",
+    MIME_PDF: "pdf",
+    MIME_MP3: "mp3",
+    MIME_M4A: "m4a",
+    MIME_OGG: "ogg",
+}
 MAX_IMAGE_PIXELS = 40_000_000
 
 
@@ -158,5 +173,73 @@ def check_upload(uploaded) -> CleanUpload:
         mime_type=mime,
         page_count=page_count,
         sha256=hashlib.sha256(clean).hexdigest(),
+        filename=sanitize_filename(getattr(uploaded, "name", ""), EXTENSIONS[mime]),
+    )
+
+
+# ── Audio (Phase 20, console upload only) ─────────────────────────────────────
+# Brands of an MPEG-4 audio file (ISO/IEC 14496-12 ``ftyp``): an M4A/M4B, or the
+# generic ``mp42``/``isom`` brands encoders write for AAC audio.
+_M4A_BRANDS = frozenset({b"M4A ", b"M4B ", b"mp42", b"isom"})
+
+
+def _mpeg_audio_frame(data: bytes, offset: int) -> bool:
+    """An MPEG-1/2/2.5 Layer III frame header at ``offset``: 11 sync bits, a
+    real version, layer III, a bitrate index that is neither "free" nor
+    "bad", and a real sample rate."""
+    if len(data) < offset + 4 or data[offset] != 0xFF or (data[offset + 1] & 0xE0) != 0xE0:
+        return False
+    version = (data[offset + 1] >> 3) & 0b11
+    layer = (data[offset + 1] >> 1) & 0b11
+    bitrate = (data[offset + 2] >> 4) & 0b1111
+    sample_rate = (data[offset + 2] >> 2) & 0b11
+    return version != 0b01 and layer == 0b01 and bitrate not in (0, 15) and sample_rate != 0b11
+
+
+def sniff_audio(data: bytes) -> str | None:
+    """MP3 (an ID3v2 tag then a frame, or a frame at once), M4A (``ftyp`` with an
+    audio brand) or Ogg (``OggS`` carrying an Opus or Vorbis stream); else None."""
+    if data[:3] == b"ID3" and len(data) >= 10:
+        size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) | ((data[8] & 0x7F) << 7) | (data[9] & 0x7F)
+        offset = 10 + size + (10 if data[5] & 0x10 else 0)
+        # Some encoders pad the tag with zero bytes before the first frame.
+        limit = min(len(data), offset + 4096)
+        while offset < limit and data[offset] == 0:
+            offset += 1
+        return MIME_MP3 if _mpeg_audio_frame(data, offset) else None
+    if _mpeg_audio_frame(data, 0):
+        return MIME_MP3
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in _M4A_BRANDS:
+        return MIME_M4A
+    if data[:4] == b"OggS" and len(data) >= 28 and data[4] == 0:
+        first_page = data[:300]
+        if b"OpusHead" in first_page or b"\x01vorbis" in first_page:
+            return MIME_OGG
+    return None
+
+
+def check_audio_upload(uploaded) -> CleanUpload:
+    """Validate an audio file for platform content: type by its bytes (the
+    client's Content-Type and name are ignored), at most
+    ``MOMCARE_CONTENT_AUDIO_MAX_BYTES``. Stored unchanged (no metadata in
+    these files is personal: they are platform recordings)."""
+    if uploaded is None:
+        raise UploadRejected("Attach a file.", "file_required")
+    limit = settings.MOMCARE_CONTENT_AUDIO_MAX_BYTES
+    if (getattr(uploaded, "size", 0) or 0) > limit:
+        raise UploadRejected(f"Audio can be at most {limit // (1024 * 1024)} MB.", "file_too_large")
+    data = uploaded.read(limit + 1)
+    if not data:
+        raise UploadRejected("The file is empty.", "empty_file")
+    if len(data) > limit:
+        raise UploadRejected(f"Audio can be at most {limit // (1024 * 1024)} MB.", "file_too_large")
+    mime = sniff_audio(data)
+    if mime is None:
+        raise UploadRejected("Only MP3, M4A or OGG (Opus/Vorbis) audio can be uploaded.", "unsupported_type")
+    return CleanUpload(
+        data=data,
+        mime_type=mime,
+        page_count=1,
+        sha256=hashlib.sha256(data).hexdigest(),
         filename=sanitize_filename(getattr(uploaded, "name", ""), EXTENSIONS[mime]),
     )

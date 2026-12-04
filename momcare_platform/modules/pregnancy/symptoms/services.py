@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from decimal import Decimal
 
 from django.db import transaction
@@ -15,6 +16,8 @@ from momcare_platform.modules.pregnancy.symptoms import catalogue
 from momcare_platform.modules.pregnancy.symptoms.models import SymptomReport
 from momcare_platform.modules.pregnancy.vitals.api.serializers import VITAL_FIELDS
 from momcare_platform.modules.pregnancy.vitals.services import latest_readings
+
+logger = logging.getLogger(__name__)
 
 ALERT_LEVEL = {
     catalogue.SEVERITY_EMERGENCY: Alert.LEVEL_HIGH,
@@ -110,8 +113,24 @@ def create_report(pregnancy, *, signs: list[str], note: str, by) -> SymptomRepor
     notify(
         recipients.patient_user(patient),
         notification_type=Notification.TYPE_SYMPTOM_RECEIVED,
-        text=catalogue.advice_for(codes, severity)["en"],
+        # Phase 20: the advice she reads, in its published wording if any.
+        text=catalogue.advice_for(codes, severity, _her_display())["en"],
         target_kind=Notification.TARGET_SYMPTOM_REPORT,
         target_id=report.pk,
     )
     return report
+
+
+def _her_display():
+    """The published danger-sign wording; the code's if it cannot be read (a
+    danger-sign report must never fail over wording)."""
+    from django.db import transaction  # noqa: PLC0415
+
+    from momcare_platform.modules.pregnancy.symptoms import content  # noqa: PLC0415
+
+    try:
+        with transaction.atomic():
+            return content.display()
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not read the danger-sign wording overrides; using the code's")
+        return None

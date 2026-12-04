@@ -31,6 +31,7 @@ from momcare_platform.modules.pregnancy.shared import (
     parse_day,
 )
 from momcare_platform.modules.pregnancy.symptoms import catalogue, services
+from momcare_platform.modules.pregnancy.symptoms import content as symptom_content
 from momcare_platform.modules.pregnancy.symptoms.api.serializers import (
     MySymptomReportSerializer,
     SymptomReportCreateSerializer,
@@ -52,7 +53,8 @@ class DangerSignCatalogueView(APIView):
             return Response(
                 {"phase": [f"Choose one of: {', '.join(catalogue.PHASES)}."]}, status=status.HTTP_400_BAD_REQUEST
             )
-        return Response(catalogue.catalogue_payload(phase))
+        # Phase 20: with the published wording overrides (labels and advice).
+        return Response(catalogue.catalogue_payload(phase, symptom_content.display()))
 
 
 class SymptomReportStaffView(StaffScopedView):
@@ -97,7 +99,9 @@ class MySymptomListCreateView(HerView):
         queryset = self.her_rows(SymptomReport.objects.all()).order_by("-reported_at", "id")
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
-        return paginator.get_paginated_response(MySymptomReportSerializer(page, many=True).data)
+        return paginator.get_paginated_response(
+            MySymptomReportSerializer(page, many=True, context={"display": symptom_content.display()}).data
+        )
 
     def post(self, request):
         pregnancy = self.her_pregnancy()
@@ -117,7 +121,10 @@ class MySymptomListCreateView(HerView):
                 {"signs": [str(exc)], "code": "sign_not_for_phase", "phase": exc.phase},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response(MySymptomReportSerializer(report).data, status=status.HTTP_201_CREATED)
+        return Response(
+            MySymptomReportSerializer(report, context={"display": symptom_content.display()}).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class MySymptomDetailView(HerView):

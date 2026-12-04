@@ -55,12 +55,15 @@ def audit(*, user, asset_id, request=None, endpoint: str = "") -> None:
         )
 
 
-def mint_link(asset, *, request) -> dict:
+def mint_link(asset, *, request, audited: bool = True) -> dict:
     """The response body of a "file link" endpoint. Call only after the
-    caller's scope check found ``asset``."""
+    caller's scope check found ``asset``. ``audited=False`` only for platform
+    content (Phase 20: a weekly recording is nobody's personal data, and the
+    audit log records access to personal data)."""
     token = signing.dumps({"a": str(asset.pk), "u": str(request.user.pk)}, salt=_SALT, compress=False)
     path = reverse("media-asset-download", kwargs={"asset_id": asset.pk})
-    audit(user=request.user, asset_id=asset.pk, request=request)
+    if audited:
+        audit(user=request.user, asset_id=asset.pk, request=request)
     return {
         "url": request.build_absolute_uri(f"{path}?token={token}"),
         "expires_in": settings.MOMCARE_MEDIA_LINK_MAX_AGE,
@@ -96,7 +99,8 @@ def download(request, asset_id):
             handle = asset.file.open("rb")
         except FileNotFoundError, OSError:
             raise Http404("No such document.") from None
-    audit(user=user, asset_id=asset.pk, request=request)
+    if asset.category != MediaAsset.CATEGORY_CONTENT_AUDIO:
+        audit(user=user, asset_id=asset.pk, request=request)
     response = FileResponse(handle, content_type=asset.mime_type)
     # A report export (Phase 12) or her data export (Phase 13) is a file to
     # save; a document is shown in place.

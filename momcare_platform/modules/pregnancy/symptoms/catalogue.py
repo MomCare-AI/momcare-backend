@@ -364,23 +364,45 @@ def labels(codes) -> list[str]:
     return [SIGNS_BY_CODE[c].label_en for c in codes if c in SIGNS_BY_CODE]
 
 
-def advice_for(codes, severity: str) -> dict:
+@dataclass(frozen=True)
+class Display:
+    """Phase 20: the wording she reads, with any published content override
+    (``symptoms/content.py``) laid over the code's -- labels by code and the two
+    advice tables. Codes, severities and sources never come from here."""
+
+    labels: dict
+    advice: dict
+    newborn_advice: dict
+
+
+def sign_as_shown(sign: DangerSign, display: Display | None = None) -> dict:
+    body = sign.as_dict()
+    if display is not None and sign.code in display.labels:
+        body["label_en"], body["label_ur"] = display.labels[sign.code]
+    return body
+
+
+def advice_for(codes, severity: str, display: Display | None = None) -> dict:
     """What she is told: about her baby when the worst sign is the baby's."""
+    advice = display.advice if display is not None else ADVICE
+    newborn = display.newborn_advice if display is not None else NEWBORN_ADVICE
     worst_newborn = worst_severity([c for c in codes if c in NEWBORN_CODES])
-    if severity in NEWBORN_ADVICE and worst_newborn == severity:
-        return NEWBORN_ADVICE[severity]
-    return ADVICE.get(severity, ADVICE[SEVERITY_NONE])
+    if severity in newborn and worst_newborn == severity:
+        return newborn[severity]
+    return advice.get(severity, advice[SEVERITY_NONE])
 
 
-def catalogue_payload(phase: str | None = None) -> dict:
+def catalogue_payload(phase: str | None = None, display: Display | None = None) -> dict:
     """The list her app shows. Without ``phase`` the antenatal list, exactly as
     before Phase 18 (the app in the field asks without one)."""
     phase = phase or ANTENATAL
+    advice = display.advice if display is not None else ADVICE
+    newborn = display.newborn_advice if display is not None else NEWBORN_ADVICE
     return {
         "phase": phase,
-        "signs": [sign.as_dict() for sign in signs_for_phase(phase)],
+        "signs": [sign_as_shown(sign, display) for sign in signs_for_phase(phase)],
         "severities": [{"code": c, "label": label} for c, label in SEVERITY_CHOICES],
-        "advice": NEWBORN_ADVICE if phase == NEWBORN else ADVICE,
+        "advice": newborn if phase == NEWBORN else advice,
         "source": "WHO, Pregnancy, Childbirth, Postpartum and Newborn Care: a guide for essential practice, 3rd ed. (2015)"
         + ("; WHO postnatal recommendations (2022)" if phase != ANTENATAL else ""),
         "notice": "Not reviewed by an obstetrician"

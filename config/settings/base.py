@@ -170,6 +170,11 @@ LOCAL_APPS = [
     # birth plan) and read-only family access.
     "momcare_platform.modules.pregnancy.companion",
     "momcare_platform.modules.pregnancy.family",
+    # Phase 20: the content override layer with approval (tips, weekly
+    # content, consent texts, email wording, danger-sign wording, crisis
+    # helplines), and announcements + the support desk.
+    "momcare_platform.core.content",
+    "momcare_platform.core.support",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -629,6 +634,8 @@ MOMCARE_APP_FEATURE_KEYS = [
     "birth_plan",
     "family_access",
     "teleconsult",
+    # Phase 20: the weekly pregnancy content (the hospital switch has the same key).
+    "weekly_content",
 ]
 MOMCARE_APP_FEATURES_ENABLED = env.list("DJANGO_MOMCARE_APP_FEATURES_ENABLED", default=[])
 
@@ -878,3 +885,15 @@ MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED = env.bool("DJANGO_MOMCARE_PLATFORM_ADMIN_MF
 MOMCARE_MFA_ISSUER = env("DJANGO_MOMCARE_MFA_ISSUER", default="MomCare")
 # How long the password step's mfa_token stays usable.
 MOMCARE_MFA_LOGIN_TOKEN_SECONDS = 5 * 60
+
+# CONTENT, ANNOUNCEMENTS AND SUPPORT (Phase 20)
+# ------------------------------------------------------------------------------
+# Content versions (tips, weekly content, consent texts, email wording,
+# danger-sign wording, crisis helplines) are approved before they are
+# published. When this is on, the approver must be a different platform admin
+# from the version's author and submitter. Off by default while the live system
+# has a single platform admin (design D26/§9 q7); turn it on before real use.
+MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED = env.bool("DJANGO_MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED", default=False)
+# The Urdu audio of the weekly content (console upload only): MP3, M4A or OGG,
+# checked on the bytes, at most this size.
+MOMCARE_CONTENT_AUDIO_MAX_BYTES = env.int("DJANGO_MOMCARE_CONTENT_AUDIO_MAX_BYTES", default=10 * 1024 * 1024)

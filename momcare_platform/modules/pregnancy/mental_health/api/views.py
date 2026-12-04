@@ -31,6 +31,7 @@ from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.common.permissions import IsClinician
+from momcare_platform.core.content.public import helplines_for
 from momcare_platform.core.users.models import User
 from momcare_platform.modules.pregnancy.mental_health import instruments, services
 from momcare_platform.modules.pregnancy.mental_health.models import MentalHealthScreening, ScreeningFollowUp
@@ -48,8 +49,9 @@ NOT_FOUND = {"detail": "Screening not found."}
 NOTE_MAX = 2000
 
 # Shown to her when she answered the self-harm question above zero. Our own
-# words (English + Urdu, the Urdu unreviewed); the country helplines are CMS
-# content in Phase 20 -- until then her hospital's phone.
+# words (English + Urdu, the Urdu unreviewed). Phase 20: the country's crisis
+# helplines are reviewed content (``core/content``, kind ``crisis_helpline``),
+# shown beside her hospital's phone once approved.
 CRISIS_TEXT = {
     "en": (
         "If you are thinking about harming yourself, please call {hospital} now{phone}, or go to the nearest "
@@ -170,7 +172,14 @@ def her_payload(screening: MentalHealthScreening, organization) -> dict:
         "support": None,
     }
     if screening.self_harm_item_score > 0:
-        body["support"] = {"care_team_will_contact_you": True, "crisis_text": crisis_text(organization)}
+        body["support"] = {
+            "care_team_will_contact_you": True,
+            "crisis_text": crisis_text(organization),
+            # Phase 20: her hospital's country's crisis helplines, once a
+            # platform admin has entered and approved them (null until then;
+            # nothing is seeded -- her hospital's phone is always above).
+            "helplines": helplines_for(getattr(organization, "country_code", "")),
+        }
     return body
 
 
