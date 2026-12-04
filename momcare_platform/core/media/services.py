@@ -30,6 +30,7 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.utils import timezone
 
+from momcare_platform.core.common import retention
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media.models import DocumentExtraction, MediaAsset
 from momcare_platform.core.media.validation import MIME_PDF, check_audio_upload, check_upload
@@ -370,7 +371,7 @@ def cleanup(now=None) -> dict:
         with transaction.atomic():
             soft_delete(asset, reason=MediaAsset.DELETED_EXPIRED, remove_now=True)
         expired += 1
-    grace = now - timedelta(days=settings.MOMCARE_MEDIA_DELETE_GRACE_DAYS)
+    grace = now - timedelta(days=retention.effective("deleted_documents"))
     purged = 0
     for asset in MediaAsset.objects.filter(is_deleted=True, blob_removed_at__isnull=True, deleted_at__lt=grace):
         with transaction.atomic():

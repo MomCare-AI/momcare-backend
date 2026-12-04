@@ -250,3 +250,129 @@ def set_feature(organization, key: str, *, enabled: bool, reason: str = "", by, 
             request=request,
         )
     return row
+
+
+# ── Phase 23: the admin IP allow-list (design A6) ────────────────────────────
+
+
+class IpRuleRefused(Exception):
+    def __init__(self, message: str, code: str, status: int = 400, **extra):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.extra = extra
+
+
+def _networks_after(*, change=None, new=None) -> list:
+    """The active networks once ``change`` (rule, its new cidr, its new
+    is_active) or ``new`` (cidr, is_active) is applied."""
+    import ipaddress  # noqa: PLC0415
+
+    from momcare_platform.core.platform_admin.models import PlatformAdminIpRule  # noqa: PLC0415
+
+    networks = []
+    for rule in PlatformAdminIpRule.objects.filter(is_active=True):
+        if change is not None and rule.pk == change[0].pk:
+            continue
+        networks.append(ipaddress.ip_network(rule.cidr))
+    if change is not None and change[2]:
+        networks.append(change[1])
+    if new is not None and new[1]:
+        networks.append(new[0])
+    return networks
+
+
+def save_ip_rule(rule, *, data: dict, by, confirm_lockout: bool, request=None):
+    """Create (``rule`` None) or change an admin IP rule. A change that would
+    leave the caller's own address outside the active rules is refused unless
+    ``confirm_lockout`` (design A6's safe rollout). Audited."""
+    from momcare_platform.core.platform_admin import ip_rules  # noqa: PLC0415
+    from momcare_platform.core.platform_admin.models import PlatformAdminIpRule  # noqa: PLC0415
+
+    with transaction.atomic():
+        created = rule is None
+        if created and PlatformAdminIpRule.objects.count() >= ip_rules.MAX_RULES:
+            raise IpRuleRefused(f"At most {ip_rules.MAX_RULES} rules.", "too_many_rules")
+        network = data.get("network") or (ip_rules.parse_cidr(rule.cidr) if rule else None)
+        active = data.get("is_active", rule.is_active if rule else True)
+        after = _networks_after(new=(network, active)) if created else _networks_after(change=(rule, network, active))
+        if ip_rules.would_lock_out(request, after) and not confirm_lockout:
+            address = ip_rules.client_address(request)
+            raise IpRuleRefused(
+                "This would refuse the network you are using now, and sign you out of the console. Add a rule "
+                "for your own network first, or send confirm_lockout: true if that is what you mean.",
+                "confirm_lockout_required",
+                status=409,
+                your_address=str(address) if address is not None else None,
+            )
+        before = {} if created else {"cidr": rule.cidr, "label": rule.label, "is_active": rule.is_active}
+        if created:
+            rule = PlatformAdminIpRule(created_by=by)
+        if network is not None:
+            rule.cidr = str(network)
+        if "label" in data:
+            rule.label = data["label"]
+        rule.is_active = active
+        rule.updated_by = by
+        rule.save()
+        audit.record(
+            actor=by,
+            action="ip_rule.created" if created else "ip_rule.updated",
+            target_type=PlatformAuditLog.TARGET_IP_RULE,
+            target_id=rule.pk,
+            target_label=f"{rule.cidr} ({rule.label})",
+            metadata={
+                "from": before,
+                "to": {"cidr": rule.cidr, "label": rule.label, "is_active": rule.is_active},
+                "confirmed_lockout": bool(confirm_lockout),
+            },
+            request=request,
+        )
+    ip_rules.clear_cache()
+    return rule
+
+
+# ── Phase 23: retention periods (design A8) ──────────────────────────────────
+
+
+class RetentionRefused(Exception):
+    def __init__(self, message: str, code: str):
+        super().__init__(message)
+        self.code = code
+
+
+def set_retention(key: str, *, value: int | None, reason: str, by, request=None) -> None:
+    """Override one operational period inside its bounds (``value``), or go back
+    to the environment's value (``value`` None). Needs a reason. Audited."""
+    from momcare_platform.core.common import retention  # noqa: PLC0415
+    from momcare_platform.core.platform_admin.models import RetentionSetting  # noqa: PLC0415
+
+    item = retention.get(key)
+    if not item.editable:
+        raise RetentionRefused(f"{item.label} is a fixed rule and cannot be changed here.", "retention_fixed")
+    reason = (reason or "").strip()
+    if not reason:
+        raise RetentionRefused("Say why the period changes; it is kept in the audit log.", "reason_required")
+    minimum, maximum = item.minimum or 0, item.maximum or 0
+    if value is not None and not (minimum <= value <= maximum):
+        raise RetentionRefused(
+            f"{item.label}: between {item.minimum} and {item.maximum} {item.unit}.", "out_of_bounds"
+        )
+    with transaction.atomic():
+        before = retention.effective(key)
+        if value is None:
+            RetentionSetting.objects.filter(key=key).delete()
+        else:
+            RetentionSetting.objects.update_or_create(
+                key=key, defaults={"value": value, "reason": reason[:500], "updated_by": by}
+            )
+        audit.record(
+            actor=by,
+            action="retention.reset" if value is None else "retention.changed",
+            target_type=PlatformAuditLog.TARGET_RETENTION,
+            target_id=key,
+            target_label=item.label,
+            note=reason,
+            metadata={"from": before, "to": retention.effective(key), "unit": item.unit},
+            request=request,
+        )

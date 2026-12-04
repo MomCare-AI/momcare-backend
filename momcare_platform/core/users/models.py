@@ -415,6 +415,11 @@ class AuthEvent(UUIDPrimaryKeyModel):
     KIND_PASSWORD_CHANGED = "password_changed"
     # Phase 23 (admin IP allow-list) writes this one.
     KIND_IP_REFUSED = "ip_refused"
+    # Phase 23: two-factor sign-in turned on / off by the account itself (for
+    # every role that may enrol; platform admins' changes are also in the
+    # platform audit log, as since Phase 9).
+    KIND_MFA_ENABLED = "mfa_enabled"
+    KIND_MFA_DISABLED = "mfa_disabled"
     KIND_CHOICES = [
         (KIND_LOGIN_SUCCEEDED, "Signed in"),
         (KIND_LOGIN_FAILED, "Sign-in failed"),
@@ -425,6 +430,8 @@ class AuthEvent(UUIDPrimaryKeyModel):
         (KIND_PASSWORD_RESET_REQUESTED, "Password reset requested"),
         (KIND_PASSWORD_CHANGED, "Password changed"),
         (KIND_IP_REFUSED, "Refused by IP rule"),
+        (KIND_MFA_ENABLED, "Two-factor sign-in turned on"),
+        (KIND_MFA_DISABLED, "Two-factor sign-in turned off"),
     ]
 
     kind = models.CharField(max_length=30, choices=KIND_CHOICES, db_index=True)

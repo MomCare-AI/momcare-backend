@@ -1,8 +1,11 @@
 """Two-factor sign-in with an authenticator app (Phase 9, TOTP, RFC 6238).
 
-Who: platform admins only. They can approve hospitals, suspend accounts and
-see across every tenant, so a stolen password alone must not be enough.
-Hospital roles are not offered it (yet); see the Phase 9 design doc.
+Who: platform admins (Phase 9) -- they can approve hospitals, suspend accounts
+and see across every tenant, so a stolen password alone must not be enough --
+and, since Phase 23 (design A6, opt-in), hospital and NGO administrators.
+``ENROLMENT_ROLES`` is the list; clinicians, patients and field staff are not
+offered it. Enforcement is per enrolled account for everyone; the
+``MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED`` switch concerns platform admins only.
 
 How it works:
 
@@ -53,6 +56,9 @@ DIGITS = 6
 # Steps either side of "now" still accepted, for a phone clock a little off.
 DRIFT_STEPS = 1
 RECOVERY_CODE_COUNT = 10
+
+# Phase 23: the roles that may enrol (opt-in for the two tenant administrators).
+ENROLMENT_ROLES = frozenset({settings.ROLE_PLATFORM_ADMIN, settings.ROLE_HOSPITAL_ADMIN, settings.ROLE_NGO_ADMIN})
 
 _LOGIN_SALT = "momcare.mfa-login"
 _USED_TOKEN_KEY = "mfa-login-used:{}"

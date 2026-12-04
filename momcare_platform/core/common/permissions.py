@@ -45,6 +45,14 @@ class IsPlatformAdminAccount(HasRole):
     allowed_roles = frozenset({settings.ROLE_PLATFORM_ADMIN})
 
 
+class CanEnrolMfa(HasRole):
+    """Phase 23 (design A6): the accounts that may turn on two-factor sign-in
+    for themselves -- platform admins, and (opt-in) hospital and NGO
+    administrators (``core/users/mfa.py::ENROLMENT_ROLES``)."""
+
+    allowed_roles = frozenset({settings.ROLE_PLATFORM_ADMIN, settings.ROLE_HOSPITAL_ADMIN, settings.ROLE_NGO_ADMIN})
+
+
 def session_passed_mfa(request) -> bool:
     """Did this request's sign-in session pass a second factor? Read from the
     session named by the token's ``sid`` claim (Phase 4/9); a request with no
@@ -80,6 +88,15 @@ class IsPlatformAdmin(IsPlatformAdminAccount):
 
     def has_permission(self, request, view) -> bool:
         if not super().has_permission(request, view):
+            return False
+        # Phase 23 (design A6): the admin IP allow-list, while any rule is
+        # active. Checked on every console request, so a token taken
+        # elsewhere is no use outside the allowed networks.
+        from momcare_platform.core.platform_admin import ip_rules  # noqa: PLC0415
+
+        if not ip_rules.allows(request):
+            ip_rules.record_refusal(request, request.user, where="console")
+            self.message = ip_rules.IP_NOT_ALLOWED
             return False
         if not getattr(settings, "MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED", False):
             return True

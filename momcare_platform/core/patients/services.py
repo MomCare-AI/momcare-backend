@@ -29,8 +29,14 @@ def onboard_patient(
     first_visit_labs: dict | None = None,
     recorded_by=None,
     emergency_contacts: list[dict] | None = None,
+    schedule_summary: bool = True,
 ) -> Patient:
     """Create a patient and, optionally, her current pregnancy.
+
+    ``schedule_summary=False`` (Phase 23, bulk onboarding): no AI summary is
+    asked for here -- without a broker it would run inline, and a file of 200
+    women must not make 200 AI calls inside one request; the existing
+    ``ai-sweeps`` cron writes them.
 
     One transaction, so a half-written record is never left behind.
 
@@ -87,9 +93,10 @@ def onboard_patient(
     # post_save signal: a signal fires before this function creates the
     # pregnancy, so the very first summary would always describe a patient
     # onboarded with obstetric data as having none.
-    from momcare_platform.core.ai.services import schedule_patient_summary  # noqa: PLC0415
+    if schedule_summary:
+        from momcare_platform.core.ai.services import schedule_patient_summary  # noqa: PLC0415
 
-    schedule_patient_summary(patient)
+        schedule_patient_summary(patient)
 
     return patient
 

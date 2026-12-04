@@ -15,11 +15,11 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from momcare_platform.core.common.retention import effective as effective_retention
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.notifications.models import Notification
 
@@ -29,7 +29,7 @@ BATCH = 5000
 def prune_read_notifications(*, days: int | None = None, now=None, dry_run: bool = False) -> int:
     """Delete read notifications older than ``days``, in batches of 5,000 (short
     transactions on a table every feed reads). Returns how many (would) go."""
-    days = settings.MOMCARE_NOTIFICATION_RETENTION_DAYS if days is None else days
+    days = effective_retention("notifications_read") if days is None else days
     cutoff = (now or timezone.now()) - timedelta(days=days)
     # read_at is the clock; rows read before read_at existed fall back to updated_at.
     old = Q(is_read=True) & (Q(read_at__lt=cutoff) | Q(read_at__isnull=True, updated_at__lt=cutoff))

@@ -25,12 +25,12 @@ import json
 import logging
 from datetime import timedelta
 
-from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from momcare_platform.core.common import retention
 from momcare_platform.core.common.obstetrics import calculate_gestational_age
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.tasks import enqueue
@@ -516,7 +516,7 @@ def run_export(export: PatientDataExport) -> PatientDataExport:
                     created_by=user,
                     category=MediaAsset.CATEGORY_DATA_EXPORT,
                     purpose=MediaAsset.PURPOSE_DATA_EXPORT,
-                    expires_at=timezone.now() + timedelta(hours=settings.MOMCARE_DATA_EXPORT_HOURS),
+                    expires_at=timezone.now() + timedelta(hours=retention.effective("data_exports")),
                 )
                 export.section_counts = counts
                 export.status = PatientDataExport.STATUS_READY

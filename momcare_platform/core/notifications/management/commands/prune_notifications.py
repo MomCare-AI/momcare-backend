@@ -6,9 +6,9 @@ Only notifications. Append-only and audit tables are never pruned (see
 ``core/notifications/retention.py``).
 """
 
-from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from momcare_platform.core.common import retention
 from momcare_platform.core.notifications.retention import prune_read_notifications
 
 
@@ -20,7 +20,7 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true")
 
     def handle(self, *args, **options):
-        days = options["days"] if options["days"] is not None else settings.MOMCARE_NOTIFICATION_RETENTION_DAYS
+        days = options["days"] if options["days"] is not None else retention.effective("notifications_read")
         if days < 1:
             self.stderr.write("--days must be at least 1.")
             raise SystemExit(2)

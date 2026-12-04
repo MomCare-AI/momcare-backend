@@ -297,6 +297,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     # After AuthenticationMiddleware, since it needs request.user resolved.
     "momcare_platform.core.common.middleware.AdminRLSBypassMiddleware",
+    # Phase 23: /admin/ only from the admin IP allow-list, while one is enforced.
+    "momcare_platform.core.platform_admin.ip_rules.PlatformAdminIpMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -938,6 +940,12 @@ MOMCARE_VIDEO_TERMS_VERSIONS = ["2026-12-03"]
 # default -- in production too -- so a deploy cannot lock out the live demo's
 # platform admin, who has no authenticator yet. See DEPLOY.md before turning on.
 MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED = env.bool("DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED", default=False)
+# Phase 23 (design A6): break-glass for the admin IP allow-list. True switches
+# enforcement off whatever rules the console holds (a Railway variable, so a
+# locked-out admin needs no database access to get back in).
+MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED = env.bool(
+    "DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED", default=False
+)
 # The name an authenticator app shows beside the code.
 MOMCARE_MFA_ISSUER = env("DJANGO_MOMCARE_MFA_ISSUER", default="MomCare")
 # How long the password step's mfa_token stays usable.

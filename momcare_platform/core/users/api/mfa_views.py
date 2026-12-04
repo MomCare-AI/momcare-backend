@@ -1,8 +1,9 @@
 """Two-factor sign-in endpoints (Phase 9). See ``core/users/mfa.py``.
 
-Enrolment and management -- platform admins only (``IsPlatformAdminAccount``:
-the role, without the two-factor condition, since these are the endpoints an
-admin needs in order to *meet* that condition):
+Enrolment and management -- platform admins and, since Phase 23 (opt-in),
+hospital and NGO administrators (``CanEnrolMfa``: the role, without the
+two-factor condition, since these are the endpoints an admin needs in order to
+*meet* that condition):
 
 - ``GET  /api/auth/mfa/``                -- is it on, how many recovery codes are left
 - ``POST /api/auth/mfa/setup/``          -- a fresh secret and its provisioning URI
@@ -30,7 +31,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from momcare_platform.core.common.permissions import IsPlatformAdminAccount
+from momcare_platform.core.common.permissions import CanEnrolMfa, user_role_code
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.throttling import AUTH_THROTTLES, LoginFailureLimiter
 from momcare_platform.core.platform_admin import audit
@@ -56,7 +57,24 @@ def _current_session_id(request) -> str | None:
     return auth_sessions.session_id_from(request.auth)
 
 
+def _is_platform_admin(user) -> bool:
+    return bool(user.is_superuser or user_role_code(user) == settings.ROLE_PLATFORM_ADMIN)
+
+
+def _required_for(user) -> bool:
+    """``MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED`` binds platform admins only: a
+    hospital or NGO administrator's two-factor sign-in is their own choice."""
+    return bool(settings.MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED and _is_platform_admin(user))
+
+
 def _audit(request, action: str, metadata: dict | None = None) -> None:
+    """Every change is a sign-in event (the security centre's record, for every
+    role); a platform admin's is also in the platform audit log (Phase 9)."""
+    kind = {"mfa.enabled": AuthEvent.KIND_MFA_ENABLED, "mfa.disabled": AuthEvent.KIND_MFA_DISABLED}.get(action)
+    if kind:
+        auth_events.record(kind, request=request, user=request.user)
+    if not _is_platform_admin(request.user):
+        return
     audit.record(
         actor=request.user,
         action=action,
@@ -69,7 +87,7 @@ def _audit(request, action: str, metadata: dict | None = None) -> None:
 
 
 class MFAManagementView(APIView):
-    permission_classes = [IsAuthenticated, IsPlatformAdminAccount]
+    permission_classes = [IsAuthenticated, CanEnrolMfa]
 
 
 class MFAStatusView(MFAManagementView):
@@ -83,7 +101,7 @@ class MFAStatusView(MFAManagementView):
                 "pending_setup": device is not None and not confirmed,
                 "confirmed_at": device.confirmed_at if device is not None and confirmed else None,
                 "recovery_codes_remaining": mfa.recovery_codes_remaining(request.user) if confirmed else 0,
-                "required": settings.MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED,
+                "required": _required_for(request.user),
                 "this_session_verified": bool(
                     session_id and AuthSession.objects.filter(pk=session_id, mfa_verified=True).exists()
                 ),
@@ -161,7 +179,7 @@ class MFADisableView(MFAManagementView):
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
-        if settings.MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED:
+        if _required_for(request.user):
             return Response(
                 {"detail": "Two-factor sign-in is required on this platform.", "code": "mfa_required"},
                 status=status.HTTP_403_FORBIDDEN,
@@ -249,6 +267,7 @@ class MFAVerifyView(APIView):
         extra: dict = {"mfa_method": method}
         if method == "recovery_code":
             extra["recovery_codes_remaining"] = mfa.recovery_codes_remaining(user)
+        if method == "recovery_code" and _is_platform_admin(user):
             audit.record(
                 actor=user,
                 action="mfa.recovery_code_used",

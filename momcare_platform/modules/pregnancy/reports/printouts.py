@@ -21,10 +21,10 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from momcare_platform.core.common import retention
 from momcare_platform.core.common.obstetrics import gestational_age_at_birth
 from momcare_platform.core.common.pdf import render_pdf
 from momcare_platform.core.common.tasks import enqueue
@@ -318,7 +318,7 @@ def run_printout(printout: PatientPrintout) -> PatientPrintout:
                 created_by=printout.requested_by,
                 category=MediaAsset.CATEGORY_CLINICAL_PRINTOUT,
                 purpose=MediaAsset.PURPOSE_PRINTOUT,
-                expires_at=timezone.now() + timedelta(hours=settings.MOMCARE_PRINTOUT_HOURS),
+                expires_at=timezone.now() + timedelta(hours=retention.effective("printouts")),
             )
             printout.status = PatientPrintout.STATUS_READY
     except Exception:

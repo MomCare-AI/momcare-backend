@@ -39,7 +39,15 @@ class NgoAdmin(_NoDelete):
     list_display = ("name", "registration_number", "status", "created_at", "verified_at")
     list_filter = ("status",)
     search_fields = ("name", "email", "registration_number", "rep_email")
-    readonly_fields = ("status", "status_reason", "reviewed_at", "reviewed_by", "verified_at", "admin_user", "band_code")
+    readonly_fields = (
+        "status",
+        "status_reason",
+        "reviewed_at",
+        "reviewed_by",
+        "verified_at",
+        "admin_user",
+        "band_code",
+    )
     raw_id_fields = ("admin1", "admin2")
     inlines = (NgoDocumentInline, NgoServiceAreaInline)
 

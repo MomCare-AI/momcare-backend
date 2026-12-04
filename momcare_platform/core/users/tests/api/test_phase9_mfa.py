@@ -143,9 +143,12 @@ def test_confirm_turns_it_on_and_returns_hashed_recovery_codes(client, admin_use
     assert PlatformAuditLog.objects.filter(action="mfa.enabled", actor=admin_user).count() == 1
 
 
-def test_only_platform_admins_can_enrol(client, make_hospital, auth):
-    hospital = make_hospital("No MFA For Hospitals")
-    headers = auth(hospital.admin.email)
+def test_only_administrators_can_enrol(client, make_hospital, make_staff, auth):
+    # Phase 23 (design A6) opened enrolment to hospital and NGO administrators
+    # (opt-in); clinicians are still not offered it.
+    hospital = make_hospital("No MFA For Nurses")
+    nurse = make_staff(hospital.org, settings.ROLE_NURSE, "nurse@nomfafornurses.test")
+    headers = auth(nurse.email)
     assert client.post("/api/auth/mfa/setup/", **headers).status_code == 403
     assert client.get("/api/auth/mfa/", **headers).status_code == 403
 

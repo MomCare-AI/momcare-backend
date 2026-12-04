@@ -8,9 +8,9 @@ Without a worker, schedule this command instead (daily is plenty). Only
 ``AmbulancePosition`` rows of closed or cancelled cases; nothing else.
 """
 
-from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from momcare_platform.core.common import retention
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.modules.pregnancy.emergencies.tracking import prune
 
@@ -23,7 +23,7 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true")
 
     def handle(self, *args, **options):
-        days = options["days"] if options["days"] is not None else settings.MOMCARE_AMBULANCE_POSITION_RETENTION_DAYS
+        days = options["days"] if options["days"] is not None else retention.effective("ambulance_positions")
         if days < 1:
             self.stderr.write("--days must be at least 1.")
             raise SystemExit(2)

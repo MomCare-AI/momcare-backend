@@ -35,7 +35,7 @@ from django.core.cache import cache
 from django.db.models import F, OuterRef, Q, Subquery
 from django.utils import timezone
 
-from momcare_platform.core.common import sync
+from momcare_platform.core.common import retention, sync
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.modules.pregnancy.emergencies import routing
 from momcare_platform.modules.pregnancy.emergencies.models import (
@@ -292,7 +292,7 @@ def prune(*, days: int | None = None, dry_run: bool = False, now: datetime | Non
     keeping its first and last point (crew privacy, design N4). Caller holds
     the bypass: the trigger lets only the bypass delete a fix. Returns how
     many fixes go (or would go)."""
-    days = settings.MOMCARE_AMBULANCE_POSITION_RETENTION_DAYS if days is None else days
+    days = retention.effective("ambulance_positions") if days is None else days
     cutoff = (now or timezone.now()) - timedelta(days=days)
     finished = EmergencyCase.objects.filter(status__in=S.FINAL_STATUSES).filter(
         Q(closed_at__lt=cutoff) | Q(cancelled_at__lt=cutoff)

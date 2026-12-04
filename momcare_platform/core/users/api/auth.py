@@ -267,6 +267,10 @@ class LoginView(APIView):
             auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="tenant_access")
             return Response(gate, status=status.HTTP_403_FORBIDDEN)
 
+        refused = ip_refusal(request, user)
+        if refused is not None:
+            return refused
+
         # Phase 9: an account with a confirmed authenticator gets no tokens for
         # a password alone. The answer says what to do next and carries a
         # short-lived, single-use proof that the password step passed.
@@ -283,6 +287,19 @@ class LoginView(APIView):
             )
 
         return _signed_in_response(request, user, {})
+
+
+def ip_refusal(request, user) -> Response | None:
+    """Phase 23 (design A6): a platform admin signing in from outside the admin
+    IP allow-list (while one is enforced) gets no token -- checked after the
+    password (so the answer says nothing to someone without it) and again
+    before any token is issued (the two-factor step reaches it too)."""
+    from momcare_platform.core.platform_admin import ip_rules  # noqa: PLC0415
+
+    if not ip_rules.is_platform_account(user) or ip_rules.allows(request):
+        return None
+    ip_rules.record_refusal(request, user, where="sign_in")
+    return Response(ip_rules.IP_NOT_ALLOWED, status=status.HTTP_403_FORBIDDEN)
 
 
 def _account_for(email: str):
@@ -307,6 +324,9 @@ def _signed_in_response(request, user, extra: dict, *, mfa_verified: bool = Fals
         # reached after two-factor and email verification).
         auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="role_not_supported")
         return Response(ROLE_NOT_SUPPORTED, status=status.HTTP_403_FORBIDDEN)
+    refused = ip_refusal(request, user)
+    if refused is not None:
+        return refused
     client_type = auth_sessions.client_type_for(request)
     _session, refresh = auth_sessions.start_session(user, request, client_type, mfa_verified=mfa_verified)
     auth_events.record(AuthEvent.KIND_LOGIN_SUCCEEDED, request=request, user=user)

@@ -439,6 +439,10 @@ class ActivityListView(PlatformConsoleView):
     ``?search=`` (target, note, actor email)."""
 
     def get(self, request):
+        return self.paginate(self.filtered(request).order_by("-created_at", "-id"), ActivitySerializer)
+
+    def filtered(self, request):
+        """The filtered log (Phase 23: shared with the CSV export)."""
         params = request.query_params
         queryset = PlatformAuditLog.objects.select_related("actor", "organization")
         action = (params.get("action") or "").strip()
@@ -465,7 +469,7 @@ class ActivityListView(PlatformConsoleView):
             queryset = queryset.filter(
                 Q(target_label__icontains=search) | Q(note__icontains=search) | Q(actor_email__icontains=search)
             )
-        return self.paginate(queryset.order_by("-created_at", "-id"), ActivitySerializer)
+        return queryset
 
 
 # ── Overview ─────────────────────────────────────────────────────────────────

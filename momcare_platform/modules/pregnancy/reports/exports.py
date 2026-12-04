@@ -17,10 +17,11 @@ import logging
 import zoneinfo
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from momcare_platform.core.common import retention
+from momcare_platform.core.common.csvsafe import safe_cell  # Phase 23: moved to core, one rule
 from momcare_platform.core.common.pdf import render_pdf  # Phase 16: moved to core (Unicode font)
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media.models import MediaAsset
@@ -38,22 +39,6 @@ TITLES = {
     ReportExport.REPORT_PATIENT_LIST: "Patient list",
     ReportExport.REPORT_ALERT_RESPONSE: "Alert response times",
 }
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
-
-
-def safe_cell(value) -> str:
-    """A CSV cell that a spreadsheet will not run as a formula (CSV
-    injection): text starting with = + - @ gets a leading apostrophe. A plain
-    number (``-3.5``) is left alone."""
-    text = "" if value is None else str(value)
-    if text.startswith(_FORMULA_PREFIXES):
-        try:
-            float(text)
-        except ValueError:
-            return "'" + text
-    return text
-
-
 # ── Turning a report into rows ────────────────────────────────────────────────
 
 
@@ -239,7 +224,7 @@ def run_export(export: ReportExport) -> ReportExport:
                 created_by=export.requested_by,
                 category=MediaAsset.CATEGORY_REPORT_EXPORT,
                 purpose=MediaAsset.PURPOSE_REPORT_EXPORT,
-                expires_at=timezone.now() + timedelta(hours=settings.MOMCARE_REPORT_EXPORT_HOURS),
+                expires_at=timezone.now() + timedelta(hours=retention.effective("report_exports")),
             )
             export.row_count = sum(len(rows) for _header, rows in tables)
             export.status = ReportExport.STATUS_READY

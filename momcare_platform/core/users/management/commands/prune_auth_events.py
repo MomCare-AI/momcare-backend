@@ -6,9 +6,9 @@ Only ``AuthEvent`` rows (the security centre's raw events). Sessions, the
 platform audit log and every append-only clinical table are never pruned.
 """
 
-from django.conf import settings
 from django.core.management.base import BaseCommand
 
+from momcare_platform.core.common import retention
 from momcare_platform.core.users.auth_events import prune
 
 
@@ -20,7 +20,7 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true")
 
     def handle(self, *args, **options):
-        days = options["days"] if options["days"] is not None else settings.MOMCARE_AUTH_EVENT_RETENTION_DAYS
+        days = options["days"] if options["days"] is not None else retention.effective("auth_events")
         if days < 1:
             self.stderr.write("--days must be at least 1.")
             raise SystemExit(2)

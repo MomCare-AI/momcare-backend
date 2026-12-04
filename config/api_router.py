@@ -3,6 +3,30 @@ from django.urls import re_path
 from rest_framework.routers import DefaultRouter, SimpleRouter
 
 from momcare_platform.core.ai.api.views import PatientAISummaryView
+from momcare_platform.core.billing.api.console_views import (
+    HospitalSubscriptionView,
+    InvoiceActionView,
+    InvoiceDetailView,
+    InvoiceFileLinkView,
+    InvoiceListView,
+    PlanDetailView,
+    PlanListView,
+    UsageView,
+)
+from momcare_platform.core.billing.api.views import (
+    MyInvoiceDetailView,
+    MyInvoiceFileLinkView,
+    MyInvoiceListView,
+    MySubscriptionView,
+)
+from momcare_platform.core.bulk_import.api.views import (
+    ImportDetailView,
+    ImportListCreateView,
+    ImportReportView,
+    ImportRunView,
+    TemplateListView,
+    TemplateView,
+)
 from momcare_platform.core.common.programs import iter_programs
 from momcare_platform.core.content.api.meta_views import ConsentTextListView, CrisisHelplineView
 from momcare_platform.core.content.api.views import (
@@ -127,6 +151,17 @@ from momcare_platform.core.patients.api.views import (
     PregnancyDetailView,
     PregnancyListCreateView,
     PregnancyPrefillView,
+)
+from momcare_platform.core.platform_admin.api.admin_views import (
+    ActivityExportView,
+    AIUsageView,
+    AuthEventListView,
+    ConsentComplianceView,
+    IpRuleDetailView,
+    IpRuleListView,
+    RetentionDetailView,
+    RetentionListView,
+    SecurityOverviewView,
 )
 from momcare_platform.core.platform_admin.api.console_views import (
     AccountActionView,
@@ -2433,6 +2468,85 @@ phase_22_urlpatterns = [
     re_path(r"^ngo/reports/impact/export/?$", ImpactReportExportView.as_view(), name="ngo-impact-report-export"),
 ]
 
+# Phase 23: plans and billing (A1), the AI cost dashboard (A3), the security
+# centre and admin IP allow-list (A6), bulk onboarding (A7), compliance and
+# retention (A8). Console routes run through PlatformConsoleView (bypass,
+# IsPlatformAdmin + the IP allow-list); the hospital's are scoped to its own.
+phase_23_urlpatterns = [
+    re_path(r"^platform-admin/plans/?$", PlanListView.as_view(), name="platform-admin-plans"),
+    re_path(rf"^platform-admin/plans/(?P<plan_id>{_ID})/?$", PlanDetailView.as_view(), name="platform-admin-plan"),
+    re_path(
+        rf"^platform-admin/hospitals/(?P<organization_id>{_ID})/subscription/?$",
+        HospitalSubscriptionView.as_view(),
+        name="platform-admin-hospital-subscription",
+    ),
+    re_path(r"^platform-admin/usage/?$", UsageView.as_view(), name="platform-admin-usage"),
+    re_path(r"^platform-admin/invoices/?$", InvoiceListView.as_view(), name="platform-admin-invoices"),
+    re_path(
+        rf"^platform-admin/invoices/(?P<invoice_id>{_ID})/?$",
+        InvoiceDetailView.as_view(),
+        name="platform-admin-invoice",
+    ),
+    *[
+        re_path(
+            rf"^platform-admin/invoices/(?P<invoice_id>{_ID})/{slug}/?$",
+            InvoiceActionView.as_view(invoice_action=slug),
+            name=f"platform-admin-invoice-{slug}",
+        )
+        for slug in ("issue", "mark-paid", "void")
+    ],
+    re_path(
+        rf"^platform-admin/invoices/(?P<invoice_id>{_ID})/file-link/?$",
+        InvoiceFileLinkView.as_view(),
+        name="platform-admin-invoice-file-link",
+    ),
+    re_path(r"^platform-admin/ai-usage/?$", AIUsageView.as_view(), name="platform-admin-ai-usage"),
+    re_path(r"^platform-admin/security/overview/?$", SecurityOverviewView.as_view(), name="platform-admin-security"),
+    re_path(
+        r"^platform-admin/security/auth-events/?$",
+        AuthEventListView.as_view(),
+        name="platform-admin-auth-events",
+    ),
+    re_path(r"^platform-admin/security/ip-rules/?$", IpRuleListView.as_view(), name="platform-admin-ip-rules"),
+    re_path(
+        rf"^platform-admin/security/ip-rules/(?P<rule_id>{_ID})/?$",
+        IpRuleDetailView.as_view(),
+        name="platform-admin-ip-rule",
+    ),
+    re_path(
+        r"^platform-admin/activity/export/?$", ActivityExportView.as_view(), name="platform-admin-activity-export"
+    ),
+    re_path(
+        r"^platform-admin/compliance/consents/?$",
+        ConsentComplianceView.as_view(),
+        name="platform-admin-compliance-consents",
+    ),
+    re_path(r"^platform-admin/retention/?$", RetentionListView.as_view(), name="platform-admin-retention"),
+    re_path(
+        r"^platform-admin/retention/(?P<key>[a-z_]{1,40})/?$",
+        RetentionDetailView.as_view(),
+        name="platform-admin-retention-key",
+    ),
+    re_path(r"^organization/me/subscription/?$", MySubscriptionView.as_view(), name="organization-subscription"),
+    re_path(r"^organization/me/invoices/?$", MyInvoiceListView.as_view(), name="organization-invoices"),
+    re_path(
+        rf"^organization/me/invoices/(?P<invoice_id>{_ID})/?$",
+        MyInvoiceDetailView.as_view(),
+        name="organization-invoice",
+    ),
+    re_path(
+        rf"^organization/me/invoices/(?P<invoice_id>{_ID})/file-link/?$",
+        MyInvoiceFileLinkView.as_view(),
+        name="organization-invoice-file-link",
+    ),
+    re_path(r"^bulk-imports/templates/?$", TemplateListView.as_view(), name="bulk-import-templates"),
+    re_path(r"^bulk-imports/templates/(?P<kind>[a-z_]{1,20})/?$", TemplateView.as_view(), name="bulk-import-template"),
+    re_path(r"^bulk-imports/?$", ImportListCreateView.as_view(), name="bulk-imports"),
+    re_path(rf"^bulk-imports/(?P<job_id>{_ID})/?$", ImportDetailView.as_view(), name="bulk-import"),
+    re_path(rf"^bulk-imports/(?P<job_id>{_ID})/run/?$", ImportRunView.as_view(), name="bulk-import-run"),
+    re_path(rf"^bulk-imports/(?P<job_id>{_ID})/report/?$", ImportReportView.as_view(), name="bulk-import-report"),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
@@ -2443,6 +2557,7 @@ urlpatterns = (
     + phase_20_urlpatterns
     + phase_21_urlpatterns
     + phase_22_urlpatterns
+    + phase_23_urlpatterns
     + core_urlpatterns
     + document_urlpatterns
     + clinical_workflow_urlpatterns
