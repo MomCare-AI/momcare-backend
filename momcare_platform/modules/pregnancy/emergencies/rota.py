@@ -319,7 +319,7 @@ def _holder_is(record: TrainingRecord, user) -> bool:
 @transaction.atomic
 def verify_record(record: TrainingRecord, *, by) -> TrainingRecord:
     """Someone of the NGO checked the certificate. Never the holder."""
-    locked = TrainingRecord.objects.select_for_update().select_related("crew_member").get(pk=record.pk)
+    locked = TrainingRecord.objects.select_for_update(of=("self",)).select_related("crew_member").get(pk=record.pk)
     if not locked.is_active:
         raise RotaError("This record was withdrawn.", "withdrawn", 409)
     if _holder_is(locked, by):
