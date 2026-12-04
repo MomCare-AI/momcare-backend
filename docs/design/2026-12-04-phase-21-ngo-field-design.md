@@ -300,6 +300,30 @@ run and seen to **fail**:
 | 22 | RLS: the link is hospital-only (policy widened to "whoever sees the referral", migration edited, `--create-db`) | `test_rls_a_referral_is_visible_to_exactly_its_ngo_and_its_hospital` (`[1, 1, 0, 0] != [1, 0, 0, 0]`: the NGO read the link) |
 | 23 | the home-visit and screening triggers (dropped from the migration, `--create-db`) | `test_visits_are_immutable_and_a_correction_names_the_visit_it_corrects` |
 
-## Verification
+## Verification (4 Dec 2026, on the final code)
 
-(filled in below after the runs)
+- `uv run pytest -q -p no:cacheprovider --create-db`: **3523 passed, 5 skipped** (Phase 20 ended at 3475; 47 new
+  Phase 21 tests in `community/tests/` -- field 27, referrals 14, surveys 6 -- and the feature-gate parameter for
+  `community_referrals`). Two existing guards were extended on purpose: the NGO policy list
+  (`emergencies/tests/test_rls_and_concurrency.py`) and the feature-gate coverage list; the dashboard KPI shape test
+  gains `community_referrals_pending`; the seed test gains the field-worker login and the Phase 21 ids' idempotency.
+- `uv run ruff check .`: all checks passed; `uv run ruff format` on every changed Python file (the generated
+  migrations included).
+- `uv run mypy momcare_platform`: no issues in 1095 source files.
+- `uv run lint-imports`: 2 contracts kept, 0 broken (it caught the seed importing the community module directly; it
+  now goes through importlib and the app registry).
+- `uv run python manage.py makemigrations --check --dry-run`: no changes detected.
+- `uv run python manage.py spectacular --validate --fail-on-warn`: exit 0, zero warnings.
+- `uv run python scripts/verify_rls.py --fresh`: **all 155 checks passed** (Phase 20: 136) -- every community and
+  survey table its NGO's only, the referral exactly its two tenants, the events following it, the link hospital-only,
+  "an NGO session reads zero rows of all 77 hospital tables" (now including the link), the seven new trigger checks,
+  and the one-time de-identification allowed.
+- `RESTRICTED=1 scripts/api_check/full_local.sh --show-errors` (the server as a NOBYPASSRLS role, like production),
+  run twice (the second after the seed's import fix): **661 ok, 29 4xx (the documented set, none new), ERR only the
+  three AI-without-key 503s, no traceback in the server log**. Every one of the 45 new requests answers 2xx against the
+  running server: web `NGO — Field Workers` (2), `NGO — Community Members` (5), `NGO — Home Visits` (2), `NGO — Visit
+  Checklists` (6), `NGO — Referrals` (5), `NGO — Feedback` (7), `Community Referrals` (5, Enrol Referred Woman 201);
+  mobile `NGO Field — Sync` (4: the fixed-id batch, its replay, changes), `NGO Field — Members` (1), `NGO Field —
+  Referrals` (3), `My Community` (3), `My Surveys` (2).
+- Not verified: a real field app (none exists yet), real GPS accuracy, real gzip clients beyond the test's own body,
+  Urdu wording by a native reviewer, any threshold by an obstetrician.
