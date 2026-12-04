@@ -139,9 +139,7 @@ def test_an_email_wording_is_approved_published_retired_and_republished(client, 
 
 def test_publishing_a_new_version_retires_the_previous_one(client, root, invitee):
     first = publish_new(client, root, "email_template", "staff_invitation", {"body": INVITE_BODY})
-    second = publish_new(
-        client, root, "email_template", "staff_invitation", {"body": "Welcome {first_name}: {link}"}
-    )
+    second = publish_new(client, root, "email_template", "staff_invitation", {"body": "Welcome {first_name}: {link}"})
     assert ContentVersion.objects.get(pk=first).status == "retired"
     assert ContentVersion.objects.get(pk=second).status == "published"
     assert invite(invitee).body.startswith("Welcome Nadia: https://")
@@ -183,7 +181,34 @@ def test_a_template_without_its_required_placeholder_cannot_be_published(client,
     assert forced.status == "approved"
 
 
-def test_a_broken_published_override_falls_back_to_the_code_default(invitee, root_user, caplog):
+class _Captured:
+    """Records from one module's logger, whatever the suite's logging setup:
+    another test re-applies LOGGING (``disable_existing_loggers``), which
+    disables loggers made before it and stops what caplog would see."""
+
+    def __init__(self, name: str):
+        self.logger = logging.getLogger(name)
+        self.records: list[logging.LogRecord] = []
+
+    def __enter__(self):
+        self.handler = logging.Handler(logging.DEBUG)
+        self.handler.emit = self.records.append  # type: ignore[method-assign,assignment]
+        self.state = (self.logger.disabled, self.logger.level)
+        self.logger.disabled = False
+        self.logger.setLevel(logging.DEBUG)
+        self.logger.addHandler(self.handler)
+        return self
+
+    def __exit__(self, *exc):
+        self.logger.removeHandler(self.handler)
+        self.logger.disabled, level = self.state
+        self.logger.setLevel(level)
+
+    def text(self) -> str:
+        return " ".join(record.getMessage() for record in self.records)
+
+
+def test_a_broken_published_override_falls_back_to_the_code_default(invitee, root_user):
     # Written straight to the database (a hand edit, or a code change that
     # made it stale): the API would never have accepted it.
     broken = ContentVersion.objects.create(
@@ -194,11 +219,11 @@ def test_a_broken_published_override_falls_back_to_the_code_default(invitee, roo
         status="published",
         created_by=root_user,
     )
-    with caplog.at_level(logging.WARNING):
+    with _Captured("momcare_platform.core.common.email_templates") as captured:
         email = invite(invitee)
     assert "To finish setting it up" in email.body and "your secret" not in email.body
     assert email.subject == "Activate your MomCare account for Content Maternity"
-    logged = " ".join(record.getMessage() for record in caplog.records)
+    logged = captured.text()
     assert str(broken.pk) in logged and "your secret" not in logged and "Nadia" not in logged
 
 

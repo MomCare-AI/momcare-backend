@@ -3,8 +3,6 @@ slot, and tips as overridable content."""
 
 from __future__ import annotations
 
-import logging
-
 import pytest
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -13,6 +11,7 @@ from django.test.utils import CaptureQueriesContext
 
 from momcare_platform.conftest import DEFAULT_PASSWORD
 from momcare_platform.core.content.models import ContentVersion
+from momcare_platform.core.content.tests.test_phase20_content import _Captured
 from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.media.tests.fixtures import consent
 from momcare_platform.core.organization.models import AuditLog
@@ -262,7 +261,7 @@ def test_a_tip_override_a_new_tip_and_a_hidden_tip(client, clinic, root):
     assert "Drink water often" in [t["title_en"] for t in home["tips"]]
 
 
-def test_a_broken_tip_override_falls_back_to_the_seeded_tip(client, clinic, root, caplog):
+def test_a_broken_tip_override_falls_back_to_the_seeded_tip(client, clinic, root):
     seeded = PregnancyTip.objects.get(title_en="Your baby's first movements")
     admin = User.objects.get(email="root@weekly.test")
     broken = ContentVersion.objects.create(
@@ -273,10 +272,10 @@ def test_a_broken_tip_override_falls_back_to_the_seeded_tip(client, clinic, root
         status="published",
         created_by=admin,
     )
-    with caplog.at_level(logging.WARNING):
+    with _Captured("momcare_platform.core.content.services") as captured:
         shown = tips(client, clinic)
     assert "Your baby's first movements" in shown
-    assert str(broken.pk) in " ".join(r.getMessage() for r in caplog.records)
+    assert str(broken.pk) in captured.text() and "week_from" not in captured.text()
 
 
 def test_bad_tips_are_refused(client, root):
