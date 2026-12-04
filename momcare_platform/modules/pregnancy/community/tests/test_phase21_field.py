@@ -292,7 +292,7 @@ def test_a_danger_sign_at_home_gives_go_now_advice_and_no_referral_opens_a_task(
     assert data["danger_severity"] == "emergency"
     assert data["advice"]["en"].startswith("Go to the hospital now")
     assert data["advice"]["ur"]
-    task = NgoTask.objects.get(community_member_id=member_id)
+    task = NgoTask.objects.get(community_member__pk=member_id)
     assert task.task_type == NgoTask.TYPE_DANGER_SIGN_FOLLOW_UP and task.device_id is None
     # The coordinator works it in the portal's task list.
     tasks = client.get("/api/ngo/tasks/", **field.coordinator_auth()).json()["results"]
@@ -630,7 +630,7 @@ def test_she_links_her_app_with_the_workers_code_and_sees_what_the_ngo_holds(cli
     # Her data export carries it.
     from momcare_platform.modules.pregnancy.privacy.data_export import build_sections  # noqa: PLC0415
 
-    sections = dict(build_sections(field.mother))
+    sections: dict = dict(build_sections(field.mother))
     assert sections["community_records"][0]["ngo"]["name"] == field.one.ngo.name
 
 

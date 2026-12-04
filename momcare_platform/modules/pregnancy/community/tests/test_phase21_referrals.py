@@ -92,7 +92,7 @@ def test_a_referral_from_a_home_visit_reaches_the_hospitals_inbox(client, field)
     # Told: the hospital admin and the care managers (no branch was named).
     told = Notification.objects.filter(notification_type="community_referral_received")
     assert set(told.values_list("recipient_id", flat=True)) == {field.hospital.admin.pk, field.care_manager.pk}
-    assert "Shazia" not in told.first().message
+    assert all("Shazia" not in row.message for row in told)
     # The NGO sees its own referral, with the status.
     ngo = client.get(f"/api/ngo/referrals/{referral_id}/", **field.ngo_admin()).json()
     assert ngo["status"] == "sent" and ngo["hospital"]["name"] == "Services Hospital"
@@ -155,7 +155,8 @@ def test_the_ngo_payload_carries_no_hospital_data_even_after_enrolment(client, f
     # first-visit labs the hospital measured itself.
     readings = VitalReading.objects.filter(pregnancy__patient=patient)
     assert readings.count() == 1
-    assert readings.get().systolic_bp is None and float(readings.get().hemoglobin) == 11.8
+    only = readings.get()
+    assert only.systolic_bp is None and only.hemoglobin is not None and float(only.hemoglobin) == 11.8
     # Everything the NGO can read about it.
     pregnancy = patient.pregnancies.get()
     secrets = {str(patient.pk), str(pregnancy.pk), "MRN-SECRET-77", "61101-7654321-0", str(link.pk)}
