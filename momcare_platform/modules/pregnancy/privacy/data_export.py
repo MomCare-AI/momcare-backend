@@ -403,6 +403,10 @@ def build_sections(user) -> list[tuple[str, object]]:
         }
         for grant in FamilyAccessGrant.objects.filter(patient_user=user).order_by("created_at")
     ]
+    # Phase 21: the NGO records she linked to her app, as her app shows them.
+    from momcare_platform.modules.pregnancy.community.api.her_views import her_community_export  # noqa: PLC0415
+
+    community_records = her_community_export(user)
     readings = (
         VitalReading.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("recorded_at").values(*READING_FIELDS)
     )
@@ -436,6 +440,7 @@ def build_sections(user) -> list[tuple[str, object]]:
         ("contraction_sessions", contraction_sessions),
         ("birth_plans", birth_plans),
         ("family_access", family_access),
+        ("community_records", community_records),
         ("readings", readings.iterator(chunk_size=2000)),
     ]
 

@@ -129,7 +129,9 @@ class MemberFieldsSerializer(ValidatedFieldsMixin, serializers.Serializer):
         if "country_code" in attrs or "admin1" in attrs or "admin2" in attrs:
             code = (attrs.get("country_code") or default_country).upper()
             if not is_country_code(code):
-                raise serializers.ValidationError({"country_code": "Unknown country code. Use an ISO code such as PK."})
+                raise serializers.ValidationError(
+                    {"country_code": "Unknown country code. Use an ISO code such as PK."}
+                )
             attrs["country_code"] = code
             if attrs.get("admin1"):
                 attrs["admin1"], attrs["admin2"] = resolve_area(code, attrs["admin1"], attrs.get("admin2"))
@@ -265,9 +267,7 @@ class OutcomeSerializer(serializers.Serializer):
 class FieldItemSerializer(serializers.Serializer):
     """Schema only: one sync item (``type`` + ``client_id`` + the type's fields)."""
 
-    type = serializers.ChoiceField(
-        choices=["member", "consent", "visit", "screening", "referral", "survey_response"]
-    )
+    type = serializers.ChoiceField(choices=["member", "consent", "visit", "screening", "referral", "survey_response"])
     client_id = serializers.UUIDField()
 
 

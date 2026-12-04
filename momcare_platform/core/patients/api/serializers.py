@@ -804,6 +804,12 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
     # view resolves it inside the caller's own hospital. Not a patient field, so
     # it is deliberately absent from PATIENT_FIELDS.
     join_request = serializers.UUIDField(required=False, allow_null=True)
+    # Phase 21: an NGO's community referral this form answers (pre-filled from
+    # ``GET /api/community-referrals/{id}/``). Saving it marks the referral
+    # enrolled -- the NGO reads only "enrolled at <hospital> on <date>". Both
+    # may be given. Never a source of readings: the NGO's screening values are
+    # not offered to this form.
+    community_referral = serializers.UUIDField(required=False, allow_null=True)
 
     # allow_null on both optional blocks, not just required=False: a client
     # that builds the whole object and sets the absent parts to null (the

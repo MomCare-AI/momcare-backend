@@ -151,10 +151,19 @@ def complete_closure(closure_id, *, by, note: str = "", request=None) -> Account
         from momcare_platform.modules.pregnancy.family.services import revoke_all  # noqa: PLC0415
 
         grants_revoked = revoke_all(user, by=by, reason=FamilyAccessGrant.REVOKED_ACCOUNT_CLOSED)
+        # Phase 21: the NGO records she linked are unlinked from the closed
+        # account (the NGO's own record of her stays the NGO's, under her
+        # NGO-side consent).
+        from momcare_platform.modules.pregnancy.community.models import CommunityMember  # noqa: PLC0415
+
+        community_unlinked = CommunityMember.objects.filter(user=user).update(
+            user=None, linked_at=None, updated_at=timezone.now()
+        )
         summary = {
             "sessions_ended": sessions_ended,
             **_minimise_account(user),
             "family_grants_revoked": grants_revoked,
+            "community_records_unlinked": community_unlinked,
             "clinical_record": "retained",
         }
         closure.status = AccountClosureRequest.STATUS_COMPLETED

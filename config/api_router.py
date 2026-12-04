@@ -314,6 +314,40 @@ from momcare_platform.modules.pregnancy.clinical_tasks.api.views import (
     TaskDetailView,
     TaskListCreateView,
 )
+from momcare_platform.modules.pregnancy.community.api.field_views import (
+    FieldBootstrapView,
+    FieldChangesView,
+    FieldHospitalListView,
+    FieldMemberLinkCodeView,
+    FieldReferralDetailView,
+    FieldReferralListView,
+    FieldSyncView,
+)
+from momcare_platform.modules.pregnancy.community.api.her_views import (
+    MyCommunityConsentView,
+    MyCommunityLinkView,
+    MyCommunityView,
+)
+from momcare_platform.modules.pregnancy.community.api.hospital_views import (
+    CommunityReferralAcknowledgeView,
+    CommunityReferralDetailView,
+    CommunityReferralListView,
+    CommunityReferralOutcomeView,
+)
+from momcare_platform.modules.pregnancy.community.api.portal_views import (
+    ChecklistActionView,
+    ChecklistDetailView,
+    ChecklistListView,
+    CommunityMemberAssignView,
+    CommunityMemberConsentView,
+    CommunityMemberDetailView,
+    CommunityMemberListView,
+    HomeVisitDetailView,
+    HomeVisitListView,
+    NgoReferralCancelView,
+    NgoReferralDetailView,
+    NgoReferralListView,
+)
 from momcare_platform.modules.pregnancy.companion.api.views import (
     FetalMovementGuidanceView,
     LabourGuidanceView,
@@ -408,6 +442,14 @@ from momcare_platform.modules.pregnancy.nutrition.api.views import (
     NutritionLogView,
     NutritionRequirementsView,
     NutritionScoreView,
+)
+from momcare_platform.modules.pregnancy.outreach.api.survey_views import (
+    MySurveyListView,
+    MySurveyResponseView,
+    SurveyActionView,
+    SurveyDetailView,
+    SurveyListView,
+    SurveyResultsView,
 )
 from momcare_platform.modules.pregnancy.outreach.api.views import (
     BeneficiaryDetailView,
@@ -2182,6 +2224,110 @@ phase_20_urlpatterns = [
     ),
 ]
 
+# Phase 21: NGO field work -- the field app (/ngo/field/: field workers,
+# coordinators, admins), the portal's community screens, the receiving
+# hospital's referral inbox, her app's NGO records, and feedback surveys.
+_FIELD = "^ngo/field"
+phase_21_urlpatterns = [
+    re_path(rf"{_FIELD}/bootstrap/?$", FieldBootstrapView.as_view(), name="ngo-field-bootstrap"),
+    re_path(rf"{_FIELD}/sync/?$", FieldSyncView.as_view(), name="ngo-field-sync"),
+    re_path(rf"{_FIELD}/changes/?$", FieldChangesView.as_view(), name="ngo-field-changes"),
+    re_path(
+        rf"{_FIELD}/members/(?P<member_id>{_ID})/link-code/?$",
+        FieldMemberLinkCodeView.as_view(),
+        name="ngo-field-member-link-code",
+    ),
+    re_path(rf"{_FIELD}/referrals/?$", FieldReferralListView.as_view(), name="ngo-field-referrals"),
+    re_path(
+        rf"{_FIELD}/referrals/(?P<referral_id>{_ID})/?$",
+        FieldReferralDetailView.as_view(),
+        name="ngo-field-referral",
+    ),
+    re_path(rf"{_FIELD}/hospitals/?$", FieldHospitalListView.as_view(), name="ngo-field-hospitals"),
+    # The NGO portal (admin and coordinator).
+    re_path(r"^ngo/community-members/?$", CommunityMemberListView.as_view(), name="ngo-community-members"),
+    re_path(
+        rf"^ngo/community-members/(?P<member_id>{_ID})/?$",
+        CommunityMemberDetailView.as_view(),
+        name="ngo-community-member",
+    ),
+    re_path(
+        rf"^ngo/community-members/(?P<member_id>{_ID})/assign/?$",
+        CommunityMemberAssignView.as_view(),
+        name="ngo-community-member-assign",
+    ),
+    re_path(
+        rf"^ngo/community-members/(?P<member_id>{_ID})/consent/?$",
+        CommunityMemberConsentView.as_view(),
+        name="ngo-community-member-consent",
+    ),
+    re_path(r"^ngo/home-visits/?$", HomeVisitListView.as_view(), name="ngo-home-visits"),
+    re_path(rf"^ngo/home-visits/(?P<visit_id>{_ID})/?$", HomeVisitDetailView.as_view(), name="ngo-home-visit"),
+    re_path(r"^ngo/visit-checklists/?$", ChecklistListView.as_view(), name="ngo-visit-checklists"),
+    re_path(
+        rf"^ngo/visit-checklists/(?P<checklist_id>{_ID})/?$",
+        ChecklistDetailView.as_view(),
+        name="ngo-visit-checklist",
+    ),
+    *[
+        re_path(
+            rf"^ngo/visit-checklists/(?P<checklist_id>{_ID})/{slug}/?$",
+            ChecklistActionView.as_view(checklist_action=slug),
+            name=f"ngo-visit-checklist-{slug}",
+        )
+        for slug in ("publish", "retire")
+    ],
+    re_path(r"^ngo/referrals/?$", NgoReferralListView.as_view(), name="ngo-referrals"),
+    re_path(rf"^ngo/referrals/(?P<referral_id>{_ID})/?$", NgoReferralDetailView.as_view(), name="ngo-referral"),
+    re_path(
+        rf"^ngo/referrals/(?P<referral_id>{_ID})/cancel/?$",
+        NgoReferralCancelView.as_view(),
+        name="ngo-referral-cancel",
+    ),
+    re_path(r"^ngo/surveys/?$", SurveyListView.as_view(), name="ngo-surveys"),
+    re_path(rf"^ngo/surveys/(?P<survey_id>{_ID})/?$", SurveyDetailView.as_view(), name="ngo-survey"),
+    *[
+        re_path(
+            rf"^ngo/surveys/(?P<survey_id>{_ID})/{slug}/?$",
+            SurveyActionView.as_view(survey_action=slug),
+            name=f"ngo-survey-{slug}",
+        )
+        for slug in ("open", "close")
+    ],
+    re_path(rf"^ngo/surveys/(?P<survey_id>{_ID})/results/?$", SurveyResultsView.as_view(), name="ngo-survey-results"),
+    # The receiving hospital.
+    re_path(r"^community-referrals/?$", CommunityReferralListView.as_view(), name="community-referrals"),
+    re_path(
+        rf"^community-referrals/(?P<referral_id>{_ID})/?$",
+        CommunityReferralDetailView.as_view(),
+        name="community-referral",
+    ),
+    re_path(
+        rf"^community-referrals/(?P<referral_id>{_ID})/acknowledge/?$",
+        CommunityReferralAcknowledgeView.as_view(),
+        name="community-referral-acknowledge",
+    ),
+    re_path(
+        rf"^community-referrals/(?P<referral_id>{_ID})/outcome/?$",
+        CommunityReferralOutcomeView.as_view(),
+        name="community-referral-outcome",
+    ),
+    # Her app.
+    re_path(r"^my-community/?$", MyCommunityView.as_view(), name="my-community"),
+    re_path(r"^my-community/link/?$", MyCommunityLinkView.as_view(), name="my-community-link"),
+    re_path(
+        rf"^my-community/(?P<member_id>{_ID})/consent/?$",
+        MyCommunityConsentView.as_view(),
+        name="my-community-consent",
+    ),
+    re_path(r"^my-surveys/?$", MySurveyListView.as_view(), name="my-surveys"),
+    re_path(
+        rf"^my-surveys/(?P<survey_id>{_ID})/responses/?$",
+        MySurveyResponseView.as_view(),
+        name="my-survey-responses",
+    ),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
@@ -2190,6 +2336,7 @@ urlpatterns = (
     + phase_18_urlpatterns
     + phase_19_urlpatterns
     + phase_20_urlpatterns
+    + phase_21_urlpatterns
     + core_urlpatterns
     + document_urlpatterns
     + clinical_workflow_urlpatterns

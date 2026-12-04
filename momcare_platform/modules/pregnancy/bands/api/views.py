@@ -201,12 +201,21 @@ class NgoBandActionView(NgoBandBase):
 class NgoHospitalPickerView(NgoView):
     """``GET /api/ngo/hospitals/?search=`` -- approved hospitals (name and
     city only) to lend a band to. Read through the bypass: an NGO session
-    cannot see hospital rows, and nothing but these two fields leaves."""
+    cannot see hospital rows, and nothing but these two fields leaves.
+
+    Phase 21: ``?purpose=referral`` lists only hospitals that accept community
+    referrals (their ``community_referrals`` switch on), with their branch
+    names, for the referral form."""
 
     def get(self, request):
         from momcare_platform.core.organization.models import Organization  # noqa: PLC0415
 
         search = (request.query_params.get("search") or "").strip()
+        if request.query_params.get("purpose") == "referral":
+            from momcare_platform.modules.pregnancy.community.referrals import accepting_hospitals  # noqa: PLC0415
+
+            found = accepting_hospitals(search)
+            return Response({"count": len(found), "results": found})
         with bypass_rls():
             queryset = Organization.objects.filter(status=Organization.STATUS_APPROVED, is_active=True)
             if search:

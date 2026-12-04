@@ -494,7 +494,11 @@ class MemberInviteSerializer(ValidatedFieldsMixin, serializers.Serializer):
     first_name = serializers.CharField(max_length=60)
     last_name = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
-    role = serializers.ChoiceField(choices=["ngo_coordinator", "ngo_admin"], default="ngo_coordinator")
+    # Phase 21 (design X4): the NGO admin also invites field workers, who
+    # use only the field app (their invitation opens the app).
+    role = serializers.ChoiceField(
+        choices=["ngo_coordinator", "ngo_admin", "ngo_field_worker"], default="ngo_coordinator"
+    )
 
 
 class ServiceAreaCreateSerializer(serializers.Serializer):

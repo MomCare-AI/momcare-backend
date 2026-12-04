@@ -24,7 +24,7 @@ from momcare_platform.core.analytics.services import (
     patients_needing_reading_reminder,
     patients_with_unseen_readings,
 )
-from momcare_platform.core.common.gating import FeatureDisabled, feature_enabled
+from momcare_platform.core.common.gating import FeatureDisabled, feature_enabled, require_feature
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsCareManager, IsHospitalAdmin, IsHospitalStaff, IsPatient
 from momcare_platform.core.common.rls import bypass_rls
@@ -470,6 +470,17 @@ class PatientListCreateView(PatientScopedView):
         join_request, refusal = self._join_request_or_refusal(org, request.data.get("join_request"))
         if refusal:
             return refusal
+        # Phase 21: the community referral this form answers, resolved the same
+        # way (inside this hospital; another hospital's is "not found").
+        community_referrals = None
+        referral = None
+        if request.data.get("community_referral"):
+            require_feature("community_referrals", org.pk)
+            community_referrals = importlib.import_module("momcare_platform.modules.pregnancy.community.referrals")
+            try:
+                referral = community_referrals.referral_for_onboarding(org.pk, request.data["community_referral"])
+            except community_referrals.CommunityError as exc:
+                return Response({"detail": str(exc), "code": exc.code}, status=exc.status)
 
         # Context carries the request so the nested care-team fields can
         # narrow its queryset to this hospital's own clinicians.
@@ -494,29 +505,38 @@ class PatientListCreateView(PatientScopedView):
             documents.append(document)
 
         try:
-            if join_request is not None:
-                patient = onboard_from_join_request(
-                    join_request=join_request,
-                    organization=org,
-                    patient_data=patient_data,
-                    pregnancy_data=pregnancy_data,
-                    decided_by=request.user,
-                    first_visit_labs=serializer.validated_data.get("first_visit_labs"),
-                    emergency_contacts=serializer.validated_data.get("emergency_contacts"),
-                )
-            else:
-                patient = onboard_patient(
-                    organization=org,
-                    patient_data=patient_data,
-                    pregnancy_data=pregnancy_data,
-                    first_visit_labs=serializer.validated_data.get("first_visit_labs"),
-                    recorded_by=request.user,
-                    emergency_contacts=serializer.validated_data.get("emergency_contacts"),
-                )
+            # One block: a referral that can no longer be enrolled (decided
+            # meanwhile) undoes the onboarding with it.
+            with transaction.atomic():
+                if join_request is not None:
+                    patient = onboard_from_join_request(
+                        join_request=join_request,
+                        organization=org,
+                        patient_data=patient_data,
+                        pregnancy_data=pregnancy_data,
+                        decided_by=request.user,
+                        first_visit_labs=serializer.validated_data.get("first_visit_labs"),
+                        emergency_contacts=serializer.validated_data.get("emergency_contacts"),
+                    )
+                else:
+                    patient = onboard_patient(
+                        organization=org,
+                        patient_data=patient_data,
+                        pregnancy_data=pregnancy_data,
+                        first_visit_labs=serializer.validated_data.get("first_visit_labs"),
+                        recorded_by=request.user,
+                        emergency_contacts=serializer.validated_data.get("emergency_contacts"),
+                    )
+                if referral is not None and community_referrals is not None:
+                    community_referrals.mark_enrolled(referral, patient=patient, by=request.user)
         except AlreadyOnboardedError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         except OnboardingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            if community_referrals is not None and isinstance(exc, community_referrals.CommunityError):
+                return Response({"detail": str(exc), "code": exc.code}, status=exc.status)
+            raise
 
         body = PatientDetailSerializer(patient).data
         if serializer.validated_data.get("document_storage_consent"):
@@ -602,6 +622,17 @@ class PatientDashboardKpisView(PatientScopedView):
                 "active_patients": active_patients,
                 "inactive_patients": inactive_patients,
                 "pending_join_requests": pending_join_requests,
+                # Phase 21: NGOs' community referrals still open at this
+                # hospital (like join requests: not patients yet, so neither
+                # roster filters nor ?assigned_to=me apply). None when the
+                # community_referrals switch is off.
+                "community_referrals_pending": (
+                    importlib.import_module("momcare_platform.modules.pregnancy.community.referrals").pending_count(
+                        org.pk
+                    )
+                    if feature_enabled("community_referrals", org.pk)
+                    else None
+                ),
                 "risk": vitals_services.risk_level_breakdown(roster),
                 "workflow": {
                     "risk_review": vitals_services.patients_needing_risk_review(roster).count(),

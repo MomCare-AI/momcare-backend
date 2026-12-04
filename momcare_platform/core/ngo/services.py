@@ -98,14 +98,16 @@ def submit_application(data: dict, documents: dict, service_areas: list[dict]) -
 
 # ── Members ─────────────────────────────────────────────────────────────────
 
-MEMBER_ROLES = (settings.ROLE_NGO_ADMIN, settings.ROLE_NGO_COORDINATOR)
+# Phase 21: a field worker is one of the NGO's people too (NGO_TENANT_ROLE_CODES),
+# though never a portal user.
+MEMBER_ROLES = (settings.ROLE_NGO_ADMIN, settings.ROLE_NGO_COORDINATOR, settings.ROLE_NGO_FIELD_WORKER)
 
 
 def invite_member(ngo: Ngo, *, email: str, first_name: str, last_name: str, phone: str | None, role_code: str) -> User:
     """A passwordless account in this NGO; the invitation link is the only way
     in (the staff-invite pattern: nobody else ever knows the password)."""
     if role_code not in MEMBER_ROLES:
-        raise NgoError("Choose ngo_admin or ngo_coordinator.", "invalid_role", field="role")
+        raise NgoError("Choose ngo_admin, ngo_coordinator or ngo_field_worker.", "invalid_role", field="role")
     email = email.strip().lower()
     phone = (phone or "").strip() or None  # User.phone is unique: blank is NULL
     # Account emails and phones are unique across every tenant; checking needs

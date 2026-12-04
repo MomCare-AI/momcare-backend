@@ -138,7 +138,9 @@ def record_consent(
         raise CommunityError("Choose granted or withdrawn.", "invalid_status", field="status")
     check_text_version(purpose, text_version)
     if client_id is not None:
-        stored = CommunityConsentEvent.objects.filter(ngo_id=member.ngo_id, recorded_by=by, client_id=client_id).first()
+        stored = CommunityConsentEvent.objects.filter(
+            ngo_id=member.ngo_id, recorded_by=by, client_id=client_id
+        ).first()
         if stored is not None:
             return stored, False
     if member.is_deidentified and status == GRANTED:
@@ -281,9 +283,7 @@ def check_home_location(latitude, longitude) -> None:
 
 
 @transaction.atomic
-def create_member(
-    ngo, *, data: dict, consent: dict, by, via: str, client_id=None
-) -> tuple[CommunityMember, bool]:
+def create_member(ngo, *, data: dict, consent: dict, by, via: str, client_id=None) -> tuple[CommunityMember, bool]:
     """Register a woman, with her ``community_outreach`` consent in the same
     transaction: without it the NGO may not keep her name at all (never asked =
     no). Her home's coordinates are kept only if she also agreed to
@@ -411,8 +411,8 @@ def assign_member(member: CommunityMember, worker) -> CommunityMember:
 def area_payload(member: CommunityMember) -> dict:
     return {
         "country_code": member.country_code,
-        "admin1": {"id": member.admin1_id, "name": member.admin1.name} if member.admin1_id else None,
-        "admin2": {"id": member.admin2_id, "name": member.admin2.name} if member.admin2_id else None,
+        "admin1": {"id": member.admin1.pk, "name": member.admin1.name} if member.admin1 else None,
+        "admin2": {"id": member.admin2.pk, "name": member.admin2.name} if member.admin2 else None,
         "village": member.village,
     }
 
@@ -602,7 +602,9 @@ def clean_answers(checklist: VisitChecklist | None, answers) -> dict:
                 raise CommunityError(f"'{item['label']}': outside its range.", "invalid_answers", field="answers")
         if kind == ITEM_TEXT and (not isinstance(value, str) or len(value) > MAX_ANSWER_TEXT):
             raise CommunityError(
-                f"'{item['label']}': text of at most {MAX_ANSWER_TEXT} characters.", "invalid_answers", "answers"
+                f"'{item['label']}': text of at most {MAX_ANSWER_TEXT} characters.",
+                "invalid_answers",
+                field="answers",
             )
         cleaned[code] = value.strip() if isinstance(value, str) else value
     return cleaned
@@ -694,7 +696,9 @@ def evaluate_screening(values: dict) -> tuple[str, list[dict]]:
     """``(level, reasons)`` from the platform table alone. A self-reported
     month is not pregnancy dating, so no gestational age is passed: the net
     then uses its more sensitive Hb line (11.0, safety_net docs)."""
-    inputs = {name: (float(values[name]) if values.get(name) is not None else None) for name in SCREENING_FIELDS}
+    inputs: dict[str, object] = {
+        name: (float(values[name]) if values.get(name) is not None else None) for name in SCREENING_FIELDS
+    }
     inputs["glucose_context"] = values.get("glucose_context") or "unknown"
     result = safety_net.evaluate(inputs, gestational_weeks=None)
     reasons = [
@@ -813,7 +817,11 @@ def distance_m(lat1, lng1, lat2, lng2) -> int:
 
 def visit_payload(visit: HomeVisit, *, screenings=None, referral_ids=None) -> dict:
     signs = [
-        {"code": code, "label": catalogue.SIGNS_BY_CODE[code].label_en, "severity": catalogue.SIGNS_BY_CODE[code].severity}
+        {
+            "code": code,
+            "label": catalogue.SIGNS_BY_CODE[code].label_en,
+            "severity": catalogue.SIGNS_BY_CODE[code].severity,
+        }
         for code in visit.danger_signs
         if code in catalogue.SIGNS_BY_CODE
     ]
@@ -833,8 +841,8 @@ def visit_payload(visit: HomeVisit, *, screenings=None, referral_ids=None) -> di
             "far_from_home": visit.far_from_home,
         },
         "checklist": (
-            {"id": str(visit.checklist_id), "name": visit.checklist.name, "version": visit.checklist.version}
-            if visit.checklist_id
+            {"id": str(visit.checklist.pk), "name": visit.checklist.name, "version": visit.checklist.version}
+            if visit.checklist
             else None
         ),
         "answers": visit.answers,

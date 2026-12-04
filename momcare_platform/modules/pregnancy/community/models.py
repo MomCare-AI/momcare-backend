@@ -277,7 +277,11 @@ class HomeVisit(UUIDPrimaryKeyModel):
     OUTCOME_NONE = "none"
     OUTCOME_ADVICE = "advice"
     OUTCOME_REFERRAL = "referral"
-    OUTCOME_CHOICES = [(OUTCOME_NONE, "Nothing further"), (OUTCOME_ADVICE, "Advice given"), (OUTCOME_REFERRAL, "Referred")]
+    OUTCOME_CHOICES = [
+        (OUTCOME_NONE, "Nothing further"),
+        (OUTCOME_ADVICE, "Advice given"),
+        (OUTCOME_REFERRAL, "Referred"),
+    ]
 
     ngo = models.ForeignKey("ngo.Ngo", on_delete=models.PROTECT, related_name="home_visits")
     member = models.ForeignKey(CommunityMember, on_delete=models.PROTECT, related_name="visits")
@@ -302,9 +306,7 @@ class HomeVisit(UUIDPrimaryKeyModel):
     danger_severity = models.CharField(max_length=10, default="none")
     outcome = models.CharField(max_length=10, choices=OUTCOME_CHOICES, default=OUTCOME_NONE)
     notes = models.TextField(max_length=1000, blank=True)
-    corrects = models.ForeignKey(
-        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="corrections"
-    )
+    corrects = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="corrections")
     deidentified_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
@@ -348,9 +350,7 @@ class ScreeningResult(UUIDPrimaryKeyModel):
     # and the reasons (metric, value, rule, source) for each non-Low value.
     level = models.CharField(max_length=6, blank=True)
     reasons = models.JSONField(default=list, blank=True)
-    corrects = models.ForeignKey(
-        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="corrections"
-    )
+    corrects = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="corrections")
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

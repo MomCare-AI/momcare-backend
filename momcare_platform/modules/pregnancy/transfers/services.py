@@ -145,6 +145,9 @@ KEPT_WITH_SENDER = {
     # Phase 18 (design 4.2): a generated PDF that expires within a day; its file
     # has no patient on it.
     ("reports", "PatientPrintout"): "a generated file of the sender's, expiring within a day",
+    # Phase 21 (design 4.2): the record of the community referral that
+    # hospital received; the NGO keeps reading "enrolled" from the referral.
+    ("community", "CommunityReferralLink"): "the referral the sender received; the NGO keeps seeing 'enrolled'",
 }
 
 

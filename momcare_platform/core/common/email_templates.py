@@ -537,6 +537,38 @@ _TEMPLATE_LIST: tuple[EmailTemplate, ...] = (
             "email": "sana@hope.example",
         },
     ),
+    # Phase 21 (design X4): a field worker's account is app-only, so the
+    # invitation opens the field app (the NGO reset page underneath).
+    _t(
+        "ngo_field_worker_invitation",
+        "NGO field worker invitation",
+        "Activate your MomCare field app account for {ngo_name}",
+        "Hello {first_name},\n\n"
+        "{ngo_name} has created an account for you on the MomCare field app, as a field worker.\n\n"
+        "To finish setting it up, choose your own password.\n\n"
+        "{links}"
+        "The link can only be used once, and expires after {link_hours} hours. If it has "
+        'expired, use "Forgot password" in the app with this address ({email}).\n\n'
+        "Nobody at MomCare or your NGO can see your password once you set it.\n\n"
+        "If you were not expecting this account, contact {support_email}.\n\n"
+        f"{SIGN_OFF}",
+        {
+            **_FIRST,
+            **_NGO,
+            "links": "The one-time link(s) that set the password: the app link first, the web page under it "
+            "(required).",
+            "link_hours": "How many hours the link lasts.",
+            "email": "The invited address.",
+            **_SUPPORT,
+        },
+        required=("links",),
+        sample={
+            "links": "Open this link on your phone to choose it in the MomCare field app:\n\n"
+            "momcare://reset-password?uid=abc&token=def\n\n",
+            "link_hours": "72",
+            "email": "rubina@hope.example",
+        },
+    ),
     # ── Her appointment reminder (Phase 8; never the video link, Phase 19) ────
     _t(
         "appointment_reminder",

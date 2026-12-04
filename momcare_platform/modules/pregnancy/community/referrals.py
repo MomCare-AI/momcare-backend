@@ -185,8 +185,8 @@ def build_summary(member: CommunityMember, *, ngo, signs: list[str], screening: 
         "date_of_birth": member.date_of_birth.isoformat() if member.date_of_birth else None,
         "area": {
             "country_code": member.country_code,
-            "admin1": member.admin1.name if member.admin1_id else None,
-            "admin2": member.admin2.name if member.admin2_id else None,
+            "admin1": member.admin1.name if member.admin1 else None,
+            "admin2": member.admin2.name if member.admin2 else None,
             "village": member.village,
         },
         "expected_delivery_month": member.expected_delivery_month.strftime("%Y-%m")
@@ -207,9 +207,7 @@ def build_summary(member: CommunityMember, *, ngo, signs: list[str], screening: 
     if screening is not None:
         when = timezone.localtime(screening.measured_at)
         summary["screening"] = {
-            "label": (
-                f"Measured by {ngo.name} on {when:%d %b %Y}. Not a hospital reading: please measure again."
-            ),
+            "label": (f"Measured by {ngo.name} on {when:%d %b %Y}. Not a hospital reading: please measure again."),
             "measured_by": ngo.name,
             "measured_at": screening.measured_at.isoformat(),
             "values": {name: _num(getattr(screening, name)) for name in SCREENING_FIELDS},
@@ -341,7 +339,11 @@ def cancel(referral: CommunityReferral, *, by, reason: str) -> CommunityReferral
     locked = CommunityReferral.objects.select_for_update().get(pk=referral.pk)
     if locked.status not in (CommunityReferral.STATUS_SENT, CommunityReferral.STATUS_RECEIVED):
         raise CommunityError("Only a referral the hospital has not acted on can be cancelled.", "not_cancellable", 409)
-    locked.status, locked.cancelled_at, locked.outcome_reason = CommunityReferral.STATUS_CANCELLED, timezone.now(), reason
+    locked.status, locked.cancelled_at, locked.outcome_reason = (
+        CommunityReferral.STATUS_CANCELLED,
+        timezone.now(),
+        reason,
+    )
     locked.save(update_fields=["status", "cancelled_at", "outcome_reason", "updated_at"])
     CommunityReferralEvent.objects.create(
         referral=locked,
@@ -360,7 +362,9 @@ def cancel(referral: CommunityReferral, *, by, reason: str) -> CommunityReferral
 def acknowledge(referral: CommunityReferral, *, by) -> CommunityReferral:
     locked = CommunityReferral.objects.select_for_update().get(pk=referral.pk)
     if locked.status != CommunityReferral.STATUS_SENT:
-        raise CommunityError(f"This referral is already {locked.get_status_display().lower()}.", "already_received", 409)
+        raise CommunityError(
+            f"This referral is already {locked.get_status_display().lower()}.", "already_received", 409
+        )
     locked.status, locked.received_at = CommunityReferral.STATUS_RECEIVED, timezone.now()
     locked.save(update_fields=["status", "received_at", "updated_at"])
     _hospital_event(locked, CommunityReferral.STATUS_RECEIVED, by=by)
@@ -659,4 +663,3 @@ def pending_count(organization_id) -> int:
     return CommunityReferral.objects.filter(
         to_organization_id=organization_id, status__in=CommunityReferral.OPEN_STATUSES
     ).count()
-
