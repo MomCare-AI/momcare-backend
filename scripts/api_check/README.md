@@ -169,6 +169,16 @@ judge. On a fresh database (2 Dec 2026, Phase 15: 470 ok across both collections
   received (`supply_item_id`) for the field distribution, and an open emergency community referral to the API Check
   Hospital (`emergency_referral_id`). Times in the bodies are `{{$isoTimestamp}}` (fixes and camp screenings must be
   recent), and the crew's fix takes a fresh `{{$guid}}`. The rota uses fixed January 2027 shifts.
+- **Admin panel (Phase 23):** every new request -- web `Platform Admin — Plans & Billing`, `… — AI Usage`,
+  `… — Security`, `… — Compliance` (as the platform admin), `Bulk Onboarding` (as the hospital admin, before
+  `Sessions`), the four billing requests in `Organization` and the two compliance exports in `Reports` -- answers 2xx
+  on a fresh database. The seed adds a plan (`plan_id`, code `api-check-standard`), the API Check Hospital's active
+  subscription with last month's invoice already issued (`invoice_id`) and an older draft (`void_invoice_id`), a second
+  approved hospital on a trial (`billing_hospital_id`: Set Hospital Subscription makes it active so the folder can
+  draft, issue and mark paid last month's invoice, `invoice_month`), three AI usage rows, and two staff imports of the
+  hospital (`import_job_id` with one bad row, `runnable_import_job_id` clean). Upload Import sends
+  `scripts/api_check/fixtures/staff_import.csv` (one bad row: answers 202 `invalid`). The IP-rule requests create an
+  **inactive** rule, so a run never locks the console out; Update Retention Setting is followed by its reset.
 
 ## Run it as production does
 

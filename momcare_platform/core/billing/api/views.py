@@ -35,6 +35,10 @@ class HospitalBillingView(OrganizationScopedQuerysetMixin, APIView):
     permission_classes = [IsAuthenticated, IsHospitalAdmin]
 
     def invoices(self):
+        # The hospital's own: an account with no hospital (a superuser) has none
+        # here -- the console is where invoices are read across hospitals.
+        if self.request.user.organization_id is None:
+            return Invoice.objects.none()
         return self.scope_to_organization(Invoice.objects.select_related("organization")).exclude(
             status=Invoice.STATUS_DRAFT
         )

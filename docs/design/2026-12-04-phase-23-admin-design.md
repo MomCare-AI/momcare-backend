@@ -250,8 +250,84 @@ clinical; the first-visit labs and their alerts are the existing D20 path.
 
 ## Fault injections (each protection removed, its test seen to fail, then restored)
 
-(Filled in below after the runs.)
+30 protections, each removed in turn by a script (`git checkout` restored each; the tree was clean after), its test
+run and seen to **fail** -- #2 only after the test was strengthened, explained below:
+
+| # | Protection removed | Test that failed |
+|---|---|---|
+| 1 | X14 -- *added* a billing gate to sign-in (past_due / cancelled refused) | `test_no_billing_state_changes_any_clinical_endpoint` |
+| 2 | the readings counter's hospital filter -- **the test first still passed** (it asked for both hospitals at once, so grouping kept the numbers right); it now also asks for one hospital under the bypass, and fails | `test_usage_is_derived_from_the_source_rows` |
+| 3 | issue only after the month ends | `test_issuing_is_refused_mid_month_and_inside_the_trial` |
+| 4 | no invoice inside the trial | same test |
+| 5 | an issued invoice shows its frozen figures (payload made live) | `test_an_invoice_freezes_usage_and_prices_when_issued` |
+| 6 | a paid invoice cannot be voided | `test_mark_paid_and_void_follow_the_status` |
+| 7 | the hospital's invoices scoped to it | `test_the_invoice_pdf_leaves_by_a_signed_link_for_its_own_hospital_only` |
+| 8 | the hospital never sees the console's notes / feature comparison | `test_the_hospital_admin_reads_its_subscription_without_the_consoles_note` |
+| 9 | AI cost null when not reported (made "0") | `test_ai_usage_sums_the_reported_cost_only_and_counts_the_rest` |
+| 10 | no email address on the security overview (added) | `test_the_security_overview_counts_without_naming_an_address` |
+| 11 | the IP allow-list on console requests | `test_outside_the_allow_list_the_platform_admin_is_refused_everywhere` |
+| 12 | the IP allow-list at sign-in | same test |
+| 13 | the IP allow-list on `/admin/` | same test |
+| 14 | `confirm_lockout` before shutting yourself out | `test_a_rule_that_shuts_out_the_caller_needs_confirm_lockout` |
+| 15 | break-glass | `test_break_glass_switches_enforcement_off` |
+| 16 | the console refusal's event written after DRF's rollback | `test_outside_the_allow_list_…` (event list) |
+| 17 | the platform MFA requirement binds platform admins only | `test_the_platform_mfa_requirement_does_not_bind_a_hospital_admin` |
+| 18 | retention bounds | `test_retention_changes_only_operational_periods_inside_their_bounds` |
+| 19 | the prune reads the effective retention (setting hard-coded) | same test |
+| 20 | console consent compliance is counts only (patient ids added) | `test_consent_compliance_is_counts_only` |
+| 21 | formula-safe CSV cells | `test_the_activity_log_exports_as_a_formula_safe_csv_behind_a_signed_link` |
+| 22 | the dry run calls no service (made it create) | `test_a_patient_dry_run_calls_no_service` |
+| 23 | a file with errors is never run | `test_a_dry_run_with_a_bad_row_creates_nothing_and_echoes_no_value` |
+| 24 | the stored file's SHA-256 is checked | `test_a_changed_or_expired_file_is_never_run` |
+| 25 | a message never repeats a cell | `test_the_report_never_holds_a_value_even_in_a_message` |
+| 26 | duplicates within the file | `test_patient_rows_meet_every_rule_of_the_form` |
+| 27 | an import defers its AI work | `test_running_patients_onboards_them_like_the_form_without_inline_ai` |
+| 28 | imports scoped to the hospital | `test_only_the_hospital_admin_of_that_hospital` |
+| 29 | the compliance exports are the hospital admin's only | `test_compliance_exports_are_the_hospital_admins_only` |
+| 30 | the access log is the hospital's own | `test_the_access_log_export_holds_only_this_hospitals_rows` |
+
+Found by testing rather than injected: the console refusal's sign-in event vanished with DRF's rollback (builder's call
+12); a first-visit reading started the AI summary and care plan inline during an import (call 20); the job lock failed
+with "FOR UPDATE cannot be applied to the nullable side of an outer join" (now `of=("self",)`); the AI aggregates'
+`cost` annotation shadowed the column its own filter read ("aggregate functions are not allowed in FILTER"); the
+transfer coverage test asked for a decision on `Invoice` and `ImportJob` (kept with the sender).
 
 ## Verification
 
-(Filled in below after the runs.)
+- **Tests added: 71** (with parametrisation) -- `core/billing/tests/test_phase23_billing.py` (plans and their
+  validation, subscriptions and the trial, the hospital's read, derived usage incl. month boundaries and one-hospital
+  reads, fixed query counts, the invoice lifecycle and freeze, trial / mid-month / duplicate refusals, mark-paid and
+  void, the signed PDF and cross-hospital 404s, console-only doors, key and value absence, **X14 with a past-due and a
+  cancelled subscription**), `core/platform_admin/tests/api/test_phase23_admin.py` (AI usage figures, null cost,
+  no text, fixed queries, bad windows; the security overview without an address or hash, fixed queries, the events
+  list; the IP allow-list's confirm-lockout, its three doors, hospital accounts unaffected, break-glass, CIDR
+  validation; two-factor for a hospital administrator and the platform switch not binding it; consent counts only;
+  the formula-safe activity export; retention bounds, fixed rules and the prune reading the override),
+  `core/bulk_import/tests/test_phase23_bulk_import.py` (templates; a dry run with bad rows that creates nothing and
+  echoes nothing; a clean staff run inviting passwordless accounts; a row failing at the run alone; a patient dry run
+  calling no service; a patient run like the form with no inline AI and the severe-value alert; every form rule incl.
+  in-file duplicates; unreadable files, limits, BOM; a changed or expired file; tenancy, roles, the feature switch;
+  no value in a message), `modules/pregnancy/reports/tests/test_phase23_compliance_exports.py` (admin-only, the access
+  log's hospital and formula safety, CSV-only and whole-hospital, the consent report with `never asked`), plus
+  `bulk_import` in the Phase 16 feature-gate coverage and the Phase 9 two-factor test updated (a nurse, not a hospital
+  administrator, is now the role refused enrolment).
+- `uv run pytest -q -p no:cacheprovider --create-db`: **3657 passed, 5 skipped** (Phase 22 ended at 3586); the 70
+  Phase 23 tests re-run green after the last one-line guard (no hospital = no invoices on the hospital side).
+- `uv run ruff check .`: all checks passed; `ruff format` on every changed file; `uv run mypy momcare_platform`: no
+  issues in 1167 source files; `uv run lint-imports`: 2 contracts kept; `makemigrations --check --dry-run`: no
+  changes; `manage.py spectacular --validate --fail-on-warn`: 0 warnings.
+- `uv run python scripts/verify_rls.py --fresh`: **all checks passed**, including the new ones
+  (`billing_subscription`, `billing_invoice`, `bulk_import_importjob`: unscoped 0, own 1, not the other's, an NGO
+  session 0, bypass 2; `platform_admin_platformadminiprule` platform-only; `billing_plan` and
+  `platform_admin_retentionsetting` without RLS by design).
+- `RESTRICTED=1 scripts/api_check/full_local.sh --show-errors` (server as a NOBYPASSRLS role): **740 ok, 3 errors --
+  the three AI-without-key 503s only**; every one of the 42 new requests answered 2xx (the console's plans, the trial
+  hospital switched to active, an invoice drafted, issued, its PDF linked, marked paid, a draft voided; the three AI
+  usage views; the security overview, auth events and an inactive IP rule created, read and changed; the activity
+  export, consent counts, a retention change and its reset; the hospital's subscription, invoices and invoice PDF; the
+  two compliance exports; the bulk templates, an upload with one bad row (202 `invalid`), its report and the seed's
+  clean import run). The 29 4xx are the documented ones of earlier phases.
+- Exercised against a running server as the restricted role: the API check above is that run (runserver on a fresh
+  database, every request through the real login of its folder's role).
+- Fault injection: the 30 protections in the table above, each seen failing with the protection removed and passing
+  restored.

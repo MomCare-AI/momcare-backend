@@ -139,7 +139,7 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ```bash
 uv sync
 uv run python manage.py migrate | createsuperuser | runserver
-uv run pytest [--create-db]               # full suite, real Postgres (~3400 tests, 5 skipped)
+uv run pytest [--create-db]               # full suite, real Postgres (~3660 tests, 5 skipped)
 uv run pytest momcare_platform/core -q    # faster core subset (~1550)
 uv run ruff check . ; uv run ruff format .
 uv run mypy momcare_platform
