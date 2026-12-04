@@ -178,6 +178,11 @@ def test_usage_is_derived_from_the_source_rows(make_hospital, make_staff):
     assert usage["emails"] == 1
     assert usage["staff_seats"] == 1
     assert result[other.org.pk]["readings"] == 1 and result[other.org.pk]["ai_cost_usd"] is None
+    # Asked for one hospital only, the counters read that hospital's rows only
+    # (the console runs under the bypass, where every hospital's rows are visible).
+    with bypass_rls():
+        alone = usage_module.usage_for([hospital.org.pk], month)
+    assert list(alone) == [hospital.org.pk] and alone[hospital.org.pk] == usage
 
 
 def test_last_months_readings_are_not_this_months(make_hospital):
