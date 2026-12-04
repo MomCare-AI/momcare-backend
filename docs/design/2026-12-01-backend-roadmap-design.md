@@ -35,8 +35,8 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 19 | Patient-app companions (movement log, contraction timer, birth plan), family access, teleconsult | L | Done (merged, PR #56, live) | `2026-12-03-phase-19-patient-app-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
 | 20 | Content management with approval, weekly content with Urdu audio, announcements and support desk | L | Done (merged, PR #57, live) | `2026-12-04-phase-20-content-support-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
 | 21 | NGO field workers with offline home visits, community referral loop, feedback surveys | L | Done (merged, PR #58, live) | `2026-12-04-phase-21-ngo-field-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
-| 22 | NGO operations: camp screening, supplies, live ambulance GPS + ETA, crew rota and training, impact report | L | In review (PR #59) | `2026-12-04-phase-22-ngo-operations-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
-| 23 | Admin: plans and billing records, AI cost, security centre, bulk CSV onboarding, compliance exports | L | In review (last phase of the expansion) | `2026-12-04-phase-23-admin-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
+| 22 | NGO operations: camp screening, supplies, live ambulance GPS + ETA, crew rota and training, impact report | L | Done (merged 4 Dec, PR #59, live) | `2026-12-04-phase-22-ngo-operations-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
+| 23 | Admin: plans and billing records, AI cost, security centre, bulk CSV onboarding, compliance exports | L | Done (merged 4 Dec, PR #60, live; last phase of the expansion) | `2026-12-04-phase-23-admin-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
 
 **Sizes:** S ≤ 1 day, M ≈ 2–3 days, L ≈ 4+ days of focused work. These are rough guesses, not commitments.
 
