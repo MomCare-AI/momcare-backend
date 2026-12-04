@@ -96,6 +96,11 @@ Phase 20: ContentVersion, WeeklyContent, Announcement → none (platform content
   AnnouncementDismissal → user only, NO RLS ; SupportTicket, SupportMessage → organization OR ngo (the requester's
   tenant, exactly one; an internal note `is_internal` is hidden from every tenant session by the policy too) +
   views: tenant admins all of their tenant's, anyone else ALWAYS requester=request.user ; console in bypass
+Phase 21 (NGO tenant): CommunityMember, CommunityConsent, CommunityConsentEvent (append-only), VisitChecklist,
+  HomeVisit (immutable except one de-identification), ScreeningResult (append-only), Survey, SurveyResponse (append-only)
+  → ngo ; CommunityReferral → ngo OR to_organization (exactly its two tenants) ; CommunityReferralEvent (append-only) →
+  via its referral ; CommunityReferralLink (append-only) → organization ONLY (which patient she became: no NGO reads it,
+  kept with the sender on transfer) ; her app reads her linked CommunityMember rows under the bypass + user filter
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -111,7 +116,8 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 - **Platform**: `platform_admin` (org null, bypasses scoping).
 - **Hospital**: `hospital_admin`, `provider`, `nurse`, `care_manager`, `patient` (one `User.organization`).
 - **App-only** (Phase 16, X4): `ngo_field_worker` (`User.ngo`, portal `ngo_field_app`; NOT in `NGO_ROLE_CODES`, so
-  no NGO portal endpoint admits it; `IsNgoFieldStaff` / `NGO_TENANT_ROLE_CODES` = the NGO's people; no feature yet) and
+  no NGO portal endpoint admits it -- tested over every `/api/ngo/` route; `IsNgoFieldStaff` / `NGO_TENANT_ROLE_CODES`
+  = the NGO's people; Phase 21: invited by the NGO admin, invitation opens the app, uses only `/api/ngo/field/`) and
   `family_member` (no tenant, portal `family_app`; Phase 19: made by her family invitations, reads only through a
   grant -- `IsFamilyViewer` = family member or a patient following a relative, no superuser bypass).
   `core/users/portals.py::portal_for` maps every role explicitly; an unmapped role (or none) **fails closed**:
@@ -171,6 +177,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   instruments, screenings, follow-ups); `reports/printouts.py` (antenatal card, discharge summary PDFs).
   Phase 19: `companion` (FetalMovementLog, ContractionSession, BirthPlan; sourced text in `guidance.py`), `family`
   (FamilyAccessGrant, its token, payloads, emails); `appointments/video.py` (teleconsult provider interface).
+  Phase 21: `community` (NGO field work: register, NGO-side consent, checklists, home visits, screenings, field sync in
+  `sync.py`, referrals in `referrals.py`); `outreach/surveys.py` (feedback surveys).
   Phase 20: `guidance` gains WeeklyContent (`weekly_seed.py`) and `content.py` (tip + weekly kinds); `symptoms/content.py`
   (danger-sign wording kind).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
@@ -670,6 +678,34 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   screenings, her surname or record ids; **never a `mental_health` alert** (listing or in-app notice). In-app
   `family_alert` notice on a High alert only with the `alerts` view AND her `family_alerts` consent; the Phase 7 email
   is unchanged. The follower's account has no tenant: read it inside the bypass (a hospital session drops the row).
+- **NGO field work (Phase 21, N1/X5/X7, `modules/pregnancy/community`, `docs/design/2026-12-04-phase-21-ngo-field-design.md`)**:
+  the NGO's own register (`CommunityMember`: never a patient, may have no account or hospital); a woman is registered
+  only WITH her NGO-side `community_outreach` consent (`CommunityConsent` + append-only events, `services.record_consent`
+  the one writer, wording versions `MOMCARE_COMMUNITY_CONSENT_TEXT_VERSIONS`), her home's coordinates only with
+  `home_location`; withdrawing `community_outreach` de-identifies her in place (name, phone, village, DOB, home, app link,
+  visits' notes + check-in cleared; counts kept; irreversible -- register her again). Field app `/api/ngo/field/`
+  (`IsNgoFieldStaff`): bootstrap, `sync` (first user of `core/common/sync.py`: member|consent|visit|screening|referral|
+  survey_response, `member_client_id` names a woman from this or an earlier batch, nested rows take uuid5 client ids of
+  their visit, a refused item keeps nothing), `changes?since=`, link code (6 digits, HMAC stored, 15 min, single use;
+  she enters it at `POST /api/my-community/link/`). Danger signs = the existing catalogue's codes; field advice is our
+  wording (`FIELD_ADVICE`); **no hospital alert**; a sign without a referral opens an `NgoTask`. Screenings: `VITAL_LIMITS`
+  + `safety_net.evaluate()` platform rules only, `gestational_weeks=None`; **never a VitalReading**. Visits/screenings
+  immutable (DB triggers); a check-in > 500 m from her home is a flag, never a refusal. `NgoTask` subject = device XOR
+  community_member (types `referral_follow_up`, `danger_sign_follow_up`). Portal (`IsNgoMember`): community members (PATCH
+  with `base_updated_at`, 409 conflict), home visits, checklists (admin; frozen once published), referrals, surveys.
+- **Community referral (Phase 21, N2, `community/referrals.py`, hospital switch `community_referrals`)**: needs her
+  per-referral acknowledgement (+ her `community_outreach` consent); carries a FROZEN summary (identity, area, expected
+  month, danger signs, the NGO's screening labelled "Measured by ‹NGO›… measure again"); urgency never below the worst
+  sign; one open per woman per hospital. The hospital (`/api/community-referrals/`: admin all, others their branches +
+  unbranched; acknowledge/outcome = hospital_admin|care_manager) answers with a CATEGORY only (fixed list, no free
+  text); **enrolment = `POST /api/patients/` with `community_referral`** (beside `join_request`), one transaction with
+  `mark_enrolled` (core via importlib) writing the hospital-only `CommunityReferralLink`. The NGO reads status +
+  "Enrolled at ‹hospital› on ‹date›", never a patient/pregnancy id, MRN or anything clinical (key- and value-absence
+  tested). Not an alert: notification to admins + the branch's care managers; `dashboard-kpis.community_referrals_pending`
+  (null when off); `did_not_attend` opens an NGO follow-up task. Picker: `/api/ngo/hospitals/?purpose=referral`.
+- **Feedback surveys (Phase 21, N8, `outreach/surveys.py`)**: admin builds, questions frozen once open; responses
+  ANONYMOUS (no identity stored: per-survey HMAC `respondent_key` stops a second answer); results "<5" for 1-4, a
+  rating's mean only over 5+, free text NGO admin only. Her `/api/my-surveys/` (linked record), field `survey_response`.
 - **Teleconsult (Phase 19, C10, feature `teleconsult` → needs `appointments`)**: `mode` in_person|video on slots and
   appointments (not a new type); booking a video slot needs `video_terms_acknowledged: true` per booking (DB CHECK);
   room = 32 random hex chars from the provider (`appointments/video.py`: `jitsi` default on

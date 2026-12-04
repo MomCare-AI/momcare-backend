@@ -17476,6 +17476,1064 @@
         }
       ],
       "description": "Phase 20 (design A5): every hospital's and NGO's support requests, answered by the platform team, and the platform admins' own notification feed (support requests and replies arrive there). A request is never resolved into clinical data. Audited (target `support_ticket`; never the text)."
+    },
+    {
+      "name": "NGO — Field Workers",
+      "item": [
+        {
+          "name": "List Field Workers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/members/?role=ngo_field_worker",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "members",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "role",
+                  "value": "ngo_field_worker"
+                }
+              ]
+            },
+            "description": "The NGO's members filtered to field workers (the members list with `role`).\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nOptional: `is_active`.\n\nResponse 200 (paginated): members as NGO — Members → List."
+          },
+          "response": []
+        },
+        {
+          "name": "Invite Field Worker",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/members/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "members",
+                ""
+              ]
+            },
+            "description": "A passwordless field-worker account in this NGO; the invitation email opens the MomCare field app (the NGO reset page underneath, for a mail client that will not open the app's link). Same 72 h single-use token as other invitations. A field worker can never use the NGO portal.\n\nPermissions: the NGO admin only (coordinators 403, field workers 403); anonymous 401. Scoped to the caller's NGO: another NGO's id is 404.\n\nRequired: `email`, `first_name`, `role` = ngo_field_worker.\nOptional: `last_name`, `phone`.\n\nResponse 201: the member plus `email_sent`, `email_status`.\n\nErrors: 400 `email_in_use` | `phone_in_use` | `invalid_role`; 401; 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"amna.lhw@roshnihealth.example\",\n  \"first_name\": \"Amna\",\n  \"last_name\": \"Kausar\",\n  \"role\": \"ngo_field_worker\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "The NGO's field workers (Phase 21, design N1/X4): invited by the NGO admin; they use only the field app."
+    },
+    {
+      "name": "NGO — Community Members",
+      "item": [
+        {
+          "name": "List Community Members",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/community-members/?search=&assigned_worker=&status=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "community-members",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": ""
+                },
+                {
+                  "key": "assigned_worker",
+                  "value": ""
+                },
+                {
+                  "key": "status",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Women are registered from the field app with their consent; here the portal reads, edits, assigns and records consent changes.\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nOptional: `search` (name, phone, village), `assigned_worker` (me | unassigned | id), `status` (active | withdrawn | closed), `admin2` (district id).\n\nResponse 200 (paginated): `id`, `name`, `phone`, `area` {country_code, admin1 {id,name}, admin2, village}, `age_years`, `date_of_birth`, `expected_delivery_month` (YYYY-MM, self-reported), `home_location` {latitude, longitude} (only with her home_location consent), `assigned_worker` {id,name}, `app_linked` (bool; never which account), `status` (active | withdrawn | closed), `deidentified`, `last_visit_at`, `created_at`, `updated_at`."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Community Member",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/community-members/{{community_member_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "community-members",
+                "{{community_member_id}}",
+                ""
+              ]
+            },
+            "description": "Her record, `consents` {community_outreach, home_location: {status, text_version, method, changed_at}}, the latest 10 `visits` (with screenings) and her `referrals`.\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nErrors: 404; 401; 403."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_community_member_updated_at = b.updated_at;",
+                  "  if (v_community_member_updated_at) {",
+                  "    pm.collectionVariables.set('community_member_updated_at', v_community_member_updated_at);",
+                  "    try { pm.environment.set('community_member_updated_at', v_community_member_updated_at); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Community Member",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/community-members/{{community_member_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "community-members",
+                "{{community_member_id}}",
+                ""
+              ]
+            },
+            "description": "Edit her details. The edit names the copy it was made on (`base_updated_at` = the `updated_at` you read); a stale one is 409 `conflict` with the server's copy in `server` (design X7).\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nRequired: `base_updated_at`.\nOptional: `name`, `phone`, `country_code`, `admin1`, `admin2`, `village`, `age_years` (10-60), `date_of_birth`, `expected_delivery_month` (YYYY-MM), `home_latitude`/`home_longitude` (only with her home_location consent).\n\nResponse 200: as Get.\n\nErrors: 400 field errors | `home_location_consent_required`; 404; 409 `conflict` | `member_deidentified`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"village\": \"Chak 14 GB\",\n  \"age_years\": 24,\n  \"base_updated_at\": \"{{community_member_updated_at}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Assign Community Member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/community-members/{{community_member_id}}/assign/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "community-members",
+                "{{community_member_id}}",
+                "assign",
+                ""
+              ]
+            },
+            "description": "Give her to a worker (she moves to that worker's app at their next sync).\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nRequired: `worker` (an active person of this NGO, or null to unassign).\n\nResponse 200: the member.\n\nErrors: 400 not your NGO's person; 404; 409 `member_deidentified`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"worker\": \"{{field_worker_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Record Community Consent",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/community-members/{{community_member_2_id}}/consent/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "community-members",
+                "{{community_member_2_id}}",
+                "consent",
+                ""
+              ]
+            },
+            "description": "A consent change she gave to a coordinator. Withdrawing `community_outreach` de-identifies her at once (name, phone, village, date of birth, home, app link and every visit's notes and check-in point cleared; area, age, visits' signs and screenings kept for counts), cancels a referral the hospital has not received and cancels her open tasks.\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nRequired: `purpose` (community_outreach | home_location), `status` (granted | withdrawn), `method` (verbal | signed | thumbprint), `text_version`.\nOptional: `recorded_at`.\n\nResponse 200: the member + `consents`.\n\nErrors: 400 `unknown_text_version`; 404; 409 `member_deidentified` (she cannot be re-identified: register her again).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"purpose\": \"community_outreach\",\n  \"status\": \"withdrawn\",\n  \"method\": \"verbal\",\n  \"text_version\": \"2026-12-04\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "The NGO's own register of the women it serves (Phase 21, design N1/X5). Never hospital data."
+    },
+    {
+      "name": "NGO — Home Visits",
+      "item": [
+        {
+          "name": "List Home Visits",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/home-visits/?member=&worker=&from=&to=&danger_signs=&far_from_home=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "home-visits",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "member",
+                  "value": ""
+                },
+                {
+                  "key": "worker",
+                  "value": ""
+                },
+                {
+                  "key": "from",
+                  "value": ""
+                },
+                {
+                  "key": "to",
+                  "value": ""
+                },
+                {
+                  "key": "danger_signs",
+                  "value": ""
+                },
+                {
+                  "key": "far_from_home",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Newest first.\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nOptional: `member`, `worker` (ids), `from`/`to` (YYYY-MM-DD), `danger_signs=true`, `far_from_home=true`.\n\nResponse 200 (paginated): `id`, `member_id`, `worker` {id,name}, `visited_at`, `checkin` {method, latitude, longitude, accuracy_m, captured_at, distance_from_home_m, far_from_home (> 500 m, a flag never a refusal)}, `checklist` {id, name, version}, `answers`, `phase`, `danger_signs` [{code,label,severity}], `danger_severity`, `advice` {en,ur}, `outcome` (none | advice | referral), `notes`, `screenings` [{values, level, reasons, suggested_referral, evaluated_with}], `referral_ids`, `corrects`, `deidentified`.\n\nErrors: 400 bad date; 401; 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Home Visit",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/home-visits/{{home_visit_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "home-visits",
+                "{{home_visit_id}}",
+                ""
+              ]
+            },
+            "description": "One visit.\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nResponse 200: `id`, `member_id`, `worker` {id,name}, `visited_at`, `checkin` {method, latitude, longitude, accuracy_m, captured_at, distance_from_home_m, far_from_home (> 500 m, a flag never a refusal)}, `checklist` {id, name, version}, `answers`, `phase`, `danger_signs` [{code,label,severity}], `danger_severity`, `advice` {en,ur}, `outcome` (none | advice | referral), `notes`, `screenings` [{values, level, reasons, suggested_referral, evaluated_with}], `referral_ids`, `corrects`, `deidentified`.\n\nErrors: 404; 401; 403."
+          },
+          "response": []
+        }
+      ],
+      "description": "Home visits synced from the field app (Phase 21, design N1). Immutable once synced."
+    },
+    {
+      "name": "NGO — Visit Checklists",
+      "item": [
+        {
+          "name": "List Visit Checklists",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/visit-checklists/?status=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "visit-checklists",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Permissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nOptional: `status`.\n\nResponse 200 (paginated): `id`, `name`, `description`, `phase` (antenatal | postnatal | any), `version`, `status` (draft | published | retired), `items` [{code, label, label_ur?, type yes_no|choice|number|text, choices?, min?, max?, unit?, required, source}], `published_at`, `retired_at`."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Visit Checklist",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/visit-checklists/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "visit-checklists",
+                ""
+              ]
+            },
+            "description": "A draft: version 1 of a new name, or the next version of an existing one (one draft per name).\n\nPermissions: the NGO admin only (coordinators 403, field workers 403); anonymous 401. Scoped to the caller's NGO: another NGO's id is 404.\n\nRequired: `name`, `items` (1-40; codes lower-case and unique; a choice has 2-12 options; a number may have min/max/unit; `source` names where the question comes from).\nOptional: `description`, `phase`.\n\nResponse 201: `id`, `name`, `description`, `phase` (antenatal | postnatal | any), `version`, `status` (draft | published | retired), `items` [{code, label, label_ur?, type yes_no|choice|number|text, choices?, min?, max?, unit?, required, source}], `published_at`, `retired_at`.\n\nErrors: 400 `invalid_items`; 409 `draft_exists`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postnatal home visit\",\n  \"phase\": \"postnatal\",\n  \"description\": \"Days 3, 7 and 42 after the birth.\",\n  \"items\": [\n    {\n      \"code\": \"breastfeeding\",\n      \"label\": \"Is the baby breastfeeding well?\",\n      \"type\": \"yes_no\",\n      \"required\": true\n    },\n    {\n      \"code\": \"cord_care\",\n      \"label\": \"Cord care advice given?\",\n      \"type\": \"yes_no\"\n    },\n    {\n      \"code\": \"fp_method\",\n      \"label\": \"Family planning discussed\",\n      \"type\": \"choice\",\n      \"choices\": [\n        \"Not yet\",\n        \"Discussed\",\n        \"Method chosen\"\n      ]\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_new_checklist_id = b.id;",
+                  "  if (v_new_checklist_id) {",
+                  "    pm.collectionVariables.set('new_checklist_id', v_new_checklist_id);",
+                  "    try { pm.environment.set('new_checklist_id', v_new_checklist_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Visit Checklist",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/visit-checklists/{{new_checklist_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "visit-checklists",
+                "{{new_checklist_id}}",
+                ""
+              ]
+            },
+            "description": "Permissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nResponse 200: `id`, `name`, `description`, `phase` (antenatal | postnatal | any), `version`, `status` (draft | published | retired), `items` [{code, label, label_ur?, type yes_no|choice|number|text, choices?, min?, max?, unit?, required, source}], `published_at`, `retired_at`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Visit Checklist",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/visit-checklists/{{new_checklist_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "visit-checklists",
+                "{{new_checklist_id}}",
+                ""
+              ]
+            },
+            "description": "A draft only: a published version is frozen (visits name it), so a change is a new version.\n\nPermissions: the NGO admin only (coordinators 403, field workers 403); anonymous 401. Scoped to the caller's NGO: another NGO's id is 404.\n\nOptional: `description`, `phase`, `items`.\n\nResponse 200.\n\nErrors: 400; 404; 409 `not_draft`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Days 3, 7 and 42 after the birth (WHO 2022 postnatal contacts).\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Publish Visit Checklist",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/visit-checklists/{{new_checklist_id}}/publish/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "visit-checklists",
+                "{{new_checklist_id}}",
+                "publish",
+                ""
+              ]
+            },
+            "description": "Published versions reach the field app (bootstrap / changes); the name's previous published version is retired.\n\nPermissions: the NGO admin only (coordinators 403, field workers 403); anonymous 401. Scoped to the caller's NGO: another NGO's id is 404.\n\nResponse 200.\n\nErrors: 404; 409 `not_draft`."
+          },
+          "response": []
+        },
+        {
+          "name": "Retire Visit Checklist",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/visit-checklists/{{new_checklist_id}}/retire/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "visit-checklists",
+                "{{new_checklist_id}}",
+                "retire",
+                ""
+              ]
+            },
+            "description": "No longer offered in the field app (visits that used it keep naming it).\n\nPermissions: the NGO admin only (coordinators 403, field workers 403); anonymous 401. Scoped to the caller's NGO: another NGO's id is 404.\n\nResponse 200.\n\nErrors: 404; 409 `not_published`."
+          },
+          "response": []
+        }
+      ],
+      "description": "The NGO's own home-visit checklists, versioned (Phase 21, design N1). No checklist is seeded."
+    },
+    {
+      "name": "NGO — Referrals",
+      "item": [
+        {
+          "name": "List Referral Hospitals",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/hospitals/?purpose=referral&search=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "hospitals",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "purpose",
+                  "value": "referral"
+                },
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Hospitals that accept community referrals (`community_referrals` switched on): id, name, city and branch names. Without `purpose` the band-loan picker is unchanged.\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nResponse 200: `count`, `results` [{id, name, city, locations [{id, name}]}]."
+          },
+          "response": []
+        },
+        {
+          "name": "List Referrals",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/referrals/?status=&urgency=&member=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "referrals",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": ""
+                },
+                {
+                  "key": "urgency",
+                  "value": ""
+                },
+                {
+                  "key": "member",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Newest first.\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nOptional: `status`, `urgency`, `member`.\n\nResponse 200 (paginated): `id`, `member` {id, name, deidentified}, `hospital` {id, name}, `location` {id, name}, `urgency`, `reasons` [{kind, code, label}], `status` (sent | received | contacted | enrolled | not_enrolled | did_not_attend | closed | cancelled), `status_label`, `outcome` (\"Enrolled at <hospital> on <date>.\"), `outcome_reason` (a category), `outcome_reason_label`, `sent_by`, `sent_at`, `received_at`, `outcome_at`, `cancelled_at`, `home_visit_id`. Never a patient id, MRN, pregnancy or anything clinical from the hospital."
+          },
+          "response": []
+        },
+        {
+          "name": "Send Referral",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/referrals/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "referrals",
+                ""
+              ]
+            },
+            "description": "Send one woman to a hospital. Needs her acknowledgement, for this referral, that the summary (her name, phone, age, area, expected month, the danger signs and the NGO's own screening values, labelled as the NGO's) goes to the named hospital; her community_outreach consent must be granted. The urgency is never below the worst danger sign. One open referral per woman per hospital. Not an alert: the hospital is notified (admins + the branch's care managers).\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nRequired: `member`, `to_organization`, `consent` {acknowledged: true, method verbal|signed|thumbprint, text_version, acknowledged_at?}}.\nOptional: `to_location`, `urgency` (emergency | urgent | routine), `danger_signs` + `phase`, `screening` (one of her screenings), `note` (≤1000).\n\nResponse 201: `id`, `member` {id, name, deidentified}, `hospital` {id, name}, `location` {id, name}, `urgency`, `reasons` [{kind, code, label}], `status` (sent | received | contacted | enrolled | not_enrolled | did_not_attend | closed | cancelled), `status_label`, `outcome` (\"Enrolled at <hospital> on <date>.\"), `outcome_reason` (a category), `outcome_reason_label`, `sent_by`, `sent_at`, `received_at`, `outcome_at`, `cancelled_at`, `home_visit_id`. Never a patient id, MRN, pregnancy or anything clinical from the hospital + `summary`, `note`, `consent`, `events`.\n\nErrors: 400 `consent_required` | `sign_not_for_phase`; 404 member / `hospital_not_found` / `location_not_found`; 409 `hospital_not_accepting` | `duplicate_referral` | `consent_withdrawn`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"member\": \"{{community_member_3_id}}\",\n  \"to_organization\": \"{{organization_id}}\",\n  \"urgency\": \"urgent\",\n  \"danger_signs\": [\n    \"fever\"\n  ],\n  \"phase\": \"antenatal\",\n  \"note\": \"Fever for two days; please see her this week.\",\n  \"consent\": {\n    \"acknowledged\": true,\n    \"method\": \"signed\",\n    \"text_version\": \"2026-12-04\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Referral",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/referrals/{{ngo_referral_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "referrals",
+                "{{ngo_referral_id}}",
+                ""
+              ]
+            },
+            "description": "One referral with `summary` (identity hidden once she withdrew consent), `note`, `consent`, `events` (`by` only for the NGO's own side).\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nResponse 200: `id`, `member` {id, name, deidentified}, `hospital` {id, name}, `location` {id, name}, `urgency`, `reasons` [{kind, code, label}], `status` (sent | received | contacted | enrolled | not_enrolled | did_not_attend | closed | cancelled), `status_label`, `outcome` (\"Enrolled at <hospital> on <date>.\"), `outcome_reason` (a category), `outcome_reason_label`, `sent_by`, `sent_at`, `received_at`, `outcome_at`, `cancelled_at`, `home_visit_id`. Never a patient id, MRN, pregnancy or anything clinical from the hospital + those.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Referral",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/referrals/{{ngo_referral_cancel_id}}/cancel/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "referrals",
+                "{{ngo_referral_cancel_id}}",
+                "cancel",
+                ""
+              ]
+            },
+            "description": "Only while the hospital has not acted on it (sent or received).\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nRequired: `reason` (sent_in_error | she_changed_her_mind | went_elsewhere | other).\n\nResponse 200: the referral.\n\nErrors: 400; 404; 409 `not_cancellable`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"went_elsewhere\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Community referrals with a closed loop (Phase 21, design N2): the hospital reads the frozen summary; the NGO reads back the status and an outcome category only."
+    },
+    {
+      "name": "NGO — Feedback",
+      "item": [
+        {
+          "name": "List Surveys",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/surveys/?status=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "surveys",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Permissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nOptional: `status`.\n\nResponse 200 (paginated): `id`, `title`, `description`, `questions` [{code, text, text_ur?, type rating|yes_no|choice|text, choices?, required}], `status` (draft | open | closed), `audience` (all_members | programme), `programme` {id, name}, `opened_at`, `closed_at`, `responses` (\"<5\" for 1-4)."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Survey",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/surveys/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "surveys",
+                ""
+              ]
+            },
+            "description": "A draft. Questions are editable until it opens, then frozen.\n\nPermissions: the NGO admin only (coordinators 403, field workers 403); anonymous 401. Scoped to the caller's NGO: another NGO's id is 404.\n\nRequired: `title`, `questions` (1-30; rating 1-5, yes_no, choice with 2-10 options, text ≤500).\nOptional: `description`, `audience` (all_members default | programme), `programme` (with audience programme).\n\nResponse 201: `id`, `title`, `description`, `questions` [{code, text, text_ur?, type rating|yes_no|choice|text, choices?, required}], `status` (draft | open | closed), `audience` (all_members | programme), `programme` {id, name}, `opened_at`, `closed_at`, `responses` (\"<5\" for 1-4).\n\nErrors: 400 `invalid_questions` | `invalid_programme`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Camp and home-visit feedback\",\n  \"description\": \"Two minutes; your answers do not carry your name.\",\n  \"questions\": [\n    {\n      \"code\": \"satisfied\",\n      \"text\": \"How satisfied are you with the home visits?\",\n      \"type\": \"rating\",\n      \"required\": true\n    },\n    {\n      \"code\": \"again\",\n      \"text\": \"Would you recommend the visits to a friend?\",\n      \"type\": \"yes_no\"\n    },\n    {\n      \"code\": \"best\",\n      \"text\": \"What helped you most?\",\n      \"type\": \"choice\",\n      \"choices\": [\n        \"Advice\",\n        \"Check-ups\",\n        \"Referral\"\n      ]\n    },\n    {\n      \"code\": \"comment\",\n      \"text\": \"Anything we should change?\",\n      \"type\": \"text\"\n    }\n  ],\n  \"audience\": \"all_members\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_new_survey_id = b.id;",
+                  "  if (v_new_survey_id) {",
+                  "    pm.collectionVariables.set('new_survey_id', v_new_survey_id);",
+                  "    try { pm.environment.set('new_survey_id', v_new_survey_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Survey",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/surveys/{{new_survey_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "surveys",
+                "{{new_survey_id}}",
+                ""
+              ]
+            },
+            "description": "Permissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nResponse 200: `id`, `title`, `description`, `questions` [{code, text, text_ur?, type rating|yes_no|choice|text, choices?, required}], `status` (draft | open | closed), `audience` (all_members | programme), `programme` {id, name}, `opened_at`, `closed_at`, `responses` (\"<5\" for 1-4).\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Survey",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/surveys/{{new_survey_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "surveys",
+                "{{new_survey_id}}",
+                ""
+              ]
+            },
+            "description": "A draft only.\n\nPermissions: the NGO admin only (coordinators 403, field workers 403); anonymous 401. Scoped to the caller's NGO: another NGO's id is 404.\n\nOptional: `title`, `description`, `questions`, `audience`, `programme`.\n\nResponse 200.\n\nErrors: 400; 404; 409 `not_draft`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Home-visit feedback, December\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Open Survey",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/surveys/{{new_survey_id}}/open/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "surveys",
+                "{{new_survey_id}}",
+                "open",
+                ""
+              ]
+            },
+            "description": "Opens it to the audience (her app, the field app); the questions freeze.\n\nPermissions: the NGO admin only (coordinators 403, field workers 403); anonymous 401. Scoped to the caller's NGO: another NGO's id is 404.\n\nResponse 200.\n\nErrors: 404; 409 `not_draft`."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Survey Results",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/surveys/{{survey_id}}/results/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "surveys",
+                "{{survey_id}}",
+                "results",
+                ""
+              ]
+            },
+            "description": "Counts per answer, 1-4 people shown as \"<5\"; a rating's mean only over 5+ answers; free-text answers for the NGO admin only (null for a coordinator), never in a donor report. Nobody's identity: responses are anonymous.\n\nPermissions: NGO admin or coordinator of a verified NGO (IsNgoMember; never a field worker: 403); anonymous 401. Scoped to the caller's NGO before any lookup: another NGO's id is 404.\n\nResponse 200: `survey`, `responses`, `questions` [{code, text, type, answered, counts, mean?, texts?}}], `suppression`, `free_text`, `anonymous`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Close Survey",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/surveys/{{new_survey_id}}/close/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "surveys",
+                "{{new_survey_id}}",
+                "close",
+                ""
+              ]
+            },
+            "description": "No further answers.\n\nPermissions: the NGO admin only (coordinators 403, field workers 403); anonymous 401. Scoped to the caller's NGO: another NGO's id is 404.\n\nResponse 200.\n\nErrors: 404; 409 `not_open`."
+          },
+          "response": []
+        }
+      ],
+      "description": "Beneficiary feedback surveys (Phase 21, design N8): anonymous to the NGO, small counts suppressed."
+    },
+    {
+      "name": "Community Referrals",
+      "item": [
+        {
+          "name": "List Community Referrals",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/community-referrals/?status=open&urgency=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "community-referrals",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "open"
+                },
+                {
+                  "key": "urgency",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Newest first.\n\nPermissions: hospital staff (hospital_admin sees every referral; other staff those for a branch they work at and those naming no branch). Scoped to the caller's hospital before any lookup: another hospital's referral is 404. Gated by the hospital's `community_referrals` switch (403 `feature_disabled`).\n\nOptional: `status` (open = sent/received/contacted, or one status), `urgency`.\n\nResponse 200 (paginated): `id`, `ngo` {name, phone}, `location`, `urgency`, `reasons`, `status`, `status_label`, `outcome_reason`, `name`, `area`, `expected_delivery_month`, `has_ngo_screening`, `sent_at`, `received_at`, `contacted_at`, `outcome_at`, `cancelled_at`, `patient_id` (the patient she became, once enrolled).\n\nErrors: 401; 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Community Referral",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/community-referrals/{{community_referral_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "community-referrals",
+                "{{community_referral_id}}",
+                ""
+              ]
+            },
+            "description": "The frozen `summary` the NGO sent (name, phone, age_years, date_of_birth, area, expected month, danger signs, `screening` {label \"Measured by <NGO> on <date>. Not a hospital reading: please measure again.\", values, level, rules_crossed}, ngo), `note`, `sent_by`, `consent` (her acknowledgement), `prefill` for the onboarding form (identity only, with `community_referral`), `outcome_choices`, `events`. Reading does not change the status.\n\nPermissions: hospital staff (hospital_admin sees every referral; other staff those for a branch they work at and those naming no branch). Scoped to the caller's hospital before any lookup: another hospital's referral is 404. Gated by the hospital's `community_referrals` switch (403 `feature_disabled`).\n\nResponse 200: `id`, `ngo` {name, phone}, `location`, `urgency`, `reasons`, `status`, `status_label`, `outcome_reason`, `name`, `area`, `expected_delivery_month`, `has_ngo_screening`, `sent_at`, `received_at`, `contacted_at`, `outcome_at`, `cancelled_at`, `patient_id` (the patient she became, once enrolled) + those.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Acknowledge Community Referral",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/community-referrals/{{community_referral_id}}/acknowledge/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "community-referrals",
+                "{{community_referral_id}}",
+                "acknowledge",
+                ""
+              ]
+            },
+            "description": "Received: the NGO sees \"Received by the hospital\".\n\nPermissions: hospital staff (hospital_admin sees every referral; other staff those for a branch they work at and those naming no branch). Scoped to the caller's hospital before any lookup: another hospital's referral is 404. Gated by the hospital's `community_referrals` switch (403 `feature_disabled`). Working a referral: hospital_admin or care_manager only (clinicians 403).\n\nResponse 200: the referral.\n\nErrors: 404; 409 `already_received`."
+          },
+          "response": []
+        },
+        {
+          "name": "Record Community Referral Outcome",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/community-referrals/{{community_referral_id}}/outcome/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "community-referrals",
+                "{{community_referral_id}}",
+                "outcome",
+                ""
+              ]
+            },
+            "description": "Move it on with a **category** only -- no free text crosses to the NGO. Enrolment is the onboarding form (Enrol Referred Woman). `did_not_attend` opens a follow-up task for the NGO.\n\nPermissions: hospital staff (hospital_admin sees every referral; other staff those for a branch they work at and those naming no branch). Scoped to the caller's hospital before any lookup: another hospital's referral is 404. Gated by the hospital's `community_referrals` switch (403 `feature_disabled`). Working a referral: hospital_admin or care_manager only.\n\nRequired: `outcome` (contacted | not_enrolled | did_not_attend | closed).\nOptional/required by outcome: `reason` (not_enrolled: declined_by_her | not_pregnant | already_registered | outside_catchment | other; did_not_attend: could_not_reach | did_not_come; closed: duplicate | referred_elsewhere | moved_away | other; contacted: none).\n\nResponse 200.\n\nErrors: 400 `invalid_outcome` | `invalid_reason`; 404; 409 `not_open`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"outcome\": \"contacted\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Enrol Referred Woman",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/patients/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "patients",
+                ""
+              ]
+            },
+            "description": "The normal onboarding form, pre-filled from Get Community Referral's `prefill`, saved with `community_referral`: the save marks the referral enrolled and records (hospital-only) which patient it became, in the same transaction. May be combined with `join_request`. The NGO's screening values are never turned into a reading: `first_visit_labs` are measured here.\n\nPermissions: as Patients → Onboard Patient; the hospital's `community_referrals` switch must be on (403).\n\nRequired: the onboarding fields + `community_referral` (an open referral to this hospital).\n\nResponse 201: the patient.\n\nErrors: as Onboard Patient; 404 referral not found here; 409 `not_open`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Kausar\",\n  \"last_name\": \"Parveen\",\n  \"date_of_birth\": \"2000-03-15\",\n  \"phone\": \"03331234567\",\n  \"emergency_contacts\": [\n    {\n      \"name\": \"Akram Ali\",\n      \"relation\": \"Husband\",\n      \"phone\": \"03007651234\"\n    }\n  ],\n  \"address_line1\": \"House 7, Street 3\",\n  \"address_line2\": \"Chak 12 GB\",\n  \"city\": \"Faisalabad\",\n  \"state\": \"Punjab\",\n  \"postal_code\": \"38000\",\n  \"country\": \"Pakistan\",\n  \"pregnancy\": {\n    \"lmp\": \"{{community_enrol_lmp}}\"\n  },\n  \"first_visit_labs\": {\n    \"hemoglobin\": 10.4,\n    \"blood_glucose\": 95,\n    \"glucose_context\": \"random\"\n  },\n  \"community_referral\": \"{{community_referral_enrol_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "NGOs' community referrals to this hospital (Phase 21, design N2). Not alerts: a woman with no pregnancy here yet. The NGO's screening values are labelled as the NGO's: measure again; they never become a reading."
     }
   ],
   "auth": {
@@ -17975,6 +19033,22 @@
     },
     {
       "key": "platform_notification_id",
+      "value": ""
+    },
+    {
+      "key": "field_since",
+      "value": ""
+    },
+    {
+      "key": "community_member_updated_at",
+      "value": ""
+    },
+    {
+      "key": "new_checklist_id",
+      "value": ""
+    },
+    {
+      "key": "new_survey_id",
       "value": ""
     }
   ]

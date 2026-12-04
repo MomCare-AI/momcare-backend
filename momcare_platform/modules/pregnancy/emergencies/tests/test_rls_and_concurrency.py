@@ -287,6 +287,9 @@ def test_policies_are_fail_closed_on_the_tenant_variables():
         "outreach_healthcampcoordinator",
         "outreach_programme",
         "outreach_beneficiary",
+        # Phase 21: feedback surveys.
+        "outreach_survey",
+        "outreach_surveyresponse",
     }
     for table, qual in rows.items():
         if table == "emergencies_emergencyevent":

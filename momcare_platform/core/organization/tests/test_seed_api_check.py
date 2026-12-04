@@ -40,7 +40,20 @@ def test_seeds_once_and_is_idempotent(settings):
         "postnatal_mother",
         # Phase 19: her husband, following her in the family app.
         "family_member",
+        # Phase 21: the NGO's field worker, in the field app.
+        "field_worker",
     }
+    # Phase 21: the second run registers no woman, visit, referral or survey twice.
+    for key in (
+        "community_member_id",
+        "home_visit_id",
+        "community_referral_id",
+        "community_referral_enrol_id",
+        "ngo_referral_cancel_id",
+        "survey_id",
+        "ngo_checklist_id",
+    ):
+        assert a["vars"][key] and a["vars"][key] == b["vars"][key], key
     # Phase 20: the second run adds no second support request or announcement.
     for key in ("support_ticket_id", "closable_ticket_id", "redact_message_id", "announcement_id"):
         assert a["vars"][key] == b["vars"][key], key

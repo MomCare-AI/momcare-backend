@@ -114,11 +114,28 @@ FOLDER_ROLE = {
         "Support": "nurse",
         "Announcements": "nurse",
         "NGO — Support": "ngo_admin",
+        # Phase 21: the NGO's field work as its admin; the receiving hospital's
+        # referral inbox as the care manager (who works referrals; the
+        # administrator's session is signed out by the Sessions folder before).
+        "NGO — Field Workers": "ngo_admin",
+        "NGO — Community Members": "ngo_admin",
+        "NGO — Home Visits": "ngo_admin",
+        "NGO — Visit Checklists": "ngo_admin",
+        "NGO — Referrals": "ngo_admin",
+        "NGO — Feedback": "ngo_admin",
+        "Community Referrals": "care_manager",
     },
     # Phase 18: her birth record is read as the seed's mother after her birth
     # (the run's main mother is still pregnant: the web folders record her
     # antenatal visits). Phase 19: the family app as the seed's husband.
-    "mobile": {"My Birth Record": "postnatal_mother", "Family — Access": "family_member"},
+    # Phase 21: the NGO field app as the seed's field worker.
+    "mobile": {
+        "My Birth Record": "postnatal_mother",
+        "Family — Access": "family_member",
+        "NGO Field — Sync": "field_worker",
+        "NGO Field — Members": "field_worker",
+        "NGO Field — Referrals": "field_worker",
+    },
 }
 SKIP_FOLDERS = {"Auth", "Patient Signup"}
 # Single requests that need a different role from their folder's.

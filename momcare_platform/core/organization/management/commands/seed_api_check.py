@@ -224,6 +224,7 @@ class Command(BaseCommand):
         phase18 = self._seed_phase18(org, location, staff)
         phase19 = self._seed_phase19(org, location, staff, patient, pregnancy)
         phase20 = self._seed_phase20(org, staff, platform)
+        phase21 = self._seed_phase21(org)
 
         return {
             "password": PASSWORD,
@@ -239,6 +240,7 @@ class Command(BaseCommand):
                 "receiving_admin": phase11.pop("_receiving_admin_email"),
                 "postnatal_mother": phase18.pop("_postnatal_mother_email"),
                 "family_member": phase19.pop("_family_member_email"),
+                "field_worker": phase21.pop("_field_worker_email"),
             },
             "vars": {
                 "organization_id": str(org.id),
@@ -269,6 +271,7 @@ class Command(BaseCommand):
                 **phase18,
                 **phase19,
                 **phase20,
+                **phase21,
             },
         }
 
@@ -1326,4 +1329,163 @@ class Command(BaseCommand):
             "redact_message_id": str(first_message.pk),
             "announcement_id": str(announcement.pk),
             "platform_admin_id": str(platform.pk),
+        }
+
+    def _seed_phase21(self, org) -> dict:
+        """Phase 21: NGO field work. A field worker of the API Check Bands NGO
+        (``field-worker@apicheck.test``), a published visit checklist, six women
+        in the NGO's register (each with her consent, registered through the
+        field app's own service), a home visit with a screening, three referrals
+        to the API Check Hospital (one the hospital acknowledges and moves on, one
+        it enrols through the onboarding form, one the NGO cancels) and an open
+        feedback survey with four anonymous answers. Every row is keyed on a fixed
+        client id, so a second run finds them (the sync rule itself)."""
+        import uuid  # noqa: PLC0415
+
+        from momcare_platform.core.geo.models import AdminArea  # noqa: PLC0415
+        from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
+        from momcare_platform.modules.pregnancy.community import referrals, services  # noqa: PLC0415
+        from momcare_platform.modules.pregnancy.community.models import (  # noqa: PLC0415
+            CommunityMember,
+            CommunityReferral,
+            VisitChecklist,
+        )
+        from momcare_platform.modules.pregnancy.community.sync import FieldSync  # noqa: PLC0415
+        from momcare_platform.modules.pregnancy.outreach import surveys  # noqa: PLC0415
+        from momcare_platform.modules.pregnancy.outreach.models import Survey, SurveyResponse  # noqa: PLC0415
+
+        ngo = Ngo.objects.get(name="API Check Bands NGO")
+        worker = _user(f"field-worker@{DOMAIN}", settings.ROLE_NGO_FIELD_WORKER, None, first="Rubina", last="Kausar")
+        if worker.ngo_id != ngo.pk:
+            worker.ngo = ngo
+            worker.save(update_fields=["ngo", "updated_at"])
+
+        def fixed(n: int) -> uuid.UUID:
+            return uuid.UUID(f"21000000-0000-4000-8000-{n:012d}")
+
+        checklist = VisitChecklist.objects.filter(ngo=ngo, name="Antenatal home visit").order_by("-version").first()
+        if checklist is None:
+            checklist = services.create_checklist(
+                ngo,
+                name="Antenatal home visit",
+                description="The NGO's own questions (an API-check example, not a clinical protocol).",
+                phase="antenatal",
+                items=[
+                    {"code": "ifa_tablets", "label": "Taking iron-folic acid tablets?", "type": "yes_no"},
+                    {"code": "meals_yesterday", "label": "Meals yesterday", "type": "number", "min": 0, "max": 10},
+                ],
+                by=ngo.admin_user,
+            )
+        if checklist.status == VisitChecklist.STATUS_DRAFT:
+            services.publish_checklist(checklist)
+
+        consent = {"status": "granted", "method": "verbal", "text_version": "2026-12-04"}
+        punjab = AdminArea.objects.get(code="PK-PB")
+        expected = (timezone.localdate() + timedelta(days=120)).replace(day=1)
+
+        def member(n: int, name: str, **extra) -> CommunityMember:
+            found, _ = services.create_member(
+                ngo,
+                data={
+                    "name": name,
+                    "phone": f"0345{n:07d}",
+                    "country_code": "PK",
+                    "admin1": punjab,
+                    "village": "Chak 12 GB",
+                    "age_years": 20 + n,
+                    "expected_delivery_month": expected,
+                    **extra,
+                },
+                consent={**consent, "home_location": "home_latitude" in extra},
+                by=worker,
+                via="field_app",
+                client_id=fixed(n),
+            )
+            return found
+
+        main = member(1, "Shazia Parveen", home_latitude=Decimal("31.418700"), home_longitude=Decimal("73.079100"))
+        withdraws = member(2, "Rukhsana Bibi")
+        portal_referral = member(3, "Saima Akhtar")
+        enrols = member(4, "Kausar Parveen")
+        worked = member(5, "Farzana Bibi")
+        cancelled = member(6, "Nusrat Jabeen")
+
+        field = FieldSync(worker)
+        visit = field.handle(
+            {
+                "type": "visit",
+                "client_id": str(fixed(101)),
+                "member": str(main.pk),
+                "visited_at": (timezone.now() - timedelta(hours=2)).isoformat(),
+                "phase": "antenatal",
+                "checkin": {"method": "gps", "latitude": "31.418900", "longitude": "73.079200", "accuracy_m": 12},
+                "checklist": str(checklist.pk),
+                "answers": {"ifa_tablets": True, "meals_yesterday": 3},
+                "danger_signs": [],
+                "screening": {"systolic_bp": 124, "diastolic_bp": 80, "hemoglobin": "10.6"},
+                "outcome": "advice",
+                "notes": "Counselled on iron tablets.",
+            }
+        )
+        ack = {"acknowledged": True, "method": "verbal", "text_version": "2026-12-04"}
+
+        def referral(n: int, woman: CommunityMember, **extra) -> CommunityReferral:
+            found, _ = referrals.send(
+                ngo=ngo,
+                member=woman,
+                to_organization_id=org.pk,
+                consent=ack,
+                by=worker,
+                client_id=fixed(200 + n),
+                **extra,
+            )
+            return found
+
+        to_work = referral(1, worked, urgency="urgent", signs=["fever"], note="Fever for two days.")
+        to_enrol = referral(2, enrols, note="First pregnancy, not registered anywhere.")
+        to_cancel = referral(3, cancelled, note="Wants a check-up.")
+
+        survey = Survey.objects.filter(ngo=ngo, title="Home visit feedback").first()
+        if survey is None:
+            survey = surveys.create_survey(
+                ngo,
+                title="Home visit feedback",
+                description="Two minutes; your answers do not carry your name.",
+                questions=[
+                    {"code": "satisfied", "text": "How satisfied are you with the visits?", "type": "rating"},
+                    {"code": "again", "text": "Would you recommend the visits?", "type": "yes_no"},
+                    {"code": "comment", "text": "Anything we should change?", "type": "text"},
+                ],
+                audience=Survey.AUDIENCE_ALL_MEMBERS,
+                programme_id=None,
+                by=ngo.admin_user,
+            )
+            surveys.open_survey(survey)
+        for n, woman in enumerate((withdraws, portal_referral, enrols, worked), start=1):
+            if not SurveyResponse.objects.filter(survey=survey, client_id=fixed(300 + n)).exists():
+                surveys.submit(
+                    survey,
+                    member=woman,
+                    answers={"satisfied": 4 + n % 2, "again": True, "comment": "The worker was kind."},
+                    channel=SurveyResponse.CHANNEL_FIELD_WORKER,
+                    client_id=fixed(300 + n),
+                )
+        main.refresh_from_db()
+        return {
+            "_field_worker_email": worker.email,
+            "field_worker_id": str(worker.pk),
+            "ngo_checklist_id": str(checklist.pk),
+            "community_member_id": str(main.pk),
+            "community_member_2_id": str(withdraws.pk),
+            "community_member_3_id": str(portal_referral.pk),
+            "community_member_updated_at": main.updated_at.isoformat(),
+            "community_expected_month": expected.strftime("%Y-%m"),
+            "community_enrol_lmp": (timezone.localdate() - timedelta(weeks=10)).isoformat(),
+            "home_visit_id": visit.id or "",
+            "community_referral_id": str(to_work.pk),
+            "ngo_referral_id": str(to_work.pk),
+            "community_referral_enrol_id": str(to_enrol.pk),
+            "ngo_referral_cancel_id": str(to_cancel.pk),
+            "survey_id": str(survey.pk),
+            "field_since": timezone.now().isoformat(),
         }

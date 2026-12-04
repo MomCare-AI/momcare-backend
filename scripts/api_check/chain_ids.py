@@ -68,6 +68,12 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Reschedule My Appointment": [("my_appointment_id", "b.id")],
     # Phase 10A: the NGO portal's members and service areas.
     "Invite Member": [("ngo_member_id", "b.id")],
+    # Phase 21: NGO field work (the field app's clock, a member's copy for an
+    # edit, the drafts the folders go on to publish / open).
+    "Get Field Bootstrap": [("field_since", "b.server_time")],
+    "Get Community Member": [("community_member_updated_at", "b.updated_at")],
+    "Create Visit Checklist": [("new_checklist_id", "b.id")],
+    "Create Survey": [("new_survey_id", "b.id")],
     "Add Service Area": [("ngo_service_area_id", "b.id")],
     # Phase 10B: fleet, camps, programmes, beneficiaries, the hospital's own request.
     "Create Ambulance": [("ambulance_id", "b.id")],

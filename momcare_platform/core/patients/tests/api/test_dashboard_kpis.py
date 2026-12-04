@@ -61,6 +61,8 @@ def test_shape_with_an_empty_roster(client, make_hospital, auth):
         "active_patients": 0,
         "inactive_patients": 0,
         "pending_join_requests": 0,
+        # Phase 21: NGOs' community referrals still open here.
+        "community_referrals_pending": 0,
         "risk": {
             "latest": {"low": 0, "medium": 0, "high": 0, "not_assessed": 0},
             "this_month": {"low": 0, "medium": 0, "high": 0, "not_assessed": 0},

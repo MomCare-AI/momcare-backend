@@ -69,6 +69,8 @@ GATED = [
     ("teleconsult", "mother_auth", "/api/my-appointments/{random}/join/"),
     # Phase 20: her weekly content.
     ("weekly_content", "mother_auth", "/api/my-weekly-content/"),
+    # Phase 21: the hospital's inbox of NGOs' community referrals.
+    ("community_referrals", "admin_auth", "/api/community-referrals/"),
 ]
 
 

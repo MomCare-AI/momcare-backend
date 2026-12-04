@@ -279,7 +279,7 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOBILE_REFRESH_TOKEN_DAYS` | Life of a patient-app refresh token, sliding on every refresh (Phase 4). Default `30`. |
 | `DJANGO_MOMCARE_MOBILE_APP_LINK_BASE` | Where links in **patient** emails (password reset, email confirmation) open: `momcare://` (default) or a universal link such as `https://momcare.solutions/app/`. Empty = web link only. Staff emails always use `DJANGO_FRONTEND_URL`. |
 | `DJANGO_MOMCARE_APP_MIN_SUPPORTED_VERSION` / `DJANGO_MOMCARE_APP_LATEST_VERSION` | Served by `GET /api/app/config/`; below the minimum the app must update. Default `1.0.0` / `1.0.0`. |
-| `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`, Phase 18 `mental_health_self_screening`, Phase 19 `fetal_movements,contraction_timer,birth_plan,family_access,teleconsult`, Phase 20 `weekly_content`). Default: none. Switch one on only after its backend phase ships. |
+| `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`, Phase 18 `mental_health_self_screening`, Phase 19 `fetal_movements,contraction_timer,birth_plan,family_access,teleconsult`, Phase 20 `weekly_content`, Phase 21 `community_link,surveys`). Default: none. Switch one on only after its backend phase ships. |
 | `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. **Before Phase 13, setting it would have crashed `web` at start-up** (the settings passed `send_default_pii`, which the locked sentry-sdk 3.x refuses); fixed. Events are scrubbed of query strings, bodies, cookies, most headers, frame variables and SQL details (`core/common/observability.py`). |
 | `DJANGO_MOMCARE_OPS_ALERT_EMAIL` | Phase 13: one operator address told when alert escalation stops (`check_heartbeats`). Empty = log only. Not behind `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED`; at most one email per `DJANGO_MOMCARE_HEARTBEAT_ALERT_COOLDOWN_MINUTES` (60). `DJANGO_MOMCARE_HEARTBEAT_STALE_MINUTES` (10) is how old the heartbeat may get. |
 | `DJANGO_MOMCARE_SLOW_REQUEST_MS` | Phase 13: requests slower than this (default `1000`) are logged again at WARNING on `momcare_platform.slow_requests` (path only). `0` turns it off. |
@@ -291,6 +291,7 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOMCARE_FAMILY_INVITE_HOURS` / `DJANGO_MOMCARE_FAMILY_MAX_GRANTS` | Phase 19: a family invitation link works 72 hours; a woman may have at most 5 family members invited or active at a time. |
 | `DJANGO_MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED` | Phase 20: when `true`, a content version (tip, weekly content, consent text, email wording, danger-sign wording, crisis helplines) must be approved by a **different** platform admin from its author and submitter. Default `false` while the live system has one platform admin; set `true` as soon as a second admin exists, before real use. |
 | `DJANGO_MOMCARE_CONTENT_AUDIO_MAX_BYTES` | Phase 20: the largest weekly-content recording the console accepts (default 10 MB). |
+| `DJANGO_MOMCARE_COMMUNITY_LINK_CODE_MINUTES` | Phase 21: how long the six-digit "link my NGO record" code a field worker shows her stays usable (default 15; single use, throttled like sign-in). Keep it short: six digits are guessable at scale. |
 | `DJANGO_MOMCARE_AUTH_EVENT_RETENTION_DAYS` | Phase 16: sign-in events (`AuthEvent`, the security centre's raw data) are deleted after this many days by `prune_auth_events` (default `90`). |
 | `DJANGO_CACHE_MAX_ENTRIES` | Phase 13: the database cache's size before it culls (default `100000`; Django's own 300 let a cull delete the escalation heartbeat and deadlocked under load). Irrelevant once Redis is the cache. |
 | `DJANGO_FATSECRET_CLIENT_ID` / `DJANGO_FATSECRET_CLIENT_SECRET` | Phase 14: food search through the FatSecret Platform API (OAuth 2.0 client credentials, scope `basic`). Both empty = the local USDA SR28 table answers and every search response says `provider: "local"`, `fallback_reason: "no_api_key"`. FatSecret's developer console can restrict API calls to registered IP addresses and Railway's egress IP is not fixed: check that setting before relying on it (a refused call falls back to the local table, `provider_unavailable`). Read FatSecret's terms on storing its data before enabling it: an entry stores the nutrient numbers she logged. |
@@ -473,6 +474,34 @@ privileges. Run `scripts/verify_rls.py` after the migrate.
   admin revokes them: check the console's Device Models list once after the deploy.
 - `manage.py replay_band_recording` reads a file and touches no database; it is for the team's workstation (runbook
   `docs/band-hardware-runbook.md`), not a production job.
+
+### NGO field work, community referrals and feedback surveys (Phase 21)
+
+**Migrations:** `community.0001–0002` (`community_communitymember`, `…communityconsent`, `…communityconsentevent`,
+`…visitchecklist`, `…homevisit`, `…screeningresult`: RLS on `app.current_ngo_id`; `…communityreferral`: RLS on its NGO
+**or** its receiving hospital; `…communityreferralevent`: via its referral; `…communityreferrallink`: **hospital-only**;
+triggers: consent events, screenings, referral events and links append-only, home visits immutable except their
+one-time de-identification), `bands.0003` (`NgoTask.device` nullable + `community_member`/`referral`, CHECK exactly
+one subject -- every existing row has a band, so it validates at once), `outreach.0003–0004` (`outreach_survey`,
+`outreach_surveyresponse`: RLS on the NGO, responses append-only), `notifications.0013` (choice lists only). Run
+`scripts/verify_rls.py` after the migrate (new checks: each NGO table its NGO's only, a referral exactly its two
+tenants, the link hospital-only, the triggers; the "NGO session reads zero rows of every hospital table" check now
+includes the link).
+
+- **No new service, cron or periodic job.** Field sync is a normal request; NGO tasks for a referral the woman did
+  not attend, or a danger sign without a referral, are opened when that happens (no sweep).
+- **New variable:** `DJANGO_MOMCARE_COMMUNITY_LINK_CODE_MINUTES` (default 15). The NGO-side consent wording versions
+  are code (`MOMCARE_COMMUNITY_CONSENT_TEXT_VERSIONS`, `2026-12-04`); the wording ships in the field app and her app.
+- **New switchable key** `community_referrals` (on after the deploy: no row = on): a hospital that switches it off
+  is no longer offered to NGOs and its referral inbox answers 403. Her app shows "Link my NGO record" and surveys only
+  once `community_link` / `surveys` are in `DJANGO_MOMCARE_APP_FEATURES_ENABLED`.
+- **Field workers:** NGO admins invite them from the NGO portal (`role: ngo_field_worker`); the invitation opens the
+  app through `MOMCARE_MOBILE_APP_LINK_BASE` (the NGO reset page underneath), so that setting must be the field app's
+  link base too. A field worker can sign in to nothing but the field app's endpoints.
+- **New email:** `ngo_field_worker_invitation` (overridable wording, required `{links}`), through the normal mailer.
+- **Check once after the deploy (read-only):** `GET /api/ngo/hospitals/?purpose=referral` as an NGO admin lists the
+  approved hospitals; `GET /api/community-referrals/` as a hospital admin answers 200 with no results;
+  `GET /api/patients/dashboard-kpis/` carries `community_referrals_pending: 0`.
 
 ### Content, weekly content, announcements and support desk (Phase 20)
 

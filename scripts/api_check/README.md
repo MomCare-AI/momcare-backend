@@ -143,6 +143,21 @@ judge. On a fresh database (2 Dec 2026, Phase 15: 470 ok across both collections
   `redact_message_id` redacted), a published announcement for the hospital, NGO and app portals (`announcement_id`)
   and `platform_admin_id`. **No crisis helpline is seeded**, even here: Get Crisis Helplines answers `helplines: null`.
 
+- **NGO field work (Phase 21):** every new request -- web `NGO — Field Workers`, `NGO — Community Members`, `NGO —
+  Home Visits`, `NGO — Visit Checklists`, `NGO — Referrals`, `NGO — Feedback` (as the NGO admin) and `Community
+  Referrals` (as the care manager, who works referrals: acknowledge, outcome, and Enrol Referred Woman through the
+  onboarding form); mobile `NGO Field — Sync`, `NGO Field — Members`, `NGO Field — Referrals` (as the seed's field
+  worker, `field-worker@apicheck.test`), `My Community` and `My Surveys` (as the mother) -- answers 2xx on a fresh
+  database. The seed adds the field worker, a published checklist (`ngo_checklist_id`), six women in the NGO's
+  register through the field app's own service (`community_member_id` with her home and a home visit
+  `home_visit_id`; `community_member_2_id` whose consent the portal withdraws; `community_member_3_id` the portal
+  refers), three referrals to the API Check Hospital (`community_referral_id` = `ngo_referral_id`, acknowledged and
+  contacted by the hospital; `community_referral_enrol_id`, enrolled by Enrol Referred Woman;
+  `ngo_referral_cancel_id`, cancelled by the NGO) and an open survey with four anonymous answers (`survey_id`). Sync
+  Field Batch sends fixed client ids, so Replay Field Batch answers every item `duplicate`. Get Link Code saves the
+  code that Link My NGO Record uses; the mother then answers the survey. These mobile folders sit before `My Data` /
+  `My Sessions`, which stay last.
+
 ## Run it as production does
 
 `RESTRICTED=1 scripts/api_check/full_local.sh` connects the server as a NOBYPASSRLS role

@@ -199,6 +199,13 @@ def main() -> int:
                     # Phase 20: the support messages' and content versions' own
                     # triggers (append-only / immutable once submitted).
                     cur.execute(f'GRANT UPDATE, DELETE ON support_supportmessage, content_contentversion TO "{ROLE}"')
+                    # Phase 21: the community tables' own triggers (immutable once
+                    # synced / append-only).
+                    cur.execute(
+                        "GRANT UPDATE, DELETE ON community_homevisit, community_screeningresult, "
+                        "community_communityconsentevent, community_communityreferralevent, "
+                        f'community_communityreferrallink, outreach_surveyresponse TO "{ROLE}"'
+                    )
 
                 # Two tenants, one patient each - the minimum needed to tell
                 # isolation from coincidence. Built through Django's own ORM,
@@ -920,6 +927,86 @@ def main() -> int:
                     notification_type="emergency_requested",
                     message="x",
                 )
+
+                # Phase 21: each NGO's community register -- a woman with her
+                # consent and its history, a checklist, a home visit with a
+                # screening, a survey with one answer -- and a referral from each
+                # NGO to "its" hospital (NGO A -> hospital A, NGO B -> hospital
+                # B) with its event; hospital A enrolled its referral (the
+                # hospital-only link to a patient).
+                from momcare_platform.modules.pregnancy.community.models import (  # noqa: PLC0415
+                    CommunityConsent,
+                    CommunityConsentEvent,
+                    CommunityMember,
+                    CommunityReferral,
+                    CommunityReferralEvent,
+                    CommunityReferralLink,
+                    HomeVisit,
+                    ScreeningResult,
+                    VisitChecklist,
+                )
+                from momcare_platform.modules.pregnancy.outreach.models import Survey, SurveyResponse  # noqa: PLC0415
+
+                for ngo_id, author, hospital_id in ((ngo_a, member_a, ours), (ngo_b, _member_b, theirs)):
+                    woman = CommunityMember.objects.create(ngo_id=ngo_id, name="Verify Woman", created_by=author)
+                    CommunityConsent.objects.create(
+                        ngo_id=ngo_id,
+                        member=woman,
+                        purpose="community_outreach",
+                        status="granted",
+                        text_version="2026-12-04",
+                        method="verbal",
+                        recorded_via="field_app",
+                    )
+                    CommunityConsentEvent.objects.create(
+                        ngo_id=ngo_id,
+                        member=woman,
+                        purpose="community_outreach",
+                        status="granted",
+                        text_version="2026-12-04",
+                        method="verbal",
+                        recorded_via="field_app",
+                        recorded_at=now,
+                    )
+                    VisitChecklist.objects.create(ngo_id=ngo_id, name="Verify checklist", items=[])
+                    home_visit = HomeVisit.objects.create(
+                        ngo_id=ngo_id, member=woman, worker=author, client_id=uuid.uuid4(), visited_at=now, notes="x"
+                    )
+                    ScreeningResult.objects.create(
+                        ngo_id=ngo_id,
+                        member=woman,
+                        home_visit=home_visit,
+                        worker=author,
+                        client_id=uuid.uuid4(),
+                        measured_at=now,
+                        systolic_bp=120,
+                        diastolic_bp=80,
+                        level="low",
+                    )
+                    survey = Survey.objects.create(ngo_id=ngo_id, title="Verify survey", questions=[])
+                    SurveyResponse.objects.create(
+                        ngo_id=ngo_id, survey=survey, client_id=uuid.uuid4(), respondent_key="x", channel="app"
+                    )
+                    community_referral = CommunityReferral.objects.create(
+                        ngo_id=ngo_id,
+                        member=woman,
+                        to_organization_id=hospital_id,
+                        ngo_name="Verify NGO",
+                        hospital_name="Verify Hospital",
+                        consent_acknowledged_at=now,
+                        consent_text_version="2026-12-04",
+                        consent_method="verbal",
+                        sent_by=author,
+                        sent_by_name="Member",
+                        status="enrolled" if hospital_id == ours else "sent",
+                    )
+                    CommunityReferralEvent.objects.create(referral=community_referral, side="ngo", event_type="sent")
+                    if hospital_id == ours:
+                        CommunityReferralLink.objects.create(
+                            organization_id=ours,
+                            referral=community_referral,
+                            patient=Patient.objects.filter(organization_id=ours).first(),
+                        )
 
                 # Phase 20: a support request from hospital A, hospital B and
                 # NGO A, each with a public message; hospital A's also carries a
@@ -1732,6 +1819,107 @@ def main() -> int:
                     ):
                         cur.execute("SELECT relrowsecurity FROM pg_class WHERE relname = %s", [table])
                         check(f"{table} has no RLS by design ({why})", cur.fetchone()[0] is False)
+
+                # Phase 21: the NGO's community register is its own; a referral
+                # is exactly its NGO's and its receiving hospital's; the link to
+                # the patient it became is the hospital's alone; observations are
+                # immutable in the database.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+
+                    def seen21(table: str, *, org=None, ngo=None, where: str = "") -> int:
+                        cur.execute("BEGIN")
+                        if org is not None:
+                            cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(org)])
+                        if ngo is not None:
+                            cur.execute("SELECT set_config('app.current_ngo_id', %s, true)", [str(ngo)])
+                        cur.execute("SELECT count(*) FROM " + table + " " + where)
+                        n = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        return n
+
+                    for table in (
+                        "community_communitymember",
+                        "community_communityconsent",
+                        "community_communityconsentevent",
+                        "community_visitchecklist",
+                        "community_homevisit",
+                        "community_screeningresult",
+                        "outreach_survey",
+                        "outreach_surveyresponse",
+                    ):
+                        check(
+                            f"{table}: unscoped 0, NGO A only its own 1 (not NGO B's), hospital A 0",
+                            (
+                                seen21(table),
+                                seen21(table, ngo=ngo_a),
+                                seen21(table, ngo=ngo_a, where=f"WHERE ngo_id = '{ngo_b}'"),
+                                seen21(table, org=ours),
+                            )
+                            == (0, 1, 0, 0),
+                        )
+                    referral_table = "community_communityreferral"
+                    check(
+                        f"{referral_table}: exactly its two tenants (NGO A 1, hospital A 1, NGO B only its own, "
+                        "hospital B only its own, unscoped 0)",
+                        (
+                            seen21(referral_table, ngo=ngo_a),
+                            seen21(referral_table, org=ours),
+                            seen21(referral_table, ngo=ngo_b, where=f"WHERE ngo_id = '{ngo_a}'"),
+                            seen21(referral_table, org=theirs, where=f"WHERE to_organization_id = '{ours}'"),
+                            seen21(referral_table),
+                        )
+                        == (1, 1, 0, 0, 0),
+                    )
+                    check(
+                        "community_communityreferralevent: follows its referral (NGO A 1, hospital A 1, unscoped 0)",
+                        (
+                            seen21("community_communityreferralevent", ngo=ngo_a),
+                            seen21("community_communityreferralevent", org=ours),
+                            seen21("community_communityreferralevent"),
+                        )
+                        == (1, 1, 0),
+                    )
+                    link_table = "community_communityreferrallink"
+                    check(
+                        f"{link_table}: hospital-only (hospital A 1; its own NGO A 0; hospital B 0; unscoped 0)",
+                        (
+                            seen21(link_table, org=ours),
+                            seen21(link_table, ngo=ngo_a),
+                            seen21(link_table, org=theirs),
+                            seen21(link_table),
+                        )
+                        == (1, 0, 0, 0),
+                    )
+                    for statement in (
+                        "UPDATE community_homevisit SET notes = 'rewritten'",
+                        "DELETE FROM community_homevisit",
+                        "UPDATE community_screeningresult SET level = 'high'",
+                        "UPDATE community_communityconsentevent SET status = 'withdrawn'",
+                        "UPDATE community_communityreferralevent SET reason_category = 'x'",
+                        "DELETE FROM community_communityreferrallink",
+                        "UPDATE outreach_surveyresponse SET answers = '{}'::jsonb",
+                    ):
+                        refused = False
+                        try:
+                            cur.execute("BEGIN")
+                            cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                            cur.execute(statement)
+                        except psycopg.errors.InsufficientPrivilege:
+                            refused = True
+                        conn.rollback()
+                        check(f"refused even through the bypass: {statement}", refused)
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                    cur.execute(
+                        "UPDATE community_homevisit SET notes = '', checkin_latitude = NULL, "
+                        "checkin_longitude = NULL, deidentified_at = now()"
+                    )
+                    cleared = cur.rowcount
+                    conn.rollback()
+                    check(
+                        "community_homevisit: de-identification (notes and check-in cleared, once) is allowed",
+                        cleared == 2,
+                    )
 
                 # Phase 1: reference data and the audit-log write path.
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
