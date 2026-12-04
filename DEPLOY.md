@@ -279,7 +279,7 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOBILE_REFRESH_TOKEN_DAYS` | Life of a patient-app refresh token, sliding on every refresh (Phase 4). Default `30`. |
 | `DJANGO_MOMCARE_MOBILE_APP_LINK_BASE` | Where links in **patient** emails (password reset, email confirmation) open: `momcare://` (default) or a universal link such as `https://momcare.solutions/app/`. Empty = web link only. Staff emails always use `DJANGO_FRONTEND_URL`. |
 | `DJANGO_MOMCARE_APP_MIN_SUPPORTED_VERSION` / `DJANGO_MOMCARE_APP_LATEST_VERSION` | Served by `GET /api/app/config/`; below the minimum the app must update. Default `1.0.0` / `1.0.0`. |
-| `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`, Phase 18 `mental_health_self_screening`, Phase 19 `fetal_movements,contraction_timer,birth_plan,family_access,teleconsult`). Default: none. Switch one on only after its backend phase ships. |
+| `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`, Phase 18 `mental_health_self_screening`, Phase 19 `fetal_movements,contraction_timer,birth_plan,family_access,teleconsult`, Phase 20 `weekly_content`). Default: none. Switch one on only after its backend phase ships. |
 | `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. **Before Phase 13, setting it would have crashed `web` at start-up** (the settings passed `send_default_pii`, which the locked sentry-sdk 3.x refuses); fixed. Events are scrubbed of query strings, bodies, cookies, most headers, frame variables and SQL details (`core/common/observability.py`). |
 | `DJANGO_MOMCARE_OPS_ALERT_EMAIL` | Phase 13: one operator address told when alert escalation stops (`check_heartbeats`). Empty = log only. Not behind `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED`; at most one email per `DJANGO_MOMCARE_HEARTBEAT_ALERT_COOLDOWN_MINUTES` (60). `DJANGO_MOMCARE_HEARTBEAT_STALE_MINUTES` (10) is how old the heartbeat may get. |
 | `DJANGO_MOMCARE_SLOW_REQUEST_MS` | Phase 13: requests slower than this (default `1000`) are logged again at WARNING on `momcare_platform.slow_requests` (path only). `0` turns it off. |
@@ -289,6 +289,8 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOMCARE_VIDEO_PROVIDER` | Phase 19 teleconsult: `jitsi` (default) or `none` (no link; the clinician phones her). |
 | `DJANGO_MOMCARE_VIDEO_JITSI_BASE_URL` | Phase 19: where `jitsi` video rooms live (default `https://meet.jit.si`, **a public third-party demo service**: anyone holding a link can join, calls are not end-to-end encrypted by default, the first participant may be asked to sign in, embedding is limited). Point it at a self-hosted Jitsi or a contracted provider before real clinical use. |
 | `DJANGO_MOMCARE_FAMILY_INVITE_HOURS` / `DJANGO_MOMCARE_FAMILY_MAX_GRANTS` | Phase 19: a family invitation link works 72 hours; a woman may have at most 5 family members invited or active at a time. |
+| `DJANGO_MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED` | Phase 20: when `true`, a content version (tip, weekly content, consent text, email wording, danger-sign wording, crisis helplines) must be approved by a **different** platform admin from its author and submitter. Default `false` while the live system has one platform admin; set `true` as soon as a second admin exists, before real use. |
+| `DJANGO_MOMCARE_CONTENT_AUDIO_MAX_BYTES` | Phase 20: the largest weekly-content recording the console accepts (default 10 MB). |
 | `DJANGO_MOMCARE_AUTH_EVENT_RETENTION_DAYS` | Phase 16: sign-in events (`AuthEvent`, the security centre's raw data) are deleted after this many days by `prune_auth_events` (default `90`). |
 | `DJANGO_CACHE_MAX_ENTRIES` | Phase 13: the database cache's size before it culls (default `100000`; Django's own 300 let a cull delete the escalation heartbeat and deadlocked under load). Irrelevant once Redis is the cache. |
 | `DJANGO_FATSECRET_CLIENT_ID` / `DJANGO_FATSECRET_CLIENT_SECRET` | Phase 14: food search through the FatSecret Platform API (OAuth 2.0 client credentials, scope `basic`). Both empty = the local USDA SR28 table answers and every search response says `provider: "local"`, `fallback_reason: "no_api_key"`. FatSecret's developer console can restrict API calls to registered IP addresses and Railway's egress IP is not fixed: check that setting before relying on it (a refused call falls back to the local table, `provider_unavailable`). Read FatSecret's terms on storing its data before enabling it: an entry stores the nutrient numbers she logged. |
@@ -471,6 +473,39 @@ privileges. Run `scripts/verify_rls.py` after the migrate.
   admin revokes them: check the console's Device Models list once after the deploy.
 - `manage.py replay_band_recording` reads a file and touches no database; it is for the team's workstation (runbook
   `docs/band-hardware-runbook.md`), not a production job.
+
+### Content, weekly content, announcements and support desk (Phase 20)
+
+**Migrations:** `content.0001–0002` (`content_contentversion` and its trigger: a version is immutable once submitted,
+never deleted, a published consent text never leaves `published`; **no RLS by design** -- platform content),
+`guidance.0004–0005` (`guidance_weeklycontent`, no RLS, and its seed: 19 sourced weeks), `support.0001–0002`
+(`support_announcement`, `support_announcementdismissal` -- no RLS; `support_supportticket`,
+`support_supportmessage` -- RLS on the requester's hospital **or** NGO, an internal note hidden from every tenant
+session, messages append-only except a redaction), `media.0009`, `notifications.0012`, `platform_admin.0005` (choice
+lists only). Run `scripts/verify_rls.py` after the migrate (new checks: tickets and messages per tenant, the internal
+note only through the bypass, the message and content triggers, the four tables without RLS by design).
+
+- **No new service, cron or periodic job.** Announcements are computed on read; nothing is fanned out.
+- **New variable:** `DJANGO_MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED` (default off: one admin can draft, approve and
+  publish, every step audited). Turn it on once a second platform admin exists.
+- **New switchable key** `weekly_content` (on after the deploy: no row = on); her app shows it only once
+  `weekly_content` is in `DJANGO_MOMCARE_APP_FEATURES_ENABLED`.
+- **Emails:** the overridable emails (staff/NGO invitations, password reset, verification code, hospital and NGO
+  decisions, her appointment reminder) now render through templates; with nothing published their text is
+  byte-for-byte what it was (checked against a snapshot of every variant). The alert, family and ops emails are not
+  templates at all and cannot be overridden. A new email -- `support_ticket_reply` -- goes to a requester when the
+  platform team answers (reference and subject only, never the reply) through the normal mailer.
+- **Before any helpline is shown:** nothing is seeded. A platform admin enters a country's crisis numbers through the
+  content console (with where and when each was confirmed) and publishes them; until then her app shows her
+  hospital's phone only. **Do not publish an unconfirmed number.**
+- **Recordings:** no Urdu recording exists yet; the audio slot fills when a platform admin uploads one (MP3/M4A/OGG,
+  console only) and it is approved. The files live in the configured media storage like every document
+  (`MOMCARE_MEDIA_STORAGE`); without a bucket they are rows in the database (about 1 MB per minute of speech).
+- **Platform admins' notifications:** support requests and replies reach them at `/api/platform-admin/notifications/`
+  (the console must show that feed; no email is sent to the platform team).
+- **Check once after the deploy (read-only):** `GET /api/meta/consent-texts/` answers 200 listing each purpose's code
+  version with `source: app`; `GET /api/platform-admin/content/` lists six kinds; `GET /api/announcements/` answers
+  200 with no results.
 
 ### Patient-app companions, family access, teleconsult (Phase 19)
 

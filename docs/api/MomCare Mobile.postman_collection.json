@@ -1896,6 +1896,71 @@
             "description": "Phase 18: `?phase=antenatal|postnatal|newborn`. `postnatal`: her signs after the birth (PCPNC section D: heavy bleeding, calf pain or swelling, chest pain or breathlessness are emergencies; breast, perineum, urine and discharge problems urgent; fits, severe headache with blurred vision, fever, abdominal pain, fast breathing as before the birth). `newborn`: her baby's signs (WHO 2022 newborn danger signs, PCPNC J-K), reported by her and raising a symptom alert on HER pregnancy (\"Newborn: ...\"). Each sign carries `phases`. No `phase` = the antenatal list exactly as before.\n\nPermissions: IsAuthenticated.\n\nErrors: 400 unknown phase. Not reviewed by an obstetrician or a paediatrician; Urdu unreviewed."
           },
           "response": []
+        },
+        {
+          "name": "Get Consent Texts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/consent-texts/?purpose=family_alerts&language=ur",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "consent-texts",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "purpose",
+                  "value": "family_alerts"
+                },
+                {
+                  "key": "language",
+                  "value": "ur"
+                }
+              ]
+            },
+            "description": "Phase 20: every text version of each consent purpose (the last is current, the one `my-consents` reports). A version from the code's list has its wording in the apps (`source: app`, text null); a version published through the content console carries its title and text (`source: server`). Public: she reads it before she signs up.\n\nPermissions: none (throttled like the other meta reads).\n\nOptional: `purpose`, `language` (en|ur; without it both languages).\n\nResponse: `{count, results: [{purpose, label, current_version, versions: [{version, current, source, published_at, note?, title, text}]}], notice}`.\n\nErrors: 400 unknown purpose or language.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Crisis Helplines",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/crisis-helplines/?country=PK&language=ur",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "crisis-helplines",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "country",
+                  "value": "PK"
+                },
+                {
+                  "key": "language",
+                  "value": "ur"
+                }
+              ]
+            },
+            "description": "Phase 20: a country's approved crisis helplines (reviewed content; **nothing is seeded**: `helplines` is null until a platform admin enters and publishes them -- her hospital's phone is always shown in the screening's crisis text).\n\nPermissions: any signed-in account.\n\nOptional: `country` (ISO alpha-2; default: the caller's hospital's country), `language` (en|ur).\n\nResponse: `{country_code, helplines: {country_code, lines [{name, number, hours, note}], source_name, source_url, verified_on, text | text_en+text_ur} | null}`.\n\nErrors: 400; 401."
+          },
+          "response": []
         }
       ],
       "description": "Public reference data for every client, before and after sign-in: the input rules the server enforces and the address pickers (decision D23). No auth; rate limited per IP (`meta` scope, 120/min)."
@@ -4661,6 +4726,120 @@
       "description": "Phase 19 (design P4): the app's family mode (`portal: family_app`), for a family member's account (a patient account following a relative may use it too). Read-only, five fixed views, each grant checked on every request (active, her `family_access` consent granted, her hospital's `family_access` switch on); anything else is 404. Run as the family member."
     },
     {
+      "name": "Announcements",
+      "item": [
+        {
+          "name": "List Announcements",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/announcements/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "announcements",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Published announcements aimed at me now (my portal; my role and my hospital/NGO when it names any), not dismissed, newest first.\n\nPermissions: any signed-in account.\n\nResponse: the pagination envelope of `{id, title, body (plain text), severity (info|warning|maintenance), severity_display, starts_at, ends_at, published_at}`.\n\nErrors: 401."
+          },
+          "response": []
+        },
+        {
+          "name": "Dismiss Announcement",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/announcements/{{announcement_id}}/dismiss/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "announcements",
+                "{{announcement_id}}",
+                "dismiss",
+                ""
+              ]
+            },
+            "description": "Hide one for me (idempotent).\n\nPermissions: any signed-in account it is aimed at.\n\nResponse: `{id, dismissed: true}`.\n\nErrors: 404 (not aimed at me)."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 20 (design A5): platform announcements shown above the feed in her app and the family app. Computed per caller on read (portal, role, hospital or NGO), never fanned out into notification rows; the notification feed's shape is unchanged."
+    },
+    {
+      "name": "Weekly Content",
+      "item": [
+        {
+          "name": "Get My Weekly Content",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-weekly-content/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-weekly-content",
+                ""
+              ]
+            },
+            "description": "This week's and next week's content: pregnancy weeks 4-42 from her EDD, postnatal weeks 1-6 from her birth. A week without content is null (never invented).\n\nPermissions: the patient. Feature `weekly_content` (403 `feature_disabled`). Before enrolment: 200 with nulls and a `detail`.\n\nResponse: `{stage (pregnancy|postnatal|null), week, this_week: `{key, stage, week, title_en, title_ur, body_en, body_ur, source_name, source_url, audio_ur: {mime_type, size_bytes, url, expires_in}|null}`|null, next_week, notice}`.\n\nErrors: 400; 401; 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Weekly Content for a Week",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-weekly-content/?stage=pregnancy&week=24",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-weekly-content",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "stage",
+                  "value": "pregnancy"
+                },
+                {
+                  "key": "week",
+                  "value": "24"
+                }
+              ]
+            },
+            "description": "Another week (the app's week picker).\n\nPermissions: the patient. Feature `weekly_content`.\n\nRequired: `week` (pregnancy 4-42, postnatal 1-6). Optional: `stage` (default pregnancy).\n\nResponse: as Get My Weekly Content.\n\nErrors: 400 bad stage/week."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 20 (design P5): her week's pregnancy (or, after the birth, postnatal) content in English and Urdu with its source, and a signed link to its Urdu recording when one exists. Platform content, reviewed before publication; general information, not medical advice for her; not reviewed by an obstetrician."
+    },
+    {
       "name": "My Data",
       "item": [
         {
@@ -5266,6 +5445,34 @@
     },
     {
       "key": "my_family_grant_id",
+      "value": ""
+    },
+    {
+      "key": "content_version_id",
+      "value": ""
+    },
+    {
+      "key": "reject_content_version_id",
+      "value": ""
+    },
+    {
+      "key": "consent_version_id",
+      "value": ""
+    },
+    {
+      "key": "console_announcement_id",
+      "value": ""
+    },
+    {
+      "key": "support_ticket_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_support_ticket_id",
+      "value": ""
+    },
+    {
+      "key": "platform_notification_id",
       "value": ""
     }
   ]

@@ -92,6 +92,10 @@ Phase 19: FetalMovementLog, ContractionSession → organization (copied from her
   bypass + user filter only, like EmergencyContact; moved on transfer) ; FamilyAccessGrant → user only, NO RLS (every
   query filters patient_user=request.user OR family_user=request.user; family payloads built under the bypass from the
   one woman an open grant names)
+Phase 20: ContentVersion, WeeklyContent, Announcement → none (platform content, no RLS; the console writes) ;
+  AnnouncementDismissal → user only, NO RLS ; SupportTicket, SupportMessage → organization OR ngo (the requester's
+  tenant, exactly one; an internal note `is_internal` is hidden from every tenant session by the policy too) +
+  views: tenant admins all of their tenant's, anyone else ALWAYS requester=request.user ; console in bypass
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -149,7 +153,10 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `createsuperuser` / Django admin only — no API. `ngo` (Phase 10A: the NGO tenant — `Ngo` = application +
   tenant, documents, info requests, service areas, members; review rules `ngo/review.py`; public
   `/api/ngo-applications/`, console `/api/platform-admin/ngos/…`, portal `/api/ngo/{profile,members,
-  service-areas}/`; `docs/design/2026-12-01-phase-10a-ngo-portal-design.md`).
+  service-areas}/`; `docs/design/2026-12-01-phase-10a-ngo-portal-design.md`). Phase 20: `content` (ContentVersion,
+  `registry.py` of overridable kinds — modules register theirs in `ready()` —, `services.resolve/resolve_all`, console
+  `/api/platform-admin/content/…`; the email wording catalogue is `common/email_templates.py`) and `support`
+  (Announcement, AnnouncementDismissal, SupportTicket, SupportMessage, `phi.py` screen).
 - `momcare_platform/modules/pregnancy/` — `vitals` (Device, VitalReading, RiskAssessment;
   app_label **`monitoring`**, unchanged so table names/RLS didn't move) and `alerts`
   (Alert, AlertEvent; label `alerts`) and `care_plans` (weekly AI nutrition/exercise plan,
@@ -164,6 +171,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   instruments, screenings, follow-ups); `reports/printouts.py` (antenatal card, discharge summary PDFs).
   Phase 19: `companion` (FetalMovementLog, ContractionSession, BirthPlan; sourced text in `guidance.py`), `family`
   (FamilyAccessGrant, its token, payloads, emails); `appointments/video.py` (teleconsult provider interface).
+  Phase 20: `guidance` gains WeeklyContent (`weekly_seed.py`) and `content.py` (tip + weekly kinds); `symptoms/content.py`
+  (danger-sign wording kind).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
   links, the OCR engine interface and the field parsers (`ocr/parsers.py`).
 - `momcare_model/` — separate top-level, **framework-free** package (no django / momcare_platform
@@ -200,7 +209,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   linked to her hospital by `onboard_from_join_request`. Any feature that shares her data
   (family alerts, NGO band programme, emergency location, documents) must check
   `core/patients/consents.py::has_consent(user_or_patient, purpose)` first — never-asked = no.
-  `Patient.consent_date` stays the general enrolment consent.
+  `Patient.consent_date` stays the general enrolment consent. Text versions (Phase 20) = `MOMCARE_CONSENT_TEXT_VERSIONS`
+  (wording in the apps) + consent texts published through the content console (wording on the server, public
+  `GET /api/meta/consent-texts/`); the last is current.
 - **App-only accounts' emails open the app** (Phase 16: `core/common/links.py::opens_app` = patient, family_member,
   ngo_field_worker; Phase 19 family invitations too); reset and email-verification links use
   `MOMCARE_MOBILE_APP_LINK_BASE` (`core/common/links.py`); staff emails/invites keep `FRONTEND_URL`.
@@ -666,6 +677,37 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   link leaves **only** through `GET /api/appointments/{id}/join/` (the appointment's own clinician) and
   `/api/my-appointments/{id}/join/`, 15 min before start to 30 min after end, audited; never in lists, emails or
   notifications. No chat, no recording: messaging stays one-way.
+- **Content override layer (Phase 20, A4/X10, `docs/design/2026-12-04-phase-20-content-support-design.md`)**: kinds
+  `tip`, `weekly_content`, `consent_text`, `email_template`, `danger_sign_text`, `crisis_helpline`. **Code defaults
+  always stay**; a published `ContentVersion` overrides its key only while it passes its kind's checks, **re-run on every
+  read** (`content.services.resolve*`; a broken one → the default + a log line with the version id only, never text).
+  draft → submitted → approved → published → retired (republish = rollback) | rejected; every step audited (target
+  `content`); approve/publish render-test; `MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED` (default False) = another admin
+  approves. A DB trigger makes a version **immutable once submitted**, never deleted, and a published consent text
+  never leaves `published`. Emails: the overridable ones (invites, reset, verification, hospital/NGO decisions, her
+  appointment reminder, support reply) render through `common/email_templates.render` — bare `{name}` slots from a
+  per-email whitelist only, required ones (`{link}`, `{code}`, a reason) enforced; senders go through
+  `mail.send_template`. **Locked** (not in the catalogue, refused by name): alert, family and ops emails, the family
+  invitation. Danger signs: labels/advice only — codes, severities, sources, phases locked; overrides change what SHE
+  reads (catalogue, her report, her feed), never the alert's reason. Consent texts: new versions only, never retired.
+  Crisis helplines: per country, **no seed** (an invented number is worse than none), shown in her screening support
+  and `GET /api/meta/crisis-helplines/`. New overridable content = a `ContentKind` registered from the owning app.
+- **Weekly content (Phase 20, P5, feature `weekly_content`)**: `WeeklyContent` (pregnancy 4-42, postnatal 1-6; seed =
+  19 sourced weeks, the rest is content work, never invented), her `GET /api/my-weekly-content/` (this week + next,
+  from her EDD or her birth). Urdu audio: console `POST …/content/weekly_content/{key}/audio/` → `MediaAsset(category=
+  content_audio)` (no hospital/patient, never expires), bytes checked (`validation.check_audio_upload`: MP3/M4A/OGG;
+  `check_upload` still refuses audio), lands on a draft (approval as usual), served by a 5-min signed link with no
+  access-audit row (not personal data). No recording exists yet.
+- **Announcements and support desk (Phase 20, A5)**: announcements computed per caller on read (portal, role,
+  hospital/NGO) — **never fanned out** into notification rows; `GET /api/announcements/`, `…/{id}/dismiss/`; console
+  `/api/platform-admin/announcements/…` (draft → published → withdrawn). Support: hospital staff + NGO admin/coordinator
+  `/api/support/tickets/…` (tenant admins see all, others their own; another's = 404); console
+  `/api/platform-admin/support/tickets/…` (assign, reply, `is_internal` note, status, **redact**). **No PHI by design**:
+  no attachments or record links; `confirm_no_patient_details: true` required; `support/phi.py` refuses national-ID
+  shapes and (hospital staff) exact matches of their own patients' MRN/national ID/phone/email — names are NOT
+  screened (said in the doc), so a slip is redacted (the one UPDATE the message trigger allows, once). Platform admins'
+  notifications (`support_ticket_*`) read at `/api/platform-admin/notifications/` (their accounts have no tenant: read
+  them under the bypass).
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred).
 
 ## Conventions & testing

@@ -7064,6 +7064,71 @@
             "description": "Phase 18: `?phase=antenatal|postnatal|newborn`. `postnatal`: her signs after the birth (PCPNC section D: heavy bleeding, calf pain or swelling, chest pain or breathlessness are emergencies; breast, perineum, urine and discharge problems urgent; fits, severe headache with blurred vision, fever, abdominal pain, fast breathing as before the birth). `newborn`: her baby's signs (WHO 2022 newborn danger signs, PCPNC J-K), reported by her and raising a symptom alert on HER pregnancy (\"Newborn: ...\"). Each sign carries `phases`. No `phase` = the antenatal list exactly as before.\n\nPermissions: IsAuthenticated.\n\nErrors: 400 unknown phase. Not reviewed by an obstetrician or a paediatrician; Urdu unreviewed."
           },
           "response": []
+        },
+        {
+          "name": "Get Consent Texts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/consent-texts/?purpose=family_alerts&language=ur",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "consent-texts",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "purpose",
+                  "value": "family_alerts"
+                },
+                {
+                  "key": "language",
+                  "value": "ur"
+                }
+              ]
+            },
+            "description": "Phase 20: every text version of each consent purpose (the last is current, the one `my-consents` reports). A version from the code's list has its wording in the apps (`source: app`, text null); a version published through the content console carries its title and text (`source: server`). Public: she reads it before she signs up.\n\nPermissions: none (throttled like the other meta reads).\n\nOptional: `purpose`, `language` (en|ur; without it both languages).\n\nResponse: `{count, results: [{purpose, label, current_version, versions: [{version, current, source, published_at, note?, title, text}]}], notice}`.\n\nErrors: 400 unknown purpose or language.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Crisis Helplines",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/crisis-helplines/?country=PK&language=ur",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "crisis-helplines",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "country",
+                  "value": "PK"
+                },
+                {
+                  "key": "language",
+                  "value": "ur"
+                }
+              ]
+            },
+            "description": "Phase 20: a country's approved crisis helplines (reviewed content; **nothing is seeded**: `helplines` is null until a platform admin enters and publishes them -- her hospital's phone is always shown in the screening's crisis text).\n\nPermissions: any signed-in account.\n\nOptional: `country` (ISO alpha-2; default: the caller's hospital's country), `language` (en|ur).\n\nResponse: `{country_code, helplines: {country_code, lines [{name, number, hours, note}], source_name, source_url, verified_on, text | text_en+text_ur} | null}`.\n\nErrors: 400; 401."
+          },
+          "response": []
         }
       ],
       "description": "Public reference data for every client, before and after sign-in: the input rules the server enforces and the address pickers (decision D23). No auth; rate limited per IP (`meta` scope, 120/min)."
@@ -15699,6 +15764,1718 @@
         }
       ],
       "description": "Phase 19 (design P1-P3): what she records in her app, read by her care team. Hospital staff only, scoped to the caller's hospital before every lookup (another hospital's pregnancy is 404). Nothing here is ever written by staff except the birth plan's review."
+    },
+    {
+      "name": "Platform Admin — Content",
+      "item": [
+        {
+          "name": "List Content Types",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                ""
+              ]
+            },
+            "description": "The overridable content kinds.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nOptional: `?type=` (one kind: its keys instead, see List Content Keys).\n\nResponse: `{count, results: [{type, label, description, fields, locked_fields, languages, new_keys, multiple_published, retirable, has_audio, versions: {draft, submitted, approved, rejected, published, retired}}]}`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "List Content Keys",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/?type=email_template",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "type",
+                  "value": "email_template"
+                }
+              ]
+            },
+            "description": "One kind's keys: the code defaults (and, for tips and helplines, keys that exist only as content), with the published version and pending work. Email templates list their placeholders, the required ones, and the locked emails (`locked: true`, never overridable).\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nRequired: `type`.\n\nResponse: `{type, label, count, results: [{key, label, has_default, ..., published_version: {id, number, published_at}|null, drafts, awaiting_approval, approved}]}`.\n\nErrors: 404 `unknown_type`."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Content Key",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                ""
+              ]
+            },
+            "description": "One key: its code default, what is served now (`effective`) and where it comes from (`effective_source`: published | default | none).\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse: `{type, key, default, effective, effective_source, published_version, versions: {by status}, fields, locked_fields}`.\n\nErrors: 404 unknown type, unknown or locked key."
+          },
+          "response": []
+        },
+        {
+          "name": "List Content Versions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/versions/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                "versions",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Every version of one key, newest first.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nOptional: `?status=` (comma-separated), `page`, `page_size`.\n\nResponse: the pagination envelope of the version `{id, type, key, number, status (draft|submitted|approved|rejected|published|retired), status_display, payload, note, rejection_reason, created_by, created_at, updated_at, submitted_by/at, approved_by/at, rejected_by/at, published_by/at, retired_by/at}` (people as `{id, email, name}`).\n\nErrors: 404 `unknown_type`."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Content Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/versions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                "versions",
+                ""
+              ]
+            },
+            "description": "A new draft. `payload` holds the fields to change; the rest are copied from what is served now, so every stored version is complete. Checked at once: unknown fields, lengths, and for an email the placeholder whitelist and its required placeholders (`{link}` here), single-line subject, no stray braces (the renderer fills bare `{name}` slots only -- no attribute access).\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nRequired: `payload` (object). Optional: `note` (<=500).\n\nFields per type: email_template `subject, body`; tip `week_from, week_to, title_en, title_ur, body_en, body_ur, source_name, source_url, order, active`; weekly_content `title_en, title_ur, body_en, body_ur, source_name, source_url, audio_ur`; consent_text `version, title_en, title_ur, text_en, text_ur`; danger_sign_text `label_en, label_ur` (a sign) or `text_en, text_ur` (an advice key); crisis_helpline `text_en, text_ur, lines [{name, number, hours, note}], source_name, source_url, verified_on`.\n\nResponse 201: the version `{id, type, key, number, status (draft|submitted|approved|rejected|published|retired), status_display, payload, note, rejection_reason, created_by, created_at, updated_at, submitted_by/at, approved_by/at, rejected_by/at, published_by/at, retired_by/at}` (people as `{id, email, name}`).\n\nErrors: 400 field errors (`{field: [..]}`), 400 `{code: locked}` (alert/family/ops emails), 400 `unknown_key`/`invalid_key`, 404 `unknown_type`, 409 a concurrent create.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Shorter wording agreed with the hospital team.\",\n  \"payload\": {\n    \"subject\": \"Your MomCare account for {hospital_name} is ready\",\n    \"body\": \"Hello {first_name},\\n\\n{hospital_name} has created your MomCare account as {role_name}.\\n\\nChoose your own password here (the link works once, for {link_hours} hours):\\n\\n{link}\\n\\nIf you were not expecting this, contact {support_email}.\\n\\n— The MomCare team\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_content_version_id = b.id;",
+                  "  if (v_content_version_id) {",
+                  "    pm.collectionVariables.set('content_version_id', v_content_version_id);",
+                  "    try { pm.environment.set('content_version_id', v_content_version_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Content Version",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/versions/{{content_version_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                "versions",
+                "{{content_version_id}}",
+                ""
+              ]
+            },
+            "description": "One version.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse: the version `{id, type, key, number, status (draft|submitted|approved|rejected|published|retired), status_display, payload, note, rejection_reason, created_by, created_at, updated_at, submitted_by/at, approved_by/at, rejected_by/at, published_by/at, retired_by/at}` (people as `{id, email, name}`).\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Content Version",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/versions/{{content_version_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                "versions",
+                "{{content_version_id}}",
+                ""
+              ]
+            },
+            "description": "Edit a **draft** (the same checks as Create). Once submitted a version never changes -- in the API and in the database (a trigger refuses it).\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nOptional: `payload`, `note`.\n\nResponse: the version.\n\nErrors: 400; 404; 409 `not_draft`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Subject reworded.\",\n  \"payload\": {\n    \"subject\": \"Activate your MomCare account for {hospital_name}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Preview Content Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/versions/{{content_version_id}}/preview/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                "versions",
+                "{{content_version_id}}",
+                "preview",
+                ""
+              ]
+            },
+            "description": "How the version would be served; an email is rendered with its sample context. Changes nothing.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nOptional: `language` (en|ur).\n\nResponse: `{id, type, key, language, rendered}` (email: `{subject, body, sample_context, placeholders, required_placeholders}`; tip and weekly content as her app receives them).\n\nErrors: 400 `render_failed` / field errors; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"language\": \"en\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Submit Content Version",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/versions/{{content_version_id}}/submit/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                "versions",
+                "{{content_version_id}}",
+                "submit",
+                ""
+              ]
+            },
+            "description": "Submit a draft for approval; from now on its content is fixed.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse: the version `{id, type, key, number, status (draft|submitted|approved|rejected|published|retired), status_display, payload, note, rejection_reason, created_by, created_at, updated_at, submitted_by/at, approved_by/at, rejected_by/at, published_by/at, retired_by/at}` (people as `{id, email, name}`).\n\nErrors: 409 `not_draft`; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Approve Content Version",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/versions/{{content_version_id}}/approve/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                "versions",
+                "{{content_version_id}}",
+                "approve",
+                ""
+              ]
+            },
+            "description": "Approve a submitted version after a render test (an email rendered with its sample context). With MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED the author and the submitter cannot approve.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse: the version `{id, type, key, number, status (draft|submitted|approved|rejected|published|retired), status_display, payload, note, rejection_reason, created_by, created_at, updated_at, submitted_by/at, approved_by/at, rejected_by/at, published_by/at, retired_by/at}` (people as `{id, email, name}`).\n\nErrors: 400 render failure; 403 `second_approver_required`; 409 `not_submitted`; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Publish Content Version",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/versions/{{content_version_id}}/publish/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                "versions",
+                "{{content_version_id}}",
+                "publish",
+                ""
+              ]
+            },
+            "description": "Make an approved (or a retired: the rollback) version the live override; the key's previous published version is retired in the same step (consent texts: every published version stays). Re-checked first.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse: the version `{id, type, key, number, status (draft|submitted|approved|rejected|published|retired), status_display, payload, note, rejection_reason, created_by, created_at, updated_at, submitted_by/at, approved_by/at, rejected_by/at, published_by/at, retired_by/at}` (people as `{id, email, name}`).\n\nErrors: 400 (e.g. a required placeholder missing); 409 `not_approved`; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Retire Content Version",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/email_template/staff_invitation/versions/{{content_version_id}}/retire/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "email_template",
+                "staff_invitation",
+                "versions",
+                "{{content_version_id}}",
+                "retire",
+                ""
+              ]
+            },
+            "description": "Stop serving a published version: the code default is served again (a key without a default disappears). A consent text is never retired.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse: the version `{id, type, key, number, status (draft|submitted|approved|rejected|published|retired), status_display, payload, note, rejection_reason, created_by, created_at, updated_at, submitted_by/at, approved_by/at, rejected_by/at, published_by/at, retired_by/at}` (people as `{id, email, name}`).\n\nErrors: 409 `not_published` / `not_retirable`; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Content Version to Reject",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/tip/iron-rich-foods/versions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "tip",
+                "iron-rich-foods",
+                "versions",
+                ""
+              ]
+            },
+            "description": "A new tip as content (a key with no code default), here drafted and then rejected by the next request. See Create Content Version for the fields.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse 201: the version.\n\nErrors: 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"A new tip (key = a slug: it exists only as content).\",\n  \"payload\": {\n    \"week_from\": 14,\n    \"week_to\": 27,\n    \"title_en\": \"Iron-rich foods\",\n    \"title_ur\": \"آئرن والی غذائیں\",\n    \"body_en\": \"Lentils, beans and dark green leaves help you keep your iron up.\",\n    \"body_ur\": \"دالیں، لوبیا اور گہرے سبز پتے آئرن برقرار رکھنے میں مدد کرتے ہیں۔\",\n    \"source_name\": \"Example source (replace with the source you cite)\",\n    \"source_url\": \"https://www.who.int/publications/i/item/9789241549912\",\n    \"order\": 5,\n    \"active\": true\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_reject_content_version_id = b.id;",
+                  "  if (v_reject_content_version_id) {",
+                  "    pm.collectionVariables.set('reject_content_version_id', v_reject_content_version_id);",
+                  "    try { pm.environment.set('reject_content_version_id', v_reject_content_version_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reject Content Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/tip/iron-rich-foods/versions/{{reject_content_version_id}}/reject/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "tip",
+                "iron-rich-foods",
+                "versions",
+                "{{reject_content_version_id}}",
+                "reject",
+                ""
+              ]
+            },
+            "description": "Reject a draft or a submitted version (final for that version; write a new one).\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nRequired: `reason`.\n\nResponse: the version (`rejection_reason`).\n\nErrors: 400 `reason`; 404; 409 `not_rejectable`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Needs a named source before it can be published.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Consent Text Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/consent_text/family_alerts/versions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "consent_text",
+                "family_alerts",
+                "versions",
+                ""
+              ]
+            },
+            "description": "A new consent wording for a purpose (key = the purpose: family_alerts, ngo_band_programme, emergency_location, document_storage, ai_meal_recognition, family_access). **New versions only**: `version` must be new for that purpose (not one of the code's ids either); once published it joins the purpose's version list as the current one (`GET /api/meta/consent-texts/`, `my-consents` `current_text_version`) and can never be edited or retired.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nRequired: `payload {version, title_en, title_ur, text_en, text_ur}`.\n\nResponse 201: the version.\n\nErrors: 400 (`version` already exists, lengths).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"First server-held wording.\",\n  \"payload\": {\n    \"version\": \"v{{$timestamp}}\",\n    \"title_en\": \"Emails to your family\",\n    \"title_ur\": \"آپ کے خاندان کو ای میلز\",\n    \"text_en\": \"If a reading shows a serious problem, MomCare may email the family members you name, with your first name, a plain reason and your doctor's phone -- never your readings. You can withdraw this at any time.\",\n    \"text_ur\": \"اگر کسی ریڈنگ میں سنگین مسئلہ ہو تو مام کیئر آپ کے بتائے ہوئے خاندان کے افراد کو آپ کے پہلے نام، سادہ وجہ اور آپ کے ڈاکٹر کے فون کے ساتھ ای میل کر سکتا ہے -- آپ کی ریڈنگز کبھی نہیں۔ آپ یہ کسی بھی وقت واپس لے سکتی ہیں۔\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_consent_version_id = b.id;",
+                  "  if (v_consent_version_id) {",
+                  "    pm.collectionVariables.set('consent_version_id', v_consent_version_id);",
+                  "    try { pm.environment.set('consent_version_id', v_consent_version_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Submit Consent Text Version",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/consent_text/family_alerts/versions/{{consent_version_id}}/submit/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "consent_text",
+                "family_alerts",
+                "versions",
+                "{{consent_version_id}}",
+                "submit",
+                ""
+              ]
+            },
+            "description": "Submit the consent text version (see the matching Content Version request).\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse: the version.\n\nErrors: 400; 403; 404; 409."
+          },
+          "response": []
+        },
+        {
+          "name": "Approve Consent Text Version",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/consent_text/family_alerts/versions/{{consent_version_id}}/approve/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "consent_text",
+                "family_alerts",
+                "versions",
+                "{{consent_version_id}}",
+                "approve",
+                ""
+              ]
+            },
+            "description": "Approve the consent text version (see the matching Content Version request).\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse: the version.\n\nErrors: 400; 403; 404; 409."
+          },
+          "response": []
+        },
+        {
+          "name": "Publish Consent Text Version",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/consent_text/family_alerts/versions/{{consent_version_id}}/publish/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "consent_text",
+                "family_alerts",
+                "versions",
+                "{{consent_version_id}}",
+                "publish",
+                ""
+              ]
+            },
+            "description": "Publish the consent text version (see the matching Content Version request).\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse: the version.\n\nErrors: 400; 403; 404; 409."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Crisis Helpline Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/crisis_helpline/PK/versions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "crisis_helpline",
+                "PK",
+                "versions",
+                ""
+              ]
+            },
+            "description": "A country's crisis helplines (key = ISO alpha-2), shown in her app after a self-harm answer beside her hospital's phone (`my-mental-health-screenings` support, `GET /api/meta/crisis-helplines/`). **Nothing is seeded and the example is a placeholder**: a number appears only once entered with its source and the date it was confirmed, approved and published.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nRequired: `payload {text_en, text_ur, lines [1-5 {name, number (digits, spaces, brackets, dashes, leading +), hours?, note?}], source_name, verified_on (not in the future)}`; optional `source_url` (https).\n\nResponse 201: the version (a draft).\n\nErrors: 400 (`unknown_key` not a country; `lines[0].number`...).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Draft: replace every value with a number confirmed with the service before submitting.\",\n  \"payload\": {\n    \"text_en\": \"If you are in danger or thinking of harming yourself, call one of these numbers now.\",\n    \"text_ur\": \"اگر آپ خطرے میں ہیں یا خود کو نقصان پہنچانے کا سوچ رہی ہیں تو ابھی ان میں سے کسی نمبر پر کال کریں۔\",\n    \"lines\": [\n      {\n        \"name\": \"REPLACE: confirmed helpline name\",\n        \"number\": \"+00 000 000 000\",\n        \"hours\": \"24 hours\"\n      }\n    ],\n    \"source_name\": \"REPLACE: where and how this number was confirmed\",\n    \"verified_on\": \"2026-12-01\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Danger Sign Wording Version",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/danger_sign_text/vaginal_bleeding/versions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "danger_sign_text",
+                "vaginal_bleeding",
+                "versions",
+                ""
+              ]
+            },
+            "description": "Reword a danger sign's label (key = its code) or an advice line (`advice-emergency`, `advice-urgent`, `advice-none`, `newborn-advice-emergency`, `newborn-advice-urgent`: fields `text_en`, `text_ur`). What she reads changes (catalogue, her report's answer, her feed); the alert keeps the code's label. **Locked**: `code`, `severity`, `source`, `phases` (400 if sent).\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nResponse 201: the version (a draft).\n\nErrors: 400 `locked` field / `unknown_key`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Plainer English, same sign.\",\n  \"payload\": {\n    \"label_en\": \"Bleeding from the vagina\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload Weekly Content Audio",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/content/weekly_content/pregnancy-24/audio/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "content",
+                "weekly_content",
+                "pregnancy-24",
+                "audio",
+                ""
+              ]
+            },
+            "description": "The Urdu recording of a week's content (keys pregnancy-4 .. pregnancy-42, postnatal-1 .. postnatal-6). Checked on its bytes (MP3 frame header / M4A `ftyp` brand / Ogg with an Opus or Vorbis stream; the client's type and name are ignored), stored privately with no hospital or patient, never expiring. Lands on a new draft made from what is served now (or on `version`, a draft of this key) -- it then goes through approval like any version; her app gets a 5-minute signed link.\n\nPermissions: Platform admin only (IsPlatformAdmin; with MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED, a verified two-factor session). Audited (PlatformAuditLog, target `content`).\n\nMultipart. Required: `file`. Optional: `version` (draft id), `note`.\n\nResponse 201: the draft (`payload.audio_ur` = the recording's id).\n\nErrors: 400 `unsupported_type` / `file_too_large` / `empty_file` / `unknown_key`; 404 (no audio slot, or `version` not a draft of this key); 409 `not_draft`.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/sample_audio.mp3",
+                  "description": "MP3, M4A or OGG (Opus/Vorbis), <=10 MB. Path relative to the repository root (newman)."
+                },
+                {
+                  "key": "note",
+                  "value": "Urdu recording, reviewed by the content team.",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 20 (design A4/X10): the content override layer with approval. Platform content that used to be fixed in code -- tips, weekly pregnancy content (+ its Urdu recording), consent texts, email wording, danger-sign labels and advice, crisis helplines -- is reworded through versions: draft -> submit -> approve -> publish (-> retire; republish = rollback), or reject. Code defaults always stay: a published version overrides its key only while it still passes its checks (re-checked on every read; a broken one falls back to the default). Locked, never overridable: alert, family and ops emails; danger-sign codes, severities and sources; every clinical threshold. With MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED the approver must be another platform admin. Type codes: tip, weekly_content, consent_text, email_template, danger_sign_text, crisis_helpline."
+    },
+    {
+      "name": "Support",
+      "item": [
+        {
+          "name": "List Support Requests",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Requests, newest activity first.\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nOptional: `status` (comma-separated: open, waiting_on_customer, waiting_on_platform, resolved, closed), `mine=true`, `page`, `page_size`.\n\nResponse: the pagination envelope of `{id, reference (T-XXXXXXXX), subject, category(+_display), priority(+_display), status(+_display), requester {name, email, is_me}, tenant {kind: hospital|ngo, name}, assigned (bool, never who), created_at, updated_at, last_message_at, resolved_at, closed_at, notice, messages? [{id, from_platform, author_name ('MomCare support' for the team), body, redacted, created_at}]}` -- never an internal note, plus `notice`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Support Request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                ""
+              ]
+            },
+            "description": "Open a request; the platform admins are told in their console feed.\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nRequired: `subject` (<=150, one line), `category` (account | billing | bug | data_correction | feature_request | other), `body` (<=5000), `confirm_no_patient_details: true`. Optional: `priority` (low | normal | high | urgent).\n\nResponse 201: `{id, reference (T-XXXXXXXX), subject, category(+_display), priority(+_display), status(+_display), requester {name, email, is_me}, tenant {kind: hospital|ngo, name}, assigned (bool, never who), created_at, updated_at, last_message_at, resolved_at, closed_at, notice, messages? [{id, from_platform, author_name ('MomCare support' for the team), body, redacted, created_at}]}` -- never an internal note.\n\nErrors: 400 (fields; `confirm_no_patient_details`; `possible_patient_details` with `found`: national_id_number | patient_identifier | patient_email).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subject\": \"Report export never finishes\",\n  \"category\": \"bug\",\n  \"priority\": \"normal\",\n  \"body\": \"Since this morning the monthly executive report export spins and never finishes.\",\n  \"confirm_no_patient_details\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_support_ticket_id = b.id;",
+                  "  if (v_support_ticket_id) {",
+                  "    pm.collectionVariables.set('support_ticket_id', v_support_ticket_id);",
+                  "    try { pm.environment.set('support_ticket_id', v_support_ticket_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Support Request",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/{{support_ticket_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                "{{support_ticket_id}}",
+                ""
+              ]
+            },
+            "description": "One request and its messages.\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nResponse: `{id, reference (T-XXXXXXXX), subject, category(+_display), priority(+_display), status(+_display), requester {name, email, is_me}, tenant {kind: hospital|ngo, name}, assigned (bool, never who), created_at, updated_at, last_message_at, resolved_at, closed_at, notice, messages? [{id, from_platform, author_name ('MomCare support' for the team), body, redacted, created_at}]}` -- never an internal note.\n\nErrors: 404 (another tenant's, or a colleague's for a non-admin)."
+          },
+          "response": []
+        },
+        {
+          "name": "Add Support Message",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/{{support_ticket_id}}/messages/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                "{{support_ticket_id}}",
+                "messages",
+                ""
+              ]
+            },
+            "description": "Reply on a request: it goes back to MomCare (`waiting_on_platform`; a resolved one reopens); the assignee (or every platform admin) is told.\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nRequired: `body` (<=5000; screened).\n\nResponse 201: the request with its messages.\n\nErrors: 400 (incl. `possible_patient_details`); 404; 409 `ticket_closed`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"It works again after the reload you suggested -- thank you.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Close Support Request",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/{{closable_ticket_id}}/close/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                "{{closable_ticket_id}}",
+                "close",
+                ""
+              ]
+            },
+            "description": "Close a request (final: a new problem is a new request).\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nResponse: the request (`status: closed`).\n\nErrors: 404; 409 `ticket_closed`."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 20 (design A5): the support desk for hospital users -- requests to the MomCare team and their conversation. Never put patient details in a support request (names, ID numbers, MRNs, phone numbers, dates of birth): the MomCare team cannot see patient records and never asks for them. The text is screened before it is stored: national-ID numbers for everyone; for hospital staff, any MRN, national ID, phone or email of a patient of their own hospital (400 `possible_patient_details`, naming the kind, never the text). No attachments."
+    },
+    {
+      "name": "NGO — Support",
+      "item": [
+        {
+          "name": "List NGO Support Requests",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Requests, newest activity first.\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nOptional: `status` (comma-separated: open, waiting_on_customer, waiting_on_platform, resolved, closed), `mine=true`, `page`, `page_size`.\n\nResponse: the pagination envelope of `{id, reference (T-XXXXXXXX), subject, category(+_display), priority(+_display), status(+_display), requester {name, email, is_me}, tenant {kind: hospital|ngo, name}, assigned (bool, never who), created_at, updated_at, last_message_at, resolved_at, closed_at, notice, messages? [{id, from_platform, author_name ('MomCare support' for the team), body, redacted, created_at}]}` -- never an internal note, plus `notice`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Create NGO Support Request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                ""
+              ]
+            },
+            "description": "Open a request; the platform admins are told in their console feed.\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nRequired: `subject` (<=150, one line), `category` (account | billing | bug | data_correction | feature_request | other), `body` (<=5000), `confirm_no_patient_details: true`. Optional: `priority` (low | normal | high | urgent).\n\nResponse 201: `{id, reference (T-XXXXXXXX), subject, category(+_display), priority(+_display), status(+_display), requester {name, email, is_me}, tenant {kind: hospital|ngo, name}, assigned (bool, never who), created_at, updated_at, last_message_at, resolved_at, closed_at, notice, messages? [{id, from_platform, author_name ('MomCare support' for the team), body, redacted, created_at}]}` -- never an internal note.\n\nErrors: 400 (fields; `confirm_no_patient_details`; `possible_patient_details` with `found`: national_id_number | patient_identifier | patient_email).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subject\": \"Cannot invite a coordinator\",\n  \"category\": \"account\",\n  \"priority\": \"normal\",\n  \"body\": \"The invitation email to our new coordinator never arrived.\",\n  \"confirm_no_patient_details\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_ngo_support_ticket_id = b.id;",
+                  "  if (v_ngo_support_ticket_id) {",
+                  "    pm.collectionVariables.set('ngo_support_ticket_id', v_ngo_support_ticket_id);",
+                  "    try { pm.environment.set('ngo_support_ticket_id', v_ngo_support_ticket_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get NGO Support Request",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/{{ngo_support_ticket_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                "{{ngo_support_ticket_id}}",
+                ""
+              ]
+            },
+            "description": "One request and its messages.\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nResponse: `{id, reference (T-XXXXXXXX), subject, category(+_display), priority(+_display), status(+_display), requester {name, email, is_me}, tenant {kind: hospital|ngo, name}, assigned (bool, never who), created_at, updated_at, last_message_at, resolved_at, closed_at, notice, messages? [{id, from_platform, author_name ('MomCare support' for the team), body, redacted, created_at}]}` -- never an internal note.\n\nErrors: 404 (another tenant's, or a colleague's for a non-admin)."
+          },
+          "response": []
+        },
+        {
+          "name": "Add NGO Support Message",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/{{ngo_support_ticket_id}}/messages/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                "{{ngo_support_ticket_id}}",
+                "messages",
+                ""
+              ]
+            },
+            "description": "Reply on a request: it goes back to MomCare (`waiting_on_platform`; a resolved one reopens); the assignee (or every platform admin) is told.\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nRequired: `body` (<=5000; screened).\n\nResponse 201: the request with its messages.\n\nErrors: 400 (incl. `possible_patient_details`); 404; 409 `ticket_closed`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"It works again after the reload you suggested -- thank you.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Close NGO Support Request",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/support/tickets/{{ngo_support_ticket_id}}/close/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "support",
+                "tickets",
+                "{{ngo_support_ticket_id}}",
+                "close",
+                ""
+              ]
+            },
+            "description": "Close a request (final: a new problem is a new request).\n\nPermissions: Hospital staff (hospital_admin, provider, nurse, care_manager) and NGO members (ngo_admin, ngo_coordinator); scoped to the caller's hospital or NGO first. A hospital/NGO admin sees every request of the tenant, anyone else only their own (another's is 404). Patients, family, field workers and platform admins: 403.\n\nResponse: the request (`status: closed`).\n\nErrors: 404; 409 `ticket_closed`."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 20 (design A5): the support desk for NGO users -- requests to the MomCare team and their conversation. Never put patient details in a support request (names, ID numbers, MRNs, phone numbers, dates of birth): the MomCare team cannot see patient records and never asks for them. The text is screened before it is stored: national-ID numbers for everyone; for hospital staff, any MRN, national ID, phone or email of a patient of their own hospital (400 `possible_patient_details`, naming the kind, never the text). No attachments."
+    },
+    {
+      "name": "Announcements",
+      "item": [
+        {
+          "name": "List Announcements",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/announcements/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "announcements",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Published announcements aimed at me now (my portal; my role and my hospital/NGO when it names any), not dismissed, newest first.\n\nPermissions: any signed-in account.\n\nResponse: the pagination envelope of `{id, title, body (plain text), severity (info|warning|maintenance), severity_display, starts_at, ends_at, published_at}`.\n\nErrors: 401."
+          },
+          "response": []
+        },
+        {
+          "name": "Dismiss Announcement",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/announcements/{{announcement_id}}/dismiss/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "announcements",
+                "{{announcement_id}}",
+                "dismiss",
+                ""
+              ]
+            },
+            "description": "Hide one for me (idempotent).\n\nPermissions: any signed-in account it is aimed at.\n\nResponse: `{id, dismissed: true}`.\n\nErrors: 404 (not aimed at me)."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 20 (design A5): platform announcements shown above the feed in the hospital and NGO portals. Computed per caller on read (portal, role, hospital or NGO), never fanned out into notification rows; the notification feed's shape is unchanged."
+    },
+    {
+      "name": "Platform Admin — Announcements",
+      "item": [
+        {
+          "name": "List All Announcements",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/announcements/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "announcements",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Every announcement, newest first.\n\nPermissions: Platform admin only. Audited (PlatformAuditLog, target `announcement`).\n\nOptional: `status`.\n\nResponse: the pagination envelope of `{id, title, body, severity, audience_portals, audience_roles, organization_ids, ngo_ids, starts_at, ends_at, status (draft|published|withdrawn), status_display, created_by, created_at, updated_at, published_by/at, withdrawn_by/at, withdraw_reason, dismissed_count? (Get only)}`."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Announcement",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/announcements/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "announcements",
+                ""
+              ]
+            },
+            "description": "A draft announcement.\n\nPermissions: Platform admin only. Audited (PlatformAuditLog, target `announcement`).\n\nRequired: `title` (<=120), `body` (<=2000, plain text: no HTML), `audience_portals` (>=1 of platform, hospital, ngo, patient_app, family_app, ngo_field_app). Optional: `severity` (info|warning|maintenance), `audience_roles` (each a role of a chosen portal), `organization_ids` (needs hospital or patient_app), `ngo_ids` (needs ngo or ngo_field_app), `starts_at` (default: at publication), `ends_at` (after the start, in the future).\n\nResponse 201: `{id, title, body, severity, audience_portals, audience_roles, organization_ids, ngo_ids, starts_at, ends_at, status (draft|published|withdrawn), status_display, created_by, created_at, updated_at, published_by/at, withdrawn_by/at, withdraw_reason, dismissed_count? (Get only)}`.\n\nErrors: 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Planned maintenance on Sunday\",\n  \"body\": \"MomCare will be unavailable for 15 minutes on Sunday at 02:00 (Pakistan time).\",\n  \"severity\": \"maintenance\",\n  \"audience_portals\": [\n    \"hospital\",\n    \"ngo\"\n  ],\n  \"audience_roles\": [],\n  \"organization_ids\": [],\n  \"ngo_ids\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_console_announcement_id = b.id;",
+                  "  if (v_console_announcement_id) {",
+                  "    pm.collectionVariables.set('console_announcement_id', v_console_announcement_id);",
+                  "    try { pm.environment.set('console_announcement_id', v_console_announcement_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Announcement",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/announcements/{{console_announcement_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "announcements",
+                "{{console_announcement_id}}",
+                ""
+              ]
+            },
+            "description": "One announcement (+ `dismissed_count`).\n\nPermissions: Platform admin only. Audited (PlatformAuditLog, target `announcement`).\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Announcement",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/announcements/{{console_announcement_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "announcements",
+                "{{console_announcement_id}}",
+                ""
+              ]
+            },
+            "description": "Edit a draft (any Create field).\n\nPermissions: Platform admin only. Audited (PlatformAuditLog, target `announcement`).\n\nErrors: 400; 404; 409 `not_draft`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"MomCare will be unavailable for 15 minutes on Sunday at 02:00 (Pakistan time) for an upgrade.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Publish Announcement",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/announcements/{{console_announcement_id}}/publish/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "announcements",
+                "{{console_announcement_id}}",
+                "publish",
+                ""
+              ]
+            },
+            "description": "Publish a draft (its start defaults to now).\n\nPermissions: Platform admin only. Audited (PlatformAuditLog, target `announcement`).\n\nErrors: 400 `already_ended`; 404; 409 `not_draft`."
+          },
+          "response": []
+        },
+        {
+          "name": "Withdraw Announcement",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/announcements/{{console_announcement_id}}/withdraw/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "announcements",
+                "{{console_announcement_id}}",
+                "withdraw",
+                ""
+              ]
+            },
+            "description": "Stop showing a published announcement.\n\nPermissions: Platform admin only. Audited (PlatformAuditLog, target `announcement`).\n\nOptional: `reason`.\n\nErrors: 404; 409 `not_published`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Maintenance finished early.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 20 (design A5): publish announcements to portals, roles, hospitals or NGOs. Audited."
+    },
+    {
+      "name": "Platform Admin — Support",
+      "item": [
+        {
+          "name": "List All Support Requests",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/support/tickets/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "support",
+                "tickets",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Every request, newest activity first.\n\nPermissions: Platform admin only. Audited.\n\nOptional: `status`, `category`, `priority` (comma-separated), `assigned_to` (me | none | <id>), `organization`, `ngo`, `q` (subject, tenant name or reference).\n\nResponse: the pagination envelope of `{id, reference, subject, subject_redacted, category(+_display), priority, status(+_display), requester {id, name, email, role}, tenant {kind, organization_id, ngo_id, name}, assigned_to {id, email, name}|null, created_at, updated_at, last_message_at, resolved_at, closed_at, messages? [{id, from_platform, is_internal, author {id, name}, body, created_at, redacted, redacted_at, redacted_by, redaction_reason}]}` (no messages)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Support Request (Console)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/support/tickets/{{support_ticket_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "support",
+                "tickets",
+                "{{support_ticket_id}}",
+                ""
+              ]
+            },
+            "description": "One request with every message, internal notes included.\n\nPermissions: Platform admin only. Audited.\n\nResponse: `{id, reference, subject, subject_redacted, category(+_display), priority, status(+_display), requester {id, name, email, role}, tenant {kind, organization_id, ngo_id, name}, assigned_to {id, email, name}|null, created_at, updated_at, last_message_at, resolved_at, closed_at, messages? [{id, from_platform, is_internal, author {id, name}, body, created_at, redacted, redacted_at, redacted_by, redaction_reason}]}`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Assign Support Request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/support/tickets/{{support_ticket_id}}/assign/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "support",
+                "tickets",
+                "{{support_ticket_id}}",
+                "assign",
+                ""
+              ]
+            },
+            "description": "Assign to a platform admin (null unassigns). The tenant sees only `assigned: true`.\n\nPermissions: Platform admin only. Audited.\n\nRequired: `assigned_to` (an active platform admin's id, or null).\n\nErrors: 400 not a platform admin; 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assigned_to\": \"{{platform_admin_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add Internal Note",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/support/tickets/{{support_ticket_id}}/messages/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "support",
+                "tickets",
+                "{{support_ticket_id}}",
+                "messages",
+                ""
+              ]
+            },
+            "description": "A note only platform admins ever read (hidden from the tenant by the views and by RLS); changes no status, tells nobody.\n\nPermissions: Platform admin only. Audited.\n\nRequired: `body`, `is_internal: true`.\n\nResponse 201: the request with its messages.\n\nErrors: 400; 404; 409 `ticket_closed`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"Export worker restarted at 10:05; watching the next run.\",\n  \"is_internal\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reply to Support Request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/support/tickets/{{support_ticket_id}}/messages/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "support",
+                "tickets",
+                "{{support_ticket_id}}",
+                "messages",
+                ""
+              ]
+            },
+            "description": "A reply to the requester: status `waiting_on_customer` (or `status` if given); they are told in-app and by email (template `support_ticket_reply`: the reference and subject only, never the reply).\n\nPermissions: Platform admin only. Audited.\n\nRequired: `body` (<=5000; screened for national-ID numbers). Optional: `status`.\n\nResponse 201: the request with its messages.\n\nErrors: 400; 404; 409 `ticket_closed`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"body\": \"We restarted the export service. Please try the export again and tell us if it still fails.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Redact Support Message",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/support/tickets/{{redact_ticket_id}}/redact/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "support",
+                "tickets",
+                "{{redact_ticket_id}}",
+                "redact",
+                ""
+              ]
+            },
+            "description": "Remove what should never have been written: `message_id` replaces that message's body, none replaces the subject. The one change the database lets a message take, once; who and why are recorded.\n\nPermissions: Platform admin only. Audited.\n\nRequired: `reason`. Optional: `message_id`.\n\nResponse: the request.\n\nErrors: 400; 404; 409 `already_redacted`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message_id\": \"{{redact_message_id}}\",\n  \"reason\": \"Contained a patient's name.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Set Support Request Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/support/tickets/{{support_ticket_id}}/status/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "support",
+                "tickets",
+                "{{support_ticket_id}}",
+                "status",
+                ""
+              ]
+            },
+            "description": "Set the status (resolved or closed tells the requester in-app).\n\nPermissions: Platform admin only. Audited.\n\nRequired: `status` (open | waiting_on_customer | waiting_on_platform | resolved | closed). Optional: `note`.\n\nErrors: 400; 404; 409 `ticket_closed` (a closed request stays closed).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"resolved\",\n  \"note\": \"Export confirmed working.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Platform Notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/notifications/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "notifications",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "The caller's own notifications (support_ticket_created, support_ticket_updated).\n\nPermissions: platform admin (own rows only).\n\nOptional: `is_read`, `type`.\n\nResponse: the pagination envelope of `{id, notification_type, message, target {kind, id}, is_read, read_at, created_at}` (+ `unread_count`)."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_platform_notification_id = b.results && b.results[0] && b.results[0].id;",
+                  "  if (v_platform_notification_id && !pm.variables.get('platform_notification_id')) {",
+                  "    pm.collectionVariables.set('platform_notification_id', v_platform_notification_id);",
+                  "    try { pm.environment.set('platform_notification_id', v_platform_notification_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Platform Unread Count",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/notifications/unread-count/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "notifications",
+                "unread-count",
+                ""
+              ]
+            },
+            "description": "`{unread_count}`.\n\nPermissions: platform admin."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark Platform Notification Read",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/notifications/{{platform_notification_id}}/mark-read/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "notifications",
+                "{{platform_notification_id}}",
+                "mark-read",
+                ""
+              ]
+            },
+            "description": "Mark one of my notifications read.\n\nPermissions: platform admin (own rows).\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark All Platform Notifications Read",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/notifications/mark-all-read/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "notifications",
+                "mark-all-read",
+                ""
+              ]
+            },
+            "description": "`{marked, unread_count: 0}`.\n\nPermissions: platform admin."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 20 (design A5): every hospital's and NGO's support requests, answered by the platform team, and the platform admins' own notification feed (support requests and replies arrive there). A request is never resolved into clinical data. Audited (target `support_ticket`; never the text)."
     }
   ],
   "auth": {
@@ -16170,6 +17947,34 @@
     },
     {
       "key": "my_family_grant_id",
+      "value": ""
+    },
+    {
+      "key": "content_version_id",
+      "value": ""
+    },
+    {
+      "key": "reject_content_version_id",
+      "value": ""
+    },
+    {
+      "key": "consent_version_id",
+      "value": ""
+    },
+    {
+      "key": "console_announcement_id",
+      "value": ""
+    },
+    {
+      "key": "support_ticket_id",
+      "value": ""
+    },
+    {
+      "key": "ngo_support_ticket_id",
+      "value": ""
+    },
+    {
+      "key": "platform_notification_id",
       "value": ""
     }
   ]

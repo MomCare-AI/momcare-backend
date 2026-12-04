@@ -41,6 +41,9 @@ def test_seeds_once_and_is_idempotent(settings):
         # Phase 19: her husband, following her in the family app.
         "family_member",
     }
+    # Phase 20: the second run adds no second support request or announcement.
+    for key in ("support_ticket_id", "closable_ticket_id", "redact_message_id", "announcement_id"):
+        assert a["vars"][key] == b["vars"][key], key
     # Phase 19: the second run adds no second grant, invitation or video call.
     for key in ("family_grant_id", "family_invite_id", "video_slot_id", "video_appointment_id"):
         assert a["vars"][key] == b["vars"][key], key

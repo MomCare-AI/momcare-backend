@@ -100,6 +100,14 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     # Phase 17: a task and a draft handover for their Get/Update/Complete/Submit.
     "Create Task": [("task_id", "b.id")],
     "Create Handover": [("handover_id", "b.id")],
+    # Phase 20: the console's content versions and announcement, and the
+    # support requests the hospital and NGO folders open.
+    "Create Content Version": [("content_version_id", "b.id")],
+    "Create Content Version to Reject": [("reject_content_version_id", "b.id")],
+    "Create Consent Text Version": [("consent_version_id", "b.id")],
+    "Create Announcement": [("console_announcement_id", "b.id")],
+    "Create Support Request": [("support_ticket_id", "b.id")],
+    "Create NGO Support Request": [("ngo_support_ticket_id", "b.id")],
     # Phase 9: a two-factor login hands back an mfa_token for Verify Two-Factor Code.
     "Login": [("mfa_token", "b.mfa_token")],
     # Always overwritten (a session id from another account would only be a
@@ -137,6 +145,10 @@ LISTS: dict[str, list[tuple[str, str]]] = {
     "List Hospitals": [("pending_hospital_id", "b.results && b.results[0] && b.results[0].id")],
     "List Deactivation Requests": [
         ("deactivation_request_id", "b.results && b.results[0] && b.results[0].id"),
+    ],
+    # Phase 20: the platform admin's own feed (support notifications).
+    "List Platform Notifications": [
+        ("platform_notification_id", "b.results && b.results[0] && b.results[0].id"),
     ],
     "List Platform Summary Templates": [
         ("template_id", "(b.results || b)[0] && (b.results || b)[0].id"),

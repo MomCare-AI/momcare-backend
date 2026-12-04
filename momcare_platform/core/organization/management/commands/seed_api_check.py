@@ -223,6 +223,7 @@ class Command(BaseCommand):
         phase17 = self._seed_phase17(org, location, staff, patient)
         phase18 = self._seed_phase18(org, location, staff)
         phase19 = self._seed_phase19(org, location, staff, patient, pregnancy)
+        phase20 = self._seed_phase20(org, staff, platform)
 
         return {
             "password": PASSWORD,
@@ -267,6 +268,7 @@ class Command(BaseCommand):
                 **phase17,
                 **phase18,
                 **phase19,
+                **phase20,
             },
         }
 
@@ -1265,4 +1267,61 @@ class Command(BaseCommand):
                 for i, c in enumerate(contraction, start=1)
             },
             "_family_member_email": follower.email,
+        }
+
+    def _seed_phase20(self, org, staff, platform) -> dict:
+        """Phase 20: three support requests from the hospital's nurse (one the
+        console works on, one she closes, one whose opening message the console
+        redacts), a published announcement for the hospital portal, the NGO
+        portal and her app, and the platform admin's id (Assign Support
+        Request). Content needs no seed: the console folder drafts, approves and
+        publishes its own versions; the weekly content and tips are seeded by
+        migrations. No crisis helpline is seeded, even here: Get Crisis Helplines
+        answers ``null`` until a platform admin enters one."""
+        from momcare_platform.core.support.models import Announcement, SupportMessage, SupportTicket  # noqa: PLC0415
+
+        nurse = staff[settings.ROLE_NURSE].user
+
+        def ticket(subject: str, body: str) -> SupportTicket:
+            found = SupportTicket.objects.filter(requester=nurse, subject=subject).first()
+            if found is not None and found.status != SupportTicket.STATUS_CLOSED:
+                return found
+            found = SupportTicket.objects.create(
+                requester=nurse,
+                requester_name=nurse.get_full_name(),
+                requester_email=nurse.email,
+                requester_role=settings.ROLE_NURSE,
+                organization=org,
+                tenant_name=org.name,
+                subject=subject,
+                category=SupportTicket.CATEGORY_BUG,
+            )
+            SupportMessage.objects.create(
+                ticket=found, organization=org, author=nurse, author_name=nurse.get_full_name(), body=body
+            )
+            return found
+
+        worked = ticket("The weekly report export is slow", "The export takes several minutes since Monday.")
+        closable = ticket("A question about invitations", "Do invitation links expire?")
+        redacted = ticket("Sign-in problem on the ward tablet", "The tablet signs out every few minutes.")
+        announcement = Announcement.objects.filter(title="API check: planned maintenance").first()
+        if announcement is None:
+            announcement = Announcement.objects.create(
+                title="API check: planned maintenance",
+                body="MomCare will be unavailable for 15 minutes on Sunday at 02:00 for planned maintenance.",
+                severity=Announcement.SEVERITY_MAINTENANCE,
+                audience_portals=["hospital", "ngo", "patient_app"],
+                status=Announcement.STATUS_PUBLISHED,
+                created_by=platform,
+                published_by=platform,
+                published_at=timezone.now(),
+                starts_at=timezone.now() - timedelta(minutes=5),
+            )
+        return {
+            "support_ticket_id": str(worked.pk),
+            "closable_ticket_id": str(closable.pk),
+            "redact_ticket_id": str(redacted.pk),
+            "redact_message_id": str(redacted.messages.order_by("created_at").first().pk),
+            "announcement_id": str(announcement.pk),
+            "platform_admin_id": str(platform.pk),
         }

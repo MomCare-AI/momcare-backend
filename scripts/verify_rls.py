@@ -196,6 +196,9 @@ def main() -> int:
                         "GRANT UPDATE, DELETE ON mental_health_mentalhealthscreening, "
                         f'mental_health_screeningfollowup TO "{ROLE}"'
                     )
+                    # Phase 20: the support messages' and content versions' own
+                    # triggers (append-only / immutable once submitted).
+                    cur.execute(f'GRANT UPDATE, DELETE ON support_supportmessage, content_contentversion TO "{ROLE}"')
 
                 # Two tenants, one patient each - the minimum needed to tell
                 # isolation from coincidence. Built through Django's own ORM,
@@ -918,6 +921,53 @@ def main() -> int:
                     message="x",
                 )
 
+                # Phase 20: a support request from hospital A, hospital B and
+                # NGO A, each with a public message; hospital A's also carries a
+                # console internal note. A submitted content version too.
+                from momcare_platform.core.content.models import ContentVersion  # noqa: PLC0415
+                from momcare_platform.core.support.models import SupportMessage, SupportTicket  # noqa: PLC0415
+
+                support_root = User.objects.create_user(email="support-root@rls-verify.test", password=PASSWORD)
+                support_rows = {}
+                for label, org_id, ngo_id in (("A", ours, None), ("B", theirs, None), ("NGO A", None, ngo_a)):
+                    ticket = SupportTicket.objects.create(
+                        requester=member_a if ngo_id else _User.objects.get(pk=our_user_id),
+                        requester_name="x",
+                        requester_email="x@rls-verify.test",
+                        requester_role="nurse",
+                        organization_id=org_id,
+                        ngo_id=ngo_id,
+                        tenant_name=label,
+                        subject="Verify",
+                        category="bug",
+                    )
+                    SupportMessage.objects.create(
+                        ticket=ticket,
+                        organization_id=org_id,
+                        ngo_id=ngo_id,
+                        author=member_a,
+                        author_name="x",
+                        body="x",
+                    )
+                    support_rows[label] = ticket
+                SupportMessage.objects.create(
+                    ticket=support_rows["A"],
+                    organization_id=ours,
+                    author=support_root,
+                    author_name="Root",
+                    from_platform=True,
+                    is_internal=True,
+                    body="internal",
+                )
+                ContentVersion.objects.create(
+                    kind="email_template",
+                    key="password_reset",
+                    number=1,
+                    payload={"subject": "s", "body": "b {links}"},
+                    status="submitted",
+                    created_by=support_root,
+                )
+
                 # Phase 12: one report export and one population insight per
                 # hospital (A and B), each belonging to that hospital's user.
                 from momcare_platform.modules.pregnancy.reports.models import (  # noqa: PLC0415
@@ -1602,6 +1652,86 @@ def main() -> int:
                         raised = True
                     conn.rollback()
                     check("a malformed org id errors, not silently ignored", raised)
+
+                # Phase 20: support requests are their tenant's only (a hospital
+                # or an NGO), an internal note only the bypass's; messages are
+                # append-only except a redaction; content versions are platform
+                # content (no RLS) and immutable once submitted.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+
+                    def seen20(table: str, *, org=None, ngo=None, bypass=False, where: str = "") -> int:
+                        cur.execute("BEGIN")
+                        if org is not None:
+                            cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(org)])
+                        if ngo is not None:
+                            cur.execute("SELECT set_config('app.current_ngo_id', %s, true)", [str(ngo)])
+                        if bypass:
+                            cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                        cur.execute("SELECT count(*) FROM " + table + " " + where)
+                        n = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        return n
+
+                    ticket_table = "support_supportticket"
+                    check(
+                        f"{ticket_table}: unscoped 0; hospital A 1, hospital B 1, NGO A 1 (its own); bypass all 3",
+                        (
+                            seen20(ticket_table),
+                            seen20(ticket_table, org=ours),
+                            seen20(ticket_table, org=theirs),
+                            seen20(ticket_table, ngo=ngo_a),
+                            seen20(ticket_table, ngo=ngo_b),
+                            seen20(ticket_table, bypass=True),
+                        )
+                        == (0, 1, 1, 1, 0, 3),
+                    )
+                    message_table = "support_supportmessage"
+                    check(
+                        f"{message_table}: hospital A sees its public message only (never the internal note); "
+                        "NGO A its own; unscoped 0; the bypass reads the note",
+                        (
+                            seen20(message_table),
+                            seen20(message_table, org=ours),
+                            seen20(message_table, org=ours, where="WHERE is_internal"),
+                            seen20(message_table, ngo=ngo_a),
+                            seen20(message_table, bypass=True, where="WHERE is_internal"),
+                        )
+                        == (0, 1, 0, 1, 1),
+                    )
+                    for statement in (
+                        "UPDATE support_supportmessage SET body = 'rewritten'",
+                        "DELETE FROM support_supportmessage",
+                        "UPDATE content_contentversion SET payload = '{}'::jsonb",
+                        "DELETE FROM content_contentversion",
+                    ):
+                        refused = False
+                        try:
+                            cur.execute("BEGIN")
+                            cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                            cur.execute(statement)
+                        except psycopg.errors.InsufficientPrivilege:
+                            refused = True
+                        conn.rollback()
+                        check(f"refused even through the bypass: {statement}", refused)
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                    cur.execute(
+                        "UPDATE support_supportmessage SET body = 'redacted', redacted_at = now(), "
+                        "redaction_reason = 'verify' WHERE is_internal"
+                    )
+                    redacted = cur.rowcount
+                    conn.rollback()
+                    check(
+                        "support_supportmessage: a redaction (body + stamp, once) is allowed (bypass)", redacted == 1
+                    )
+                    for table, why in (
+                        ("content_contentversion", "platform content, written only through the console"),
+                        ("guidance_weeklycontent", "platform content, the same for every hospital"),
+                        ("support_announcement", "platform content, filtered per caller in the app"),
+                        ("support_announcementdismissal", "one person's own choice"),
+                    ):
+                        cur.execute("SELECT relrowsecurity FROM pg_class WHERE relname = %s", [table])
+                        check(f"{table} has no RLS by design ({why})", cur.fetchone()[0] is False)
 
                 # Phase 1: reference data and the audit-log write path.
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:

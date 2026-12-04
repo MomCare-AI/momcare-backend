@@ -104,6 +104,16 @@ FOLDER_ROLE = {
         "Printouts": "nurse",
         # Phase 19: the birth plan's review is a clinician's (staff all read).
         "Birth Plan & Companion Logs": "provider",
+        # Phase 20: the content console, announcements and the support desk are
+        # the platform admin's; the hospital's support requests and its
+        # announcements as the nurse (the administrator's session is signed
+        # out by the Sessions folder before them); the NGO's as its admin.
+        "Platform Admin — Content": "platform_admin",
+        "Platform Admin — Announcements": "platform_admin",
+        "Platform Admin — Support": "platform_admin",
+        "Support": "nurse",
+        "Announcements": "nurse",
+        "NGO — Support": "ngo_admin",
     },
     # Phase 18: her birth record is read as the seed's mother after her birth
     # (the run's main mother is still pregnant: the web folders record her
