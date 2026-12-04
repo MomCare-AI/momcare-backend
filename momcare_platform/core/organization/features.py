@@ -174,6 +174,14 @@ FEATURES: tuple[Feature, ...] = (
         "one exists (platform content, reviewed before publication; never clinical advice for her).",
         app_key="weekly_content",
     ),
+    # ── Phase 21 ──────────────────────────────────────────────────────────────
+    Feature(
+        "community_referrals",
+        "Community referrals from NGOs",
+        "Receiving NGOs' community referrals (their inbox, enrolling a referred woman through the onboarding "
+        "form, the outcome sent back). Off: NGOs cannot choose this hospital and its referral inbox answers "
+        "403; referrals already received are kept.",
+    ),
 )
 
 BY_KEY: dict[str, Feature] = {feature.key: feature for feature in FEATURES}

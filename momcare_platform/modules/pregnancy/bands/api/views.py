@@ -317,7 +317,7 @@ class NgoApplicationActionView(NgoApplicationBase):
 
 class NgoTaskBase(NgoView):
     def tasks(self):
-        return self.scope_to_ngo(NgoTask.objects.all()).select_related("device", "assigned_to")
+        return self.scope_to_ngo(NgoTask.objects.all()).select_related("device", "assigned_to", "community_member")
 
     def get_task(self, task_id):
         return _get(self.tasks(), task_id)

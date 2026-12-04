@@ -175,6 +175,10 @@ LOCAL_APPS = [
     # helplines), and announcements + the support desk.
     "momcare_platform.core.content",
     "momcare_platform.core.support",
+    # Phase 21: NGO field work -- the NGO's own register of the women it
+    # serves, their NGO-side consent, home visits and screenings (offline
+    # sync), and community referrals with a closed loop to a hospital.
+    "momcare_platform.modules.pregnancy.community",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -636,6 +640,11 @@ MOMCARE_APP_FEATURE_KEYS = [
     "teleconsult",
     # Phase 20: the weekly pregnancy content (the hospital switch has the same key).
     "weekly_content",
+    # Phase 21: linking her app to an NGO's community record (my-community) and
+    # answering NGOs' feedback surveys in the app. NGO features, so there is no
+    # hospital switch: these are the only rollout switches.
+    "community_link",
+    "surveys",
 ]
 MOMCARE_APP_FEATURES_ENABLED = env.list("DJANGO_MOMCARE_APP_FEATURES_ENABLED", default=[])
 
@@ -653,6 +662,24 @@ MOMCARE_CONSENT_TEXT_VERSIONS = {
     # five fixed views of her pregnancy.
     "family_access": ["2026-12-03"],
 }
+
+# Phase 21 (design X5): the NGO-side consent store's text versions, kept apart
+# from MOMCARE_CONSENT_TEXT_VERSIONS on purpose -- those are her hospital
+# record's purposes (my-consents, the content console), and a community member
+# may have no app account and no hospital. ``community_outreach``: the NGO may
+# keep her details and record its home visits; ``home_location``: it may keep
+# her home's coordinates; ``community_referral``: the text of her per-referral
+# acknowledgement that the summary goes to the named hospital. The last entry
+# of each list is current; the wording is held in the field app and her app.
+MOMCARE_COMMUNITY_CONSENT_TEXT_VERSIONS = {
+    "community_outreach": ["2026-12-04"],
+    "home_location": ["2026-12-04"],
+    "community_referral": ["2026-12-04"],
+}
+# How long a six-digit "link my app" code a field worker shows her stays
+# usable (minutes). Short on purpose: six digits are guessable at scale, so a
+# code lives minutes, is single-use and the endpoint is throttled.
+MOMCARE_COMMUNITY_LINK_CODE_MINUTES = env.int("DJANGO_MOMCARE_COMMUNITY_LINK_CODE_MINUTES", default=15)
 
 # Frontend origin — used to build links that are opened in the SPA, not the API
 # (invitation acceptance, password reset). Must not be derived from the request:

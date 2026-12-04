@@ -140,8 +140,16 @@ def task_payload(task: NgoTask) -> dict:
         "status": task.status,
         "due_at": task.due_at,
         "is_overdue": task.is_overdue,
-        "band_id": str(task.device_id),
-        "band_serial": task.device.serial_number,
+        # Phase 21: a task is about a band or a woman in the NGO's register.
+        "subject": "band" if task.device_id else "community_member",
+        "band_id": str(task.device_id) if task.device_id else None,
+        "band_serial": task.device.serial_number if task.device_id else None,
+        "community_member": (
+            {"id": str(task.community_member_id), "name": task.community_member.name or "(de-identified)"}
+            if task.community_member_id
+            else None
+        ),
+        "referral_id": str(task.referral_id) if task.referral_id else None,
         "assigned_to": (
             {"id": str(assignee.pk), "name": assignee.full_name or assignee.email} if assignee is not None else None
         ),

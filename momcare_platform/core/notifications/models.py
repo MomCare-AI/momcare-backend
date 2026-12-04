@@ -82,6 +82,10 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     # Phase 20: the support desk (to the platform admins; to the requester).
     TYPE_SUPPORT_TICKET_CREATED = "support_ticket_created"
     TYPE_SUPPORT_TICKET_UPDATED = "support_ticket_updated"
+    # Phase 21: community referrals (an NGO's referral reached a hospital; the
+    # hospital moved it on, which the NGO's portal people are told).
+    TYPE_COMMUNITY_REFERRAL_RECEIVED = "community_referral_received"
+    TYPE_COMMUNITY_REFERRAL_UPDATED = "community_referral_updated"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -119,6 +123,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_FAMILY_ALERT, "Urgent alert for someone you follow"),
         (TYPE_SUPPORT_TICKET_CREATED, "New support request"),
         (TYPE_SUPPORT_TICKET_UPDATED, "Support request updated"),
+        (TYPE_COMMUNITY_REFERRAL_RECEIVED, "New community referral from an NGO"),
+        (TYPE_COMMUNITY_REFERRAL_UPDATED, "Community referral updated by the hospital"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -142,6 +148,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_HANDOVER = "handover"
     TARGET_FAMILY_GRANT = "family_grant"
     TARGET_SUPPORT_TICKET = "support_ticket"
+    TARGET_COMMUNITY_REFERRAL = "community_referral"
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -163,6 +170,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_HANDOVER, "Shift handover"),
         (TARGET_FAMILY_GRANT, "Family access"),
         (TARGET_SUPPORT_TICKET, "Support request"),
+        (TARGET_COMMUNITY_REFERRAL, "Community referral"),
     ]
 
     # In-app types a person may mute (Phase 10B NGO settings). Emergencies and
