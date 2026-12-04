@@ -103,8 +103,8 @@ The eight phases of the expansion approved on 3 Dec (decision D27; master design
 | 19 Patient-app companions, family access, teleconsult | #56 (merged, live) | `2026-12-03-phase-19-patient-app-design.md` | baby-movement log, contraction timer, birth plan, consented read-only family access, video-link appointments |
 | 20 Content, announcements and support | #57 (merged, live) | `2026-12-04-phase-20-content-support-design.md` | content overrides with approval, weekly content with an Urdu audio slot, announcements, support desk |
 | 21 NGO field work and the referral loop | #58 (merged, live) | `2026-12-04-phase-21-ngo-field-design.md` | field-worker app with offline home visits, community referrals closed back to the NGO, feedback surveys |
-| 22 NGO operations | #59 (in review) | `2026-12-04-phase-22-ngo-operations-design.md` | camp screening, supplies ledger, live ambulance GPS with an honest ETA, rota and training, impact report |
-| 23 Admin panel | this branch's PR (in review) | `2026-12-04-phase-23-admin-design.md` | plans, usage and invoices as records (never a gate), AI cost dashboard, security centre with an admin IP allow-list, bulk CSV onboarding, compliance exports and retention |
+| 22 NGO operations | #59 (merged, live) | `2026-12-04-phase-22-ngo-operations-design.md` | camp screening, supplies ledger, live ambulance GPS with an honest ETA, rota and training, impact report |
+| 23 Admin panel | #60 (merged, live) | `2026-12-04-phase-23-admin-design.md` | plans, usage and invoices as records (never a gate), AI cost dashboard, security centre with an admin IP allow-list, bulk CSV onboarding, compliance exports and retention |
 
 What held across all eight: no new tenant table without fail-closed RLS (`scripts/verify_rls.py` grew with each
 phase), an NGO session still reads zero rows of every hospital table, the risk engine was never changed (visits,
@@ -115,15 +115,15 @@ threshold, window and cut-off introduced is still **not reviewed by an obstetric
 
 Nothing below is needed for the live portal to keep working; each item switches on or hardens something built.
 
-1. **Migrate and verify** each phase in order as its PR merges, then run `scripts/verify_rls.py` (as the owner role)
-   against production -- it has never been run there from the build environment (no production credentials).
+1. **Migrate and verify** each phase in order as its PR merges. Done for Phases 16–23: after each deploy the
+   Railway `rls-check` service ran `scripts/verify_rls.py --fresh` against the production server (an empty scratch
+   database migrated, then the live policies compared with it), and every run passed.
 2. **Verify once on Railway** that OpenRouter reports a cost: after a real AI call a row in `ai_aiusageevent` carries
    a non-null `cost` (Phase 16); otherwise the AI dashboard shows cost as not reported (it is never estimated).
-3. **Crons (or Redis + beat)** for the periodic jobs added in this expansion, each a Railway cron service with
-   `${{web.…}}` variable references: `prune_auth_events` (daily, Phase 16), `generate_ngo_tasks` (every 15 minutes:
-   NGO low-stock and expiring-certificate tasks, Phase 22; still not scheduled since Phase 10A),
-   `prune_ambulance_positions` (daily, once ambulance tracking is in real use, Phase 22). The existing `ai-sweeps`
-   cron now also writes the AI summaries and care plans of patients brought in by bulk import (Phase 23).
+3. **Periodic jobs** need no separate crons: production runs Redis, `worker` and `beat`, and `CELERY_BEAT_SCHEDULE`
+   already schedules `prune_auth_events` (daily, Phase 16), `generate_ngo_tasks` (every 15 minutes, Phase 22) and
+   `prune_ambulance_positions` (daily, Phase 22). Beat's `ai-sweeps` also writes the AI summaries and care plans of
+   patients brought in by bulk import (Phase 23). A cron service is only needed if beat is ever turned off.
 4. **Her app's switches** (`DJANGO_MOMCARE_APP_FEATURES_ENABLED`), each only once the app's screen ships:
    `fetal_movements`, `contraction_timer`, `birth_plan` (Phase 19); `family_access` with the app's family mode;
    `weekly_content` (Phase 20); `community_link`, `surveys` (Phase 21); `mental_health_self_screening` **only after
