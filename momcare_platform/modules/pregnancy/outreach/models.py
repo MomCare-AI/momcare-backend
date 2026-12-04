@@ -161,3 +161,81 @@ class Beneficiary(UUIDPrimaryKeyModel, TimeStampedModel):
     @property
     def is_active(self) -> bool:
         return self.exited_at is None
+
+
+# ── Feedback surveys (Phase 21, design N8) ──────────────────────────────────
+
+
+class Survey(UUIDPrimaryKeyModel, TimeStampedModel):
+    """A short feedback survey the NGO admin builds for the women it serves.
+
+    Questions are rating 1-5, yes/no, one choice, or short text (at most 500
+    characters). They are editable while the survey is a draft and **frozen
+    once it opens** (that is its version: every answer was given to exactly
+    these questions). Audience: every member of the NGO's community register,
+    or the beneficiaries of one programme."""
+
+    STATUS_DRAFT = "draft"
+    STATUS_OPEN = "open"
+    STATUS_CLOSED = "closed"
+    STATUS_CHOICES = [(STATUS_DRAFT, "Draft"), (STATUS_OPEN, "Open"), (STATUS_CLOSED, "Closed")]
+
+    AUDIENCE_ALL_MEMBERS = "all_members"
+    AUDIENCE_PROGRAMME = "programme"
+    AUDIENCE_CHOICES = [
+        (AUDIENCE_ALL_MEMBERS, "Every woman in the NGO's community register"),
+        (AUDIENCE_PROGRAMME, "The beneficiaries of one programme"),
+    ]
+
+    ngo = models.ForeignKey("ngo.Ngo", on_delete=models.PROTECT, related_name="surveys")
+    title = models.CharField(max_length=150)
+    description = models.TextField(max_length=1000, blank=True)
+    questions = models.JSONField(default=list)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_DRAFT, db_index=True)
+    audience = models.CharField(max_length=15, choices=AUDIENCE_CHOICES, default=AUDIENCE_ALL_MEMBERS)
+    programme = models.ForeignKey(Programme, null=True, blank=True, on_delete=models.PROTECT, related_name="surveys")
+    opened_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(audience="programme", programme__isnull=False)
+                | models.Q(audience="all_members", programme__isnull=True),
+                name="survey_programme_matches_audience",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.title
+
+
+class SurveyResponse(UUIDPrimaryKeyModel):
+    """One woman's answers, **anonymous to the NGO**: who answered is never
+    stored, only ``respondent_key`` -- an HMAC (the server's secret) of the
+    survey and her community record, which stops a second answer from her
+    without saying who she is, and differs per survey so her answers cannot be
+    joined across surveys. Append-only (database trigger)."""
+
+    CHANNEL_APP = "app"
+    CHANNEL_FIELD_WORKER = "field_worker"
+    CHANNEL_CHOICES = [(CHANNEL_APP, "Her app"), (CHANNEL_FIELD_WORKER, "With a field worker")]
+
+    ngo = models.ForeignKey("ngo.Ngo", on_delete=models.PROTECT, related_name="+")
+    survey = models.ForeignKey(Survey, on_delete=models.PROTECT, related_name="responses")
+    client_id = models.UUIDField()
+    respondent_key = models.CharField(max_length=64)
+    channel = models.CharField(max_length=15, choices=CHANNEL_CHOICES)
+    answers = models.JSONField(default=dict)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["survey", "respondent_key"], name="survey_one_response_per_respondent"),
+            models.UniqueConstraint(fields=["survey", "client_id"], name="survey_response_client_id_unique"),
+        ]

@@ -94,8 +94,7 @@ class CommunityMember(UUIDPrimaryKeyModel, TimeStampedModel):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     name = models.CharField(max_length=130, blank=True)
-    # NULL, never "": two women without a phone are not one phone number.
-    phone = models.CharField(max_length=20, null=True, blank=True)
+    phone = models.CharField(max_length=20, blank=True)
     country_code = models.CharField(max_length=2, default="PK")
     admin1 = models.ForeignKey("geo.AdminArea", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     admin2 = models.ForeignKey("geo.AdminArea", null=True, blank=True, on_delete=models.PROTECT, related_name="+")

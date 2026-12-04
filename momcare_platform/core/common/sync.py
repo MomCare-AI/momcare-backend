@@ -21,8 +21,7 @@ Generalised from band windows (Phase 5), which are idempotent on
   stale base is a ``conflict`` answered with the server's copy
   (``is_stale``).
 
-No feature uses it yet (cut line item 4 of Phase 16 was built rather than
-moved): it is tested on its own.
+First used by the NGO field app (Phase 21, ``POST /api/ngo/field/sync/``).
 """
 
 from __future__ import annotations
@@ -156,6 +155,9 @@ class ItemResult:
     id: str | None = None
     errors: Any = None
     server: dict | None = None
+    # Phase 21: what the app should show for a stored item (a home visit's
+    # danger-sign advice, a screening's level) -- the same for a duplicate.
+    data: dict | None = None
 
     def as_dict(self) -> dict:
         out: dict[str, Any] = {"client_id": self.client_id, "status": self.status}
@@ -165,6 +167,8 @@ class ItemResult:
             out["errors"] = self.errors
         if self.server is not None:
             out["server"] = self.server
+        if self.data is not None:
+            out["data"] = self.data
         return out
 
 
