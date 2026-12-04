@@ -87,6 +87,11 @@ Phase 18: BirthRecord, Newborn → organization (copied from her patient; moved 
   ScreeningFollowUp → organization (append-only trigger except organization_id; moved on transfer, NEVER in the
   sender's snapshot) + views IsClinician only (never hospital_admin) + her views ALWAYS patient__user ;
   PatientPrintout → organization (kept with the sender) + her views ALWAYS patient__user AND requested_by=her
+Phase 19: FetalMovementLog, ContractionSession → organization (copied from her patient; enrolment required; moved on
+  transfer) + her views ALWAYS patient__user ; BirthPlan → organization (NULL = her draft before enrolment: user-keyed,
+  bypass + user filter only, like EmergencyContact; moved on transfer) ; FamilyAccessGrant → user only, NO RLS (every
+  query filters patient_user=request.user OR family_user=request.user; family payloads built under the bypass from the
+  one woman an open grant names)
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -101,9 +106,10 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 ## Roles — two-tier
 - **Platform**: `platform_admin` (org null, bypasses scoping).
 - **Hospital**: `hospital_admin`, `provider`, `nurse`, `care_manager`, `patient` (one `User.organization`).
-- **App-only** (Phase 16, X4; seeded, no feature uses them yet): `ngo_field_worker` (`User.ngo`, portal
-  `ngo_field_app`; NOT in `NGO_ROLE_CODES`, so no NGO portal endpoint admits it; `IsNgoFieldStaff` /
-  `NGO_TENANT_ROLE_CODES` = the NGO's people) and `family_member` (no tenant, portal `family_app`).
+- **App-only** (Phase 16, X4): `ngo_field_worker` (`User.ngo`, portal `ngo_field_app`; NOT in `NGO_ROLE_CODES`, so
+  no NGO portal endpoint admits it; `IsNgoFieldStaff` / `NGO_TENANT_ROLE_CODES` = the NGO's people; no feature yet) and
+  `family_member` (no tenant, portal `family_app`; Phase 19: made by her family invitations, reads only through a
+  grant -- `IsFamilyViewer` = family member or a patient following a relative, no superuser bypass).
   `core/users/portals.py::portal_for` maps every role explicitly; an unmapped role (or none) **fails closed**:
   login, MFA verify, verify-email and `/auth/me` answer 403 `role_not_supported`, no token.
 - **NGO** (Phase 10A, D14): `ngo_admin`, `ngo_coordinator` (one `User.ngo`, `organization` null; `IsNgoMember` /
@@ -156,6 +162,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   Phase 17: `reminders` (clinical reminders), `clinical_tasks` (task inbox, SBAR handovers).
   Phase 18: `delivery` (BirthRecord, Newborn, WHO postnatal schedule, `end_episode()`), `mental_health` (EPDS/PHQ-9
   instruments, screenings, follow-ups); `reports/printouts.py` (antenatal card, discharge summary PDFs).
+  Phase 19: `companion` (FetalMovementLog, ContractionSession, BirthPlan; sourced text in `guidance.py`), `family`
+  (FamilyAccessGrant, its token, payloads, emails); `appointments/video.py` (teleconsult provider interface).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
   links, the OCR engine interface and the field parsers (`ocr/parsers.py`).
 - `momcare_model/` — separate top-level, **framework-free** package (no django / momcare_platform
@@ -194,7 +202,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `core/patients/consents.py::has_consent(user_or_patient, purpose)` first — never-asked = no.
   `Patient.consent_date` stays the general enrolment consent.
 - **App-only accounts' emails open the app** (Phase 16: `core/common/links.py::opens_app` = patient, family_member,
-  ngo_field_worker); reset and email-verification links use
+  ngo_field_worker; Phase 19 family invitations too); reset and email-verification links use
   `MOMCARE_MOBILE_APP_LINK_BASE` (`core/common/links.py`); staff emails/invites keep `FRONTEND_URL`.
 - **Staff are invited, never given a password by an admin** (passwordless account,
   `requires_password_reset=True`, emailed one-time link). Keeps alert acknowledgement provable.
@@ -628,6 +636,36 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `/api/my-printouts/` (antenatal card any time, discharge summary once discharged, only her own requests): PDF via
   `core/common/pdf.py`, `MediaAsset(category=clinical_printout)` with **no patient**, signed link, expires
   `MOMCARE_PRINTOUT_HOURS`. **Screening answers are never printed.** English only.
+- **Her app's companions (Phase 19, P1-P3, `docs/design/2026-12-03-phase-19-patient-app-design.md`)**: the
+  baby-movement log is **not a kick counter** (no numeric limit: WHO ANC 2016 B.2.1, RCOG GTG 57); `less_than_usual`
+  or `none` ALWAYS files `reduced_fetal_movement` through `symptoms.services.create_report` in the same transaction
+  (the one High symptom alert; never a VitalReading, never a risk change); enrolled, from 24+0 weeks (gestation on the
+  session's day; unknown dating never blocks), until the birth; `client_id` replay = the stored row, nothing filed
+  again. Contraction sessions are **arithmetic only** (no alert, no verdict from a number; the sourced "contact now"
+  text before 37 weeks whatever the numbers). Birth plan (JHPIEGO BP/CR, PCPNC C14): PUT replaces it; draft on her
+  account before enrolment, attached to her open pregnancy by `companion.services.link_unattached_plan` (called from
+  `onboard_from_join_request` and `create_pregnancy` via importlib, and on read); references her EmergencyContact ids,
+  never copies; `ambulance_cover` = yes/no/unknown from `emergencies.services.ambulance_cover_for` (no NGO data);
+  clinicians review (`changed_since_review` from `edited_at`). Features `fetal_movements`, `contraction_timer`,
+  `birth_plan`; sourced text `GET /api/meta/fetal-movement-guidance/`, `/api/meta/labour-guidance/`.
+- **Family access (Phase 19, P4)**: consent `family_access` (D22) recorded with her first invitation, checked on EVERY
+  family read; withdrawing it (consent signal `consents.consent_changed`), revoking a grant or closing her account
+  revokes and signs a family account out (`AuthSession.REVOKED_FAMILY_ACCESS`; a patient follower keeps her own app).
+  Invitation = staff-invite pattern: passwordless `family_member` account (an existing family/patient account is
+  reused and must accept signed in; staff/NGO/platform address → 409 `address_not_available`, never why), own
+  grant-bound 72 h token (`family/tokens.py`; invitation age also checked), link opens the app. **Five fixed views
+  only** (`pregnancy_progress`, `appointments`, `birth_plan`, `alerts`, `emergency`), built field by field in
+  `family/payloads.py` under the bypass -- never readings, risk or alert level, labs, documents, notes, care plans,
+  screenings, her surname or record ids; **never a `mental_health` alert** (listing or in-app notice). In-app
+  `family_alert` notice on a High alert only with the `alerts` view AND her `family_alerts` consent; the Phase 7 email
+  is unchanged. The follower's account has no tenant: read it inside the bypass (a hospital session drops the row).
+- **Teleconsult (Phase 19, C10, feature `teleconsult` → needs `appointments`)**: `mode` in_person|video on slots and
+  appointments (not a new type); booking a video slot needs `video_terms_acknowledged: true` per booking (DB CHECK);
+  room = 32 random hex chars from the provider (`appointments/video.py`: `jitsi` default on
+  `MOMCARE_VIDEO_JITSI_BASE_URL`, labelled a demo service while it is public meet.jit.si; `none` = phone call). The
+  link leaves **only** through `GET /api/appointments/{id}/join/` (the appointment's own clinician) and
+  `/api/my-appointments/{id}/join/`, 15 min before start to 30 min after end, audited; never in lists, emails or
+  notifications. No chat, no recording: messaging stays one-way.
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred).
 
 ## Conventions & testing

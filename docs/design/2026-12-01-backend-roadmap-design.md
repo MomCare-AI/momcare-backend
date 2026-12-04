@@ -32,7 +32,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 16 | Foundations and the antenatal visit (feature switches, new-role plumbing, metering, obstetric history, visit form + IOM weight gain) | L | In review | `2026-12-03-phase-16-foundations-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
 | 17 | ANC schedule, clinical reminders, task inbox + SBAR handover, alert response times | L | In review | `2026-12-03-phase-17-clinician-day-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
 | 18 | Birth, postnatal care and discharge; EPDS/PHQ-9; antenatal card and discharge summary PDF | L | In review | `2026-12-03-phase-18-birth-postnatal-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
-| 19 | Patient-app companions (movement log, contraction timer, birth plan), family access, teleconsult | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
+| 19 | Patient-app companions (movement log, contraction timer, birth plan), family access, teleconsult | L | In review | `2026-12-03-phase-19-patient-app-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
 | 20 | Content management with approval, weekly content with Urdu audio, announcements and support desk | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
 | 21 | NGO field workers with offline home visits, community referral loop, feedback surveys | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
 | 22 | NGO operations: camp screening, supplies, live ambulance GPS + ETA, crew rota and training, impact report | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |

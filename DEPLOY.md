@@ -279,13 +279,16 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOBILE_REFRESH_TOKEN_DAYS` | Life of a patient-app refresh token, sliding on every refresh (Phase 4). Default `30`. |
 | `DJANGO_MOMCARE_MOBILE_APP_LINK_BASE` | Where links in **patient** emails (password reset, email confirmation) open: `momcare://` (default) or a universal link such as `https://momcare.solutions/app/`. Empty = web link only. Staff emails always use `DJANGO_FRONTEND_URL`. |
 | `DJANGO_MOMCARE_APP_MIN_SUPPORTED_VERSION` / `DJANGO_MOMCARE_APP_LATEST_VERSION` | Served by `GET /api/app/config/`; below the minimum the app must update. Default `1.0.0` / `1.0.0`. |
-| `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`, Phase 18 `mental_health_self_screening`). Default: none. Switch one on only after its backend phase ships. |
+| `DJANGO_MOMCARE_APP_FEATURES_ENABLED` | Comma list of app feature switches to turn on (`band_pairing,sos,ngo_band_application,documents,family_alerts,symptom_reports`, Phase 18 `mental_health_self_screening`, Phase 19 `fetal_movements,contraction_timer,birth_plan,family_access,teleconsult`). Default: none. Switch one on only after its backend phase ships. |
 | `SENTRY_DSN` | Error reporting. Without it, production failures are invisible. **Before Phase 13, setting it would have crashed `web` at start-up** (the settings passed `send_default_pii`, which the locked sentry-sdk 3.x refuses); fixed. Events are scrubbed of query strings, bodies, cookies, most headers, frame variables and SQL details (`core/common/observability.py`). |
 | `DJANGO_MOMCARE_OPS_ALERT_EMAIL` | Phase 13: one operator address told when alert escalation stops (`check_heartbeats`). Empty = log only. Not behind `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED`; at most one email per `DJANGO_MOMCARE_HEARTBEAT_ALERT_COOLDOWN_MINUTES` (60). `DJANGO_MOMCARE_HEARTBEAT_STALE_MINUTES` (10) is how old the heartbeat may get. |
 | `DJANGO_MOMCARE_SLOW_REQUEST_MS` | Phase 13: requests slower than this (default `1000`) are logged again at WARNING on `momcare_platform.slow_requests` (path only). `0` turns it off. |
 | `DJANGO_MOMCARE_DATA_EXPORT_HOURS` / `DJANGO_THROTTLE_DATA_EXPORT` | Phase 13: her data export file lives 24 h; 5 exports a day per account. |
 | `DJANGO_MOMCARE_NOTIFICATION_RETENTION_DAYS` | Phase 13: `prune_notifications` removes notifications read more than this many days ago (default `180`). |
 | `DJANGO_MOMCARE_PRINTOUT_HOURS` | Phase 18: an antenatal card or discharge summary PDF can be downloaded for this many hours (default `24`); `cleanup_media` (hourly beat; the `cleanup_media` command where there is no beat) then removes its bytes. |
+| `DJANGO_MOMCARE_VIDEO_PROVIDER` | Phase 19 teleconsult: `jitsi` (default) or `none` (no link; the clinician phones her). |
+| `DJANGO_MOMCARE_VIDEO_JITSI_BASE_URL` | Phase 19: where `jitsi` video rooms live (default `https://meet.jit.si`, **a public third-party demo service**: anyone holding a link can join, calls are not end-to-end encrypted by default, the first participant may be asked to sign in, embedding is limited). Point it at a self-hosted Jitsi or a contracted provider before real clinical use. |
+| `DJANGO_MOMCARE_FAMILY_INVITE_HOURS` / `DJANGO_MOMCARE_FAMILY_MAX_GRANTS` | Phase 19: a family invitation link works 72 hours; a woman may have at most 5 family members invited or active at a time. |
 | `DJANGO_MOMCARE_AUTH_EVENT_RETENTION_DAYS` | Phase 16: sign-in events (`AuthEvent`, the security centre's raw data) are deleted after this many days by `prune_auth_events` (default `90`). |
 | `DJANGO_CACHE_MAX_ENTRIES` | Phase 13: the database cache's size before it culls (default `100000`; Django's own 300 let a cull delete the escalation heartbeat and deadlocked under load). Irrelevant once Redis is the cache. |
 | `DJANGO_FATSECRET_CLIENT_ID` / `DJANGO_FATSECRET_CLIENT_SECRET` | Phase 14: food search through the FatSecret Platform API (OAuth 2.0 client credentials, scope `basic`). Both empty = the local USDA SR28 table answers and every search response says `provider: "local"`, `fallback_reason: "no_api_key"`. FatSecret's developer console can restrict API calls to registered IP addresses and Railway's egress IP is not fixed: check that setting before relying on it (a refused call falls back to the local table, `provider_unavailable`). Read FatSecret's terms on storing its data before enabling it: an entry stores the nutrient numbers she logged. |
@@ -468,6 +471,36 @@ privileges. Run `scripts/verify_rls.py` after the migrate.
   admin revokes them: check the console's Device Models list once after the deploy.
 - `manage.py replay_band_recording` reads a file and touches no database; it is for the team's workstation (runbook
   `docs/band-hardware-runbook.md`), not a production job.
+
+### Patient-app companions, family access, teleconsult (Phase 19)
+
+**Migrations:** `companion.0001–0002` (`companion_fetalmovementlog`, `companion_contractionsession`,
+`companion_birthplan`; RLS on `organization_id`), `family.0001` (`family_familyaccessgrant`: **no RLS by design**,
+user-keyed like `users_authsession`), `appointments.0003` (video columns on slots and appointments with defaults, and
+a CHECK that a video appointment carries her acknowledgement -- every existing row is `in_person`, so it validates at
+once), `patients.0033`, `notifications.0011`, `users.0013` (choice lists only). New tables are empty; nothing is
+backfilled. Run `scripts/verify_rls.py` after the migrate (new checks: the three companion tables scoped 0 / own 1, a
+birth-plan draft reachable only through the bypass, the family grant table without RLS).
+
+- **No new service, cron or periodic job.** Everything is computed on read or written by a request.
+- **New switchable keys** (on after the deploy: no row = on): `fetal_movements`, `contraction_timer`, `birth_plan`,
+  `family_access`, `teleconsult` (needs `appointments`). Her app shows each only once its key is also in
+  `DJANGO_MOMCARE_APP_FEATURES_ENABLED`. Recommended order: `fetal_movements,contraction_timer,birth_plan` first;
+  `family_access` once the app's family mode is released; **`teleconsult` only after the video base URL points at a
+  self-hosted or contracted service** (the default public meet.jit.si is for demos; every join response says so).
+- **Family accounts:** a new role `family_member` (seeded in Phase 16) is now created by her invitations: passwordless,
+  no tenant, `portal: family_app`. Its invitation email opens the app through `DJANGO_MOMCARE_MOBILE_APP_LINK_BASE`
+  (`momcare://family-invite?invitation=…&token=…`); with that variable empty the email carries the invitation id and
+  code for the app to take instead (there is no web page for it). The email goes through the normal mailer (like a
+  staff invitation), not behind `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED`.
+- **Behaviour the live portal will see:** appointments and slots gain `mode` (`in_person` for every existing one) and
+  appointments `join_window` (null when in person); the appointment reminder of a video appointment says "open the
+  app to join" instead of the place. Her `GET /api/my-consents/` lists one more purpose (`family_access`), and
+  `/api/my-notifications/` also serves family accounts their own feed.
+- **Audit:** her new my-* routes and every family read (`/api/family/…`) are audited; each join-link fetch writes an
+  `appointment-video-link` audit row (never the link).
+- **Check once after the deploy (read-only):** `GET /api/meta/fetal-movement-guidance/` answers 200 with
+  `kick_count_limit: null`; with the app switches still off nothing else is visible to her app.
 
 ### Birth, postnatal care, EPDS/PHQ-9, printouts (Phase 18)
 
