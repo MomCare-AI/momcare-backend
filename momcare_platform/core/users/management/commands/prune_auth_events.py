@@ -13,7 +13,7 @@ from momcare_platform.core.users.auth_events import prune
 
 
 class Command(BaseCommand):
-    help = "Delete auth events older than N days (MOMCARE_AUTH_EVENT_RETENTION_DAYS, default 90)."
+    help = "Delete auth events older than N days (default: the retention in force, 90 unless changed in the console)."
 
     def add_arguments(self, parser):
         parser.add_argument("--days", type=int, default=None)

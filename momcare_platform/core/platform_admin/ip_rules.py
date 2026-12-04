@@ -117,6 +117,15 @@ def record_refusal(request, user=None, *, where: str) -> None:
     auth_events.record(AuthEvent.KIND_IP_REFUSED, request=request, user=user, reason=where)
 
 
+def defer_refusal(request, user, *, where: str) -> None:
+    """For a refusal raised as an exception (a DRF permission): DRF rolls the
+    request's transaction back on it, which would take the event with it, so
+    the event is written by ``PlatformAdminIpMiddleware`` once the response is
+    on its way out (outside that transaction)."""
+    raw = getattr(request, "_request", request)
+    raw.momcare_ip_refusal = {"user": user if is_platform_account(user) else None, "where": where}
+
+
 def is_platform_account(user) -> bool:
     if user is None or not getattr(user, "is_authenticated", False):
         return False
@@ -148,7 +157,8 @@ def status_for(request) -> dict:
 
 class PlatformAdminIpMiddleware:
     """Door 3: ``/admin/`` from outside the allow-list is refused while it is
-    enforced, whoever asks (the login page included)."""
+    enforced, whoever asks (the login page included). Also writes the event of
+    a console refusal (door 2) after the view's transaction has ended."""
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -162,4 +172,8 @@ class PlatformAdminIpMiddleware:
             user = getattr(request, "user", None)
             record_refusal(request, user if is_platform_account(user) else None, where="admin_site")
             return HttpResponseForbidden("The admin site cannot be used from this network (ip_not_allowed).")
-        return self.get_response(request)
+        response = self.get_response(request)
+        refusal = getattr(request, "momcare_ip_refusal", None)
+        if refusal is not None:
+            record_refusal(request, refusal["user"], where=refusal["where"])
+        return response

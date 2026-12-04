@@ -45,6 +45,20 @@ PATIENT_LIST_ADMIN_ONLY = {
     "detail": "The patient list names every patient; only a hospital administrator can export it.",
     "code": "admin_only",
 }
+# Phase 23 (design A8): the compliance exports name people too.
+ADMIN_ONLY_REPORTS = {
+    ReportExport.REPORT_PATIENT_LIST: PATIENT_LIST_ADMIN_ONLY,
+    ReportExport.REPORT_AUDIT_LOG: {
+        "detail": "The access log names staff and records; only a hospital administrator can export it.",
+        "code": "admin_only",
+    },
+    ReportExport.REPORT_CONSENT_REPORT: {
+        "detail": "The consent report names every patient; only a hospital administrator can export it.",
+        "code": "admin_only",
+    },
+}
+# Reports with no period: they describe the hospital as it is now.
+UNDATED_REPORTS = {ReportExport.REPORT_PATIENT_LIST, ReportExport.REPORT_CONSENT_REPORT}
 
 
 def current_tz():
@@ -177,15 +191,22 @@ class ExportListCreateView(ExportBase):
         data = serializer.validated_data
         filters = data.get("filters") or {}
         location = filters.get("location")
-        if data["report"] == ReportExport.REPORT_PATIENT_LIST and (
-            user_role_code(request.user) != settings.ROLE_HOSPITAL_ADMIN
-        ):
-            return Response(PATIENT_LIST_ADMIN_ONLY, status=status.HTTP_403_FORBIDDEN)
+        if data["report"] in ADMIN_ONLY_REPORTS and user_role_code(request.user) != settings.ROLE_HOSPITAL_ADMIN:
+            return Response(ADMIN_ONLY_REPORTS[data["report"]], status=status.HTTP_403_FORBIDDEN)
+        if data["report"] == ReportExport.REPORT_AUDIT_LOG:
+            # A log is for a spreadsheet or an auditor's tool; it has no branch.
+            if data["format"] != ReportExport.FORMAT_CSV:
+                return Response({"format": ["The access log is exported as CSV."]}, status=status.HTTP_400_BAD_REQUEST)
+            if location:
+                return Response(
+                    {"filters": {"location": ["The access log covers the whole hospital (it has no branch)."]}},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         tz = current_tz()
         try:
             scope = resolve_scope(request.user, location)
             normalised = {"location": str(location) if location else None}
-            if data["report"] != ReportExport.REPORT_PATIENT_LIST:
+            if data["report"] not in UNDATED_REPORTS:
                 period = resolve_period(filters.get("from"), filters.get("to"), tz=tz)
                 normalised |= {"from": period.start.isoformat(), "to": period.end.isoformat()}
             if data["report"] == ReportExport.REPORT_ALERT_RESPONSE:

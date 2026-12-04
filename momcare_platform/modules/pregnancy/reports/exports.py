@@ -26,7 +26,7 @@ from momcare_platform.core.common.pdf import render_pdf  # Phase 16: moved to co
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.media.services import store_generated
-from momcare_platform.modules.pregnancy.reports import alert_response, anc, executive, patient_list
+from momcare_platform.modules.pregnancy.reports import alert_response, anc, compliance, executive, patient_list
 from momcare_platform.modules.pregnancy.reports.models import ReportExport
 from momcare_platform.modules.pregnancy.reports.scope import ReportScope, resolve_period
 
@@ -38,6 +38,8 @@ TITLES = {
     ReportExport.REPORT_ANC_INDICATORS: "WHO ANC indicators",
     ReportExport.REPORT_PATIENT_LIST: "Patient list",
     ReportExport.REPORT_ALERT_RESPONSE: "Alert response times",
+    ReportExport.REPORT_AUDIT_LOG: "Access audit log",
+    ReportExport.REPORT_CONSENT_REPORT: "Consent report",
 }
 # ── Turning a report into rows ────────────────────────────────────────────────
 
@@ -140,8 +142,15 @@ def build_tables(export: ReportExport) -> tuple[list[str], list[tuple[list[str],
     if export.report == ReportExport.REPORT_PATIENT_LIST:
         rows = patient_list.patient_rows(scope, today=timezone.localtime(timezone.now(), tz).date())
         return [scope_line, f"Patients: {len(rows)}"], [(patient_list.HEADER, rows)]
+    if export.report == ReportExport.REPORT_CONSENT_REPORT:  # Phase 23: the current answers, no period
+        lines, tables = compliance.consent_tables(scope)
+        return [scope_line, *lines], tables
     period = resolve_period(export.filters.get("from"), export.filters.get("to"), tz=tz)
     lines = [f"Period: {period.start} to {period.end} ({export.timezone})", scope_line]
+    if export.report == ReportExport.REPORT_AUDIT_LOG:  # Phase 23
+        rows, truncated = compliance.audit_rows(scope, period)
+        note = f" (cut at {compliance.MAX_AUDIT_ROWS}: ask for a shorter period)" if truncated else ""
+        return [*lines, f"Rows: {len(rows)}{note}"], [(compliance.AUDIT_HEADER, rows)]
     if export.report == ReportExport.REPORT_ALERT_RESPONSE:
         group_by = alert_response.resolve_group_by(export.filters.get("group_by"))
         report = alert_response.build_alert_response(scope, period, group_by)

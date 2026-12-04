@@ -95,7 +95,7 @@ class IsPlatformAdmin(IsPlatformAdminAccount):
         from momcare_platform.core.platform_admin import ip_rules  # noqa: PLC0415
 
         if not ip_rules.allows(request):
-            ip_rules.record_refusal(request, request.user, where="console")
+            ip_rules.defer_refusal(request, request.user, where="console")
             self.message = ip_rules.IP_NOT_ALLOWED
             return False
         if not getattr(settings, "MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED", False):
