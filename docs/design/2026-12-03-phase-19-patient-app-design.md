@@ -323,11 +323,11 @@ A script in the build scratchpad applied each edit, ran the named test, restored
   (8), `transfers/tests/test_phase19_transfer.py` (1), and 9 rows in the Phase 16 gate table.
 - Existing tests changed only where a pinned fact changed: the consent purposes (+`family_access`, 5 → 6) and the
   seed's login set (+`family_member`, with the new ids held across two seed runs).
-- `uv run pytest -q -p no:cacheprovider --create-db`: **RESULT_LINE**.
+- `uv run pytest -q -p no:cacheprovider --create-db`: **3406 passed, 5 skipped** (Phase 18: 3324 passed, 5 skipped).
 - `uv run ruff check .`: all checks passed; `ruff format` on the changed files; `uv run mypy momcare_platform`: no
   issues; `uv run lint-imports`: 2 contracts kept; `makemigrations --check --dry-run`: no changes;
   `manage.py spectacular --validate --fail-on-warn`: 0 warnings.
-- `uv run python scripts/verify_rls.py --fresh`: all checks passed, including `companion_fetalmovementlog`,
+- `uv run python scripts/verify_rls.py --fresh`: all checks passed (125 OK; Phase 18: 120), including `companion_fetalmovementlog`,
   `companion_contractionsession`, `companion_birthplan` (unscoped 0, own 1), the birth-plan draft hidden from a hospital
   session and reachable by the bypass, and `family_familyaccessgrant` without RLS by design.
 - `RESTRICTED=1 scripts/api_check/full_local.sh --show-errors` (server as a NOBYPASSRLS role): its **first run found
@@ -335,6 +335,9 @@ A script in the build scratchpad applied each edit, ran the named test, restored
   **558 ok, 29 4xx (the documented set, none new), ERR only the three AI-without-key 503s, no traceback**; every new
   request 2xx (web Birth Plan & Companion Logs 4, Create Video Slot, Get Join Link; mobile My Baby's Movements 4, My
   Contractions 3, My Birth Plan 2, My Family Access 6, Family — Access 7, Book Video Appointment, Get My Join Link).
+  A run just after midnight answered Log Movements with 409 `too_early`: the seed's mother is exactly 24+0 and the
+  seed sent a session from the evening before (23+6) -- the rule working; the seed now sends a time from today, and the
+  final run (after the last commit) is the result above.
 - Against a running server on the API-check database as the restricted role (`exercise19.py` in the build
   scratchpad): the family login answers `portal: family_app` with no organization; a "none" movement log → 201,
   danger sign filed, the "do not wait until tomorrow" advice; its replay → 200 `duplicate`, the same id; the staff
