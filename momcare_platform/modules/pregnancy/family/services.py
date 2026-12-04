@@ -172,11 +172,16 @@ def invite(her, data: dict):
 
 @transaction.atomic
 def resend(grant: FamilyAccessGrant):
-    grant = FamilyAccessGrant.objects.select_for_update().get(pk=grant.pk)
-    if grant.status != FamilyAccessGrant.STATUS_PENDING:
-        raise FamilyError("Only an invitation not yet accepted can be re-sent.", code="not_pending", status=409)
-    grant.invited_at = timezone.now()  # the older link stops working
-    grant.save(update_fields=["invited_at", "updated_at"])
+    # Her account is read with the grant under the bypass: before enrolment no
+    # tenant session can read it (the email greets them with her first name).
+    with bypass_rls():
+        grant = (
+            FamilyAccessGrant.objects.select_for_update(of=("self",)).select_related("patient_user").get(pk=grant.pk)
+        )
+        if grant.status != FamilyAccessGrant.STATUS_PENDING:
+            raise FamilyError("Only an invitation not yet accepted can be re-sent.", code="not_pending", status=409)
+        grant.invited_at = timezone.now()  # the older link stops working
+        grant.save(update_fields=["invited_at", "updated_at"])
     return grant, emails.send_invitation(grant)
 
 
@@ -210,17 +215,23 @@ def _end_follower_sessions(grant: FamilyAccessGrant) -> int:
 
 @transaction.atomic
 def revoke(grant: FamilyAccessGrant, *, by, reason: str = FamilyAccessGrant.REVOKED_BY_HER) -> FamilyAccessGrant:
-    grant = (
-        FamilyAccessGrant.objects.select_for_update(of=("self",)).select_related("family_user__role").get(pk=grant.pk)
-    )
-    if not grant.is_live:
-        return grant
-    grant.status = FamilyAccessGrant.STATUS_REVOKED
-    grant.revoked_at = timezone.now()
-    grant.revoked_by = by
-    grant.revoke_reason = reason
-    grant.save(update_fields=["status", "revoked_at", "revoked_by", "revoke_reason", "updated_at"])
-    _end_follower_sessions(grant)
+    # Under the bypass: the follower's account belongs to no tenant, so her
+    # hospital session cannot read it -- the join to it (or the lazy read of
+    # it) would drop the grant. The row was already found by her own account.
+    with bypass_rls():
+        grant = (
+            FamilyAccessGrant.objects.select_for_update(of=("self",))
+            .select_related("family_user__role")
+            .get(pk=grant.pk)
+        )
+        if not grant.is_live:
+            return grant
+        grant.status = FamilyAccessGrant.STATUS_REVOKED
+        grant.revoked_at = timezone.now()
+        grant.revoked_by = by
+        grant.revoke_reason = reason
+        grant.save(update_fields=["status", "revoked_at", "revoked_by", "revoke_reason", "updated_at"])
+        _end_follower_sessions(grant)
     return grant
 
 
@@ -311,9 +322,11 @@ def accept(invitation, token, *, new_password: str | None, request_user) -> Fami
     """
     with bypass_rls():
         grant = grant_for_link(invitation, token)
+        # Both accounts read here, inside the bypass: the caller has no tenant
+        # (or another one), and her name is used after it ends.
         grant = (
             FamilyAccessGrant.objects.select_for_update(of=("self",))
-            .select_related("family_user__role")
+            .select_related("patient_user", "family_user__role")
             .get(pk=grant.pk)
         )
         if grant.status != FamilyAccessGrant.STATUS_PENDING:

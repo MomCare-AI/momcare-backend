@@ -38,7 +38,12 @@ def test_seeds_once_and_is_idempotent(settings):
         "receiving_admin",
         # Phase 18: the mother after her birth (her birth record in the app).
         "postnatal_mother",
+        # Phase 19: her husband, following her in the family app.
+        "family_member",
     }
+    # Phase 19: the second run adds no second grant, invitation or video call.
+    for key in ("family_grant_id", "family_invite_id", "video_slot_id", "video_appointment_id"):
+        assert a["vars"][key] == b["vars"][key], key
     # Phase 18: the second run adds no second birth, baby or screening.
     for key in ("pnc_pregnancy_id", "newborn_id", "screening_id", "discharge_pregnancy_id"):
         assert a["vars"][key] == b["vars"][key], key

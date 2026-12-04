@@ -706,6 +706,33 @@ def main() -> int:
                         kind="antenatal_card",
                         requested_by=clinician,
                     )
+                    # Phase 19: one movement log, contraction session and birth
+                    # plan per hospital (rows written directly: no alert needed).
+                    from momcare_platform.modules.pregnancy.companion.models import (  # noqa: PLC0415
+                        BirthPlan,
+                        ContractionSession,
+                        FetalMovementLog,
+                    )
+
+                    FetalMovementLog.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        started_at=now,
+                        pattern="as_usual",
+                        logged_by=clinician,
+                    )
+                    ContractionSession.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        started_at=now,
+                        ended_at=now,
+                        logged_by=clinician,
+                    )
+                    BirthPlan.objects.create(
+                        user=clinician, organization_id=org_id, patient=patient, pregnancy=pregnancy
+                    )
                 # Phase 9: one review decision per hospital (tenant table), and
                 # the platform-only tables: an audit row naming hospital A, a
                 # TOTP device and a recovery code. No hospital session may see
@@ -730,6 +757,10 @@ def main() -> int:
                 from momcare_platform.core.users.models import AuthEvent  # noqa: PLC0415
 
                 AuthEvent.objects.create(kind="login_succeeded", user_id=our_user_id, role="nurse", portal="hospital")
+                # Phase 19: a birth-plan draft on an account no hospital has yet.
+                from momcare_platform.modules.pregnancy.companion.models import BirthPlan as _Draft  # noqa: PLC0415
+
+                _Draft.objects.create(user_id=our_user_id)
                 AIUsageEvent.objects.create(organization=None, feature="template_enhance", model="verify", ok=True)
 
                 # Phase 10A: two NGOs, each with one row in every NGO table and
@@ -1031,6 +1062,11 @@ def main() -> int:
                         "mental_health_mentalhealthscreening",
                         "mental_health_screeningfollowup",
                         "reports_patientprintout",
+                        # Phase 19: her app's companions (a birth-plan draft with
+                        # no hospital is in neither count).
+                        "companion_fetalmovementlog",
+                        "companion_contractionsession",
+                        "companion_birthplan",
                         # Phase 9: the hospital review history.
                         "organization_organizationdecision",
                         "care_plans_careplan",
@@ -1148,7 +1184,21 @@ def main() -> int:
                         "notifications_notificationpreference has no RLS by design (one person's own choices)",
                         cur.fetchone()[0] is False,
                     )
-                    for table in ("organization_notification", "patients_emergencycontact", "ai_aiusageevent"):
+                    # Phase 19: a family grant names two accounts and a list of
+                    # view names, nothing clinical; every query filters on one
+                    # of the two accounts (design 4.1).
+                    cur.execute("SELECT relrowsecurity FROM pg_class WHERE relname = 'family_familyaccessgrant'")
+                    check(
+                        "family_familyaccessgrant has no RLS by design (user-keyed, filtered on her or the follower)",
+                        cur.fetchone()[0] is False,
+                    )
+                    for table in (
+                        "organization_notification",
+                        "patients_emergencycontact",
+                        "ai_aiusageevent",
+                        # Phase 19: her birth-plan draft before enrolment.
+                        "companion_birthplan",
+                    ):
                         cur.execute("BEGIN")
                         cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(ours)])
                         cur.execute("SELECT count(*) FROM " + table + " WHERE organization_id IS NULL")

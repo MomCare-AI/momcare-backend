@@ -8802,6 +8802,62 @@
             "description": "Withdraw a slot (deactivated, never deleted).\n\nPermissions: hospital_admin, or the slot's own staff member.\n\nResponse: 204.\n\nErrors: 403 not yours; 404; 409 booked (cancel the appointment first)."
           },
           "response": []
+        },
+        {
+          "name": "Create Video Slot",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/availability-slots/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "availability-slots",
+                ""
+              ]
+            },
+            "description": "A bookable slot held by video call (Phase 19, design C10). A video review is still a `review`: `mode` is its own field.\n\nPermissions: hospital admin (anyone's slot) or a clinician (their own). Features `appointments` + `teleconsult`.\n\nRequired: `location`, `starts_at`, `ends_at`. Optional: `staff`, `appointment_type`, `notes`, `mode` (`in_person` default | `video`).\n\nResponse 201: the slot (`mode` included).\n\nErrors: 400; 403 `feature_disabled` (teleconsult off); 409 overlap.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"location\": \"{{location_id}}\",\n  \"staff\": \"{{provider_staff_id}}\",\n  \"starts_at\": \"{{video_slot_starts_at}}\",\n  \"ends_at\": \"{{video_slot_ends_at}}\",\n  \"appointment_type\": \"review\",\n  \"mode\": \"video\",\n  \"notes\": \"Teleconsult review\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Join Link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/appointments/{{video_appointment_id}}/join/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "appointments",
+                "{{video_appointment_id}}",
+                "join",
+                ""
+              ]
+            },
+            "description": "The video link of a video appointment, for its own clinician, from 15 minutes before the start to 30 minutes after the end. The link is served only here (and to her): never in lists, emails or notifications. Each fetch is audited (`appointment-video-link`). No recording, no chat.\n\nProvider `jitsi` (default): a random 128-bit room on `MOMCARE_VIDEO_JITSI_BASE_URL`. **Limits:** the public meet.jit.si is a third-party server, anyone holding the link can join, it is not end-to-end encrypted by default and the first participant may be asked to sign in -- demo use only; production points the base URL at a self-hosted or contracted service. Provider `none`: no link (the clinician phones her).\n\nPermissions: the appointment's own clinician (other staff of the hospital: 403 `not_your_call`). Feature `teleconsult`.\n\nResponse: `{appointment_id, provider, join_url|null, instructions, limits, demo_service, opens_at, closes_at, recording: false}`.\n\nErrors: 403 `not_your_call`/`feature_disabled`; 404; 409 `outside_join_window` (with opens_at/closes_at), `not_video`, `not_joinable` (cancelled, moved or no-show)."
+          },
+          "response": []
         }
       ],
       "description": "Staff availability and the appointment calendar (MC-029...031, MC-045). Types: anc_visit, lab, ultrasound, review. Statuses: booked, rescheduled (moved; the new appointment points back), cancelled, completed, no_show. No double booking (row lock + a unique index). Reminders go out 24 h before (in-app + email through the outbox rules). A no-show is the care activity `GET /api/patients/?care_activity=appointment_no_show`. No fees."
@@ -15514,6 +15570,135 @@
         }
       ],
       "description": "Phase 18 (design C9): a printable antenatal card or discharge summary (PDF, English; Urdu shaping is not supported yet). Built inline without a broker (202 + poll with a broker); the file leaves only through a 5-minute signed link, expires after MOMCARE_PRINTOUT_HOURS (24). Screening answers are never printed. Feature `printouts`."
+    },
+    {
+      "name": "Birth Plan & Companion Logs",
+      "item": [
+        {
+          "name": "List Fetal Movement Logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/fetal-movements/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "fetal-movements",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Her baby-movement log for this pregnancy, newest first. There is no kick-count limit: each log is 'as usual', 'less than usual' or 'none'; the last two always filed the reduced-movement danger sign (the High symptom alert).\n\nPermissions: hospital staff (any role) of her hospital. Feature `fetal_movements`.\n\nResponse: the pagination envelope of `{id, started_at, duration_minutes, movements_counted, pattern, pattern_display, note, gestational_age, reported_as_danger_sign, created_at, symptom_report_id, alert_id}` (`movements_counted` is her own count, never judged).\n\nErrors: 403 `feature_disabled`; 404 pregnancy not at your hospital."
+          },
+          "response": []
+        },
+        {
+          "name": "List Contraction Sessions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/contraction-sessions/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "contraction-sessions",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Contraction-timer sessions she saved, newest first. Arithmetic only (durations, start-to-start intervals, averages); no alert and no verdict from a number.\n\nPermissions: hospital staff of her hospital. Feature `contraction_timer`.\n\nResponse: the pagination envelope of `{id, started_at, ended_at, contractions [{start, end}], numbers {count, durations_seconds, intervals_seconds, average_duration_seconds, average_interval_seconds, session_minutes}, note, gestational_age, before_37_weeks, created_at, numbers_note}`.\n\nErrors: 403 `feature_disabled`; 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Birth Plan",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/birth-plan/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "birth-plan",
+                ""
+              ]
+            },
+            "description": "Her birth preparedness and complication readiness plan (JHPIEGO BP/CR; WHO PCPNC C14) for this pregnancy.\n\nPermissions: hospital staff of her hospital. Feature `birth_plan`.\n\nResponse: `{exists: true, id, planned_place(+_display), planned_facility_name, attendant(+_display), attendant_name, transport(+_display), transport_contact_name, transport_contact_phone, money_set_aside (yes|partly|no, never an amount), blood_donor_name, blood_donor_phone, blood_donor_note, companion_name, companion_phone, items_ready [{code,label}], items_missing, danger_signs_read(_at), emergency_contacts [{name, relation, phone}] (her current contacts, by reference), ambulance_cover (true|false|null: would her SOS reach a verified NGO), other_arrangements, edited_at, reviewed, reviewed_at, review_note, changed_since_review, attached_to_pregnancy, pregnancy_id, reviewed_by {id, name}, sources}`.\n\nErrors: 403 `feature_disabled`; 404 pregnancy not at your hospital, or `no_birth_plan` (she has not written one)."
+          },
+          "response": []
+        },
+        {
+          "name": "Review Birth Plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/pregnancies/{{pregnancy_id}}/birth-plan/review/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "pregnancies",
+                "{{pregnancy_id}}",
+                "birth-plan",
+                "review",
+                ""
+              ]
+            },
+            "description": "Mark her plan reviewed by her care team (stamps who and when; her later edits show as `changed_since_review`). She sees the note in her app.\n\nPermissions: clinicians (provider, nurse, care manager); the hospital admin reads only (403).\n\nOptional: `note` (<=1000).\n\nResponse: the plan as in Get Birth Plan.\n\nErrors: 400 unknown key; 403; 404 / `no_birth_plan`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Transport and companion confirmed at the 28-week visit.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 19 (design P1-P3): what she records in her app, read by her care team. Hospital staff only, scoped to the caller's hospital before every lookup (another hospital's pregnancy is 404). Nothing here is ever written by staff except the birth plan's review."
     }
   ],
   "auth": {
@@ -15981,6 +16166,10 @@
     },
     {
       "key": "my_printout_id",
+      "value": ""
+    },
+    {
+      "key": "my_family_grant_id",
       "value": ""
     }
   ]

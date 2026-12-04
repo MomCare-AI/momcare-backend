@@ -102,11 +102,13 @@ FOLDER_ROLE = {
         "Delivery & Postnatal": "provider",
         "Mental Health Screening": "provider",
         "Printouts": "nurse",
+        # Phase 19: the birth plan's review is a clinician's (staff all read).
+        "Birth Plan & Companion Logs": "provider",
     },
     # Phase 18: her birth record is read as the seed's mother after her birth
     # (the run's main mother is still pregnant: the web folders record her
-    # antenatal visits).
-    "mobile": {"My Birth Record": "postnatal_mother"},
+    # antenatal visits). Phase 19: the family app as the seed's husband.
+    "mobile": {"My Birth Record": "postnatal_mother", "Family — Access": "family_member"},
 }
 SKIP_FOLDERS = {"Auth", "Patient Signup"}
 # Single requests that need a different role from their folder's.
@@ -122,6 +124,8 @@ REQUEST_ROLE = {
     "Accept Transfer": "receiving_admin",
     # Phase 12: the population insight is a clinician's own (admins get 403).
     "Get Population Insight": "provider",
+    # Phase 19: a video call's link is its own clinician's (the seed's provider).
+    "Get Join Link": "provider",
 }
 
 

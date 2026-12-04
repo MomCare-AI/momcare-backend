@@ -454,8 +454,11 @@ def plan_contacts(plan: BirthPlan) -> list[dict]:
     details); a contact she removed since simply drops out."""
     if not plan.emergency_contact_ids:
         return []
-    owner = plan.patient if plan.patient_id else owner_for_user(plan.user)
-    by_id = {str(c.pk): c for c in contacts_for(owner)}
+    # Under the bypass: a draft's owner is her account, which no tenant session
+    # reads before enrolment; only her own contacts are read.
+    with bypass_rls():
+        owner = plan.patient if plan.patient_id else owner_for_user(plan.user)
+        by_id = {str(c.pk): c for c in contacts_for(owner)}
     return [
         {"name": c.name, "relation": c.relation, "phone": c.phone}
         for c in (by_id.get(i) for i in plan.emergency_contact_ids)
@@ -494,7 +497,7 @@ def plan_core(plan: BirthPlan) -> dict:
         "danger_signs_read_at": plan.danger_signs_read_at,
         "emergency_contacts": plan_contacts(plan),
         # Would her SOS reach a verified NGO's ambulance? yes / no / unknown.
-        "ambulance_cover": ambulance_cover_for(plan.user),
+        "ambulance_cover": ambulance_cover_for(plan.user_id),
         "other_arrangements": plan.other_arrangements,
     }
 

@@ -95,6 +95,8 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     # Phase 18: printouts (web, then her app).
     "Create Printout": [("printout_id", "b.id")],
     "Request My Printout": [("my_printout_id", "b.id")],
+    # Phase 19: her family invitation (then get, update, re-send, revoke it).
+    "Invite Family Member": [("my_family_grant_id", "b.id")],
     # Phase 17: a task and a draft handover for their Get/Update/Complete/Submit.
     "Create Task": [("task_id", "b.id")],
     "Create Handover": [("handover_id", "b.id")],

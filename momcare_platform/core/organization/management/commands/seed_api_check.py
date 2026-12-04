@@ -222,6 +222,7 @@ class Command(BaseCommand):
         phase16 = self._seed_phase16(pregnancy, staff[settings.ROLE_PROVIDER].user)
         phase17 = self._seed_phase17(org, location, staff, patient)
         phase18 = self._seed_phase18(org, location, staff)
+        phase19 = self._seed_phase19(org, location, staff, patient, pregnancy)
 
         return {
             "password": PASSWORD,
@@ -236,6 +237,7 @@ class Command(BaseCommand):
                 "ngo_coordinator": phase10a.pop("_ngo_coordinator_email"),
                 "receiving_admin": phase11.pop("_receiving_admin_email"),
                 "postnatal_mother": phase18.pop("_postnatal_mother_email"),
+                "family_member": phase19.pop("_family_member_email"),
             },
             "vars": {
                 "organization_id": str(org.id),
@@ -264,6 +266,7 @@ class Command(BaseCommand):
                 **phase16,
                 **phase17,
                 **phase18,
+                **phase19,
             },
         }
 
@@ -1103,4 +1106,158 @@ class Command(BaseCommand):
             # Record Birth re-sends the seeded time: a correction within 72 hours (200).
             "pnc_delivered_at": birth.delivered_at.isoformat(),
             "_postnatal_mother_email": account.email,
+        }
+
+    def _seed_phase19(self, org, location, staff, patient, pregnancy) -> dict:
+        """Phase 19: the main mother (24 weeks) has her family_access consent, a
+        birth plan on her pregnancy (staff read and review it), a husband
+        following her with two views (``family@apicheck.test``, the runner's
+        family login), and a pending invitation to a brand-new family account
+        for Verify/Accept Family Invitation (its token is minted here: it
+        depends on the grant's state). Teleconsult: a free video slot of the
+        provider for Book Video Appointment, and her video appointment starting
+        in ten minutes, so both join links answer inside their window. Times the
+        app would send (a movement session, contractions) are given as vars:
+        they must fall in the last 30 days. Module code through importlib."""
+        from momcare_platform.core.patients import emergency_contacts  # noqa: PLC0415
+        from momcare_platform.core.patients.consents import has_consent, record_consent  # noqa: PLC0415
+
+        family_emails = importlib.import_module("momcare_platform.modules.pregnancy.family.emails")
+        BirthPlan = apps.get_model("companion", "BirthPlan")
+        Grant = apps.get_model("family", "FamilyAccessGrant")
+        Slot = apps.get_model("appointments", "AvailabilitySlot")
+        Appointment = apps.get_model("appointments", "Appointment")
+        provider = staff[settings.ROLE_PROVIDER]
+        mother = patient.user
+
+        if not has_consent(mother, "family_access"):
+            record_consent(
+                purpose="family_access",
+                status="granted",
+                recorded_by=mother,
+                recorded_via="patient_app",
+                user=mother,
+                note="API check seed",
+            )
+        contact = emergency_contacts.contacts_for(patient)[0]
+        if not BirthPlan.objects.filter(pregnancy=pregnancy).exists():
+            BirthPlan.objects.create(
+                user=mother,
+                organization=org,
+                patient=patient,
+                pregnancy=pregnancy,
+                planned_place="momcare_hospital",
+                planned_organization=org,
+                planned_facility_name=org.name,
+                attendant="midwife",
+                transport="hired_vehicle",
+                transport_contact_name="Imran",
+                transport_contact_phone="03001112233",
+                money_set_aside="partly",
+                companion_name="Bilal Ahmed",
+                companion_phone="03007654321",
+                items_ready=["maternal_record", "baby_cloths"],
+                emergency_contact_ids=[str(contact.pk)],
+                edited_at=timezone.now(),
+            )
+
+        follower = _user(f"family@{DOMAIN}", settings.ROLE_FAMILY_MEMBER, None, first="Bilal", last="Ahmed")
+        active = Grant.objects.filter(patient_user=mother, family_user=follower, status="active").first()
+        if active is None:
+            active = Grant.objects.create(
+                patient_user=mother,
+                family_user=follower,
+                invite_email=follower.email,
+                name="Bilal Ahmed",
+                relation="Husband",
+                scopes=["pregnancy_progress", "alerts"],
+                status="active",
+                accepted_at=timezone.now(),
+            )
+        newcomer = User.objects.filter(email=f"newfamily@{DOMAIN}").first()
+        if newcomer is None:
+            newcomer = User.objects.create_user(
+                email=f"newfamily@{DOMAIN}",
+                password=None,
+                first_name="Zainab",
+                last_name="Ahmed",
+                role=Role.objects.get(code=settings.ROLE_FAMILY_MEMBER),
+                requires_password_reset=True,
+            )
+        pending = Grant.objects.filter(patient_user=mother, family_user=newcomer).order_by("-created_at").first()
+        if pending is None:
+            pending = Grant.objects.create(
+                patient_user=mother,
+                family_user=newcomer,
+                invite_email=newcomer.email,
+                name="Zainab Ahmed",
+                relation="Sister",
+                scopes=["appointments", "birth_plan"],
+                status="pending",
+            )
+
+        now = timezone.now()
+        free_start = (now + timedelta(days=6)).replace(minute=0, second=0, microsecond=0)
+        free = Slot.objects.filter(staff=provider, starts_at=free_start).first() or Slot.objects.create(
+            organization=org,
+            location=location,
+            staff=provider,
+            starts_at=free_start,
+            ends_at=free_start + timedelta(minutes=20),
+            appointment_type="review",
+            mode="video",
+            created_by=provider.user,
+        )
+        call = Appointment.objects.filter(
+            patient=patient, mode="video", status="booked", slot__starts_at__gt=now
+        ).first()
+        if call is None:
+            soon = now.replace(second=0, microsecond=0) + timedelta(minutes=10)
+            soon_slot = Slot.objects.create(
+                organization=org,
+                location=location,
+                staff=provider,
+                starts_at=soon,
+                ends_at=soon + timedelta(minutes=20),
+                appointment_type="review",
+                mode="video",
+                created_by=provider.user,
+            )
+            call = Appointment.objects.create(
+                organization=org,
+                patient=patient,
+                pregnancy=pregnancy,
+                slot=soon_slot,
+                location=location,
+                staff=provider,
+                appointment_type="review",
+                starts_at=soon_slot.starts_at,
+                ends_at=soon_slot.ends_at,
+                booked_by=mother,
+                mode="video",
+                video_provider="jitsi",
+                video_room="0123456789abcdef0123456789abcdef",
+                video_terms_version=settings.MOMCARE_VIDEO_TERMS_VERSIONS[-1],
+                video_terms_acknowledged_at=now,
+                video_terms_acknowledged_by=mother,
+            )
+        video_start = (now + timedelta(days=8)).replace(minute=0, second=0, microsecond=0)
+        started = now - timedelta(minutes=45)
+        contraction = [started + timedelta(minutes=5 * i) for i in range(3)]
+        return {
+            "family_grant_id": str(active.pk),
+            "family_invite_id": str(pending.pk),
+            "family_invite_token": family_emails.invite_token(pending) if pending.status == "pending" else "",
+            "mother_contact_id": str(contact.pk),
+            "video_slot_id": str(free.pk),
+            "video_appointment_id": str(call.pk),
+            "video_slot_starts_at": video_start.isoformat(),
+            "video_slot_ends_at": (video_start + timedelta(minutes=20)).isoformat(),
+            "movement_started_at": (now - timedelta(minutes=50)).isoformat(),
+            **{f"contraction_{i}_start": c.isoformat() for i, c in enumerate(contraction, start=1)},
+            **{
+                f"contraction_{i}_end": (c + timedelta(seconds=55)).isoformat()
+                for i, c in enumerate(contraction, start=1)
+            },
+            "_family_member_email": follower.email,
         }

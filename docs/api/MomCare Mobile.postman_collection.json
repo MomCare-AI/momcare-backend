@@ -2869,7 +2869,7 @@
                 ""
               ]
             },
-            "description": "Free future slots at her hospital, paginated.\n\nPermissions: IsAuthenticated + patient (her own record only).\n\nOptional query: `from`, `to` (default 14 days), `location`, `type` (anc_visit|lab|ultrasound|review; slots open to any type are included).\n\nEach: `id`, `location_id`, `location_name`, `staff_name`, `starts_at`, `ends_at`, `appointment_type`, `appointment_type_display`.\n\nErrors: 400; 403 before she belongs to a hospital."
+            "description": "Free future slots at her hospital, paginated.\n\nPermissions: IsAuthenticated + patient (her own record only).\n\nOptional query: `from`, `to` (default 14 days), `location`, `type` (anc_visit|lab|ultrasound|review; slots open to any type are included), `mode` (in_person|video; Phase 19 -- with the hospital's teleconsult switch off no video slot is offered).\n\nEach: `id`, `location_id`, `location_name`, `staff_name`, `starts_at`, `ends_at`, `appointment_type`, `appointment_type_display`, `mode`.\n\nErrors: 400; 403 before she belongs to a hospital."
           },
           "response": []
         },
@@ -3057,6 +3057,62 @@
                 }
               }
             }
+          },
+          "response": []
+        },
+        {
+          "name": "Book Video Appointment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-appointments/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-appointments",
+                ""
+              ]
+            },
+            "description": "Book a video slot (`mode: video`, from available-slots `?mode=video`). Her acknowledgement of the video terms is required per booking and stored on the appointment (version + time).\n\nPermissions: the patient (enrolled). Features `appointments` + `teleconsult`.\n\nRequired: `slot`, `video_terms_acknowledged: true` for a video slot. Optional: `appointment_type`, `reason`, `video_terms_version` (default: current).\n\nResponse 201: the appointment with `mode: video` and `join_window {opens_at, closes_at}` -- never the link.\n\nErrors: 400 `video_terms_required`; 403 `feature_disabled`; 404; 409 taken/past.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"slot\": \"{{video_slot_id}}\",\n  \"appointment_type\": \"review\",\n  \"reason\": \"Review of my blood pressure readings\",\n  \"video_terms_acknowledged\": true,\n  \"video_terms_version\": \"2026-12-03\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Join Link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-appointments/{{video_appointment_id}}/join/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-appointments",
+                "{{video_appointment_id}}",
+                "join",
+                ""
+              ]
+            },
+            "description": "Her video link, from 15 minutes before the start to 30 minutes after the end (audited). See the web Get Join Link for the provider and its limits (public meet.jit.si = demo only).\n\nPermissions: the patient (her own appointment). Feature `teleconsult`.\n\nResponse: `{appointment_id, provider, join_url|null, instructions, limits, demo_service, opens_at, closes_at, recording: false}`.\n\nErrors: 403; 404; 409 `outside_join_window`/`not_video`/`not_joinable`."
           },
           "response": []
         }
@@ -3959,6 +4015,652 @@
       "description": "Phase 18: her own antenatal card any time, her discharge summary once discharged."
     },
     {
+      "name": "My Baby's Movements",
+      "item": [
+        {
+          "name": "Get Fetal Movement Guidance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/fetal-movement-guidance/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "fetal-movement-guidance",
+                ""
+              ]
+            },
+            "description": "The sourced guidance her app shows (English + Urdu, our own wording; unreviewed Urdu).\n\nPermissions: any signed-in account.\n\nResponse: `{title {en, ur}, points [{en, ur, source}], count_note, log_from_weeks: 24, kick_count_limit: null, reduced_advice {en, ur}, sources [], review}`."
+          },
+          "response": []
+        },
+        {
+          "name": "Log Movements",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-fetal-movements/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-fetal-movements",
+                ""
+              ]
+            },
+            "description": "Log one movement session (enrolled, from 24 weeks, until the birth). Offline-safe: a replay of the same `client_id` returns the stored log (200, `sync_status: duplicate`) and files nothing again.\n\nPermissions: the patient. Feature `fetal_movements`.\n\nRequired: `started_at` (30 days back to 5 minutes ahead), `pattern` (`as_usual`|`less_than_usual`|`none`). Optional: `client_id` (UUID), `duration_minutes` (1-720), `movements_counted` (0-1000, hers, never judged), `note` (<=500).\n\nResponse 201: `{id, started_at, duration_minutes, movements_counted, pattern, pattern_display, note, gestational_age, reported_as_danger_sign, created_at, client_id, advice {en, ur}, hospital_phone, sync_status}`. With 'less than usual'/'none': the High symptom alert is raised in the same transaction and `advice` says contact the maternity unit now, do not wait until tomorrow.\n\nErrors: 400 (unknown key, bad time or value); 403 `enrolment_required`/`feature_disabled`; 409 `too_early` (before 24 weeks: report via My Symptoms), `postnatal_phase`, `pregnancy_not_active`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_id\": \"{{$guid}}\",\n  \"started_at\": \"{{movement_started_at}}\",\n  \"duration_minutes\": 30,\n  \"movements_counted\": 11,\n  \"pattern\": \"as_usual\",\n  \"note\": \"Active after dinner\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Log Reduced Movements",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-fetal-movements/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-fetal-movements",
+                ""
+              ]
+            },
+            "description": "The same endpoint with `pattern: less_than_usual`: always files the `reduced_fetal_movement` danger sign (one High symptom alert per episode; a second report folds into the live one). No opt-out.\n\nPermissions: the patient.\n\nResponse 201 as in Log Movements, `reported_as_danger_sign: true`, `hospital_phone`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_id\": \"{{$guid}}\",\n  \"started_at\": \"{{movement_started_at}}\",\n  \"duration_minutes\": 60,\n  \"pattern\": \"less_than_usual\",\n  \"note\": \"Much quieter than usual today\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List My Movement Logs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-fetal-movements/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-fetal-movements",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Her movement logs, newest first.\n\nPermissions: the patient.\n\nResponse: the pagination envelope of the log as in Log Movements (without `sync_status`)."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 19 (design P1). A movement log, not a kick counter: WHO ANC 2016 B.2.1 recommends count-to-ten charts only in research; RCOG GTG 57 and the NHS advise knowing her baby's own pattern and acting at once on any reduction. 'Less than usual' or 'none' always reports the reduced-movement danger sign."
+    },
+    {
+      "name": "My Contractions",
+      "item": [
+        {
+          "name": "Get Labour Guidance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/meta/labour-guidance/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "meta",
+                "labour-guidance",
+                ""
+              ]
+            },
+            "description": "What the contraction timer shows beside its numbers (English + Urdu).\n\nPermissions: any signed-in account.\n\nResponse: `{title, points [{en, ur, source}], preterm {en, ur, source}, danger {en, ur, source}, numbers_note, preterm_before_weeks: 37, links {report_danger_sign, sos}, sources, review}`."
+          },
+          "response": []
+        },
+        {
+          "name": "Save Contraction Session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-contractions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-contractions",
+                ""
+              ]
+            },
+            "description": "Save one timer session (enrolled, until the birth). Offline-safe with `client_id`.\n\nPermissions: the patient. Feature `contraction_timer`.\n\nRequired: `contractions` (1-200 `{start, end}` ISO 8601 with zone, in order, not overlapping, each 1 s-10 min, one session within 24 h, 30 days back to 5 minutes ahead). Optional: `client_id`, `note`.\n\nResponse 201: `{id, started_at, ended_at, contractions, numbers {count, durations_seconds, intervals_seconds, average_duration_seconds, average_interval_seconds, session_minutes}, note, gestational_age, before_37_weeks, numbers_note, client_id, advice (the sourced preterm text before 37 weeks, else null), hospital_phone, sync_status}`. No alert is raised.\n\nErrors: 400 `no_contractions`/`invalid_contraction`/`invalid_time`/`implausible_duration`/`overlapping`/`too_many`/`session_too_long`; 403 `enrolment_required`/`feature_disabled`; 409 `postnatal_phase`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_id\": \"{{$guid}}\",\n  \"contractions\": [\n    {\n      \"start\": \"{{contraction_1_start}}\",\n      \"end\": \"{{contraction_1_end}}\"\n    },\n    {\n      \"start\": \"{{contraction_2_start}}\",\n      \"end\": \"{{contraction_2_end}}\"\n    },\n    {\n      \"start\": \"{{contraction_3_start}}\",\n      \"end\": \"{{contraction_3_end}}\"\n    }\n  ],\n  \"note\": \"Timed at home\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List My Contraction Sessions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-contractions/?page=1&page_size=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-contractions",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "page_size",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Her saved sessions, newest first.\n\nPermissions: the patient.\n\nResponse: pagination envelope."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 19 (design P2). The timer runs in the app; she may save a session. Guidance only: arithmetic and sourced text (NHS, ACOG), never a verdict from a number."
+    },
+    {
+      "name": "My Birth Plan",
+      "item": [
+        {
+          "name": "Get My Birth Plan",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-birth-plan/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-birth-plan",
+                ""
+              ]
+            },
+            "description": "Her plan (the one on her open pregnancy, else her draft), or `{exists: false, items, sources, links}`.\n\nPermissions: the patient (before enrolment too). Feature `birth_plan`.\n\nResponse: as the staff Get Birth Plan, plus `emergency_contact_ids`, `planned_organization_id`, `items` (the checklist en/ur), `links {emergency_contacts, sos, danger_signs, hospitals}`."
+          },
+          "response": []
+        },
+        {
+          "name": "Save My Birth Plan",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-birth-plan/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-birth-plan",
+                ""
+              ]
+            },
+            "description": "Replace her whole plan (fields left out go back to their defaults).\n\nPermissions: the patient. Feature `birth_plan`.\n\nOptional (all): `planned_place` (`momcare_hospital` needs `planned_organization` from /api/hospitals/; `other_facility` needs `planned_facility_name`; `home`; `not_decided`), `attendant` (doctor|midwife|nurse|lady_health_visitor|other|not_decided), `attendant_name`, `transport` (ambulance|own_vehicle|hired_vehicle|public_transport|other|not_decided), `transport_contact_name/phone`, `money_set_aside` (yes|partly|no -- never an amount), `blood_donor_name/phone` (compatibility not checked), `companion_name/phone`, `items_ready` (codes from `items`), `danger_signs_read` (bool), `emergency_contact_ids` (her own contacts), `other_arrangements` (<=1000).\n\nResponse 201 (first) / 200: the plan.\n\nErrors: 400 (unknown key, `hospital_required`, `unknown_hospital`, `facility_name_required`, `unknown_contact`, bad phone/name); 403 `feature_disabled`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planned_place\": \"momcare_hospital\",\n  \"planned_organization\": \"{{organization_id}}\",\n  \"attendant\": \"midwife\",\n  \"transport\": \"hired_vehicle\",\n  \"transport_contact_name\": \"Imran\",\n  \"transport_contact_phone\": \"03001112233\",\n  \"money_set_aside\": \"partly\",\n  \"blood_donor_name\": \"Kashif\",\n  \"blood_donor_phone\": \"03004445566\",\n  \"companion_name\": \"Bilal Ahmed\",\n  \"companion_phone\": \"03007654321\",\n  \"items_ready\": [\n    \"maternal_record\",\n    \"id_document\",\n    \"baby_cloths\"\n  ],\n  \"danger_signs_read\": true,\n  \"emergency_contact_ids\": [\n    \"{{mother_contact_id}}\"\n  ],\n  \"other_arrangements\": \"My sister will look after the children.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 19 (design P3): her birth preparedness and complication readiness plan (JHPIEGO BP/CR; WHO PCPNC C14). Before enrolment it is kept on her account; it joins her pregnancy at enrolment."
+    },
+    {
+      "name": "My Family Access",
+      "item": [
+        {
+          "name": "List My Family Access",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-family-access/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-family-access",
+                ""
+              ]
+            },
+            "description": "Her invitations and grants, newest first.\n\nPermissions: the patient. Feature `family_access`.\n\nResponse: pagination envelope of `{id, name, relation, email, scopes, status (pending|active|revoked|expired), invited_at, invite_expires_at, accepted_at, revoked_at, revoke_reason, created_at}`."
+          },
+          "response": []
+        },
+        {
+          "name": "Invite Family Member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-family-access/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-family-access",
+                ""
+              ]
+            },
+            "description": "Invite someone to follow her pregnancy. A new address gets a passwordless family account and an email whose one-time 72-hour link opens the app (they choose a password there); an existing family or patient account is reused (they accept signed in). A staff, NGO or platform address is refused (409, without saying why: one account has one tenant).\n\nPermissions: the patient. Feature `family_access`.\n\nRequired: `scopes` (1-5 of `pregnancy_progress`, `appointments`, `birth_plan`, `alerts`, `emergency`), and `name`, `relation`, `email` unless taken from `emergency_contact` (one of hers). `family_access_consent: true` is needed until she has that consent (optional `consent_text_version`).\n\nResponse 201: the grant (`status: pending`) + `email_sent`, `email_status`.\n\nErrors: 400 (`invite_self`, bad scope, unknown key); 403 `feature_disabled`; 409 `consent_required`, `address_not_available`, `already_invited`, `too_many` (5 live).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Rabia Ahmed\",\n  \"relation\": \"Sister\",\n  \"email\": \"sister@apicheck.test\",\n  \"scopes\": [\n    \"pregnancy_progress\",\n    \"appointments\",\n    \"birth_plan\"\n  ],\n  \"family_access_consent\": true,\n  \"consent_text_version\": \"2026-12-03\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_my_family_grant_id = b.id;",
+                  "  if (v_my_family_grant_id) {",
+                  "    pm.collectionVariables.set('my_family_grant_id', v_my_family_grant_id);",
+                  "    try { pm.environment.set('my_family_grant_id', v_my_family_grant_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Family Access",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-family-access/{{my_family_grant_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-family-access",
+                "{{my_family_grant_id}}",
+                ""
+              ]
+            },
+            "description": "One of her grants.\n\nPermissions: the patient (another woman's grant: 404)."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Family Access",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/my-family-access/{{my_family_grant_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-family-access",
+                "{{my_family_grant_id}}",
+                ""
+              ]
+            },
+            "description": "Change the views shared (and the name/relation she gave).\n\nPermissions: the patient.\n\nOptional: `scopes`, `name`, `relation`.\n\nErrors: 400; 404; 409 `revoked`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopes\": [\n    \"pregnancy_progress\",\n    \"appointments\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Resend Family Invitation",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-family-access/{{my_family_grant_id}}/resend/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-family-access",
+                "{{my_family_grant_id}}",
+                "resend",
+                ""
+              ]
+            },
+            "description": "A fresh invitation email (the older link stops working).\n\nPermissions: the patient.\n\nErrors: 404; 409 `not_pending`."
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke Family Access",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-family-access/{{my_family_grant_id}}/revoke/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-family-access",
+                "{{my_family_grant_id}}",
+                "revoke",
+                ""
+              ]
+            },
+            "description": "End this person's access now. A family account is signed out everywhere (a patient account following her keeps its own app; the grant is gone either way).\n\nPermissions: the patient.\n\nResponse: the grant, `status: revoked`.\n\nErrors: 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 19 (design P4): the family members she lets follow five fixed, read-only views of her pregnancy (never readings, risk, labs, notes, care plans or mental health). Her `family_access` consent is recorded with the first invitation; withdrawing it (My Consents) revokes every grant."
+    },
+    {
+      "name": "Family — Access",
+      "item": [
+        {
+          "name": "Verify Family Invitation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/family/invitations/verify/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "family",
+                "invitations",
+                "verify",
+                ""
+              ]
+            },
+            "description": "Is this invitation link still good, and does the account need a password? Read-only (like verify-reset-token). No sign-in; throttled like the other auth routes.\n\nRequired: `invitation`, `token` (from the emailed link).\n\nResponse: `{valid, inviter_first_name, name, relation, scopes, email (masked), needs_password, expires_at}`.\n\nErrors: 400; 404 `invalid_invitation` (unknown, used, revoked, expired or tampered: one answer); 429.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invitation\": \"{{family_invite_id}}\",\n  \"token\": \"{{family_invite_token}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Accept Family Invitation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/family/invitations/accept/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "family",
+                "invitations",
+                "accept",
+                ""
+              ]
+            },
+            "description": "Accept her invitation. A new account chooses its password here (the link proves the address); an account that already has a password must call this signed in as itself, without `new_password`.\n\nRequired: `invitation`, `token`. `new_password` for a new account (Django's password rules).\n\nResponse: `{detail, grant_id, first_name, scopes}`; then sign in normally (portal `family_app`).\n\nErrors: 400 `password_required`/`weak_password`/`password_not_allowed`; 403 `sign_in_required`; 404 `invalid_invitation`; 429.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invitation\": \"{{family_invite_id}}\",\n  \"token\": \"{{family_invite_token}}\",\n  \"new_password\": \"Zainab!Family2026\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Followed Pregnancies",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/family/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "family",
+                ""
+              ]
+            },
+            "description": "The women this account follows.\n\nPermissions: family member (or a patient following a relative).\n\nResponse: `{count, results [{grant_id, first_name, relation, hospital_name, scopes, available}]}` -- never a surname or a record id."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Family Summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/family/{{family_grant_id}}/summary/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "family",
+                "{{family_grant_id}}",
+                "summary",
+                ""
+              ]
+            },
+            "description": "Every view she shared, built field by field (never readings, risk or alert level, labs, documents, notes, care plans, screenings or ids).\n\nPermissions: the grant's follower.\n\nResponse: `{grant_id, first_name, relation, hospital_name, scopes, views {pregnancy_progress {stage: pregnant|after_birth|no_open_pregnancy|not_enrolled, weeks, trimester}, appointments {upcoming [{starts_at, ends_at, type, type_display, place, mode}]}, birth_plan {...the plan's content}, alerts {history [{raised_at, status, status_text, reasons (plain words), resolved_at}] -- never a mental-health alert}, emergency {open, status, status_text, requested_at, hospital_name, hospital_phone}}, generated_at}`; a view whose hospital feature is off reads `{available: false, reason}`.\n\nErrors: 403 `feature_disabled` (her hospital switched family access off); 404 not theirs, revoked, or her consent withdrawn."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Family View — Progress",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/family/{{family_grant_id}}/pregnancy_progress/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "family",
+                "{{family_grant_id}}",
+                "pregnancy_progress",
+                ""
+              ]
+            },
+            "description": "One view (`pregnancy_progress`, `appointments`, `birth_plan`, `alerts` or `emergency`), as in the summary.\n\nPermissions: the grant's follower.\n\nErrors: 404 (a view she did not share is not found)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Family View — Alerts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/family/{{family_grant_id}}/alerts/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "family",
+                "{{family_grant_id}}",
+                "alerts",
+                ""
+              ]
+            },
+            "description": "Her alert history in the plain words of her own app and the family email; mental-health alerts are never listed.\n\nPermissions: the grant's follower (with the `alerts` view)."
+          },
+          "response": []
+        },
+        {
+          "name": "List Family Notifications",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/my-notifications/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "my-notifications",
+                ""
+              ]
+            },
+            "description": "The family account's own feed (the same endpoint as hers): `family_alert` -- \"<first name>'s care team received an urgent alert\" -- when a High alert is raised for a woman they follow with the `alerts` view and her `family_alerts` consent (never for a mental-health alert).\n\nPermissions: the account itself (patient or family member)."
+          },
+          "response": []
+        }
+      ],
+      "description": "Phase 19 (design P4): the app's family mode (`portal: family_app`), for a family member's account (a patient account following a relative may use it too). Read-only, five fixed views, each grant checked on every request (active, her `family_access` consent granted, her hospital's `family_access` switch on); anything else is 404. Run as the family member."
+    },
+    {
       "name": "My Data",
       "item": [
         {
@@ -4560,6 +5262,10 @@
     },
     {
       "key": "my_printout_id",
+      "value": ""
+    },
+    {
+      "key": "my_family_grant_id",
       "value": ""
     }
   ]
