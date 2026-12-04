@@ -1253,7 +1253,12 @@ class Command(BaseCommand):
             "video_appointment_id": str(call.pk),
             "video_slot_starts_at": video_start.isoformat(),
             "video_slot_ends_at": (video_start + timedelta(minutes=20)).isoformat(),
-            "movement_started_at": (now - timedelta(minutes=50)).isoformat(),
+            # Today, never yesterday: she is exactly 24+0 today and the log counts
+            # gestation on the session's own day (23+6 yesterday is "too early").
+            "movement_started_at": max(
+                now - timedelta(minutes=50),
+                timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0),
+            ).isoformat(),
             **{f"contraction_{i}_start": c.isoformat() for i, c in enumerate(contraction, start=1)},
             **{
                 f"contraction_{i}_end": (c + timedelta(seconds=55)).isoformat()
