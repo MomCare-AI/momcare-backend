@@ -918,6 +918,12 @@ next one (db 1), so a cache clear can never flush queued jobs. Task results are 
    - **Custom Start Command**: `celery -A config.celery_app beat -l info`
    - Exactly **one** beat instance, ever (two would send every schedule twice; escalation would stay
      correct -- it is idempotent -- but AI sweeps would double).
+   - **`worker`, `beat` and `ocr-worker` must deploy every push to `main`, like `web`**: Settings → Source →
+     connected repository, branch `main`, automatic deploys on. A service created through the API with a project
+     token gets **no** GitHub trigger (the token cannot create one), so it keeps running the commit it was first
+     deployed at. That happened here: until 4 Dec 2026 the three ran a pre-Phase-16 commit while `web` ran Phase 23,
+     so the worker did not know the Phase 16–23 tasks. Check after each merge: the latest deployment of each of the
+     four services names the same commit as `main`.
 4. **`web` → Variables**: add `REDIS_URL=${{Redis.REDIS_URL}}`. Redeploy `web` last; it starts
    queueing from this deploy. (Deploying `web` with `REDIS_URL` before the worker runs is safe but
    pointless: jobs wait in Redis until a worker takes them.)
