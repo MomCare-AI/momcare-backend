@@ -169,6 +169,30 @@ from momcare_platform.core.staff.api.views import (
     StaffReactivateView,
     StaffResendInviteView,
 )
+from momcare_platform.core.support.api.console_views import (
+    ConsoleAnnouncementDetailView,
+    ConsoleAnnouncementListView,
+    ConsoleAnnouncementPublishView,
+    ConsoleAnnouncementWithdrawView,
+    ConsoleTicketAssignView,
+    ConsoleTicketDetailView,
+    ConsoleTicketListView,
+    ConsoleTicketMessageView,
+    ConsoleTicketRedactView,
+    ConsoleTicketStatusView,
+    PlatformNotificationListView,
+    PlatformNotificationMarkAllReadView,
+    PlatformNotificationMarkReadView,
+    PlatformNotificationUnreadCountView,
+)
+from momcare_platform.core.support.api.views import (
+    AnnouncementDismissView,
+    AnnouncementListView,
+    TicketCloseView,
+    TicketDetailView,
+    TicketListCreateView,
+    TicketMessageView,
+)
 from momcare_platform.core.users.api.app_views import AppConfigView
 from momcare_platform.core.users.api.auth import (
     ForgotPasswordView,
@@ -2080,6 +2104,82 @@ phase_20_urlpatterns = [
     re_path(r"^meta/consent-texts/?$", ConsentTextListView.as_view(), name="meta-consent-texts"),
     re_path(r"^meta/crisis-helplines/?$", CrisisHelplineView.as_view(), name="meta-crisis-helplines"),
     re_path(r"^my-weekly-content/?$", MyWeeklyContentView.as_view(), name="my-weekly-content"),
+    # Support desk: hospital staff and NGO members.
+    re_path(r"^support/tickets/?$", TicketListCreateView.as_view(), name="support-tickets"),
+    re_path(rf"^support/tickets/(?P<ticket_id>{_ID})/?$", TicketDetailView.as_view(), name="support-ticket"),
+    re_path(
+        rf"^support/tickets/(?P<ticket_id>{_ID})/messages/?$",
+        TicketMessageView.as_view(),
+        name="support-ticket-messages",
+    ),
+    re_path(
+        rf"^support/tickets/(?P<ticket_id>{_ID})/close/?$", TicketCloseView.as_view(), name="support-ticket-close"
+    ),
+    # Announcements: every signed-in account.
+    re_path(r"^announcements/?$", AnnouncementListView.as_view(), name="announcements"),
+    re_path(
+        rf"^announcements/(?P<announcement_id>{_ID})/dismiss/?$",
+        AnnouncementDismissView.as_view(),
+        name="announcement-dismiss",
+    ),
+    # The console: support desk, announcements, its own notification feed.
+    re_path(r"^platform-admin/support/tickets/?$", ConsoleTicketListView.as_view(), name="platform-admin-tickets"),
+    re_path(
+        rf"^platform-admin/support/tickets/(?P<ticket_id>{_ID})/?$",
+        ConsoleTicketDetailView.as_view(),
+        name="platform-admin-ticket",
+    ),
+    *[
+        re_path(
+            rf"^platform-admin/support/tickets/(?P<ticket_id>{_ID})/{slug}/?$",
+            view.as_view(),
+            name=f"platform-admin-ticket-{slug}",
+        )
+        for slug, view in (
+            ("assign", ConsoleTicketAssignView),
+            ("messages", ConsoleTicketMessageView),
+            ("status", ConsoleTicketStatusView),
+            ("redact", ConsoleTicketRedactView),
+        )
+    ],
+    re_path(
+        r"^platform-admin/announcements/?$", ConsoleAnnouncementListView.as_view(), name="platform-admin-announcements"
+    ),
+    re_path(
+        rf"^platform-admin/announcements/(?P<announcement_id>{_ID})/?$",
+        ConsoleAnnouncementDetailView.as_view(),
+        name="platform-admin-announcement",
+    ),
+    re_path(
+        rf"^platform-admin/announcements/(?P<announcement_id>{_ID})/publish/?$",
+        ConsoleAnnouncementPublishView.as_view(),
+        name="platform-admin-announcement-publish",
+    ),
+    re_path(
+        rf"^platform-admin/announcements/(?P<announcement_id>{_ID})/withdraw/?$",
+        ConsoleAnnouncementWithdrawView.as_view(),
+        name="platform-admin-announcement-withdraw",
+    ),
+    re_path(
+        r"^platform-admin/notifications/?$",
+        PlatformNotificationListView.as_view(),
+        name="platform-admin-notifications",
+    ),
+    re_path(
+        r"^platform-admin/notifications/unread-count/?$",
+        PlatformNotificationUnreadCountView.as_view(),
+        name="platform-admin-notifications-unread-count",
+    ),
+    re_path(
+        r"^platform-admin/notifications/mark-all-read/?$",
+        PlatformNotificationMarkAllReadView.as_view(),
+        name="platform-admin-notifications-mark-all-read",
+    ),
+    re_path(
+        rf"^platform-admin/notifications/(?P<notification_id>{_ID})/mark-read/?$",
+        PlatformNotificationMarkReadView.as_view(),
+        name="platform-admin-notification-mark-read",
+    ),
 ]
 
 urlpatterns = (

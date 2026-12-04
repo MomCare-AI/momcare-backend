@@ -79,6 +79,9 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     # alert was raised (never a mental-health one).
     TYPE_FAMILY_INVITE_ACCEPTED = "family_invite_accepted"
     TYPE_FAMILY_ALERT = "family_alert"
+    # Phase 20: the support desk (to the platform admins; to the requester).
+    TYPE_SUPPORT_TICKET_CREATED = "support_ticket_created"
+    TYPE_SUPPORT_TICKET_UPDATED = "support_ticket_updated"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -114,6 +117,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_HANDOVER_RECEIVED, "Shift handover for you"),
         (TYPE_FAMILY_INVITE_ACCEPTED, "A family member accepted your invitation"),
         (TYPE_FAMILY_ALERT, "Urgent alert for someone you follow"),
+        (TYPE_SUPPORT_TICKET_CREATED, "New support request"),
+        (TYPE_SUPPORT_TICKET_UPDATED, "Support request updated"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -136,6 +141,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_TASK = "task"
     TARGET_HANDOVER = "handover"
     TARGET_FAMILY_GRANT = "family_grant"
+    TARGET_SUPPORT_TICKET = "support_ticket"
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -156,6 +162,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_TASK, "Task"),
         (TARGET_HANDOVER, "Shift handover"),
         (TARGET_FAMILY_GRANT, "Family access"),
+        (TARGET_SUPPORT_TICKET, "Support request"),
     ]
 
     # In-app types a person may mute (Phase 10B NGO settings). Emergencies and
