@@ -1602,7 +1602,7 @@
                 ""
               ]
             },
-            "description": "Her open case, else her most recent one, else `case: null`. Poll it while the case is open for the responder, ambulance and ETA.\n\nPermissions: ROLE_PATIENT.\n\nResponse 200: `case`: {`id`, `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `is_open`, `source`, `responder` {name} | null, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `eta_at`, `eta_minutes`, `destination_hospital`, `hospital_asked_to_arrange_transport`, `location_shared` {latitude, longitude, accuracy_m, address, updated_at}, `callback_phone`, `location_consent` (sos_press | standing_consent | staff_confirmed), `timings` {...}, `cancel_reason`} | `{\"case\": null}`.\n\nErrors: 401, 403."
+            "description": "Her open case, else her most recent one, else `case: null`. Poll it while the case is open for the responder, ambulance and ETA.\n\nPermissions: ROLE_PATIENT.\n\nResponse 200: `case`: {`id`, `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `is_open`, `source`, `responder` {name} | null, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `eta_at`, `eta_minutes`, `destination_hospital`, `hospital_asked_to_arrange_transport`, `location_shared` {latitude, longitude, accuracy_m, address, updated_at}, `callback_phone`, `location_consent` (sos_press | standing_consent | staff_confirmed), `timings` {...}, `cancel_reason`} | `{\"case\": null}`.\n\nErrors: 401, 403.\n\nPhase 22: `eta` while an ambulance is on its way or taking her in: {leg, status, eta_at, minutes, distance_km, provider, estimate (true = a straight-line estimate, not a route), basis, last_fix_at, last_fix_age_seconds, stale, destination} -- never where the ambulance is, never its track; and `eta_provider`."
           },
           "response": []
         },
@@ -4957,6 +4957,42 @@
           "response": []
         },
         {
+          "name": "Sync Camp Screening and Distribution",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/field/sync/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "field",
+                "sync",
+                ""
+              ]
+            },
+            "description": "Phase 22: the field sync's two new item types (same batch rules as Sync Field Batch).\n\nPermissions: a field worker (ngo_field_worker), coordinator or admin of a verified NGO (IsNgoFieldStaff); anyone else 403, anonymous 401. Scoped to the caller's NGO first (another NGO's id is 404). A field worker names only the women assigned to them or registered by them.\n\n`camp_screening`: `camp` (one of the NGO's camps), `member` | `member_client_id` | `walk_in: true` (exactly one), `measured_at` (during the camp ± 2 h), the measurements (as a home screening), `glucose_context?`, `corrects?` -- levelled by the platform safety net; `data` {level, reasons, suggested_referral, walk_in, referral_prefill, advice}. Never a reading, never an alert.\n`distribution`: `supply_item`, `quantity` (≥ 1), `occurred_at`, and the woman (`member` | `member_client_id`), the home visit (`visit` | `visit_client_id`) or the `camp` it was handed out at; `batch_number?`, `note?`. Kept even if the NGO's recorded stock would go below zero (it already happened; a coordinator reconciles). `data` {item, quantity, unit, on_hand}. A programme record, not a prescription.\n\nResponse 200: `results` [{client_id, status created|duplicate|rejected, id?, errors?, data?}], `counts`, `server_time`.\n\nErrors: 400, 401, 403, 413, 415.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"type\": \"camp_screening\",\n      \"client_id\": \"22c00000-0000-4000-8000-000000000001\",\n      \"camp\": \"{{held_camp_id}}\",\n      \"member\": \"{{community_member_id}}\",\n      \"measured_at\": \"{{$isoTimestamp}}\",\n      \"systolic_bp\": 128,\n      \"diastolic_bp\": 84,\n      \"hemoglobin\": \"10.8\"\n    },\n    {\n      \"type\": \"camp_screening\",\n      \"client_id\": \"22c00000-0000-4000-8000-000000000002\",\n      \"camp\": \"{{held_camp_id}}\",\n      \"walk_in\": true,\n      \"measured_at\": \"{{$isoTimestamp}}\",\n      \"hemoglobin\": \"6.8\"\n    },\n    {\n      \"type\": \"distribution\",\n      \"client_id\": \"22c00000-0000-4000-8000-000000000003\",\n      \"supply_item\": \"{{supply_item_id}}\",\n      \"quantity\": 30,\n      \"member\": \"{{community_member_id}}\",\n      \"occurred_at\": \"{{$isoTimestamp}}\",\n      \"batch_number\": \"IFA-2026-12\",\n      \"note\": \"One month's iron-folic acid\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Get Field Changes",
           "request": {
             "method": "GET",
@@ -5116,6 +5152,71 @@
         }
       ],
       "description": "Field app: referrals the worker sent or that concern her women (Phase 21, design N2)."
+    },
+    {
+      "name": "NGO Field — Ambulance",
+      "item": [
+        {
+          "name": "Get My Ambulance",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/field/ambulance/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "field",
+                "ambulance",
+                ""
+              ]
+            },
+            "description": "Phase 22 (design N4): for the account linked to a crew member (NGO — Ambulances, Update Crew Member `user`): its ambulance and the case it is on now -- status, severity, area, her location and callback through the NGO's live access grant, the destination hospital and the ETA -- else `case: null`. `crew: null` for an account that is not crew.\n\nPermissions: a field worker (ngo_field_worker), coordinator or admin of a verified NGO (IsNgoFieldStaff); anyone else 403, anonymous 401. Scoped to the caller's NGO first (another NGO's id is 404).\n\nResponse 200: `crew` {id, name, role} | null, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `case` (the NGO case payload, with `eta`) | null, `routing` {provider straight_line|osrm}, `max_items_per_batch`, `server_time`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Send Ambulance Positions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/field/ambulance/positions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "field",
+                "ambulance",
+                "positions",
+                ""
+              ]
+            },
+            "description": "Phase 22 (design N4): the crew's GPS fixes for its own ambulance (the app batches them while offline).\n\nPermissions: a field worker (ngo_field_worker), coordinator or admin of a verified NGO (IsNgoFieldStaff); anyone else 403, anonymous 401. Scoped to the caller's NGO first (another NGO's id is 404). The account must be the active crew member of an active ambulance (else 409 `not_crew`).\n\nRequired: `items` (≤ 100, ≤ 1 MB, gzip accepted), each `{client_id (UUID), latitude, longitude, recorded_at (ISO 8601 with zone, ≤ 5 min ahead, ≤ 30 days back, not before the dispatch)}`; optional `accuracy_m`, `speed_kmh`, `heading_deg` (0-359). Phones' 7+ decimals are rounded to 6.\n\nAccepted **only while the ambulance is committed to a case** (dispatched, en route, arrived) -- the server finds the case -- and only while the NGO's access grant on it is live (the moment her location stops being shared, so do the fixes). Idempotent on (ambulance, recorded_at): a replay answers `duplicate`.\n\nResponse 200: `results` [{client_id, status created|duplicate|rejected, id?, errors?}], `counts`, `case` {id, status}, `eta` (below), `server_time`. The newest fix also refreshes the case's `eta_at` while she is being reached (`eta_provider` says it was computed).\n\nETA (`eta`): `leg` (to_her while dispatched / en route; to_hospital once arrived), `status` (ok | no_position | pickup_not_located | destination_not_located), `eta_at`, `minutes`, `distance_km`, `provider` (straight_line | osrm), `estimate` (true for the straight-line default: distance × 1.4 at 30 km/h, both builder's calls), `basis`, `fallback_reason` (provider_unavailable when OSRM failed), `last_fix_at`, `last_fix_age_seconds`, `stale`, `destination` {name, located} (to_hospital).\n\nErrors: 400 not a batch, 409 `not_crew` / `no_live_case` / `access_ended`, 413, 415, 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"client_id\": \"{{$guid}}\",\n      \"latitude\": 31.5512345,\n      \"longitude\": 74.3401234,\n      \"accuracy_m\": 9,\n      \"speed_kmh\": 41.2,\n      \"heading_deg\": 135,\n      \"recorded_at\": \"{{$isoTimestamp}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "The crew's app (Phase 22, design N4): a field worker linked to a crew member sees the case its ambulance is on and posts the ambulance's positions while the vehicle is committed to it. Runs as the seed's field worker, the driver of the dispatched API-AMB-02."
     },
     {
       "name": "My Community",
@@ -5926,6 +6027,18 @@
     },
     {
       "key": "new_survey_id",
+      "value": ""
+    },
+    {
+      "key": "new_supply_item_id",
+      "value": ""
+    },
+    {
+      "key": "crew_shift_id",
+      "value": ""
+    },
+    {
+      "key": "training_record_id",
       "value": ""
     }
   ]

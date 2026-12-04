@@ -101,6 +101,11 @@ Phase 21 (NGO tenant): CommunityMember, CommunityConsent, CommunityConsentEvent 
   → ngo ; CommunityReferral → ngo OR to_organization (exactly its two tenants) ; CommunityReferralEvent (append-only) →
   via its referral ; CommunityReferralLink (append-only) → organization ONLY (which patient she became: no NGO reads it,
   kept with the sender on transfer) ; her app reads her linked CommunityMember rows under the bypass + user filter
+Phase 22 (NGO tenant): SupplyItem, StockMovement (append-only), CrewShift, TrainingRecord → ngo ; AmbulancePosition
+  (UPDATE refused, DELETE bypass-only) → ngo AND a live EmergencyAccessGrant of its case, OR the case's organization
+  while status dispatched/en_route/arrived (shared only while her location is) ; ScreeningResult context `camp` (+ camp;
+  member NULL = a camp walk-in without consent, CHECK) ; NgoTask subject = exactly one of device, community_member,
+  supply_item, training_record ; Location.latitude/longitude (hospital admin, the ETA's destination)
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -117,7 +122,8 @@ Only exception: `platform_admin`'s views are cross-tenant by design and run in `
 - **Hospital**: `hospital_admin`, `provider`, `nurse`, `care_manager`, `patient` (one `User.organization`).
 - **App-only** (Phase 16, X4): `ngo_field_worker` (`User.ngo`, portal `ngo_field_app`; NOT in `NGO_ROLE_CODES`, so
   no NGO portal endpoint admits it -- tested over every `/api/ngo/` route; `IsNgoFieldStaff` / `NGO_TENANT_ROLE_CODES`
-  = the NGO's people; Phase 21: invited by the NGO admin, invitation opens the app, uses only `/api/ngo/field/`) and
+  = the NGO's people; Phase 21: invited by the NGO admin, invitation opens the app, uses only `/api/ngo/field/`;
+  Phase 22: may be an ambulance's crew via `CrewMember.user` -- its app posts the fixes at `/api/ngo/field/ambulance/`) and
   `family_member` (no tenant, portal `family_app`; Phase 19: made by her family invitations, reads only through a
   grant -- `IsFamilyViewer` = family member or a patient following a relative, no superuser bypass).
   `core/users/portals.py::portal_for` maps every role explicitly; an unmapped role (or none) **fails closed**:
@@ -143,6 +149,7 @@ uv run python manage.py prune_notifications [--days 180] [--dry-run]   # Phase 1
 uv run python manage.py partition_plan [--ddl TABLE]   # Phase 13: sizes, blockers, cut-over SQL (never runs it)
 uv run python manage.py replay_band_recording FILE [--json]   # Phase 15: window rule on a raw recording (no DB)
 uv run python manage.py prune_auth_events [--days 90] [--dry-run]   # Phase 16: sign-in events past retention
+uv run python manage.py prune_ambulance_positions [--days 30] [--dry-run]   # Phase 22: finished cases' GPS fixes (first/last kept)
 uv run python manage.py spectacular --validate --fail-on-warn --file /tmp/schema.yml   # must stay at 0 warnings
 uv run pre-commit run --all-files
 ```
@@ -179,6 +186,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   (FamilyAccessGrant, its token, payloads, emails); `appointments/video.py` (teleconsult provider interface).
   Phase 21: `community` (NGO field work: register, NGO-side consent, checklists, home visits, screenings, field sync in
   `sync.py`, referrals in `referrals.py`); `outreach/surveys.py` (feedback surveys).
+  Phase 22: `supplies` (SupplyItem, StockMovement ledger); `community/camps.py` (camp screening); `emergencies/routing.py`
+  (ETA provider interface), `tracking.py` (positions, ETA, prune), `rota.py` (shifts, training); `outreach/impact.py`.
   Phase 20: `guidance` gains WeeklyContent (`weekly_seed.py`) and `content.py` (tip + weekly kinds); `symptoms/content.py`
   (danger-sign wording kind).
 - `core/media` (Phase 6, label `media`): MediaAsset, DocumentExtraction, upload checks, signed
@@ -703,6 +712,27 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   "Enrolled at ‹hospital› on ‹date›", never a patient/pregnancy id, MRN or anything clinical (key- and value-absence
   tested). Not an alert: notification to admins + the branch's care managers; `dashboard-kpis.community_referrals_pending`
   (null when off); `did_not_attend` opens an NGO follow-up task. Picker: `/api/ngo/hospitals/?purpose=referral`.
+- **NGO operations (Phase 22, N3-N7, `docs/design/2026-12-04-phase-22-ngo-operations-design.md`)**: **camp screening**
+  (`community/camps.py`) = `ScreeningResult(context=camp)` through the field sync's own handler (portal batch
+  `/api/ngo/camps/{id}/screenings/` + field item `camp_screening`): a register member WITH consent, else an anonymous
+  walk-in (counts only, no referral possible); platform safety net only; Medium/High return `referral_prefill` -- a person
+  sends it (`POST /api/ngo/referrals/` with `screening`, saved as `CommunityReferral.screening`); never a reading or
+  alert; camp figures `<5`. **Supplies** (`supplies`): stock on hand = the ledger's SUM (never stored), sign follows kind
+  (CHECK), item row locked per movement; portal 409 `insufficient_stock`, field `distribution` items kept even below
+  zero (`allow_negative`); a distribution is a programme record, never a prescription. **Ambulance GPS**
+  (`emergencies/tracking.py`): fixes only while the ambulance is committed to a case (server finds it) AND the NGO's
+  grant is live (409 `no_live_case` / `access_ended`), idempotent on (ambulance, recorded_at); crew app
+  `/api/ngo/field/ambulance/` (+`positions/`), portal relay `/api/ngo/ambulances/{id}/positions/`, owner track
+  `/api/ngo/emergencies/{id}/track/`; **ETA derived on read** (`routing.py`: `straight_line` default = haversine × 1.4 at
+  30 km/h, `estimate: true`; `osrm` with `MOMCARE_ROUTING_OSRM_URL`, falls back `provider_unavailable`), refreshes
+  `eta_at` + `eta_provider`; her app gets the ETA only, the hospital + the latest fix, the owner the track; prune after
+  30 days (first/last kept). **NGO-raised case**: `POST /api/ngo/referrals/{id}/emergency/` from an open EMERGENCY
+  referral, owned at once (`source=ngo_field`, basis `ngo_recorded`), never routed. **Rota/training** (`rota.py`): no
+  overlapping shifts per person (crew row lock), on duty derived, never changes the ambulance's status; a record
+  verified by someone other than its holder; `generate_ngo_tasks` opens/closes `low_stock` and `certification_expiring`
+  tasks (+ NGO notifications). **Impact report** (`/api/ngo/reports/impact/` + `export/?format=pdf|csv`): de-identified
+  (identity-key test), `<5` on people/events, a share only if both parts safe, SDG 3.1 context with 3.1.1/3.1.2
+  `not_computable`, per-section `scope`, fixed query count, never survey free text.
 - **Feedback surveys (Phase 21, N8, `outreach/surveys.py`)**: admin builds, questions frozen once open; responses
   ANONYMOUS (no identity stored: per-survey HMAC `respondent_key` stops a second answer); results "<5" for 1-4, a
   rating's mean only over 5+, free text NGO admin only. Her `/api/my-surveys/` (linked record), field `survey_response`.

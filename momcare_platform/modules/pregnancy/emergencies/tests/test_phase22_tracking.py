@@ -165,7 +165,9 @@ def test_only_its_crew_posts_from_the_app_and_a_coordinator_relays_for_its_own_f
 
 def test_positions_stop_when_the_ngos_access_ends(client, world, crew):
     case_id = _dispatched(client, world)
-    EmergencyAccessGrant.objects.filter(case_id=case_id).update(expires_at=timezone.now() - timedelta(minutes=1))
+    EmergencyAccessGrant.objects.filter(case_id=uuid.UUID(case_id)).update(
+        expires_at=timezone.now() - timedelta(minutes=1)
+    )
     response = _positions(client, crew.auth(), [_fix()])
     assert response.status_code == 409 and response.json()["code"] == "access_ended"
 

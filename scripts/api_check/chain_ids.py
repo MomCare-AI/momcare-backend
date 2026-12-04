@@ -75,6 +75,11 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Create Visit Checklist": [("new_checklist_id", "b.id")],
     "Create Survey": [("new_survey_id", "b.id")],
     "Add Service Area": [("ngo_service_area_id", "b.id")],
+    # Phase 22: the item, shift and training record their folders go on to
+    # read, change and retire / cancel / withdraw.
+    "Create Supply Item": [("new_supply_item_id", "b.id")],
+    "Create Crew Shift": [("crew_shift_id", "b.id")],
+    "Create Training Record": [("training_record_id", "b.id")],
     # Phase 10B: fleet, camps, programmes, beneficiaries, the hospital's own request.
     "Create Ambulance": [("ambulance_id", "b.id")],
     "Create Crew Member": [("crew_member_id", "b.id")],

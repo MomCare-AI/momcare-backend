@@ -206,6 +206,10 @@ def main() -> int:
                         "community_communityconsentevent, community_communityreferralevent, "
                         f'community_communityreferrallink, outreach_surveyresponse TO "{ROLE}"'
                     )
+                    # Phase 22: the stock ledger's and the ambulance fixes' triggers.
+                    cur.execute(
+                        f'GRANT UPDATE, DELETE ON supplies_stockmovement, emergencies_ambulanceposition TO "{ROLE}"'
+                    )
 
                 # Two tenants, one patient each - the minimum needed to tell
                 # isolation from coincidence. Built through Django's own ORM,
@@ -1007,6 +1011,54 @@ def main() -> int:
                             referral=community_referral,
                             patient=Patient.objects.filter(organization_id=ours).first(),
                         )
+
+                # Phase 22: each NGO's supplies (an item and a receipt), a crew
+                # member with a shift and a training record; and NGO A's fixes --
+                # one on a case its ambulance is dispatched on (live grant), one
+                # on the closed case (its grant revoked).
+                from momcare_platform.modules.pregnancy.emergencies.models import (  # noqa: PLC0415
+                    AmbulancePosition,
+                    CrewMember,
+                    CrewShift,
+                    TrainingRecord,
+                )
+                from momcare_platform.modules.pregnancy.supplies.models import (  # noqa: PLC0415
+                    StockMovement,
+                    SupplyItem,
+                )
+
+                for ngo_id, author in ((ngo_a, member_a), (ngo_b, _member_b)):
+                    item = SupplyItem.objects.create(ngo_id=ngo_id, name="Verify IFA", category="ifa_tablets")
+                    StockMovement.objects.create(
+                        ngo_id=ngo_id, item=item, kind="receive", change=10, recorded_by=author
+                    )
+                    crew = CrewMember.objects.create(ngo_id=ngo_id, name="Verify Driver", phone="03001234567")
+                    CrewShift.objects.create(
+                        ngo_id=ngo_id,
+                        crew_member=crew,
+                        role="driver",
+                        starts_at=now,
+                        ends_at=now + datetime.timedelta(hours=2),
+                    )
+                    TrainingRecord.objects.create(
+                        ngo_id=ngo_id, crew_member=crew, course="Verify BLS", completed_on=now.date()
+                    )
+                ambulance_a = Ambulance.objects.get(ngo_id=ngo_a)
+                # The Phase 10B open case moves on to dispatched (still owned by NGO
+                # A, grant live): no new case, so the counts above stay as they are.
+                EmergencyCase.objects.filter(pk=open_case.pk).update(status="dispatched", ambulance=ambulance_a)
+                dispatched_case = open_case
+                closed_case = EmergencyCase.objects.get(status="closed", owner_ngo_id=ngo_a)
+                for minutes, case in ((1, dispatched_case), (2, closed_case)):
+                    AmbulancePosition.objects.create(
+                        ngo_id=ngo_a,
+                        ambulance=ambulance_a,
+                        case=case,
+                        latitude=31.5,
+                        longitude=74.3,
+                        recorded_at=now - datetime.timedelta(minutes=minutes),
+                        source="crew_app",
+                    )
 
                 # Phase 20: a support request from hospital A, hospital B and
                 # NGO A, each with a public message; hospital A's also carries a
@@ -1920,6 +1972,82 @@ def main() -> int:
                         "community_homevisit: de-identification (notes and check-in cleared, once) is allowed",
                         cleared == 2,
                     )
+
+                # Phase 22: supplies, the rota and training are each NGO's own; an
+                # ambulance's fixes are read only while her location is shared
+                # (the owner's live grant; the case's hospital while the vehicle
+                # is committed); the ledger and the fixes are append-only.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+
+                    def seen22(table: str, *, org=None, ngo=None, where: str = "") -> int:
+                        cur.execute("BEGIN")
+                        if org is not None:
+                            cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(org)])
+                        if ngo is not None:
+                            cur.execute("SELECT set_config('app.current_ngo_id', %s, true)", [str(ngo)])
+                        cur.execute("SELECT count(*) FROM " + table + " " + where)
+                        n = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        return n
+
+                    for table in (
+                        "supplies_supplyitem",
+                        "supplies_stockmovement",
+                        "emergencies_crewshift",
+                        "emergencies_trainingrecord",
+                    ):
+                        check(
+                            f"{table}: unscoped 0, NGO A only its own 1 (not NGO B's), hospital A 0",
+                            (
+                                seen22(table),
+                                seen22(table, ngo=ngo_a),
+                                seen22(table, ngo=ngo_a, where=f"WHERE ngo_id = '{ngo_b}'"),
+                                seen22(table, org=ours),
+                            )
+                            == (0, 1, 0, 0),
+                        )
+                    position_table = "emergencies_ambulanceposition"
+                    check(
+                        f"{position_table}: NGO A only the fix of its live case (not the closed one), NGO B 0, "
+                        "hospital A only the dispatched case's, hospital B 0, unscoped 0",
+                        (
+                            seen22(position_table, ngo=ngo_a),
+                            seen22(position_table, ngo=ngo_b),
+                            seen22(position_table, org=ours),
+                            seen22(position_table, org=theirs),
+                            seen22(position_table),
+                        )
+                        == (1, 0, 1, 0, 0),
+                    )
+                    for statement in (
+                        "UPDATE supplies_stockmovement SET change = 999",
+                        "DELETE FROM supplies_stockmovement",
+                        "UPDATE emergencies_ambulanceposition SET latitude = 0",
+                    ):
+                        refused = False
+                        try:
+                            cur.execute("BEGIN")
+                            cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                            cur.execute(statement)
+                        except psycopg.errors.InsufficientPrivilege:
+                            refused = True
+                        conn.rollback()
+                        check(f"refused even through the bypass: {statement}", refused)
+                    refused = False
+                    try:
+                        cur.execute("BEGIN")
+                        cur.execute("SELECT set_config('app.current_ngo_id', %s, true)", [str(ngo_a)])
+                        cur.execute("DELETE FROM emergencies_ambulanceposition")
+                    except psycopg.errors.InsufficientPrivilege:
+                        refused = True
+                    conn.rollback()
+                    check("emergencies_ambulanceposition: an NGO session cannot delete its own fix", refused)
+                    cur.execute("BEGIN")
+                    cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                    cur.execute("DELETE FROM emergencies_ambulanceposition")
+                    pruned = cur.rowcount
+                    conn.rollback()
+                    check("emergencies_ambulanceposition: the retention sweep (bypass) may delete fixes", pruned == 2)
 
                 # Phase 1: reference data and the audit-log write path.
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:

@@ -124,6 +124,11 @@ FOLDER_ROLE = {
         "NGO — Referrals": "ngo_admin",
         "NGO — Feedback": "ngo_admin",
         "Community Referrals": "care_manager",
+        # Phase 22: the NGO's operations as its admin.
+        "NGO — Supplies": "ngo_admin",
+        "NGO — Rota": "ngo_admin",
+        "NGO — Training": "ngo_admin",
+        "NGO — Impact Report": "ngo_admin",
     },
     # Phase 18: her birth record is read as the seed's mother after her birth
     # (the run's main mother is still pregnant: the web folders record her
@@ -135,6 +140,9 @@ FOLDER_ROLE = {
         "NGO Field — Sync": "field_worker",
         "NGO Field — Members": "field_worker",
         "NGO Field — Referrals": "field_worker",
+        # Phase 22: the crew's app, as the seed's field worker (the driver of
+        # the dispatched API-AMB-02).
+        "NGO Field — Ambulance": "field_worker",
     },
 }
 SKIP_FOLDERS = {"Auth", "Patient Signup"}

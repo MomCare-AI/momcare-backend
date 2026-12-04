@@ -225,6 +225,7 @@ class Command(BaseCommand):
         phase19 = self._seed_phase19(org, location, staff, patient, pregnancy)
         phase20 = self._seed_phase20(org, staff, platform)
         phase21 = self._seed_phase21(org)
+        phase22 = self._seed_phase22(org)
 
         return {
             "password": PASSWORD,
@@ -272,6 +273,7 @@ class Command(BaseCommand):
                 **phase19,
                 **phase20,
                 **phase21,
+                **phase22,
             },
         }
 
@@ -1488,4 +1490,119 @@ class Command(BaseCommand):
             "ngo_referral_cancel_id": str(to_cancel.pk),
             "survey_id": str(survey.pk),
             "field_since": timezone.now().isoformat(),
+        }
+
+    def _seed_phase22(self, org) -> dict:
+        """Phase 22: NGO operations. For the crew's app: a second ambulance of
+        the API Check Bands NGO (``API-AMB-02``) whose driver is the seed's field
+        worker, already dispatched on an SOS case (so its positions are
+        accepted). A supply item with stock (the field app's distribution), and
+        an open emergency referral of the NGO to the API Check Hospital (the
+        portal opens an NGO-owned case from it). Idempotent: every row is found
+        again by a fixed key on a second run."""
+        import uuid  # noqa: PLC0415
+
+        from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
+
+        # Core never imports modules (import-linter): reached by name.
+        emergency_services = importlib.import_module("momcare_platform.modules.pregnancy.emergencies.services")
+        community = importlib.import_module("momcare_platform.modules.pregnancy.community.services")
+        referrals = importlib.import_module("momcare_platform.modules.pregnancy.community.referrals")
+        supplies = importlib.import_module("momcare_platform.modules.pregnancy.supplies.services")
+        Ambulance = apps.get_model("emergencies", "Ambulance")
+        CrewMember = apps.get_model("emergencies", "CrewMember")
+        EmergencyCase = apps.get_model("emergencies", "EmergencyCase")
+        SupplyItem = apps.get_model("supplies", "SupplyItem")
+        AdminArea = apps.get_model("geo", "AdminArea")
+
+        ngo = Ngo.objects.get(name="API Check Bands NGO")
+        ngo_admin = ngo.admin_user
+        punjab = AdminArea.objects.get(code="PK-PB")
+        worker = User.objects.get(email=f"field-worker@{DOMAIN}")
+
+        def fixed(n: int) -> uuid.UUID:
+            return uuid.UUID(f"22000000-0000-4000-8000-{n:012d}")
+
+        ambulance, _ = Ambulance.objects.get_or_create(
+            ngo=ngo,
+            registration_number="API-AMB-02",
+            is_active=True,
+            defaults={"vehicle_type": "bls", "capacity": 1, "base_admin1": punjab, "base_address": "Rescue post 2"},
+        )
+        driver, _ = CrewMember.objects.get_or_create(
+            ngo=ngo,
+            user=worker,
+            is_active=True,
+            defaults={"name": "Rubina Kausar", "role": "driver", "phone": "03007654321", "ambulance": ambulance},
+        )
+        mother = _user(f"sos-crew@{DOMAIN}", settings.ROLE_PATIENT, None, first="Hina", last="Bibi")
+        case = EmergencyCase.objects.filter(patient_user=mother).order_by("-requested_at").first()
+        if case is None:
+            case, _created = emergency_services.send_sos(
+                mother,
+                acknowledged=True,
+                latitude=Decimal("31.549700"),
+                longitude=Decimal("74.343600"),
+                accuracy_m=20,
+                address="House 7, Street 2, Garhi Shahu, Lahore",
+                callback_phone="03007778899",
+                country_code="PK",
+                admin1=punjab,
+            )
+        if case.status == EmergencyCase.STATUS_REQUESTED:
+            emergency_services.accept(case, ngo_id=ngo.pk, by=ngo_admin)
+            emergency_services.set_destination(case, ngo_id=ngo.pk, by=ngo_admin, organization_id=org.pk)
+            emergency_services.advance(case, action="dispatch", ngo_id=ngo.pk, by=ngo_admin, ambulance_id=ambulance.pk)
+
+        item = SupplyItem.objects.filter(ngo=ngo, name="API Check iron-folic acid", is_active=True).first()
+        if item is None:
+            item = supplies.create_item(
+                ngo,
+                data={
+                    "name": "API Check iron-folic acid",
+                    "category": "ifa_tablets",
+                    "unit": "tablet",
+                    "reorder_level": 50,
+                },
+                by=ngo_admin,
+            )
+        supplies.record_movement(
+            item, kind="receive", quantity=500, by=ngo_admin, batch_number="IFA-2026-12", client_id=fixed(1)
+        )
+
+        consent = {"status": "granted", "method": "verbal", "text_version": "2026-12-04", "home_location": True}
+        woman, _ = community.create_member(
+            ngo,
+            data={
+                "name": "Shabana Kausar",
+                "phone": "03451230099",
+                "country_code": "PK",
+                "admin1": punjab,
+                "village": "Chak 7",
+                "age_years": 27,
+                "home_latitude": Decimal("31.402100"),
+                "home_longitude": Decimal("73.091800"),
+            },
+            consent=consent,
+            by=worker,
+            via="field_app",
+            client_id=fixed(2),
+        )
+        emergency_referral, _ = referrals.send(
+            ngo=ngo,
+            member=woman,
+            to_organization_id=org.pk,
+            urgency="emergency",
+            signs=["vaginal_bleeding"],
+            note="Heavy bleeding at home; family arranging transport.",
+            consent={"acknowledged": True, "method": "verbal", "text_version": "2026-12-04"},
+            by=worker,
+            client_id=fixed(3),
+        )
+        return {
+            "crew_ambulance_id": str(ambulance.pk),
+            "seed_crew_member_id": str(driver.pk),
+            "crew_case_id": str(case.pk),
+            "supply_item_id": str(item.pk),
+            "emergency_referral_id": str(emergency_referral.pk),
         }

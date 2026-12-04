@@ -30,7 +30,8 @@ from momcare_platform.modules.pregnancy.supplies.models import StockMovement, Su
 pytestmark = pytest.mark.django_db
 
 SUPPLIES = "/api/ngo/supplies/"
-IFA = {"name": "Iron-folic acid 60 mg + 400 mcg", "category": "ifa_tablets", "unit": "tablet", "reorder_level": 100}
+IFA_NAME = "Iron-folic acid 60 mg + 400 mcg"
+IFA: dict[str, object] = {"name": IFA_NAME, "category": "ifa_tablets", "unit": "tablet", "reorder_level": 100}
 
 
 def _item(client, headers, **overrides) -> dict:
@@ -95,7 +96,7 @@ def test_the_portal_never_goes_below_zero_and_each_kind_keeps_its_sign(client, f
 def test_items_are_unique_while_active_and_retired_items_keep_their_ledger(client, field):
     headers = field.ngo_admin()
     item = _item(client, headers)
-    clash = post(client, SUPPLIES, headers, {**IFA, "name": IFA["name"].upper()})
+    clash = post(client, SUPPLIES, headers, {**IFA, "name": IFA_NAME.upper()})
     assert clash.status_code == 409 and clash.json()["code"] == "duplicate_name"
     _move(client, headers, item["id"], kind="receive", quantity=20)
     assert post(client, f"{SUPPLIES}{item['id']}/retire/", headers).status_code == 400  # a reason
@@ -154,7 +155,8 @@ def test_the_field_app_records_distributions_offline(client, field):
     assert result["results"][2]["data"] == {"item": IFA["name"], "quantity": 30, "unit": "tablet", "on_hand": -30}
     movement = StockMovement.objects.get()
     assert movement.kind == "distribute" and movement.recorded_via == "field_app"
-    assert movement.member.client_id is not None and movement.home_visit is not None
+    assert movement.member is not None and movement.member.client_id is not None
+    assert movement.home_visit is not None
     replay = sync(client, headers, [handed]).json()
     assert replay["results"][0]["status"] == "duplicate" and StockMovement.objects.count() == 1
     # A woman the worker does not work, or no subject at all, is refused.

@@ -54,6 +54,14 @@ def test_seeds_once_and_is_idempotent(settings):
         "ngo_checklist_id",
     ):
         assert a["vars"][key] and a["vars"][key] == b["vars"][key], key
+    # Phase 22: the second run adds no second ambulance, crew member, SOS case,
+    # supply item or emergency referral (and receives the seed's stock once).
+    for key in ("crew_ambulance_id", "seed_crew_member_id", "crew_case_id", "supply_item_id", "emergency_referral_id"):
+        assert a["vars"][key] and a["vars"][key] == b["vars"][key], key
+    from django.apps import apps  # noqa: PLC0415
+
+    movements = apps.get_model("supplies", "StockMovement").objects.filter(item_id=a["vars"]["supply_item_id"])
+    assert movements.count() == 1
     # Phase 20: the second run adds no second support request or announcement.
     for key in ("support_ticket_id", "closable_ticket_id", "redact_message_id", "announcement_id"):
         assert a["vars"][key] == b["vars"][key], key

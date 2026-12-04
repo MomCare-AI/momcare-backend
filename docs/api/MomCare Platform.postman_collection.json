@@ -1241,6 +1241,42 @@
             "description": "Hard-delete -- mirrors Neuro_RPM's own guard exactly (its own `DELETE /api/locations/{id}/` refuses the same way). Never the normal path in this system (everywhere else, deactivate is the end state); this exists only for a location created by mistake that never should have existed.\n\nPermissions: IsAuthenticated + hospital_admin only -- same as Create/Reactivate, never extended to the location's own manager.\n\nBlocked with 400 while `is_active` is true -- deactivate first. Also blocked with 400 (not a raw 500) if any patient, active or not, was ever assigned here: `Patient.location` is a protected reference and patients are never hard-deleted either, so that reference outlives a patient's own deactivation. Returns 204 on success."
           },
           "response": []
+        },
+        {
+          "name": "Set Location Coordinates",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/locations/{{location_id}}/coordinates/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "locations",
+                "{{location_id}}",
+                "coordinates",
+                ""
+              ]
+            },
+            "description": "Phase 22 (design N4): where this branch is (WGS 84), so an ambulance bringing a woman here gets an ETA (`eta.leg: to_hospital`). Without coordinates that ETA answers `status: destination_not_located`. Both null clears them. The location payload now carries read-only `latitude` / `longitude` (set only here).\n\nPermissions: ROLE_HOSPITAL_ADMIN of this hospital (other staff 403; another hospital's location 404).\n\nRequired: `latitude` (-90..90), `longitude` (-180..180), 6 decimals, or both null.\n\nResponse 200: the location (as Get Location Detail).\n\nErrors: 400 (one coordinate without the other, out of range), 401, 403, 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"latitude\": \"31.481000\",\n  \"longitude\": \"74.303000\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
         }
       ]
     },
@@ -4087,7 +4123,7 @@
                 ""
               ]
             },
-            "description": "This hospital's cases (requested by it, her SOS while enrolled here, or an SOS the NGO is bringing here), newest first, paginated.\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nOptional query: `status` (comma list), `open` (true | false), `patient`.\n\nCase fields (hospital view): everything in the NGO view's case fields except `is_owner`/`access`, plus `patient` {id, name} | null, `alert_id`, `responder` {ngo_id, name} | null, `location` and `callback_phone` (always, for its own case), `location_consent` {basis (sos_press | standing_consent | staff_confirmed), label, at}, `offered_to_ngos` (how many NGOs it was routed to), and on Get / Create / actions `events`.\n\nErrors: 401, 403."
+            "description": "This hospital's cases (requested by it, her SOS while enrolled here, or an SOS the NGO is bringing here), newest first, paginated.\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nOptional query: `status` (comma list), `open` (true | false), `patient`.\n\nCase fields (hospital view): everything in the NGO view's case fields except `is_owner`/`access`, plus `patient` {id, name} | null, `alert_id`, `responder` {ngo_id, name} | null, `location` and `callback_phone` (always, for its own case), `location_consent` {basis (sos_press | standing_consent | staff_confirmed), label, at}, `offered_to_ngos` (how many NGOs it was routed to), and on Get / Create / actions `events`.\n\nErrors: 401, 403.\n\nPhase 22: `eta` while the ambulance is committed (dispatched, en route, arrived): {leg to_her | to_hospital, status, eta_at, minutes, distance_km, provider straight_line|osrm, estimate, basis, fallback_reason, last_fix_at, last_fix_age_seconds, stale, destination, ambulance_position {latitude, longitude, accuracy_m, recorded_at} (the latest fix only, never the track)}, else null; `eta_provider`; `community_referral_id`."
           },
           "response": []
         },
@@ -4108,7 +4144,7 @@
                 ""
               ]
             },
-            "description": "One case with its full event log (who accepted, when the ambulance left, arrived, handed her over).\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nCase fields (hospital view): everything in the NGO view's case fields except `is_owner`/`access`, plus `patient` {id, name} | null, `alert_id`, `responder` {ngo_id, name} | null, `location` and `callback_phone` (always, for its own case), `location_consent` {basis (sos_press | standing_consent | staff_confirmed), label, at}, `offered_to_ngos` (how many NGOs it was routed to), and on Get / Create / actions `events`.\n\nErrors: 401, 403, 404."
+            "description": "One case with its full event log (who accepted, when the ambulance left, arrived, handed her over).\n\nPermissions: hospital staff (ROLE_HOSPITAL_ADMIN, ROLE_PROVIDER, ROLE_NURSE, ROLE_CARE_MANAGER); NGO users and patients 403, anonymous 401. Scoped to the caller's hospital (another hospital's case or patient is 404); a clinician reaches only patients at their locations.\n\nCase fields (hospital view): everything in the NGO view's case fields except `is_owner`/`access`, plus `patient` {id, name} | null, `alert_id`, `responder` {ngo_id, name} | null, `location` and `callback_phone` (always, for its own case), `location_consent` {basis (sos_press | standing_consent | staff_confirmed), label, at}, `offered_to_ngos` (how many NGOs it was routed to), and on Get / Create / actions `events`.\n\nErrors: 401, 403, 404.\n\nPhase 22: `eta` while the ambulance is committed (dispatched, en route, arrived): {leg to_her | to_hospital, status, eta_at, minutes, distance_km, provider straight_line|osrm, estimate, basis, fallback_reason, last_fix_at, last_fix_age_seconds, stale, destination, ambulance_position {latitude, longitude, accuracy_m, recorded_at} (the latest fix only, never the track)}, else null; `eta_provider`; `community_referral_id`."
           },
           "response": []
         },
@@ -12422,7 +12458,7 @@
                 }
               ]
             },
-            "description": "Tasks by due date, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `status` (comma list; default open,in_progress; `all` for every status), `type`, `assigned_to` (me | unassigned | <member id>), `overdue` (true).\n\nTask fields: `id`, `type` (band_offline | low_battery_repeated | return_due), `type_label`, `title`, `detail`, `status` (open | in_progress | done | cancelled), `due_at`, `is_overdue`, `band_id`, `band_serial`, `assigned_to` {id, name} | null, `completed_at`, `resolution_note`, `created_at`.\n\nErrors: 401, 403."
+            "description": "Tasks by due date, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `status` (comma list; default open,in_progress; `all` for every status), `type`, `assigned_to` (me | unassigned | <member id>), `overdue` (true).\n\nTask fields: `id`, `type` (band_offline | low_battery_repeated | return_due), `type_label`, `title`, `detail`, `status` (open | in_progress | done | cancelled), `due_at`, `is_overdue`, `band_id`, `band_serial`, `assigned_to` {id, name} | null, `completed_at`, `resolution_note`, `created_at`.\n\nErrors: 401, 403.\n\nPhase 22: `type` also low_stock (a supply at or below its reorder level) and certification_expiring (a training certificate expiring within 30 days), both opened and closed by the sweep; `subject` is band | community_member | supply_item | training_record, with `supply_item` {id, name, unit} and `training_record` {id, course, holder, expires_on}."
           },
           "response": [],
           "event": [
@@ -12564,7 +12600,7 @@
                 ""
               ]
             },
-            "description": "Requests offered to this NGO (still waiting) and the cases it owns, newest first, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO. A case is reachable only while it is offered to this NGO and still requested, or once this NGO owns it (the same rule as its RLS policy); anything else is 404, including a case another NGO accepted first.\n\nOptional query: `view` (incoming | mine), `status` (comma list), `open` (true | false).\n\nCase fields (NGO view): `id`, `source` (sos | clinician_request), `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `severity` (urgent | critical; coarse, never a vital sign), `severity_label`, `area` {country_code, admin1, province, admin2, district, label}, `destination_hospital` {id, name} | null, `eta_at`, `eta_minutes`, `transport_escalated_at`, `timings` {requested_at, accepted_at, dispatched_at, en_route_at, arrived_at, handed_over_at, closed_at, cancelled_at}, `response_times` {seconds_to_accept, seconds_to_dispatch, seconds_to_arrive, seconds_to_handover}, `cancelled_by`, `cancel_reason`, `outcome_note`, `is_owner`, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `access` {active, expires_at}, `location` {latitude, longitude, accuracy_m, address, updated_at} | null, `callback_phone` | null, and on Get `events` [{id, at, type, type_label, side, from_status, to_status, note}].\n\n**Hard data rule:** `location` and `callback_phone` are filled only while this NGO holds an active access grant (created when it accepts, revoked when the case closes or is cancelled, capped at DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_HOURS); Postgres RLS on the contact table enforces the same. Never her name, a patient, pregnancy or alert id, a reading, a risk level or a note.\n\nErrors: 401, 403."
+            "description": "Requests offered to this NGO (still waiting) and the cases it owns, newest first, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO. A case is reachable only while it is offered to this NGO and still requested, or once this NGO owns it (the same rule as its RLS policy); anything else is 404, including a case another NGO accepted first.\n\nOptional query: `view` (incoming | mine), `status` (comma list), `open` (true | false).\n\nCase fields (NGO view): `id`, `source` (sos | clinician_request), `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `severity` (urgent | critical; coarse, never a vital sign), `severity_label`, `area` {country_code, admin1, province, admin2, district, label}, `destination_hospital` {id, name} | null, `eta_at`, `eta_minutes`, `transport_escalated_at`, `timings` {requested_at, accepted_at, dispatched_at, en_route_at, arrived_at, handed_over_at, closed_at, cancelled_at}, `response_times` {seconds_to_accept, seconds_to_dispatch, seconds_to_arrive, seconds_to_handover}, `cancelled_by`, `cancel_reason`, `outcome_note`, `is_owner`, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `access` {active, expires_at}, `location` {latitude, longitude, accuracy_m, address, updated_at} | null, `callback_phone` | null, and on Get `events` [{id, at, type, type_label, side, from_status, to_status, note}].\n\n**Hard data rule:** `location` and `callback_phone` are filled only while this NGO holds an active access grant (created when it accepts, revoked when the case closes or is cancelled, capped at DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_HOURS); Postgres RLS on the contact table enforces the same. Never her name, a patient, pregnancy or alert id, a reading, a risk level or a note.\n\nErrors: 401, 403.\n\nPhase 22: the case also carries `eta_provider` (null = set by a person; else the routing provider that computed `eta_at` from the ambulance's latest fix), `community_referral_id` (a case opened from an emergency referral; `source: ngo_field`) and, for the owner while the vehicle is committed, `eta` {leg, status, eta_at, minutes, distance_km, provider, estimate, basis, fallback_reason, last_fix_at, last_fix_age_seconds, stale, destination}."
           },
           "response": []
         },
@@ -12586,7 +12622,7 @@
                 ""
               ]
             },
-            "description": "One case with its event log (the owner sees its own steps; other NGOs' declines are not shown).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO. A case is reachable only while it is offered to this NGO and still requested, or once this NGO owns it (the same rule as its RLS policy); anything else is 404, including a case another NGO accepted first.\n\nCase fields (NGO view): `id`, `source` (sos | clinician_request), `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `severity` (urgent | critical; coarse, never a vital sign), `severity_label`, `area` {country_code, admin1, province, admin2, district, label}, `destination_hospital` {id, name} | null, `eta_at`, `eta_minutes`, `transport_escalated_at`, `timings` {requested_at, accepted_at, dispatched_at, en_route_at, arrived_at, handed_over_at, closed_at, cancelled_at}, `response_times` {seconds_to_accept, seconds_to_dispatch, seconds_to_arrive, seconds_to_handover}, `cancelled_by`, `cancel_reason`, `outcome_note`, `is_owner`, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `access` {active, expires_at}, `location` {latitude, longitude, accuracy_m, address, updated_at} | null, `callback_phone` | null, and on Get `events` [{id, at, type, type_label, side, from_status, to_status, note}].\n\n**Hard data rule:** `location` and `callback_phone` are filled only while this NGO holds an active access grant (created when it accepts, revoked when the case closes or is cancelled, capped at DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_HOURS); Postgres RLS on the contact table enforces the same. Never her name, a patient, pregnancy or alert id, a reading, a risk level or a note.\n\nErrors: 401, 403, 404."
+            "description": "One case with its event log (the owner sees its own steps; other NGOs' declines are not shown).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO. A case is reachable only while it is offered to this NGO and still requested, or once this NGO owns it (the same rule as its RLS policy); anything else is 404, including a case another NGO accepted first.\n\nCase fields (NGO view): `id`, `source` (sos | clinician_request), `status` (requested | accepted | dispatched | en_route | arrived | handed_to_hospital | closed | cancelled), `status_label`, `severity` (urgent | critical; coarse, never a vital sign), `severity_label`, `area` {country_code, admin1, province, admin2, district, label}, `destination_hospital` {id, name} | null, `eta_at`, `eta_minutes`, `transport_escalated_at`, `timings` {requested_at, accepted_at, dispatched_at, en_route_at, arrived_at, handed_over_at, closed_at, cancelled_at}, `response_times` {seconds_to_accept, seconds_to_dispatch, seconds_to_arrive, seconds_to_handover}, `cancelled_by`, `cancel_reason`, `outcome_note`, `is_owner`, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label} | null, `access` {active, expires_at}, `location` {latitude, longitude, accuracy_m, address, updated_at} | null, `callback_phone` | null, and on Get `events` [{id, at, type, type_label, side, from_status, to_status, note}].\n\n**Hard data rule:** `location` and `callback_phone` are filled only while this NGO holds an active access grant (created when it accepts, revoked when the case closes or is cancelled, capped at DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_HOURS); Postgres RLS on the contact table enforces the same. Never her name, a patient, pregnancy or alert id, a reading, a risk level or a note.\n\nErrors: 401, 403, 404.\n\nPhase 22: the case also carries `eta_provider` (null = set by a person; else the routing provider that computed `eta_at` from the ambulance's latest fix), `community_referral_id` (a case opened from an emergency referral; `source: ngo_field`) and, for the owner while the vehicle is committed, `eta` {leg, status, eta_at, minutes, distance_km, provider, estimate, basis, fallback_reason, last_fix_at, last_fix_age_seconds, stale, destination}."
           },
           "response": []
         },
@@ -12698,6 +12734,66 @@
                 }
               }
             }
+          },
+          "response": []
+        },
+        {
+          "name": "Relay Ambulance Positions",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/ambulances/{{ngo_ambulance_id}}/positions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "ambulances",
+                "{{ngo_ambulance_id}}",
+                "positions",
+                ""
+              ]
+            },
+            "description": "Phase 22 (design N4): a coordinator relays GPS fixes for one of the NGO's ambulances (phoned in by the crew, or from a vehicle tracker). The crew's own app posts to `/api/ngo/field/ambulance/positions/` (mobile NGO Field — Ambulance).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `items` (≤ 100, ≤ 1 MB, gzip accepted), each `{client_id (UUID), latitude, longitude, recorded_at (ISO 8601 with zone, ≤ 5 min ahead, ≤ 30 days back, not before the dispatch)}`; optional `accuracy_m`, `speed_kmh`, `heading_deg` (0-359). Phones' 7+ decimals are rounded to 6.\n\nAccepted **only while the ambulance is committed to a case** (dispatched, en route, arrived) -- the server finds the case -- and only while the NGO's access grant on it is live (the moment her location stops being shared, so do the fixes). Idempotent on (ambulance, recorded_at): a replay answers `duplicate`.\n\nResponse 200: `results` [{client_id, status created|duplicate|rejected, id?, errors?}], `counts`, `case` {id, status}, `eta` (below), `server_time`. The newest fix also refreshes the case's `eta_at` while she is being reached (`eta_provider` says it was computed).\n\nETA (`eta`): `leg` (to_her while dispatched / en route; to_hospital once arrived), `status` (ok | no_position | pickup_not_located | destination_not_located), `eta_at`, `minutes`, `distance_km`, `provider` (straight_line | osrm), `estimate` (true for the straight-line default: distance × 1.4 at 30 km/h, both builder's calls), `basis`, `fallback_reason` (provider_unavailable when OSRM failed), `last_fix_at`, `last_fix_age_seconds`, `stale`, `destination` {name, located} (to_hospital).\n\nErrors: 400 not a batch, 404 ambulance (another NGO's), 409 `no_live_case` / `access_ended`, 413, 415, 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"client_id\": \"22b00000-0000-4000-8000-000000000001\",\n      \"latitude\": 31.5207431,\n      \"longitude\": 74.3579912,\n      \"accuracy_m\": 12,\n      \"speed_kmh\": 38.5,\n      \"heading_deg\": 270,\n      \"recorded_at\": \"{{$isoTimestamp}}\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Emergency Track",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/emergencies/{{emergency_case_id}}/track/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "emergencies",
+                "{{emergency_case_id}}",
+                "track",
+                ""
+              ]
+            },
+            "description": "Phase 22 (design N4): the owning NGO's live view of its ambulance on the case -- the newest 500 fixes (oldest first), the latest one and the ETA. Readable only while its access grant is live (the same moment as her location): afterwards `access.active` is false and no fix is returned (the database refuses them too). The hospital sees only the latest fix and the ETA; her app only the ETA; nobody else the track.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable. A case the NGO does not own is 404.\n\nResponse 200: `case` {id, status, status_label}, `ambulance` {id, registration_number, vehicle_type, vehicle_type_label}, `access` {active, expires_at}, `positions` [{latitude, longitude, accuracy_m, speed_kmh, heading_deg, recorded_at, source crew_app|ngo_portal}], `latest`, `eta` (as Relay Ambulance Positions), `limit`.\n\nErrors: 401, 403, 404."
           },
           "response": []
         },
@@ -13056,6 +13152,43 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Open Emergency From Referral",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/referrals/{{emergency_referral_id}}/emergency/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "referrals",
+                "{{emergency_referral_id}}",
+                "emergency",
+                ""
+              ]
+            },
+            "description": "Phase 22 (design N1 / N4): open an emergency case from one of the NGO's own open **emergency** community referrals -- the woman its worker found with an emergency sign needs an ambulance now. Owned by the NGO at once (`source: ngo_field`, `status: accepted`, its access grant created); never routed to another NGO. The case goes to the hospital named on the referral (which reads it like any case of its own); her location: the point given, else her registered home with her `home_location` consent; the basis is her acknowledgement with the referral (`ngo_recorded`). If she linked her app to the NGO's record, her app sees the case too (the NGO is never told which account).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional: `severity` (urgent | critical, default critical), `latitude` + `longitude`, `accuracy_m`, `address` (≤ 255), `callback_phone` (default her phone in the register).\n\nResponse 201: the NGO case payload (as Get Emergency, with `community_referral_id`).\n\nErrors: 400, 401, 403, 404 (another NGO's referral), 409 `not_emergency_referral` / `referral_not_open` / `consent_withdrawn` / `case_already_open`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"severity\": \"critical\",\n  \"address\": \"Near the mosque, Chak 7\",\n  \"callback_phone\": \"03451230099\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
         }
       ],
       "description": "Emergency transport (Phase 10B, D15). Every verified NGO whose service area covers her district sees a request; the first to accept owns it and the others' view closes. Lifecycle: requested -> accepted -> dispatched -> en_route -> arrived -> handed_to_hospital -> closed (or cancelled). While it owns an open case the NGO sees only her location, a callback number, a coarse severity and the destination hospital."
@@ -13240,7 +13373,7 @@
                 ""
               ]
             },
-            "description": "A crew contact (not an account: crews do not sign in).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `name`, `phone`.\nOptional: `role` (default driver), `ambulance` (an active vehicle of this NGO).\n\nResponse 201: the crew member.\n\nErrors: 400; 401; 403.",
+            "description": "A crew contact (not an account: crews do not sign in).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nRequired: `name`, `phone`.\nOptional: `role` (default driver), `ambulance` (an active vehicle of this NGO).\n\nResponse 201: the crew member.\n\nErrors: 400; 401; 403.\n\nPhase 22: optional `user` -- an active account of the same NGO (a field worker) linked to this crew member; its app then posts the ambulance's positions (mobile NGO Field — Ambulance). null unlinks. Another NGO's account is 400; one account is one active crew member (409 `account_already_crew`). The crew payload gains `user` {id, name} | null.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"Bilal Khan\",\n  \"role\": \"paramedic\",\n  \"phone\": \"03211234567\",\n  \"ambulance\": \"{{ambulance_id}}\"\n}",
@@ -13318,7 +13451,7 @@
                 ""
               ]
             },
-            "description": "Change name, role, phone or ambulance (null to unassign).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse 200: the crew member.\n\nErrors: 400; 401; 403; 404.",
+            "description": "Change name, role, phone or ambulance (null to unassign).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nResponse 200: the crew member.\n\nErrors: 400; 401; 403; 404.\n\nPhase 22: optional `user` -- an active account of the same NGO (a field worker) linked to this crew member; its app then posts the ambulance's positions (mobile NGO Field — Ambulance). null unlinks. Another NGO's account is 400; one account is one active crew member (409 `account_already_crew`). The crew payload gains `user` {id, name} | null.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"phone\": \"03219876543\"\n}",
@@ -13616,6 +13749,100 @@
                 }
               }
             }
+          },
+          "response": []
+        },
+        {
+          "name": "Record Camp Screenings",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/camps/{{held_camp_id}}/screenings/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "camps",
+                "{{held_camp_id}}",
+                "screenings",
+                ""
+              ]
+            },
+            "description": "Phase 22 (design N5): measurements taken at one of the NGO's camps, as a batch (≤ 100 items, ≤ 1 MB, gzip accepted; each item in its own savepoint; the field sync's own handler -- the field app sends the same records as `camp_screening` items). **Identity follows consent**: an item names a woman of the register with her `community_outreach` consent (`member`), or is an anonymous walk-in (`walk_in: true`) whose values only count. Levels come from MomCare's safety-net platform table (WHO BP/Hb, MEOWS, ADA glucose), no hospital bounds, no risk model; **never a hospital reading, never an alert**.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired per item: `client_id` (UUID made by the client), `member` | `walk_in: true` (exactly one), `measured_at` (ISO 8601 with zone, during the camp ± 2 h, not older than 30 days), at least one of `systolic_bp`+`diastolic_bp` (a pair), `heart_rate`, `body_temp_f`, `hemoglobin`, `blood_glucose`.\nOptional: `glucose_context` (fasting | random | post_meal_1h | post_meal_2h | unknown), `corrects` (a screening of the same woman at this camp it replaces).\n\nResponse 200: `results` [{client_id, status created|duplicate|rejected, id?, errors?, data {level low|medium|high|null, reasons [{metric, label, value, unit, level, rule, source}], suggested_referral {urgency, text} | null (High = urgent \"Refer today.\", Medium = routine), walk_in, referral_prefill {member, screening, urgency, note} | null (a named woman with Medium/High: POST it to Send Referral -- a person always presses send), advice (a walk-in: no referral without her in the register)}}], `counts`.\n\nErrors per item: `outside_camp`, `camp_cancelled`, `consent_withdrawn` (record her as a walk-in), `empty_screening`, `bp_pair`, implausible values (VITAL_LIMITS). Request: 400 not a batch, 404 camp, 413, 415, 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [\n    {\n      \"client_id\": \"22a00000-0000-4000-8000-000000000001\",\n      \"member\": \"{{community_member_id}}\",\n      \"measured_at\": \"{{$isoTimestamp}}\",\n      \"systolic_bp\": 164,\n      \"diastolic_bp\": 112,\n      \"hemoglobin\": \"9.4\"\n    },\n    {\n      \"client_id\": \"22a00000-0000-4000-8000-000000000002\",\n      \"walk_in\": true,\n      \"measured_at\": \"{{$isoTimestamp}}\",\n      \"systolic_bp\": 118,\n      \"diastolic_bp\": 76,\n      \"blood_glucose\": \"96\",\n      \"glucose_context\": \"random\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Camp Screenings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/camps/{{held_camp_id}}/screenings/?level=&walk_in=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "camps",
+                "{{held_camp_id}}",
+                "screenings",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "level",
+                  "value": ""
+                },
+                {
+                  "key": "walk_in",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Phase 22: the camp's screenings, newest first, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional query: `level` (low | medium | high), `walk_in` (true | false).\n\nRow fields: `id`, `context` (camp), `camp_id`, `measured_at`, `values` {systolic_bp, diastolic_bp, heart_rate, body_temp_f, hemoglobin, blood_glucose} (the NGO's own measurements), `glucose_context`, `level`, `reasons`, `suggested_referral`, `evaluated_with`, `corrects`, `member` {id, name} | null, `walk_in`, `measured_by`, `referral` {id, status, urgency} | null, `created_at`.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Camp Screening Summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/camps/{{held_camp_id}}/screenings/summary/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "camps",
+                "{{held_camp_id}}",
+                "screenings",
+                "summary",
+                ""
+              ]
+            },
+            "description": "Phase 22 (design N5): the camp report's screening figures -- counts of people, 1-4 shown as \"<5\" (the NGO reports' rule); a correction replaces the row it names.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nResponse 200: `camp` {id, title, status, starts_at}, `screened`, `registered_women`, `walk_ins`, `out_of_range` (Medium or High), `refer_today` (High), `referred` (referrals sent on these screenings), `enrolled` (of those, enrolled at a hospital), `evaluated_with`.\n\nErrors: 401, 403, 404."
           },
           "response": []
         }
@@ -14006,7 +14233,7 @@
                 }
               ]
             },
-            "description": "The NGO's own work in a period.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `from`, `to` (YYYY-MM-DD; default the last 30 days; at most 366 days).\n\nResponse 200: `period` {from, to}, `generated_at`, `suppression`, `bands` {total, available, deployed, offline, low_battery, recall_pending, returned, faulty_or_retired, offline_rate_percent, lent_in_period} (a snapshot now; equipment, not suppressed), `applications` {received, approved, rejected, pending, from_mothers_app, from_hospitals}, `camps` {scheduled, held, cancelled, expected_attendance_at_held_camps, actual_attendance}, `emergencies` {requests_received, declined, accepted, handed_to_hospital, closed, cancelled, still_open, from_sos, from_hospitals, response_times {request_to_accept, request_to_arrival, request_to_handover: {cases, median_minutes, mean_minutes, suppressed}}, by_district [{area, cases}]}, `programmes` {active, beneficiaries_active, beneficiaries_enrolled_in_period, beneficiaries_exited_in_period}. People counts are a number or the string '<5'. No name, phone, account, case or band id appears.\n\nErrors: 400 (bad dates or period); 401; 403."
+            "description": "The NGO's own work in a period.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `from`, `to` (YYYY-MM-DD; default the last 30 days; at most 366 days).\n\nResponse 200: `period` {from, to}, `generated_at`, `suppression`, `bands` {total, available, deployed, offline, low_battery, recall_pending, returned, faulty_or_retired, offline_rate_percent, lent_in_period} (a snapshot now; equipment, not suppressed), `applications` {received, approved, rejected, pending, from_mothers_app, from_hospitals}, `camps` {scheduled, held, cancelled, expected_attendance_at_held_camps, actual_attendance}, `emergencies` {requests_received, declined, accepted, handed_to_hospital, closed, cancelled, still_open, from_sos, from_hospitals, response_times {request_to_accept, request_to_arrival, request_to_handover: {cases, median_minutes, mean_minutes, suppressed}}, by_district [{area, cases}]}, `programmes` {active, beneficiaries_active, beneficiaries_enrolled_in_period, beneficiaries_exited_in_period}. People counts are a number or the string '<5'. No name, phone, account, case or band id appears.\n\nErrors: 400 (bad dates or period); 401; 403.\n\nPhase 22: `camps.screening` {screened, registered_women, walk_ins, out_of_range, refer_today, referred, enrolled, evaluated_with} -- the period's camps' screening figures, the same \"<5\" rule. A date of the right shape but impossible (2026-13-01) is now 400 (was a 500)."
           },
           "response": []
         },
@@ -14038,12 +14265,998 @@
                 }
               ]
             },
-            "description": "The same report as `text/csv` (columns section, metric, value), as an attachment, small cells suppressed.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `from`, `to`.\n\nErrors: 400; 401; 403."
+            "description": "The same report as `text/csv` (columns section, metric, value), as an attachment, small cells suppressed.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO: another NGO's id is 404. The request sets only the NGO's RLS variable, so no hospital row is readable.\n\nOptional query: `from`, `to`.\n\nErrors: 400; 401; 403.\n\nPhase 22: `camps.screening` {screened, registered_women, walk_ins, out_of_range, refer_today, referred, enrolled, evaluated_with} -- the period's camps' screening figures, the same \"<5\" rule. A date of the right shape but impossible (2026-13-01) is now 400 (was a 500)."
           },
           "response": []
         }
       ],
       "description": "De-identified aggregates (Phase 10B). Counts of 1-4 people are shown as '<5'; response times need 5 or more cases."
+    },
+    {
+      "name": "NGO — Supplies",
+      "item": [
+        {
+          "name": "List Supplies",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/?category=&is_active=true&low_stock=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "category",
+                  "value": ""
+                },
+                {
+                  "key": "is_active",
+                  "value": "true"
+                },
+                {
+                  "key": "low_stock",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Phase 22 (design N3): the NGO's supply items with stock on hand, paginated by name. Distributing iron-folic acid or calcium is a programme record, not a prescription: nothing here touches a hospital record.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional query: `category`, `is_active` (true (default) | false | all), `low_stock` (true).\n\nItem fields: `id`, `name`, `category` (ifa_tablets | calcium | ors | clean_delivery_kit | test_strips | other), `category_label`, `unit`, `reorder_level`, `on_hand` (the ledger's sum, never stored), `low_stock` (on hand ≤ reorder level), `description`, `is_active`, `deactivated_at`, `deactivation_reason`, `created_at`, `updated_at`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Supply Item",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                ""
+              ]
+            },
+            "description": "Phase 22: add an item (stock starts at 0: record a receipt).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `name` (≤ 100, unique among the NGO's active items, case-insensitive), `category`.\nOptional: `unit` (default \"unit\"), `reorder_level` (default 0), `description` (≤ 500).\n\nResponse 201: the item. Item fields: `id`, `name`, `category` (ifa_tablets | calcium | ors | clean_delivery_kit | test_strips | other), `category_label`, `unit`, `reorder_level`, `on_hand` (the ledger's sum, never stored), `low_stock` (on hand ≤ reorder level), `description`, `is_active`, `deactivated_at`, `deactivation_reason`, `created_at`, `updated_at`.\n\nErrors: 400, 401, 403, 409 `duplicate_name`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Calcium carbonate 500 mg\",\n  \"category\": \"calcium\",\n  \"unit\": \"tablet\",\n  \"reorder_level\": 200,\n  \"description\": \"Programme supply for the second and third trimester.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_new_supply_item_id = b.id;",
+                  "  if (v_new_supply_item_id) {",
+                  "    pm.collectionVariables.set('new_supply_item_id', v_new_supply_item_id);",
+                  "    try { pm.environment.set('new_supply_item_id', v_new_supply_item_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Supply Item",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/{{new_supply_item_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                "{{new_supply_item_id}}",
+                ""
+              ]
+            },
+            "description": "Phase 22: one item with its stock on hand.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nItem fields: `id`, `name`, `category` (ifa_tablets | calcium | ors | clean_delivery_kit | test_strips | other), `category_label`, `unit`, `reorder_level`, `on_hand` (the ledger's sum, never stored), `low_stock` (on hand ≤ reorder level), `description`, `is_active`, `deactivated_at`, `deactivation_reason`, `created_at`, `updated_at`.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Supply Item",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/{{new_supply_item_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                "{{new_supply_item_id}}",
+                ""
+              ]
+            },
+            "description": "Phase 22: edit an active item.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional: `name`, `category`, `unit`, `reorder_level`, `description`.\n\nResponse 200: the item.\n\nErrors: 400, 401, 403, 404, 409 `duplicate_name` / `retired`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reorder_level\": 250\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Record Supply Receipt",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/{{new_supply_item_id}}/movements/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                "{{new_supply_item_id}}",
+                "movements",
+                ""
+              ]
+            },
+            "description": "Phase 22: stock received.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `kind`, `quantity` (a positive whole number; for `adjust` signed and never 0).\nOptional: `occurred_at` (ISO 8601, default now; ≤ 30 days back), `batch_number`, `expiry_date`, `camp` (one of the NGO's camps; required for `to_camp`), `member` (a woman of the register, only on `distribute`, only with her community_outreach consent), `note` (required for `adjust`).\n\nThe ledger is append-only (a database trigger refuses UPDATE and DELETE): a mistake is an `adjust` that says why. The item's row is locked while the movement is checked, so two movements cannot both spend the same stock.\n\nResponse 201: `movement`, `item` (with the new `on_hand`). Movement fields: `id`, `item_id`, `kind` (receive | distribute | to_camp | expire | adjust), `kind_label`, `quantity` (as entered), `change` (signed: what stock on hand moved by), `batch_number`, `expiry_date`, `camp` {id, title} | null, `member` {id, name} | null (a woman of the register), `home_visit_id`, `note`, `recorded_by` {id, name}, `recorded_via` (ngo_portal | field_app), `occurred_at`, `created_at`.\n\nErrors: 400 (`invalid_quantity`, `zero_quantity`, `camp_required`, `member_not_allowed`), 401, 403, 404, 409 (`insufficient_stock` {on_hand}, `consent_withdrawn`, `retired`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"receive\",\n  \"quantity\": 1000,\n  \"batch_number\": \"CAL-2026-11\",\n  \"expiry_date\": \"2028-10-31\",\n  \"note\": \"Delivered by the district store\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Record Supply Distribution",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/{{new_supply_item_id}}/movements/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                "{{new_supply_item_id}}",
+                "movements",
+                ""
+              ]
+            },
+            "description": "Phase 22: tablets handed to a woman of the register (a programme record, not a prescription). The portal refuses to go below zero (409 `insufficient_stock`); the field app's offline distributions are kept even then (they already happened) and show as a negative balance to reconcile.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `kind`, `quantity` (a positive whole number; for `adjust` signed and never 0).\nOptional: `occurred_at` (ISO 8601, default now; ≤ 30 days back), `batch_number`, `expiry_date`, `camp` (one of the NGO's camps; required for `to_camp`), `member` (a woman of the register, only on `distribute`, only with her community_outreach consent), `note` (required for `adjust`).\n\nThe ledger is append-only (a database trigger refuses UPDATE and DELETE): a mistake is an `adjust` that says why. The item's row is locked while the movement is checked, so two movements cannot both spend the same stock.\n\nResponse 201: `movement`, `item`.\n\nErrors: 400, 401, 403, 404, 409 (`insufficient_stock`, `consent_withdrawn`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"distribute\",\n  \"quantity\": 60,\n  \"member\": \"{{community_member_id}}\",\n  \"note\": \"Two months' supply\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Record Stock Taken to Camp",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/{{new_supply_item_id}}/movements/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                "{{new_supply_item_id}}",
+                "movements",
+                ""
+              ]
+            },
+            "description": "Phase 22: stock taken to a camp and handed out there (one movement for the camp; leftovers brought back are an `adjust` naming the camp).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `kind`, `quantity` (a positive whole number; for `adjust` signed and never 0).\nOptional: `occurred_at` (ISO 8601, default now; ≤ 30 days back), `batch_number`, `expiry_date`, `camp` (one of the NGO's camps; required for `to_camp`), `member` (a woman of the register, only on `distribute`, only with her community_outreach consent), `note` (required for `adjust`).\n\nThe ledger is append-only (a database trigger refuses UPDATE and DELETE): a mistake is an `adjust` that says why. The item's row is locked while the movement is checked, so two movements cannot both spend the same stock.\n\nResponse 201: `movement`, `item`.\n\nErrors: 400 `camp_required`, 401, 403, 404, 409.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"to_camp\",\n  \"quantity\": 300,\n  \"camp\": \"{{held_camp_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Record Stock Adjustment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/{{new_supply_item_id}}/movements/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                "{{new_supply_item_id}}",
+                "movements",
+                ""
+              ]
+            },
+            "description": "Phase 22: a stock count or a correction (signed quantity, never 0, with a note).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `kind`, `quantity` (a positive whole number; for `adjust` signed and never 0).\nOptional: `occurred_at` (ISO 8601, default now; ≤ 30 days back), `batch_number`, `expiry_date`, `camp` (one of the NGO's camps; required for `to_camp`), `member` (a woman of the register, only on `distribute`, only with her community_outreach consent), `note` (required for `adjust`).\n\nThe ledger is append-only (a database trigger refuses UPDATE and DELETE): a mistake is an `adjust` that says why. The item's row is locked while the movement is checked, so two movements cannot both spend the same stock.\n\nResponse 201: `movement`, `item`.\n\nErrors: 400 (`zero_quantity`, `note`), 401, 403, 404, 409.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"adjust\",\n  \"quantity\": -12,\n  \"note\": \"Stock count on 4 Dec: 12 strips damp and discarded\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Supply Movements",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/{{new_supply_item_id}}/movements/?kind=&from=&to=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                "{{new_supply_item_id}}",
+                "movements",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "kind",
+                  "value": ""
+                },
+                {
+                  "key": "from",
+                  "value": ""
+                },
+                {
+                  "key": "to",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Phase 22: the item's ledger, newest first, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional query: `kind`, `from`, `to` (YYYY-MM-DD).\n\nMovement fields: `id`, `item_id`, `kind` (receive | distribute | to_camp | expire | adjust), `kind_label`, `quantity` (as entered), `change` (signed: what stock on hand moved by), `batch_number`, `expiry_date`, `camp` {id, title} | null, `member` {id, name} | null (a woman of the register), `home_visit_id`, `note`, `recorded_by` {id, name}, `recorded_via` (ngo_portal | field_app), `occurred_at`, `created_at`.\n\nErrors: 400 (a bad date), 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "List Low Stock",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/low-stock/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                "low-stock",
+                ""
+              ]
+            },
+            "description": "Phase 22: active items at or below their reorder level, lowest first (derived on read). The `generate_ngo_tasks` sweep opens one `low_stock` NGO task per item and closes it once restocked.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nItem fields: `id`, `name`, `category` (ifa_tablets | calcium | ors | clean_delivery_kit | test_strips | other), `category_label`, `unit`, `reorder_level`, `on_hand` (the ledger's sum, never stored), `low_stock` (on hand ≤ reorder level), `description`, `is_active`, `deactivated_at`, `deactivation_reason`, `created_at`, `updated_at`.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Retire Supply Item",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/supplies/{{new_supply_item_id}}/retire/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "supplies",
+                "{{new_supply_item_id}}",
+                "retire",
+                ""
+              ]
+            },
+            "description": "Phase 22: out of the catalogue (kept, with its whole ledger; its open low-stock task is cancelled; the name is free for a new item).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `reason`.\n\nResponse 200: the item (`is_active: false`).\n\nErrors: 400 `reason_required`, 401, 403, 404, 409 `already_retired`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Replaced by the 2027 tender's brand\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Supplies beyond bands (Phase 22, design N3): items and an append-only stock ledger; stock on hand is the ledger's sum; low stock is derived and opens a coordinator task. A programme record, never a prescription."
+    },
+    {
+      "name": "NGO — Rota",
+      "item": [
+        {
+          "name": "List Crew Shifts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew-shifts/?from=2027-01-15&to=2027-01-22&ambulance=&crew_member=&status=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew-shifts",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2027-01-15"
+                },
+                {
+                  "key": "to",
+                  "value": "2027-01-22"
+                },
+                {
+                  "key": "ambulance",
+                  "value": ""
+                },
+                {
+                  "key": "crew_member",
+                  "value": ""
+                },
+                {
+                  "key": "status",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Phase 22 (design N7): shifts overlapping the range, by start, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional query: `from`, `to` (YYYY-MM-DD; default today and the next 7 days; at most 62), `ambulance`, `crew_member`, `status`.\n\nShift fields: `id`, `crew_member` {id, name, role}, `ambulance` {id, registration_number} | null (on call), `role`, `role_label`, `starts_at`, `ends_at`, `status` (scheduled | cancelled), `on_duty_now`, `note`, `cancelled_at`, `cancel_reason`, `created_at`.\n\nErrors: 400 (a bad date or range), 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Crew Shift",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew-shifts/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew-shifts",
+                ""
+              ]
+            },
+            "description": "Phase 22: put a crew member on duty. Two live shifts of one person never overlap: the crew member's row is locked and the rota checked, so two coordinators booking one driver at once cannot both win. The ambulance's own status (available / off) is never changed by the rota.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `crew_member` (an active crew member of the NGO), `starts_at`, `ends_at` (after the start, at most 24 h later).\nOptional: `ambulance` (an active ambulance of the fleet; none = on call), `role` (default the crew member's), `note` (≤ 300).\n\nResponse 201: the shift. Shift fields: `id`, `crew_member` {id, name, role}, `ambulance` {id, registration_number} | null (on call), `role`, `role_label`, `starts_at`, `ends_at`, `status` (scheduled | cancelled), `on_duty_now`, `note`, `cancelled_at`, `cancel_reason`, `created_at`.\n\nErrors: 400 (`invalid_times`, `too_long`, another NGO's crew member or ambulance), 401, 403, 409 `shift_overlap` {clashing_shift_id}.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"crew_member\": \"{{seed_crew_member_id}}\",\n  \"ambulance\": \"{{crew_ambulance_id}}\",\n  \"role\": \"driver\",\n  \"starts_at\": \"2027-01-15T08:00:00+05:00\",\n  \"ends_at\": \"2027-01-15T20:00:00+05:00\",\n  \"note\": \"Day shift, Garhi Shahu post\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_crew_shift_id = b.id;",
+                  "  if (v_crew_shift_id) {",
+                  "    pm.collectionVariables.set('crew_shift_id', v_crew_shift_id);",
+                  "    try { pm.environment.set('crew_shift_id', v_crew_shift_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Crew Shift",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew-shifts/{{crew_shift_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew-shifts",
+                "{{crew_shift_id}}",
+                ""
+              ]
+            },
+            "description": "Phase 22: one shift.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nShift fields: `id`, `crew_member` {id, name, role}, `ambulance` {id, registration_number} | null (on call), `role`, `role_label`, `starts_at`, `ends_at`, `status` (scheduled | cancelled), `on_duty_now`, `note`, `cancelled_at`, `cancel_reason`, `created_at`.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Crew Shift",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew-shifts/{{crew_shift_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew-shifts",
+                "{{crew_shift_id}}",
+                ""
+              ]
+            },
+            "description": "Phase 22: move, re-assign or annotate a scheduled shift that has not ended (an ended one is part of the record).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional: `ambulance` (or null), `role`, `starts_at`, `ends_at`, `note`.\n\nResponse 200: the shift.\n\nErrors: 400, 401, 403, 404, 409 `shift_overlap` / `ended` / `cancelled`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ends_at\": \"2027-01-15T21:00:00+05:00\",\n  \"note\": \"Extended by one hour for the camp\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Rota",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/rota/?date=2027-01-15",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "rota",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "2027-01-15"
+                }
+              ]
+            },
+            "description": "Phase 22: one day of the rota by ambulance (and \"on call\" for shifts without one), who is on duty now and the active ambulances nobody covers right now -- derived from the shifts; the ambulance's own status is shown as a person set it.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional query: `date` (YYYY-MM-DD, default today).\n\nResponse 200: `date`, `generated_at`, `ambulances` [{ambulance {id, registration_number, status}, `shifts` [shift], `on_duty_now` [crew names], `uncovered_now`}], `on_call` [shift], `note`.\n\nErrors: 400 (a bad date), 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Crew Shift",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/crew-shifts/{{crew_shift_id}}/cancel/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "crew-shifts",
+                "{{crew_shift_id}}",
+                "cancel",
+                ""
+              ]
+            },
+            "description": "Phase 22: cancel a scheduled shift (kept, never deleted; the time is free again).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `reason`.\n\nResponse 200: the shift (`status: cancelled`).\n\nErrors: 400 `reason_required`, 401, 403, 404, 409 `already_cancelled`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Driver on leave\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "The crew rota (Phase 22, design N7): shifts per crew member, never overlapping for one person; on duty is derived; the ambulance's own status is never changed by the rota."
+    },
+    {
+      "name": "NGO — Training",
+      "item": [
+        {
+          "name": "List Training Records",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/training-records/?crew_member=&user=&status=&is_active=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "training-records",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "crew_member",
+                  "value": ""
+                },
+                {
+                  "key": "user",
+                  "value": ""
+                },
+                {
+                  "key": "status",
+                  "value": ""
+                },
+                {
+                  "key": "is_active",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Phase 22 (design N7): training and certification records of the NGO's crew and accounts, soonest expiry first, paginated.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional query: `crew_member`, `user`, `status` (valid | expiring | expired | no_expiry), `is_active` (true (default) | false | all).\n\nRecord fields: `id`, `holder` {kind crew_member|user, id, name}, `course`, `provider`, `certificate_number`, `completed_on`, `expires_on` | null (no expiry), `status` (valid | expiring | expired | no_expiry; expiring = within MOMCARE_TRAINING_EXPIRY_WARNING_DAYS, 30), `days_to_expiry`, `verified`, `verified_by` {id, name} | null, `verified_at`, `note`, `is_active`, `withdrawn_reason`, `created_at`, `updated_at`. No certificate files in v1.\n\nErrors: 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Training Record",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/training-records/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "training-records",
+                ""
+              ]
+            },
+            "description": "Phase 22: a course someone of the NGO completed -- a crew member **or** one of the NGO's accounts, never both. Expiring within 30 days opens a `certification_expiring` NGO task (the `generate_ngo_tasks` sweep), closed again once renewed.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `crew_member` | `user` (exactly one, of this NGO), `course` (≤ 150), `completed_on` (not in the future).\nOptional: `provider`, `certificate_number`, `expires_on` (not before completion), `note`.\n\nResponse 201: the record. Record fields: `id`, `holder` {kind crew_member|user, id, name}, `course`, `provider`, `certificate_number`, `completed_on`, `expires_on` | null (no expiry), `status` (valid | expiring | expired | no_expiry; expiring = within MOMCARE_TRAINING_EXPIRY_WARNING_DAYS, 30), `days_to_expiry`, `verified`, `verified_by` {id, name} | null, `verified_at`, `note`, `is_active`, `withdrawn_reason`, `created_at`, `updated_at`. No certificate files in v1.\n\nErrors: 400 (`holder_required`, `invalid_dates`, `completed_in_future`, another NGO's holder), 401, 403.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"crew_member\": \"{{seed_crew_member_id}}\",\n  \"course\": \"Basic Life Support (BLS) for ambulance crew\",\n  \"provider\": \"Rescue 1122 Emergency Services Academy\",\n  \"certificate_number\": \"BLS-PB-2026-0457\",\n  \"completed_on\": \"2026-03-10\",\n  \"expires_on\": \"2026-12-20\",\n  \"note\": \"Refresher due before the end of December\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_training_record_id = b.id;",
+                  "  if (v_training_record_id) {",
+                  "    pm.collectionVariables.set('training_record_id', v_training_record_id);",
+                  "    try { pm.environment.set('training_record_id', v_training_record_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Training Record",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/training-records/{{training_record_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "training-records",
+                "{{training_record_id}}",
+                ""
+              ]
+            },
+            "description": "Phase 22: one record.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRecord fields: `id`, `holder` {kind crew_member|user, id, name}, `course`, `provider`, `certificate_number`, `completed_on`, `expires_on` | null (no expiry), `status` (valid | expiring | expired | no_expiry; expiring = within MOMCARE_TRAINING_EXPIRY_WARNING_DAYS, 30), `days_to_expiry`, `verified`, `verified_by` {id, name} | null, `verified_at`, `note`, `is_active`, `withdrawn_reason`, `created_at`, `updated_at`. No certificate files in v1.\n\nErrors: 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Training Record",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/training-records/{{training_record_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "training-records",
+                "{{training_record_id}}",
+                ""
+              ]
+            },
+            "description": "Phase 22: a correction or a renewal. Changing what was certified (course, provider, certificate number, dates) clears its verification: it is checked again.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional: `course`, `provider`, `certificate_number`, `completed_on`, `expires_on`, `note`.\n\nResponse 200: the record.\n\nErrors: 400, 401, 403, 404, 409 `withdrawn`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"certificate_number\": \"BLS-PB-2026-0457A\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify Training Record",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/training-records/{{training_record_id}}/verify/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "training-records",
+                "{{training_record_id}}",
+                "verify",
+                ""
+              ]
+            },
+            "description": "Phase 22: someone of the NGO checked the certificate -- never its holder.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nResponse 200: the record (`verified: true`, `verified_by`).\n\nErrors: 401, 403 `own_record`, 404, 409 `already_verified` / `withdrawn`."
+          },
+          "response": []
+        },
+        {
+          "name": "List Expiring Training",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/training-records/expiring/?days=30",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "training-records",
+                "expiring",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "days",
+                  "value": "30"
+                }
+              ]
+            },
+            "description": "Phase 22: active records expiring within `days` (default 30, at most 365) or already expired, soonest first (derived on read).\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRecord fields: `id`, `holder` {kind crew_member|user, id, name}, `course`, `provider`, `certificate_number`, `completed_on`, `expires_on` | null (no expiry), `status` (valid | expiring | expired | no_expiry; expiring = within MOMCARE_TRAINING_EXPIRY_WARNING_DAYS, 30), `days_to_expiry`, `verified`, `verified_by` {id, name} | null, `verified_at`, `note`, `is_active`, `withdrawn_reason`, `created_at`, `updated_at`. No certificate files in v1.\n\nErrors: 400 (days out of range), 401, 403."
+          },
+          "response": []
+        },
+        {
+          "name": "Withdraw Training Record",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/training-records/{{training_record_id}}/withdraw/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "training-records",
+                "{{training_record_id}}",
+                "withdraw",
+                ""
+              ]
+            },
+            "description": "Phase 22: entered in error or no longer held -- kept, marked inactive; its open task is cancelled.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nRequired: `reason`.\n\nResponse 200: the record (`is_active: false`).\n\nErrors: 400 `reason_required`, 401, 403, 404, 409 `already_withdrawn`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Entered against the wrong crew member\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ],
+      "description": "Training and certification records of the crew and the NGO's accounts (Phase 22, design N7); expiring within 30 days opens a coordinator task. Verified by someone other than the holder. No certificate files in v1."
+    },
+    {
+      "name": "NGO — Impact Report",
+      "item": [
+        {
+          "name": "Get Impact Report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/reports/impact/?from=2026-11-01&to=2026-12-31&programme=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "reports",
+                "impact",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                },
+                {
+                  "key": "programme",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Phase 22 (design N6): the donor and impact report for a period (default the last 30 days; at most 366), optionally one programme. Computed on request with a fixed number of aggregate queries. SDG 3.1 is context, not a claim: both of its indicators are listed not computable, with the reason.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional query: `from`, `to` (YYYY-MM-DD), `programme` (one of the NGO's).\n\nResponse 200: `ngo_name`, `ngo_badge`, `period` {from, to}, `programme` {title, funder} | null, `generated_at`, `suppression`, `sdg_context` {goal, target (3.1: maternal mortality below 70 per 100,000 live births by 2030), how_this_report_relates, indicators [{code 3.1.1 | 3.1.2, title, status not_computable, reason}], source}, and sections each with `scope` (ngo | programme): `reach` {women_reached, camp_walk_ins_screened, newly_registered, definition}, `home_visits` {visits, with_a_danger_sign, ended_in_a_referral}, `screenings` {screenings, at_home_visits, at_camps, out_of_range, out_of_range_percent, refer_today, evaluated_with}, `referrals` {sent, emergency, enrolled_at_a_hospital, enrolled_percent, not_enrolled, did_not_attend, still_open}, `camps` {held, cancelled, attendance}, `programmes` {beneficiaries_active, beneficiaries_enrolled_in_period}, `bands` {lent_in_period, returned_in_period}, `emergencies` {answered, handed_to_hospital, response_times {request_to_accept, request_to_arrival: {cases, median_minutes, mean_minutes, suppressed}}}, `supplies` {handed_out [{item, category, unit, quantity}]}, `surveys` {results [{survey, responses, ratings [{question, answers, mean_out_of_5}]}], free_text: \"Never included.\"}, `not_reviewed`.\n\nDe-identified by construction: counts of people (and of visits, screenings, referrals, cases about them) of 1-4 are \"<5\"; a percentage only when both its parts are 0 or 5+; response times and rating means need 5+; supply quantities, camps and bands are not about people. No name, phone or record id anywhere; never survey free text. With `programme`, only what can be attributed is narrowed (its camps and their screenings and referrals, its beneficiaries and their bands, its surveys, supplies taken to its camps); home visits and emergencies stay NGO-wide and say `scope: ngo`.\n\nErrors: 400 (a bad date, a period over 366 days, from after to), 401, 403, 404 `programme_not_found`."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Impact Report PDF",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/reports/impact/export/?format=pdf&from=2026-11-01&to=2026-12-31",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "reports",
+                "impact",
+                "export",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "pdf"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "Phase 22: the same report as a PDF, built in the request (English; DejaVu Sans, `core/common/pdf.py`): the SDG 3.1 framing, the suppression rule and one table per section.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional query: `from`, `to`, `programme`.\n\nResponse 200: `application/pdf`, `Content-Disposition: attachment; filename=\"momcare-impact-…pdf\"`.\n\nErrors: 400 (format, dates), 401, 403, 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Export Impact Report CSV",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/ngo/reports/impact/export/?format=csv&from=2026-11-01&to=2026-12-31",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "ngo",
+                "reports",
+                "impact",
+                "export",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "csv"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-11-01"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-31"
+                }
+              ]
+            },
+            "description": "Phase 22: the same report as CSV (`section,measure,value`), cells that a spreadsheet would read as a formula escaped.\n\nPermissions: ROLE_NGO_ADMIN or ROLE_NGO_COORDINATOR of a verified NGO (IsNgoMember; field workers, hospital roles, patients and platform admins 403, anonymous 401). Scoped to the caller's NGO before any lookup: another NGO's id is 404. The request sets only the NGO's RLS variable (app.current_ngo_id), so no hospital row is readable.\n\nOptional query: `from`, `to`, `programme`.\n\nResponse 200: `text/csv`.\n\nErrors: 400, 401, 403, 404."
+          },
+          "response": []
+        }
+      ],
+      "description": "The donor and impact report (Phase 22, design N6): de-identified counts with the <5 rule, SDG 3.1 as context (3.1.1 and 3.1.2 not computable), JSON, PDF and CSV."
     },
     {
       "name": "NGO — Settings",
@@ -19049,6 +20262,18 @@
     },
     {
       "key": "new_survey_id",
+      "value": ""
+    },
+    {
+      "key": "new_supply_item_id",
+      "value": ""
+    },
+    {
+      "key": "crew_shift_id",
+      "value": ""
+    },
+    {
+      "key": "training_record_id",
       "value": ""
     }
   ]

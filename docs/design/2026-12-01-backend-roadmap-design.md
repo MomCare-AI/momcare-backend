@@ -35,7 +35,7 @@ This file is the **single place that tracks progress**. Update the tracker whene
 | 19 | Patient-app companions (movement log, contraction timer, birth plan), family access, teleconsult | L | In review | `2026-12-03-phase-19-patient-app-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
 | 20 | Content management with approval, weekly content with Urdu audio, announcements and support desk | L | In review | `2026-12-04-phase-20-content-support-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
 | 21 | NGO field workers with offline home visits, community referral loop, feedback surveys | L | In review | `2026-12-04-phase-21-ngo-field-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
-| 22 | NGO operations: camp screening, supplies, live ambulance GPS + ETA, crew rota and training, impact report | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
+| 22 | NGO operations: camp screening, supplies, live ambulance GPS + ETA, crew rota and training, impact report | L | In review | `2026-12-04-phase-22-ngo-operations-design.md` (master: `2026-12-03-phases-16-23-design.md`) | in the design doc |
 | 23 | Admin: plans and billing records, AI cost, security centre, bulk CSV onboarding, compliance exports | L | Not started | `2026-12-03-phases-16-23-design.md` | in the design doc |
 
 **Sizes:** S ≤ 1 day, M ≈ 2–3 days, L ≈ 4+ days of focused work. These are rough guesses, not commitments.

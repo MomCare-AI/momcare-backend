@@ -291,6 +291,9 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOMCARE_FAMILY_INVITE_HOURS` / `DJANGO_MOMCARE_FAMILY_MAX_GRANTS` | Phase 19: a family invitation link works 72 hours; a woman may have at most 5 family members invited or active at a time. |
 | `DJANGO_MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED` | Phase 20: when `true`, a content version (tip, weekly content, consent text, email wording, danger-sign wording, crisis helplines) must be approved by a **different** platform admin from its author and submitter. Default `false` while the live system has one platform admin; set `true` as soon as a second admin exists, before real use. |
 | `DJANGO_MOMCARE_CONTENT_AUDIO_MAX_BYTES` | Phase 20: the largest weekly-content recording the console accepts (default 10 MB). |
+| `DJANGO_MOMCARE_ROUTING_OSRM_URL` | Phase 22: a **self-hosted** OSRM server (`http://osrm.internal:5000`) for road-routed ambulance ETAs. Empty (default) = the straight-line estimate (distance × `DJANGO_MOMCARE_ROUTING_ROAD_FACTOR` 1.4 at `DJANGO_MOMCARE_ROUTING_DEFAULT_SPEED_KMH` 30 km/h, both builder's calls), labelled `estimate: true` in every answer. The public OSRM demo server is **not** for production use (its usage policy); do not point this at it. Only two coordinate pairs are sent; a failure falls back to the straight line (`fallback_reason: provider_unavailable`). |
+| `DJANGO_MOMCARE_AMBULANCE_POSITION_RETENTION_DAYS` / `DJANGO_MOMCARE_AMBULANCE_POSITION_STALE_MINUTES` | Phase 22: a finished emergency's GPS fixes are deleted after 30 days (first and last kept) by `prune_ambulance_positions`; a fix older than 5 minutes is shown `stale` with its ETA. |
+| `DJANGO_MOMCARE_TRAINING_EXPIRY_WARNING_DAYS` | Phase 22: a crew certificate expiring within this many days (default 30) shows as expiring and opens a `certification_expiring` NGO task. |
 | `DJANGO_MOMCARE_COMMUNITY_LINK_CODE_MINUTES` | Phase 21: how long the six-digit "link my NGO record" code a field worker shows her stays usable (default 15; single use, throttled like sign-in). Keep it short: six digits are guessable at scale. |
 | `DJANGO_MOMCARE_AUTH_EVENT_RETENTION_DAYS` | Phase 16: sign-in events (`AuthEvent`, the security centre's raw data) are deleted after this many days by `prune_auth_events` (default `90`). |
 | `DJANGO_CACHE_MAX_ENTRIES` | Phase 13: the database cache's size before it culls (default `100000`; Django's own 300 let a cull delete the escalation heartbeat and deadlocked under load). Irrelevant once Redis is the cache. |
@@ -502,6 +505,40 @@ includes the link).
 - **Check once after the deploy (read-only):** `GET /api/ngo/hospitals/?purpose=referral` as an NGO admin lists the
   approved hospitals; `GET /api/community-referrals/` as a hospital admin answers 200 with no results;
   `GET /api/patients/dashboard-kpis/` carries `community_referrals_pending: 0`.
+
+### NGO operations: camp screening, supplies, ambulance GPS and ETA, rota, training, impact report (Phase 22)
+
+**Migrations:** `community.0003` (`community_screeningresult` gains `camp` and a `camp` context, `member` nullable for an
+anonymous camp walk-in -- two CHECKs; `community_communityreferral.screening`), `supplies.0001–0002`
+(`supplies_supplyitem`, `supplies_stockmovement`: RLS on `app.current_ngo_id`; the ledger append-only by trigger),
+`emergencies.0003–0004` (`emergencies_ambulanceposition`: RLS = the owning NGO through a **live access grant** or the
+case's hospital while the vehicle is committed, UPDATE refused, DELETE only through the bypass; `emergencies_crewshift`,
+`emergencies_trainingrecord`: RLS on the NGO; `crewmember.user`, `emergencycase.eta_provider` /
+`community_referral` and choice lists), `bands.0004` (`NgoTask.supply_item` / `training_record`; the one-subject CHECK
+replaced by exactly-one-of-four -- every existing row has one subject, so it validates at once), `locations.0006`
+(`locations_location.latitude/longitude`, nullable, a pair CHECK -- a constant-free nullable column, no table rewrite),
+`notifications.0014` (choice lists only). Run `scripts/verify_rls.py` after the migrate (new checks: supplies, rota and
+training NGO-only; the fixes shared only while her location is; the ledger and fix triggers).
+
+- **New periodic job (optional):** `prune_ambulance_positions` (daily is plenty; beat
+  `emergencies.prune_ambulance_positions` where a worker runs). Without it, fixes are simply kept longer -- nothing
+  breaks. Production has no beat: add a Railway cron `uv run python manage.py prune_ambulance_positions` (daily) when
+  the ambulance tracking is in real use.
+- **`generate_ngo_tasks` now also opens/closes `low_stock` and `certification_expiring` tasks.** It is a beat task
+  (every 15 minutes) and a command; production has no beat and no cron for it (unchanged since Phase 10A), so these
+  tasks appear only once a cron `uv run python manage.py generate_ngo_tasks` (every 15 minutes) is added. The low-stock
+  and expiring lists (`/api/ngo/supplies/low-stock/`, `/api/ngo/training-records/expiring/`) are computed on read and
+  work without it.
+- **New variables (all optional):** `DJANGO_MOMCARE_ROUTING_OSRM_URL` (empty = labelled straight-line estimates),
+  `DJANGO_MOMCARE_ROUTING_ROAD_FACTOR`, `DJANGO_MOMCARE_ROUTING_DEFAULT_SPEED_KMH`,
+  `DJANGO_MOMCARE_AMBULANCE_POSITION_RETENTION_DAYS`, `DJANGO_MOMCARE_AMBULANCE_POSITION_STALE_MINUTES`,
+  `DJANGO_MOMCARE_TRAINING_EXPIRY_WARNING_DAYS`. No key, no account, no new service.
+- **Hospital admins** set each branch's coordinates (`PUT /api/locations/{id}/coordinates/`); until then an ambulance
+  taking a woman there answers `destination_not_located` (the ETA to her pickup still works).
+- **Crew app:** an NGO admin links a crew member to a field-worker account (`PATCH /api/ngo/crew/{id}/ {user}`); that
+  account's field app then posts positions while its ambulance is on a case.
+- **Check once after the deploy (read-only):** as an NGO admin `GET /api/ngo/supplies/` (200, empty), `GET
+  /api/ngo/rota/` (200), `GET /api/ngo/reports/impact/` (200, `sdg_context.indicators` both `not_computable`).
 
 ### Content, weekly content, announcements and support desk (Phase 20)
 
@@ -798,7 +835,7 @@ ever rebuilt, recreate it from these steps.
 
 | Queue | Jobs |
 |---|---|
-| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily), `monitoring.check_device_offline` (beat, every 15 min, Phase 5), `appointments.send_reminders` (beat, every 15 min, Phase 8), `adherence.sweep_missed_medication` (beat, hourly, Phase 8), `bands.generate_ngo_tasks` (beat, every 15 min, Phase 10A) |
+| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily), `monitoring.check_device_offline` (beat, every 15 min, Phase 5), `appointments.send_reminders` (beat, every 15 min, Phase 8), `adherence.sweep_missed_medication` (beat, hourly, Phase 8), `bands.generate_ngo_tasks` (beat, every 15 min, Phase 10A; Phase 22 adds low stock and expiring certificates), `emergencies.prune_ambulance_positions` (beat, daily, Phase 22) |
 | `ai` | `ai.generate_summary` (debounced, coalesced per patient), `care_plans.process_assessment` (plan + reading advice per reading), `care_plans.run_ai_sweeps` (beat, every 15 min = the `run_ai_sweeps` command) |
 | `email` | `email.send` (OTP, password reset, staff invite/resend, hospital application emails), retried 4x with back-off |
 
