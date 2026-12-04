@@ -104,7 +104,9 @@ class ConsentBlockSerializer(serializers.Serializer):
 class MemberFieldsSerializer(ValidatedFieldsMixin, serializers.Serializer):
     """Her details as the NGO keeps them. ``partial=True`` for an edit."""
 
-    field_rules = {"name": "person_name", "phone": "phone", "village": "place"}
+    # A village is often numbered ("Chak 12 GB"): the address-line rule, not the
+    # city rule (which refuses digits).
+    field_rules = {"name": "person_name", "phone": "phone", "village": "address_line"}
 
     name = serializers.CharField(max_length=60)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
