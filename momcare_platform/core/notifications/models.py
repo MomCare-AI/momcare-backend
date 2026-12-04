@@ -86,6 +86,10 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     # hospital moved it on, which the NGO's portal people are told).
     TYPE_COMMUNITY_REFERRAL_RECEIVED = "community_referral_received"
     TYPE_COMMUNITY_REFERRAL_UPDATED = "community_referral_updated"
+    # Phase 22: an NGO coordinator task opened by the sweep -- a supply running
+    # low, a training certificate about to expire.
+    TYPE_LOW_STOCK = "low_stock"
+    TYPE_CERTIFICATION_EXPIRING = "certification_expiring"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -125,6 +129,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_SUPPORT_TICKET_UPDATED, "Support request updated"),
         (TYPE_COMMUNITY_REFERRAL_RECEIVED, "New community referral from an NGO"),
         (TYPE_COMMUNITY_REFERRAL_UPDATED, "Community referral updated by the hospital"),
+        (TYPE_LOW_STOCK, "Supply running low"),
+        (TYPE_CERTIFICATION_EXPIRING, "Training certificate expiring"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -175,7 +181,13 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
 
     # In-app types a person may mute (Phase 10B NGO settings). Emergencies and
     # alerts are never mutable: the point of them is that somebody is told.
-    MUTABLE_IN_APP_TYPES = (TYPE_COORDINATION_NOTE, TYPE_BAND_APPLICATION_RECEIVED)
+    MUTABLE_IN_APP_TYPES = (
+        TYPE_COORDINATION_NOTE,
+        TYPE_BAND_APPLICATION_RECEIVED,
+        # Phase 22: the task itself stays in the NGO's task list either way.
+        TYPE_LOW_STOCK,
+        TYPE_CERTIFICATION_EXPIRING,
+    )
 
     organization = models.ForeignKey(
         "organization.Organization",

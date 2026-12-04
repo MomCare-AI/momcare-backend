@@ -179,6 +179,10 @@ LOCAL_APPS = [
     # serves, their NGO-side consent, home visits and screenings (offline
     # sync), and community referrals with a closed loop to a hospital.
     "momcare_platform.modules.pregnancy.community",
+    # Phase 22: an NGO's supplies beyond bands (items and an append-only stock
+    # ledger; stock on hand is derived). Ambulance positions, the crew rota and
+    # training records live in emergencies; camp screening in community.
+    "momcare_platform.modules.pregnancy.supplies",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 

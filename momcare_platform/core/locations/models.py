@@ -39,11 +39,23 @@ class Location(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStampedMode
         default="",
         help_text="Override organization date format for this location. Leave blank to inherit.",
     )
+    # Phase 22 (design N4, gap 1.2.5): where the site is, so an ambulance
+    # bringing a woman here can be given an ETA. Optional, set by the
+    # hospital admin (``PUT /api/locations/{id}/coordinates/``); without them
+    # an ETA to this hospital answers ``destination_not_located``.
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
 
     class Meta:
         ordering = ["name"]
         constraints = [
             models.UniqueConstraint(fields=["organization", "name"], name="uniq_location_name_per_org"),
+            # A pair, or neither.
+            models.CheckConstraint(
+                condition=models.Q(latitude__isnull=True, longitude__isnull=True)
+                | models.Q(latitude__isnull=False, longitude__isnull=False),
+                name="location_coordinates_pair",
+            ),
         ]
         indexes = [models.Index(fields=["organization", "is_active"])]
 

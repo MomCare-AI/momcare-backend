@@ -195,19 +195,29 @@ class NgoTask(UUIDPrimaryKeyModel, TimeStampedModel):
     NGO's own register (``community_member``), never both (CHECK). Community
     tasks are opened when a person must act, not by a sweep (design X9): a
     referral the hospital says she did not attend, or a danger sign found at a
-    home visit with no referral sent."""
+    home visit with no referral sent.
+
+    Phase 22 (the rest of the generalisation): two more subjects, a supply item
+    (``low_stock``: on hand at or below its reorder level) and a training
+    record (``certification_expiring``: expires within 30 days), both opened by
+    the ``generate_ngo_tasks`` sweep and closed by it once restocked / renewed.
+    Exactly one subject per task (CHECK)."""
 
     TYPE_BAND_OFFLINE = "band_offline"
     TYPE_LOW_BATTERY = "low_battery_repeated"
     TYPE_RETURN_DUE = "return_due"
     TYPE_REFERRAL_FOLLOW_UP = "referral_follow_up"
     TYPE_DANGER_SIGN_FOLLOW_UP = "danger_sign_follow_up"
+    TYPE_LOW_STOCK = "low_stock"
+    TYPE_CERTIFICATION_EXPIRING = "certification_expiring"
     TYPE_CHOICES = [
         (TYPE_BAND_OFFLINE, "Band offline"),
         (TYPE_LOW_BATTERY, "Battery repeatedly low"),
         (TYPE_RETURN_DUE, "Band due back"),
         (TYPE_REFERRAL_FOLLOW_UP, "Referral: follow her up"),
         (TYPE_DANGER_SIGN_FOLLOW_UP, "Danger sign at a home visit, no referral sent"),
+        (TYPE_LOW_STOCK, "Supply low: reorder"),
+        (TYPE_CERTIFICATION_EXPIRING, "Training certificate expiring"),
     ]
     BAND_TYPES = (TYPE_BAND_OFFLINE, TYPE_LOW_BATTERY, TYPE_RETURN_DUE)
 
@@ -237,6 +247,13 @@ class NgoTask(UUIDPrimaryKeyModel, TimeStampedModel):
     referral = models.ForeignKey(
         "community.CommunityReferral", null=True, blank=True, on_delete=models.PROTECT, related_name="tasks"
     )
+    # Phase 22: a supply item running low, or a training certificate expiring.
+    supply_item = models.ForeignKey(
+        "supplies.SupplyItem", null=True, blank=True, on_delete=models.PROTECT, related_name="tasks"
+    )
+    training_record = models.ForeignKey(
+        "emergencies.TrainingRecord", null=True, blank=True, on_delete=models.PROTECT, related_name="tasks"
+    )
     title = models.CharField(max_length=200)
     detail = models.TextField(blank=True)
     status = models.CharField(max_length=15, choices=STATUS_CHOICES, default=STATUS_OPEN, db_index=True)
@@ -264,10 +281,45 @@ class NgoTask(UUIDPrimaryKeyModel, TimeStampedModel):
                 condition=models.Q(status__in=["open", "in_progress"]),
                 name="one_open_task_per_member_and_kind",
             ),
+            models.UniqueConstraint(
+                fields=["supply_item", "task_type"],
+                condition=models.Q(status__in=["open", "in_progress"]),
+                name="one_open_task_per_supply_item_and_kind",
+            ),
+            models.UniqueConstraint(
+                fields=["training_record", "task_type"],
+                condition=models.Q(status__in=["open", "in_progress"]),
+                name="one_open_task_per_training_record_and_kind",
+            ),
+            # Exactly one subject (Phase 22: of four).
             models.CheckConstraint(
-                condition=models.Q(device__isnull=False, community_member__isnull=True)
-                | models.Q(device__isnull=True, community_member__isnull=False),
-                name="ngo_task_one_subject",
+                condition=(
+                    models.Q(
+                        device__isnull=False,
+                        community_member__isnull=True,
+                        supply_item__isnull=True,
+                        training_record__isnull=True,
+                    )
+                    | models.Q(
+                        device__isnull=True,
+                        community_member__isnull=False,
+                        supply_item__isnull=True,
+                        training_record__isnull=True,
+                    )
+                    | models.Q(
+                        device__isnull=True,
+                        community_member__isnull=True,
+                        supply_item__isnull=False,
+                        training_record__isnull=True,
+                    )
+                    | models.Q(
+                        device__isnull=True,
+                        community_member__isnull=True,
+                        supply_item__isnull=True,
+                        training_record__isnull=False,
+                    )
+                ),
+                name="ngo_task_exactly_one_subject",
             ),
         ]
 

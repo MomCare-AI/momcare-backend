@@ -319,21 +319,40 @@ class HomeVisit(UUIDPrimaryKeyModel):
 
 
 class ScreeningResult(UUIDPrimaryKeyModel):
-    """Measurements the NGO took (at a home visit; Phase 22 adds camps).
+    """Measurements the NGO took: at a home visit, in the community, or (Phase
+    22, design N5) at one of its health camps.
 
     Levels come from ``momcare_model.safety_net.evaluate()`` with the
     **platform rules only** -- no hospital bounds, no risk model -- and are the
     NGO's own screening. A screening never becomes a ``VitalReading``: the
-    hospital measures again (design §7). Immutable (database trigger)."""
+    hospital measures again (design §7). Immutable (database trigger).
+
+    **A camp walk-in without consent** is stored without identity
+    (``member`` NULL, ``context = camp``): her values count in the camp's
+    figures and nothing else -- no name, no phone, no referral (a referral
+    needs a woman in the register, with her consent). Only a camp screening may
+    be anonymous (CHECK)."""
 
     CONTEXT_HOME_VISIT = "home_visit"
     CONTEXT_COMMUNITY = "community"
-    CONTEXT_CHOICES = [(CONTEXT_HOME_VISIT, "At a home visit"), (CONTEXT_COMMUNITY, "In the community")]
+    CONTEXT_CAMP = "camp"
+    CONTEXT_CHOICES = [
+        (CONTEXT_HOME_VISIT, "At a home visit"),
+        (CONTEXT_COMMUNITY, "In the community"),
+        (CONTEXT_CAMP, "At a health camp"),
+    ]
 
     ngo = models.ForeignKey("ngo.Ngo", on_delete=models.PROTECT, related_name="screenings")
-    member = models.ForeignKey(CommunityMember, on_delete=models.PROTECT, related_name="screenings")
+    # NULL only for a camp walk-in who did not consent to the NGO keeping her
+    # details (counts only).
+    member = models.ForeignKey(
+        CommunityMember, null=True, blank=True, on_delete=models.PROTECT, related_name="screenings"
+    )
     home_visit = models.ForeignKey(
         HomeVisit, null=True, blank=True, on_delete=models.PROTECT, related_name="screenings"
+    )
+    camp = models.ForeignKey(
+        "outreach.HealthCamp", null=True, blank=True, on_delete=models.PROTECT, related_name="screenings"
     )
     context = models.CharField(max_length=12, choices=CONTEXT_CHOICES, default=CONTEXT_HOME_VISIT)
     worker = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
@@ -355,8 +374,19 @@ class ScreeningResult(UUIDPrimaryKeyModel):
 
     class Meta:
         ordering = ["-measured_at"]
+        indexes = [models.Index(fields=["camp", "measured_at"])]
         constraints = [
             models.UniqueConstraint(fields=["ngo", "worker", "client_id"], name="screening_client_id_unique"),
+            # A camp screening names its camp, and only a camp screening does.
+            models.CheckConstraint(
+                condition=Q(context="camp", camp__isnull=False) | (~Q(context="camp") & Q(camp__isnull=True)),
+                name="screening_camp_matches_context",
+            ),
+            # Only a camp walk-in may be anonymous.
+            models.CheckConstraint(
+                condition=Q(member__isnull=False) | Q(context="camp"),
+                name="screening_identity_or_camp_walk_in",
+            ),
         ]
 
 
@@ -404,6 +434,12 @@ class CommunityReferral(UUIDPrimaryKeyModel, TimeStampedModel):
     member = models.ForeignKey(CommunityMember, on_delete=models.PROTECT, related_name="referrals")
     home_visit = models.ForeignKey(
         HomeVisit, null=True, blank=True, on_delete=models.PROTECT, related_name="referrals"
+    )
+    # Phase 22: the NGO's screening the referral was sent on (a camp's "refer
+    # today"), so the camp's figures can say how many were referred and how
+    # many ended enrolled. An id the hospital payload never shows.
+    screening = models.ForeignKey(
+        "community.ScreeningResult", null=True, blank=True, on_delete=models.PROTECT, related_name="referrals"
     )
     client_id = models.UUIDField(null=True, blank=True)
     to_organization = models.ForeignKey(

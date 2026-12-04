@@ -90,8 +90,12 @@ class Ambulance(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
 
 
 class CrewMember(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
-    """A driver, paramedic or other crew member the NGO can call. Not an
-    account: crews do not sign in (the NGO coordinators run the portal)."""
+    """A driver, paramedic or other crew member the NGO can call.
+
+    Phase 22 (design N4): a crew member *may* be linked to an account of the
+    same NGO (``user``, a field worker) -- the crew app then posts the
+    ambulance's positions while it is on a case. Without one, the crew does not
+    sign in and the coordinators run the portal, as before."""
 
     ROLE_DRIVER = "driver"
     ROLE_PARAMEDIC = "paramedic"
@@ -113,9 +117,20 @@ class CrewMember(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
     name = models.CharField(max_length=120)
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default=ROLE_DRIVER)
     phone = models.CharField(max_length=20)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="crew_records"
+    )
 
     class Meta:
         ordering = ["name"]
+        constraints = [
+            # One account is one active crew member (it posts one vehicle's fixes).
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(is_active=True, user__isnull=False),
+                name="crew_member_one_active_per_account",
+            ),
+        ]
 
 
 # ── Emergency cases ─────────────────────────────────────────────────────────
@@ -129,7 +144,14 @@ SEVERITY_CHOICES = [(SEVERITY_URGENT, "Urgent"), (SEVERITY_CRITICAL, "Critical")
 class EmergencyCase(UUIDPrimaryKeyModel, TimeStampedModel):
     SOURCE_SOS = "sos"
     SOURCE_CLINICIAN = "clinician_request"
-    SOURCE_CHOICES = [(SOURCE_SOS, "SOS from her app"), (SOURCE_CLINICIAN, "Hospital request")]
+    # Phase 22 (design N4): an NGO coordinator opened it from an emergency
+    # community referral; owned by that NGO at once, never routed to others.
+    SOURCE_NGO_FIELD = "ngo_field"
+    SOURCE_CHOICES = [
+        (SOURCE_SOS, "SOS from her app"),
+        (SOURCE_CLINICIAN, "Hospital request"),
+        (SOURCE_NGO_FIELD, "Opened by the NGO from an emergency referral"),
+    ]
 
     STATUS_REQUESTED = "requested"
     STATUS_ACCEPTED = "accepted"
@@ -176,10 +198,15 @@ class EmergencyCase(UUIDPrimaryKeyModel, TimeStampedModel):
     CONSENT_SOS_PRESS = "sos_press"
     CONSENT_STANDING = "standing_consent"
     CONSENT_STAFF_CONFIRMED = "staff_confirmed"
+    CONSENT_NGO_RECORDED = "ngo_recorded"
     CONSENT_BASIS_CHOICES = [
         (CONSENT_SOS_PRESS, "She pressed SOS after being told it shares her location (this case only)"),
         (CONSENT_STANDING, "Her emergency-location consent on record"),
         (CONSENT_STAFF_CONFIRMED, "Hospital staff confirmed she agreed"),
+        (
+            CONSENT_NGO_RECORDED,
+            "Her acknowledgement recorded by the NGO with her emergency referral (this case only)",
+        ),
     ]
 
     source = models.CharField(max_length=20, choices=SOURCE_CHOICES)
@@ -236,6 +263,18 @@ class EmergencyCase(UUIDPrimaryKeyModel, TimeStampedModel):
         Ambulance, null=True, blank=True, on_delete=models.PROTECT, related_name="emergency_cases"
     )
     eta_at = models.DateTimeField(null=True, blank=True)
+    # Phase 22: how ``eta_at`` was last set -- "" by a person (the NGO's own
+    # estimate), else the routing provider that computed it from the
+    # ambulance's latest position (``straight_line`` is an estimate).
+    eta_provider = models.CharField(max_length=20, blank=True)
+    # Phase 22: the emergency community referral an NGO opened this case from.
+    community_referral = models.ForeignKey(
+        "community.CommunityReferral",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="emergency_cases",
+    )
 
     requested_at = models.DateTimeField(default=timezone.now, db_index=True)
     accepted_at = models.DateTimeField(null=True, blank=True)
@@ -273,6 +312,14 @@ class EmergencyCase(UUIDPrimaryKeyModel, TimeStampedModel):
                     status__in=["requested", "accepted", "dispatched", "en_route", "arrived", "handed_to_hospital"]
                 ),
                 name="one_open_emergency_per_patient",
+            ),
+            # Phase 22: one open case per emergency referral.
+            models.UniqueConstraint(
+                fields=["community_referral"],
+                condition=models.Q(
+                    status__in=["requested", "accepted", "dispatched", "en_route", "arrived", "handed_to_hospital"]
+                ),
+                name="one_open_emergency_per_referral",
             ),
             # Every status past "requested" (except a cancellation before
             # anyone accepted) has an owner.
@@ -468,5 +515,142 @@ class CoordinationNote(UUIDPrimaryKeyModel, AppendOnlyModel):
                     | models.Q(case__isnull=True, band_loan__isnull=False)
                 ),
                 name="coordination_note_one_subject",
+            ),
+        ]
+
+
+# ── Live ambulance positions (Phase 22, design N4) ──────────────────────────
+
+
+class AmbulancePosition(UUIDPrimaryKeyModel):
+    """One GPS fix of an ambulance **while it is committed to a case**
+    (dispatched, en route, arrived): accepted only then, from the crew's app or
+    a coordinator relaying it. Idempotent on (ambulance, ``recorded_at``): a
+    replayed batch stores nothing twice.
+
+    **Who reads it.** The owning NGO while its access grant on the case is
+    active, and the case's hospital while the vehicle is committed -- the same
+    moments her own location is shared, so the last fixes near her home are
+    never a back door to her location after the case ends. RLS holds this in
+    the database (migration 0004); her app reads only the ETA derived from it.
+
+    **Retention.** Append-only (UPDATE refused by trigger); ``manage.py
+    prune_ambulance_positions`` deletes a finished case's fixes after
+    ``MOMCARE_AMBULANCE_POSITION_RETENTION_DAYS`` (30), keeping its first and
+    last point (crew privacy)."""
+
+    SOURCE_CREW_APP = "crew_app"
+    SOURCE_PORTAL = "ngo_portal"
+    SOURCE_CHOICES = [(SOURCE_CREW_APP, "The crew's app"), (SOURCE_PORTAL, "Relayed by a coordinator")]
+
+    ngo = models.ForeignKey("ngo.Ngo", on_delete=models.PROTECT, related_name="+")
+    ambulance = models.ForeignKey(Ambulance, on_delete=models.PROTECT, related_name="positions")
+    case = models.ForeignKey(EmergencyCase, on_delete=models.PROTECT, related_name="ambulance_positions")
+    latitude = models.DecimalField(max_digits=9, decimal_places=6)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6)
+    accuracy_m = models.PositiveIntegerField(null=True, blank=True)
+    speed_kmh = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True)
+    heading_deg = models.PositiveSmallIntegerField(null=True, blank=True)
+    recorded_at = models.DateTimeField()
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    source = models.CharField(max_length=12, choices=SOURCE_CHOICES)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["recorded_at"]
+        indexes = [models.Index(fields=["case", "recorded_at"])]
+        constraints = [
+            models.UniqueConstraint(fields=["ambulance", "recorded_at"], name="ambulance_position_once_per_instant"),
+            models.CheckConstraint(
+                condition=models.Q(heading_deg__isnull=True) | models.Q(heading_deg__lte=359),
+                name="ambulance_position_heading_range",
+            ),
+        ]
+
+
+# ── Crew rota and training records (Phase 22, design N7) ────────────────────
+
+
+class CrewShift(UUIDPrimaryKeyModel, TimeStampedModel):
+    """A crew member on duty, on one ambulance (or on call without one), from
+    ``starts_at`` to ``ends_at``. Two live shifts of one person never overlap
+    (refused in the service under a row lock on the crew member -- no
+    ``btree_gist`` extension needed). "On duty now" is derived from the rota;
+    the ambulance's own status (available / off) is never changed by it."""
+
+    STATUS_SCHEDULED = "scheduled"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = [(STATUS_SCHEDULED, "Scheduled"), (STATUS_CANCELLED, "Cancelled")]
+
+    ngo = models.ForeignKey("ngo.Ngo", on_delete=models.PROTECT, related_name="+")
+    crew_member = models.ForeignKey(CrewMember, on_delete=models.PROTECT, related_name="shifts")
+    ambulance = models.ForeignKey(Ambulance, null=True, blank=True, on_delete=models.PROTECT, related_name="shifts")
+    role = models.CharField(max_length=20, choices=CrewMember.ROLE_CHOICES)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    note = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_SCHEDULED, db_index=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=300, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        ordering = ["starts_at"]
+        indexes = [
+            models.Index(fields=["ngo", "starts_at"]),
+            models.Index(fields=["crew_member", "starts_at"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(ends_at__gt=models.F("starts_at")), name="crew_shift_ends_after"
+            ),
+        ]
+
+
+class TrainingRecord(UUIDPrimaryKeyModel, Deactivatable, TimeStampedModel):
+    """A course someone of the NGO completed: a crew member **or** one of the
+    NGO's own accounts (a field worker, a coordinator), never both (CHECK).
+    ``expires_on`` empty = no expiry. Expiring within 30 days is derived on
+    read (``/training-records/expiring/``) and opens a
+    ``certification_expiring`` NGO task (the sweep). No certificate file in v1:
+    the NGO has no file store of its own yet (design N7)."""
+
+    ngo = models.ForeignKey("ngo.Ngo", on_delete=models.PROTECT, related_name="+")
+    crew_member = models.ForeignKey(
+        CrewMember, null=True, blank=True, on_delete=models.PROTECT, related_name="training_records"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="training_records"
+    )
+    course = models.CharField(max_length=150)
+    provider = models.CharField(max_length=150, blank=True)
+    certificate_number = models.CharField(max_length=60, blank=True)
+    completed_on = models.DateField()
+    expires_on = models.DateField(null=True, blank=True)
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(max_length=500, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        ordering = ["expires_on", "course"]
+        indexes = [models.Index(fields=["ngo", "is_active", "expires_on"])]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(crew_member__isnull=False, user__isnull=True)
+                | models.Q(crew_member__isnull=True, user__isnull=False),
+                name="training_record_one_holder",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_on__isnull=True) | models.Q(expires_on__gte=models.F("completed_on")),
+                name="training_record_expires_after_completion",
             ),
         ]
