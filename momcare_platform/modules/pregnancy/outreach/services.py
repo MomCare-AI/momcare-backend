@@ -239,6 +239,9 @@ def build_report(ngo_id, *, start: date | None = None, end: date | None = None) 
         "cancelled": camps.filter(status=HealthCamp.STATUS_CANCELLED).count(),
         "expected_attendance_at_held_camps": people(attendance["expected"] or 0),
         "actual_attendance": people(attendance["actual"] or 0),
+        # Phase 22 (design N5): what the camps' screening found, and where the
+        # referrals sent on it ended (counts of people, the same "<5" rule).
+        "screening": _camp_screening(ngo_id, camps),
     }
 
     offered = EmergencyOffer.objects.filter(ngo_id=ngo_id, offered_at__gte=since, offered_at__lt=until)
@@ -291,6 +294,19 @@ def build_report(ngo_id, *, start: date | None = None, end: date | None = None) 
         "emergencies": emergencies,
         "programmes": programme_rows,
     }
+
+
+def _camp_screening(ngo_id, camps) -> dict:
+    from momcare_platform.modules.pregnancy.community import camps as camp_screening  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.community.models import (  # noqa: PLC0415
+        CommunityReferral,
+        ScreeningResult,
+    )
+
+    return camp_screening.summary(
+        ScreeningResult.objects.filter(ngo_id=ngo_id, camp__in=camps),
+        CommunityReferral.objects.filter(ngo_id=ngo_id, screening__camp__in=camps),
+    )
 
 
 def _by_district(cases) -> list[dict]:

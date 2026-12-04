@@ -474,13 +474,26 @@ class BeneficiaryExitView(BeneficiaryBase):
 # ── Reports ─────────────────────────────────────────────────────────────────
 
 
+def _period_params(params):
+    """``(from, to)`` dates from the query string. A date in the right shape
+    but impossible (2026-13-01) makes ``parse_date`` raise rather than answer
+    None: both are the same 400 (Phase 22; it was a 500 before)."""
+    dates = []
+    for key in ("from", "to"):
+        raw = params.get(key) or ""
+        try:
+            value = parse_date(raw) if raw else None
+        except ValueError:
+            value = None
+        if raw and value is None:
+            raise services.OutreachError("Use dates like 2026-11-30.", field=key)
+        dates.append(value)
+    return dates[0], dates[1]
+
+
 class ReportBase(NgoOutreachView):
     def report(self, request):
-        params = request.query_params
-        start, end = parse_date(params.get("from") or ""), parse_date(params.get("to") or "")
-        for key in ("from", "to"):
-            if params.get(key) and parse_date(params[key]) is None:
-                raise services.OutreachError("Use dates like 2026-11-30.", field=key)
+        start, end = _period_params(request.query_params)
         return services.build_report(request.user.ngo_id, start=start, end=end)
 
 
@@ -525,10 +538,7 @@ class ImpactReportBase(NgoOutreachView):
         from momcare_platform.modules.pregnancy.outreach import impact  # noqa: PLC0415
 
         params = request.query_params
-        for key in ("from", "to"):
-            if params.get(key) and parse_date(params[key]) is None:
-                raise services.OutreachError("Use dates like 2026-11-30.", field=key)
-        start, end = parse_date(params.get("from") or ""), parse_date(params.get("to") or "")
+        start, end = _period_params(params)
         return impact.build_impact(request.user.ngo_id, start=start, end=end, programme_id=params.get("programme"))
 
 

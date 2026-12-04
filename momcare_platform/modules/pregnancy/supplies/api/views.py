@@ -159,7 +159,10 @@ class SupplyMovementListView(SupplyView):
         params = request.query_params
         if params.get("kind") in dict(StockMovement.KIND_CHOICES):
             queryset = queryset.filter(kind=params["kind"])
-        start, end = parse_date(params.get("from") or ""), parse_date(params.get("to") or "")
+        try:
+            start, end = parse_date(params.get("from") or ""), parse_date(params.get("to") or "")
+        except ValueError:
+            return Response({"from": ["Use dates like 2026-12-04."]}, status=status.HTTP_400_BAD_REQUEST)
         if start:
             queryset = queryset.filter(occurred_at__date__gte=start)
         if end:

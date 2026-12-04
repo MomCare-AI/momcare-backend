@@ -275,3 +275,10 @@ def test_list_query_counts_are_fixed(client, world, driver, django_assert_max_nu
     assert count(SHIFTS + "?to=" + (timezone.localdate() + timedelta(days=14)).isoformat()) == shifts_six
     assert count(RECORDS) == records_six
     assert count("/api/ngo/rota/") == rota_day
+
+
+def test_impossible_dates_are_a_400_not_a_500(client, world):
+    headers = world.ngo_one()
+    assert client.get(f"{SHIFTS}?from=2026-13-01", **headers).status_code == 400
+    assert client.get("/api/ngo/rota/?date=2026-02-30", **headers).status_code == 400
+    assert client.get("/api/ngo/rota/?date=yesterday", **headers).status_code == 400

@@ -45,6 +45,18 @@ def error_response(exc: rota.RotaError) -> Response:
     return Response(body, status=exc.status)
 
 
+def _date(raw: str | None):
+    """A ``YYYY-MM-DD`` query value: ``(date or None, refused)``. A date of the
+    right shape but impossible (2026-13-01) raises in ``parse_date``."""
+    if not raw:
+        return None, False
+    try:
+        value = parse_date(raw)
+    except ValueError:
+        value = None
+    return value, value is None
+
+
 def _get(queryset, pk):
     try:
         return queryset.get(pk=pk)
@@ -88,8 +100,12 @@ class CrewShiftListView(RotaBase):
 
     def get(self, request):
         params = request.query_params
-        start = parse_date(params.get("from") or "") or timezone.localdate()
-        end = parse_date(params.get("to") or "") or start + timedelta(days=7)
+        start, bad_from = _date(params.get("from"))
+        end, bad_to = _date(params.get("to"))
+        if bad_from or bad_to:
+            return Response({"from": ["Use dates like 2026-12-04."]}, status=400)
+        start = start or timezone.localdate()
+        end = end or start + timedelta(days=7)
         if end < start or (end - start).days > MAX_RANGE_DAYS:
             return Response({"from": [f"Choose a range of at most {MAX_RANGE_DAYS} days."]}, status=400)
         since, _ = rota.day_bounds(start)
@@ -189,9 +205,9 @@ class RotaView(RotaBase):
     ambulance's own status is shown as a person set it."""
 
     def get(self, request):
-        raw = request.query_params.get("date")
-        day = parse_date(raw) if raw else timezone.localdate()
-        if day is None:
+        day, bad = _date(request.query_params.get("date"))
+        day = day or timezone.localdate()
+        if bad:
             return Response({"date": ["Use a date like 2026-12-04."]}, status=400)
         start, end = rota.day_bounds(day)
         shifts = list(rota.shifts_overlapping(self.shifts(), start, end).order_by("starts_at", "id"))
