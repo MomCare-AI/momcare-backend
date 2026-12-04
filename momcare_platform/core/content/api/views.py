@@ -366,6 +366,13 @@ class ContentAudioUploadView(_KindView):
                     {"detail": "Only a draft can take a recording.", "code": "not_draft"},
                     status=status.HTTP_409_CONFLICT,
                 )
+        if draft is None and services.effective_with_source(kind, key)[0] is None:
+            # A recording belongs to a week's text: refused before anything is
+            # stored, so no orphan file is left behind.
+            return Response(
+                {"detail": "Write this week's text first; a recording belongs to it.", "code": "no_content"},
+                status=status.HTTP_409_CONFLICT,
+            )
         try:
             asset = media_services.store_content_audio(request.FILES.get("file"), uploaded_by=request.user)
         except UploadRejected as exc:

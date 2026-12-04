@@ -118,6 +118,7 @@ def test_the_weekly_content_query_count_is_fixed(client, clinic, root):
 
     count()  # warms the per-hospital caches (feature switches, hospital status)
     before = count()
+    assert before <= 20  # the seeded weeks are read in one query, not one per week
     for week in (20, 21, 22):
         publish_new(
             client,
@@ -195,6 +196,11 @@ def test_an_ogg_recording_is_accepted_and_anything_else_refused(client, root):
         **root,
     )
     assert big.status_code == 400 and big.json()["code"] == "file_too_large"
+    orphan = client.post(
+        f"{CONSOLE}/weekly_content/pregnancy-21/audio/", data={"file": SimpleUploadedFile("w.mp3", MP3)}, **root
+    )
+    assert orphan.status_code == 409 and orphan.json()["code"] == "no_content"  # week 21 has no text yet
+    assert MediaAsset.objects.filter(category="content_audio").count() == 1  # only the Ogg: nothing orphaned
     assert client.post(f"{CONSOLE}/tip/x-tip/audio/", data={}, **root).status_code == 404  # no audio slot
     assert client.post(f"{CONSOLE}/weekly_content/pregnancy-99/audio/", data={}, **root).status_code == 400
 

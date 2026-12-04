@@ -110,12 +110,7 @@ def resolve_all(kind_code: str) -> dict[str, dict]:
     kind = registry.get(kind_code)
     if kind is None:
         return {}
-    result: dict[str, dict] = {}
-    for row in kind.keys():
-        if row.get("has_default"):
-            default = kind.default(row["key"])
-            if default is not None:
-                result[row["key"]] = default
+    result: dict[str, dict] = dict(kind.defaults())
     for version_id, key, payload in (
         ContentVersion.objects.filter(kind=kind_code, status=ContentVersion.STATUS_PUBLISHED)
         .order_by("published_at")

@@ -126,6 +126,9 @@ class ConsentTextKind(ContentKind):
     def keys(self) -> list[dict]:
         return [{"key": code, "label": label, "has_default": False} for code, label in _purposes().items()]
 
+    def defaults(self) -> dict[str, dict]:
+        return {}  # the code's versions have no wording on the server
+
     def check_key(self, key: str) -> None:
         if key not in _purposes():
             raise KeyRefused("unknown_key", f"There is no consent purpose called '{key}'.")
@@ -173,6 +176,9 @@ class CrisisHelplineKind(ContentKind):
         used = sorted(set(ContentVersion.objects.filter(kind=self.code).values_list("key", flat=True)))
         names = dict(Country.objects.filter(code__in=used).values_list("code", "name"))
         return [{"key": code, "label": names.get(code, code), "has_default": False} for code in used]
+
+    def defaults(self) -> dict[str, dict]:
+        return {}  # never seeded
 
     def check_key(self, key: str) -> None:
         from momcare_platform.core.geo.models import Country  # noqa: PLC0415

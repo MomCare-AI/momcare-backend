@@ -132,6 +132,17 @@ judge. On a fresh database (2 Dec 2026, Phase 15: 470 ok across both collections
   `discharge_pregnancy_id`), `pnc_delivered_at` (Record Birth re-sends it: a correction, 200) and `pnc_visited_at`.
   The mobile `My Data` and `My Sessions` folders stay last.
 
+- **Content, announcements and support (Phase 20):** every new request -- web `Platform Admin — Content` (21, as the
+  platform admin: an email wording drafted, edited, previewed, submitted, approved, published and retired; a new tip
+  drafted and rejected; a consent text published with a timestamped version id; a **placeholder** helpline and a
+  danger-sign wording left as drafts; a weekly recording uploaded from `fixtures/sample_audio.mp3`, a synthetic MP3
+  with no sound), `Support` (as the nurse), `NGO — Support` (as the NGO admin), `Announcements` (as the nurse),
+  `Platform Admin — Announcements`, `Platform Admin — Support` and the two new `Meta` reads; mobile `Announcements`,
+  `Weekly Content` and `Meta` -- answers 2xx on a fresh database. The seed adds three of the nurse's support requests
+  (`support_ticket_id` worked by the console, `closable_ticket_id` she closes, `redact_ticket_id` /
+  `redact_message_id` redacted), a published announcement for the hospital, NGO and app portals (`announcement_id`)
+  and `platform_admin_id`. **No crisis helpline is seeded**, even here: Get Crisis Helplines answers `helplines: null`.
+
 ## Run it as production does
 
 `RESTRICTED=1 scripts/api_check/full_local.sh` connects the server as a NOBYPASSRLS role

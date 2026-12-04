@@ -103,6 +103,9 @@ class TipKind(ContentKind):
         tip = PregnancyTip.objects.filter(pk=pk).first() if pk else None
         return tip_payload(tip) if tip else None
 
+    def defaults(self) -> dict[str, dict]:
+        return {str(tip.pk): tip_payload(tip) for tip in PregnancyTip.objects.all()}
+
     def validate(self, payload, key: str, *, at_read: bool = False) -> dict:
         checker = Checker(payload, self.fields)
         week_from = checker.integer("week_from", low=1, high=42)
@@ -197,6 +200,9 @@ class WeeklyContentKind(ContentKind):
             return None
         row = WeeklyContent.objects.filter(stage=parsed[0], week=parsed[1], is_active=True).first()
         return weekly_payload(row) if row else None
+
+    def defaults(self) -> dict[str, dict]:
+        return {row.key: weekly_payload(row) for row in WeeklyContent.objects.filter(is_active=True)}
 
     def validate(self, payload, key: str, *, at_read: bool = False) -> dict:
         checker = Checker(payload, self.fields)

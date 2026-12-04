@@ -159,6 +159,18 @@ class ContentKind:
         """The code default's payload for ``key`` (None: no default)."""
         return None
 
+    def defaults(self) -> dict[str, dict]:
+        """Every key's code default at once. Kinds whose defaults are a table
+        override this to read it in one query (a read of a whole kind must
+        not cost a query per key)."""
+        found: dict[str, dict] = {}
+        for row in self.keys():
+            if row.get("has_default"):
+                payload = self.default(row["key"])
+                if payload is not None:
+                    found[row["key"]] = payload
+        return found
+
     def validate(self, payload, key: str, *, at_read: bool = False) -> dict:
         """The clean payload, or ``ContentInvalid``. ``at_read``: the runtime
         re-check of a published version (no database uniqueness checks)."""
