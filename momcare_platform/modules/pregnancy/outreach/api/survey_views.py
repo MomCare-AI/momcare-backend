@@ -169,16 +169,28 @@ class MySurveyListView(APIView):
     def get(self, request):
         rows = []
         with transaction.atomic(), bypass_rls():
-            for member in _her_members(request.user):
-                for survey in Survey.objects.filter(ngo_id=member.ngo_id, status=Survey.STATUS_OPEN).order_by(
+            members = list(_her_members(request.user))
+            open_surveys = list(
+                Survey.objects.filter(ngo_id__in=[m.ngo_id for m in members], status=Survey.STATUS_OPEN).order_by(
                     "-opened_at"
-                ):
-                    if surveys.is_eligible(survey, member):
-                        rows.append(
-                            surveys.public_payload(
-                                survey, ngo_name=member.ngo.name, answered_already=surveys.answered(survey, member)
-                            )
+                )
+            )
+            pairs = [(s, m) for m in members for s in open_surveys if s.ngo_id == m.ngo_id]
+            # One query for "has she answered" across every survey (her key differs per survey).
+            done = set(
+                SurveyResponse.objects.filter(
+                    respondent_key__in=[surveys.respondent_key(s.pk, m.pk) for s, m in pairs]
+                ).values_list("respondent_key", flat=True)
+            )
+            for survey, member in pairs:
+                if surveys.is_eligible(survey, member):
+                    rows.append(
+                        surveys.public_payload(
+                            survey,
+                            ngo_name=member.ngo.name,
+                            answered_already=surveys.respondent_key(survey.pk, member.pk) in done,
                         )
+                    )
         return Response({"count": len(rows), "results": rows})
 
 
