@@ -6,7 +6,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ("bands", "0002_row_level_security"),
         ("community", "0001_initial"),
@@ -78,12 +77,8 @@ class Migration(migrations.Migration):
             model_name="ngotask",
             constraint=models.CheckConstraint(
                 condition=models.Q(
-                    models.Q(
-                        ("community_member__isnull", True), ("device__isnull", False)
-                    ),
-                    models.Q(
-                        ("community_member__isnull", False), ("device__isnull", True)
-                    ),
+                    models.Q(("community_member__isnull", True), ("device__isnull", False)),
+                    models.Q(("community_member__isnull", False), ("device__isnull", True)),
                     _connector="OR",
                 ),
                 name="ngo_task_one_subject",

@@ -8,7 +8,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ("ngo", "0002_row_level_security"),
         ("outreach", "0002_row_level_security"),

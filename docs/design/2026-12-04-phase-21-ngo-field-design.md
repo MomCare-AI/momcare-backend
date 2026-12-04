@@ -271,7 +271,34 @@ subqueries. Her app reads her linked records under the bypass, **always filtered
 
 ## Fault injections (each protection removed, its test seen to fail, then restored)
 
-(filled in below after the runs)
+23 protections, each removed in turn by a script (`git checkout` restored each; the tree was clean after), its test
+run and seen to **fail**:
+
+| # | Protection removed | Test that failed |
+|---|---|---|
+| 1 | field worker kept out of `NGO_ROLE_CODES` (added it) | `test_a_field_worker_reaches_no_ngo_portal_endpoint` |
+| 2 | registration needs her `community_outreach` consent | `test_a_woman_is_registered_only_with_her_consent` |
+| 3 | her home's coordinates need `home_location` | `test_her_home_location_is_kept_only_with_its_own_consent` |
+| 4 | a replayed visit is found by its client id | `test_a_replayed_batch_creates_nothing` |
+| 5 | a referral needs her per-referral acknowledgement | `test_no_referral_is_sent_without_her_acknowledgement_for_it` |
+| 6 | the NGO payload is built field by field (added the link's `patient_id`) | `test_the_ngo_payload_carries_no_hospital_data_even_after_enrolment` |
+| 7 | a hospital with `community_referrals` off is refused | `test_a_hospital_that_switched_referrals_off_is_neither_offered_nor_reachable` |
+| 8 | the hospital's reason must be a category | `test_the_hospital_answers_only_with_a_category` |
+| 9 | withdrawal clears the visits' notes and check-in | `test_withdrawing_consent_de_identifies_her_and_keeps_the_counts` |
+| 10 | a survey response stores no respondent (stored her record id instead) | `test_she_answers_in_her_app_once_and_anonymously` |
+| 11 | small survey counts shown as "<5" | `test_results_suppress_small_counts_and_free_text_is_for_the_admin_only` |
+| 12 | free text for the NGO admin only | same test |
+| 13 | a field worker works only their own women | `test_a_field_worker_works_their_own_women_and_another_ngo_is_a_404` |
+| 14 | the portal scopes to the caller's NGO | same test (another NGO's woman 404) |
+| 15 | the hospital inbox scopes to the caller's hospital | `test_another_hospital_and_another_ngo_get_404` |
+| 16 | branch reach in the hospital inbox | `test_a_referral_to_a_branch_tells_that_branchs_care_managers` |
+| 17 | onboarding and `mark_enrolled` in one transaction | `test_a_referral_decided_while_the_form_was_saved_undoes_the_onboarding` (a patient was left behind) |
+| 18 | an expired link code does not link | `test_an_expired_code_does_not_link` |
+| 19 | a stale member edit is a conflict | `test_a_stale_edit_is_a_conflict_with_the_server_copy` |
+| 20 | the urgency is raised to the worst danger sign | `test_a_referral_from_a_home_visit_reaches_the_hospitals_inbox` |
+| 21 | the one-open-referral constraint answers 409 | `test_one_open_referral_per_woman_per_hospital_and_the_ngo_may_cancel` |
+| 22 | RLS: the link is hospital-only (policy widened to "whoever sees the referral", migration edited, `--create-db`) | `test_rls_a_referral_is_visible_to_exactly_its_ngo_and_its_hospital` (`[1, 1, 0, 0] != [1, 0, 0, 0]`: the NGO read the link) |
+| 23 | the home-visit and screening triggers (dropped from the migration, `--create-db`) | `test_visits_are_immutable_and_a_correction_names_the_visit_it_corrects` |
 
 ## Verification
 

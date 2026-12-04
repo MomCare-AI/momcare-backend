@@ -8,7 +8,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     initial = True
 
     dependencies = [
@@ -46,15 +45,11 @@ class Migration(migrations.Migration):
                 ("linked_at", models.DateTimeField(blank=True, null=True)),
                 (
                     "home_latitude",
-                    models.DecimalField(
-                        blank=True, decimal_places=6, max_digits=9, null=True
-                    ),
+                    models.DecimalField(blank=True, decimal_places=6, max_digits=9, null=True),
                 ),
                 (
                     "home_longitude",
-                    models.DecimalField(
-                        blank=True, decimal_places=6, max_digits=9, null=True
-                    ),
+                    models.DecimalField(blank=True, decimal_places=6, max_digits=9, null=True),
                 ),
                 (
                     "link_code_hash",
@@ -583,15 +578,11 @@ class Migration(migrations.Migration):
                 ),
                 (
                     "checkin_latitude",
-                    models.DecimalField(
-                        blank=True, decimal_places=6, max_digits=9, null=True
-                    ),
+                    models.DecimalField(blank=True, decimal_places=6, max_digits=9, null=True),
                 ),
                 (
                     "checkin_longitude",
-                    models.DecimalField(
-                        blank=True, decimal_places=6, max_digits=9, null=True
-                    ),
+                    models.DecimalField(blank=True, decimal_places=6, max_digits=9, null=True),
                 ),
                 (
                     "checkin_accuracy_m",
@@ -718,21 +709,15 @@ class Migration(migrations.Migration):
                 ("heart_rate", models.PositiveSmallIntegerField(blank=True, null=True)),
                 (
                     "body_temp_f",
-                    models.DecimalField(
-                        blank=True, decimal_places=1, max_digits=4, null=True
-                    ),
+                    models.DecimalField(blank=True, decimal_places=1, max_digits=4, null=True),
                 ),
                 (
                     "hemoglobin",
-                    models.DecimalField(
-                        blank=True, decimal_places=1, max_digits=4, null=True
-                    ),
+                    models.DecimalField(blank=True, decimal_places=1, max_digits=4, null=True),
                 ),
                 (
                     "blood_glucose",
-                    models.DecimalField(
-                        blank=True, decimal_places=1, max_digits=5, null=True
-                    ),
+                    models.DecimalField(blank=True, decimal_places=1, max_digits=5, null=True),
                 ),
                 ("glucose_context", models.CharField(blank=True, max_length=15)),
                 ("level", models.CharField(blank=True, max_length=6)),
@@ -916,9 +901,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name="communityconsent",
-            constraint=models.UniqueConstraint(
-                fields=("member", "purpose"), name="community_consent_one_per_purpose"
-            ),
+            constraint=models.UniqueConstraint(fields=("member", "purpose"), name="community_consent_one_per_purpose"),
         ),
         migrations.AddIndex(
             model_name="communityreferral",

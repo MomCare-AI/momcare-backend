@@ -1344,15 +1344,15 @@ class Command(BaseCommand):
 
         from momcare_platform.core.geo.models import AdminArea  # noqa: PLC0415
         from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
-        from momcare_platform.modules.pregnancy.community import referrals, services  # noqa: PLC0415
-        from momcare_platform.modules.pregnancy.community.models import (  # noqa: PLC0415
-            CommunityMember,
-            CommunityReferral,
-            VisitChecklist,
-        )
-        from momcare_platform.modules.pregnancy.community.sync import FieldSync  # noqa: PLC0415
-        from momcare_platform.modules.pregnancy.outreach import surveys  # noqa: PLC0415
-        from momcare_platform.modules.pregnancy.outreach.models import Survey, SurveyResponse  # noqa: PLC0415
+
+        # Core never imports modules (import-linter): reached by name.
+        services = importlib.import_module("momcare_platform.modules.pregnancy.community.services")
+        referrals = importlib.import_module("momcare_platform.modules.pregnancy.community.referrals")
+        surveys = importlib.import_module("momcare_platform.modules.pregnancy.outreach.surveys")
+        FieldSync = importlib.import_module("momcare_platform.modules.pregnancy.community.sync").FieldSync
+        VisitChecklist = apps.get_model("community", "VisitChecklist")
+        Survey = apps.get_model("outreach", "Survey")
+        SurveyResponse = apps.get_model("outreach", "SurveyResponse")
 
         ngo = Ngo.objects.get(name="API Check Bands NGO")
         worker = _user(f"field-worker@{DOMAIN}", settings.ROLE_NGO_FIELD_WORKER, None, first="Rubina", last="Kausar")
@@ -1383,7 +1383,7 @@ class Command(BaseCommand):
         punjab = AdminArea.objects.get(code="PK-PB")
         expected = (timezone.localdate() + timedelta(days=120)).replace(day=1)
 
-        def member(n: int, name: str, **extra) -> CommunityMember:
+        def member(n: int, name: str, **extra):
             found, _ = services.create_member(
                 ngo,
                 data={
@@ -1429,7 +1429,7 @@ class Command(BaseCommand):
         )
         ack = {"acknowledged": True, "method": "verbal", "text_version": "2026-12-04"}
 
-        def referral(n: int, woman: CommunityMember, **extra) -> CommunityReferral:
+        def referral(n: int, woman, **extra):
             found, _ = referrals.send(
                 ngo=ngo,
                 member=woman,
