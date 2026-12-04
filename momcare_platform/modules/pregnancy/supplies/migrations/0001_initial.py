@@ -9,7 +9,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     initial = True
 
     dependencies = [
@@ -205,9 +204,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name="stockmovement",
-            index=models.Index(
-                fields=["item", "occurred_at"], name="supplies_st_item_id_ed4e50_idx"
-            ),
+            index=models.Index(fields=["item", "occurred_at"], name="supplies_st_item_id_ed4e50_idx"),
         ),
         migrations.AddIndex(
             model_name="stockmovement",
@@ -233,9 +230,7 @@ class Migration(migrations.Migration):
                         ("change__lt", 0),
                         ("kind__in", ["distribute", "to_camp", "expire"]),
                     ),
-                    models.Q(
-                        ("kind", "adjust"), models.Q(("change", 0), _negated=True)
-                    ),
+                    models.Q(("kind", "adjust"), models.Q(("change", 0), _negated=True)),
                     _connector="OR",
                 ),
                 name="stock_movement_sign_follows_kind",

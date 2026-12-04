@@ -280,8 +280,87 @@ subqueries (Phase 13).
 
 ## Fault injections (each protection removed, its test seen to fail, then restored)
 
-(see the table below, filled in from the runs)
+33 code-level protections, each removed in turn by a script (`git checkout` restored each; the tree was clean after),
+its test run and seen to **fail** -- except #10, explained below:
 
-## Verification
+| # | Protection removed | Test that failed |
+|---|---|---|
+| 1 | positions only on a case the vehicle is committed to (status filter dropped) | `test_positions_are_refused_outside_a_live_case` |
+| 2 | positions stop when the NGO's grant ends | `test_positions_stop_when_the_ngos_access_ends` |
+| 3 | a fix timed before the dispatch is rejected | `test_a_fix_before_the_dispatch_is_rejected_and_a_replay_stores_nothing` |
+| 4 | her app gets no coordinate (added the fix's latitude to the ETA) | `test_every_eta_names_its_provider_and_says_it_is_an_estimate` |
+| 5 | the straight line says `estimate: true` | same test |
+| 6 | an OSRM failure falls back to the straight line | `test_the_osrm_provider_and_its_fallback` |
+| 7 | the track is the owner's only | `test_the_track_is_the_owners_only_and_ends_with_the_case` |
+| 8 | the track ends with the grant | same test |
+| 9 | an NGO case only from an emergency referral | `test_a_coordinator_opens_an_ngo_owned_case_from_an_emergency_referral` |
+| 10 | one open NGO case per referral -- the service check alone: **the test still passed**, because the partial unique index answers the same 409 (defence in depth); with the index removed too (row DB-4 below) it failed | same test |
+| 11 | a crew account is one of the NGO's own | `test_a_crew_account_is_one_of_the_ngos_own` |
+| 12 | a location's coordinates are the hospital admin's | `test_the_eta_to_the_hospital_needs_its_coordinates` |
+| 13 | no overlapping shifts for one person | `test_one_person_is_never_on_two_overlapping_shifts` |
+| 14 | the crew member's row lock (replaced by a plain read and a 0.3 s pause) | `test_two_bookings_at_once_cannot_both_win` (both bookings stored) |
+| 15 | a holder never verifies their own record | `test_someone_other_than_the_holder_verifies_and_a_change_clears_it` |
+| 16 | the rota is scoped to the NGO | `test_shift_rules` (another NGO's shift readable) |
+| 17 | one open certificate task per record | `test_the_sweep_opens_and_closes_certificate_tasks` |
+| 18 | the portal never goes below zero | `test_the_portal_never_goes_below_zero_and_each_kind_keeps_its_sign` |
+| 19 | a distribution names a woman only with her consent | same test |
+| 20 | supplies are scoped to the NGO | `test_another_ngo_and_other_roles_never_reach_the_stock` |
+| 21 | stock on hand is the ledger's whole sum (summed receipts only) | `test_stock_on_hand_is_the_ledgers_sum_and_low_stock_is_derived` |
+| 22 | one open low-stock task per item | `test_the_sweep_opens_one_low_stock_task_and_closes_it_once_restocked` |
+| 23 | a named camp screening needs her consent | `test_without_her_consent_she_is_screened_only_as_a_walk_in` |
+| 24 | camp screenings fall during the camp | `test_camp_screening_rules` |
+| 25 | a walk-in gets advice, never a referral prefill | `test_a_named_woman_and_a_walk_in_are_screened_and_levelled` |
+| 26 | camp figures suppress 1-4 | `test_the_camp_figures_suppress_small_counts` |
+| 27 | a correction replaces the row it names | `test_a_correction_replaces_the_screening_it_names` |
+| 28 | camp screenings are scoped to the NGO | `test_tenancy_and_roles` |
+| 29 | the impact report suppresses 1-4 | `test_people_counts_suppress_one_to_four` |
+| 30 | a share only when both parts are safe | `test_shares_are_given_only_when_both_parts_are_safe` |
+| 31 | no identity key in the impact report (added `member_id`) | `test_the_report_carries_no_identity_and_no_clinical_record` |
+| 32 | never survey free text (added the answers) | same test |
+| 33 | a programme is the NGO's own | `test_a_programme_scope_narrows_what_can_be_attributed_and_says_so` |
 
-(filled in below after the runs)
+Database-level protections (the migrations edited, the test database rebuilt with `--create-db`, then restored and
+rebuilt; each test failed with its fault and passed after):
+
+| # | Protection removed | Test that failed |
+|---|---|---|
+| DB-1 | the fixes' policy widened to "the NGO's" (the live-grant and vehicle-status conditions removed) | `test_rls_positions_are_read_only_while_her_location_is_shared` (`assert 1 == 0`: the NGO still read its fix after the case closed) |
+| DB-2 | the fixes' trigger dropped | `test_a_fix_is_never_changed_and_only_the_bypass_removes_one` (`DID NOT RAISE`) |
+| DB-3 | the stock ledger's append-only trigger dropped | `test_the_ledger_is_append_only_even_through_the_bypass` (`DID NOT RAISE`) |
+| DB-4 | one open NGO case per referral: the service check **and** the partial unique index both removed | `test_a_coordinator_opens_an_ngo_owned_case_from_an_emergency_referral` (`201 == 409`: a second case was opened) |
+| DB-5 | the walk-in CHECK made always true | `test_only_a_camp_screening_may_be_anonymous` (`DID NOT RAISE IntegrityError`) |
+
+All five passed again once the migrations were restored and the test database rebuilt. (A first combined run of these
+five was discarded: its edit to the community migration broke the file's syntax, so its "failures" proved nothing; each
+was then run on its own, as above.) The tree was clean after every run.
+
+## Verification (4 Dec 2026, on the final code)
+
+- `uv run pytest -q -p no:cacheprovider --create-db`: **3586 passed, 5 skipped** (Phase 21 ended at 3523; 63 new Phase 22
+  tests -- camp screening 12, supplies 10, tracking and the NGO-raised case 19, rota and training 12 plus the two-
+  connection race 1, impact report 9 -- and the seed test's Phase 22 keys). Two existing tests changed on purpose: the
+  Phase 21 sync test used `distribution` as its example of an unknown item type (now a real one; it uses another), and
+  the NGO policy list (`emergencies/tests/test_rls_and_concurrency.py`) knows the three new emergency tables.
+- `uv run ruff check .`: all checks passed; `uv run ruff format` on every changed Python file.
+- `uv run mypy momcare_platform`: no issues in 1128 source files.
+- `uv run lint-imports`: 2 contracts kept, 0 broken (the seed reaches the new modules by name, as before).
+- `uv run python manage.py makemigrations --check --dry-run`: no changes detected.
+- `uv run python manage.py spectacular --validate --fail-on-warn`: exit 0, zero warnings.
+- `uv run python scripts/verify_rls.py --fresh`: **all 165 checks passed** (Phase 21: 155) -- supplies, rota and training
+  each NGO's only; an ambulance's fixes read by the owning NGO only through its live grant and by the case's hospital
+  only while the vehicle is committed (the closed case's fix by nobody); the ledger and the fixes refuse UPDATE even
+  through the bypass, an NGO session cannot delete a fix, the retention sweep (bypass) can; "an NGO session reads zero
+  rows of all 77 hospital tables".
+- `RESTRICTED=1 scripts/api_check/full_local.sh --show-errors` (the server as a NOBYPASSRLS role, like production):
+  **698 ok** (Phase 21: 661), **29 4xx** (the documented set, none new), **ERR only the three AI-without-key 503s**, no
+  traceback in the server log. Every one of the 37 new requests answered 2xx against the running server: web
+  `Locations` → Set Location Coordinates (1), `NGO — Health Camps` (3), `NGO — Emergencies` (3: Relay Ambulance
+  Positions, Get Emergency Track, Open Emergency From Referral 201), `NGO — Supplies` (11), `NGO — Rota` (6), `NGO —
+  Training` (7), `NGO — Impact Report` (3, the PDF and CSV included); mobile `NGO Field — Ambulance` (2), `NGO Field —
+  Sync` → Sync Camp Screening and Distribution (1). The database afterwards held what they claimed: two camp
+  screenings from the portal and two from the field app (named and walk-in, levelled high / medium / low), one fix
+  relayed by the portal and one from the crew's app, the dispatched case's `eta_provider = straight_line`, a
+  `ngo_field` case, the portal's five movements and the field app's distribution of 30.
+- Not verified: a real crew app or field app (none exists yet), real GPS accuracy or the battery cost of tracking, an
+  OSRM server (only its HTTP contract, mocked in tests), the PDF opened by a person (the test checks it is a PDF),
+  Urdu, and any threshold by an obstetrician.

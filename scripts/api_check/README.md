@@ -158,6 +158,18 @@ judge. On a fresh database (2 Dec 2026, Phase 15: 470 ok across both collections
   code that Link My NGO Record uses; the mother then answers the survey. These mobile folders sit before `My Data` /
   `My Sessions`, which stay last.
 
+- **NGO operations (Phase 22):** every new request -- web `Locations` → Set Location Coordinates (hospital admin),
+  `NGO — Health Camps` (Record Camp Screenings, List Camp Screenings, Get Camp Screening Summary on the seed's held
+  camp), `NGO — Emergencies` (Relay Ambulance Positions and Get Emergency Track right after Dispatch Ambulance, while
+  the case is live; Open Emergency From Referral on the seed's `emergency_referral_id`), `NGO — Supplies`, `NGO — Rota`,
+  `NGO — Training`, `NGO — Impact Report` (as the NGO admin); mobile `NGO Field — Ambulance` and Sync Camp Screening and
+  Distribution in `NGO Field — Sync` (as the field worker) -- answers 2xx on a fresh database. The seed adds a second
+  ambulance `API-AMB-02` whose driver is the field worker (`seed_crew_member_id`, `crew_ambulance_id`), already
+  dispatched on an SOS case (`crew_case_id`) so the crew app's positions are accepted, a supply item with 500 tablets
+  received (`supply_item_id`) for the field distribution, and an open emergency community referral to the API Check
+  Hospital (`emergency_referral_id`). Times in the bodies are `{{$isoTimestamp}}` (fixes and camp screenings must be
+  recent), and the crew's fix takes a fresh `{{$guid}}`. The rota uses fixed January 2027 shifts.
+
 ## Run it as production does
 
 `RESTRICTED=1 scripts/api_check/full_local.sh` connects the server as a NOBYPASSRLS role
