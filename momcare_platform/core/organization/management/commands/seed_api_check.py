@@ -1317,11 +1317,13 @@ class Command(BaseCommand):
                 published_at=timezone.now(),
                 starts_at=timezone.now() - timedelta(minutes=5),
             )
+        first_message = redacted.messages.order_by("created_at").first()
+        assert first_message is not None  # every seeded request is opened with a message
         return {
             "support_ticket_id": str(worked.pk),
             "closable_ticket_id": str(closable.pk),
             "redact_ticket_id": str(redacted.pk),
-            "redact_message_id": str(redacted.messages.order_by("created_at").first().pk),
+            "redact_message_id": str(first_message.pk),
             "announcement_id": str(announcement.pk),
             "platform_admin_id": str(platform.pk),
         }
