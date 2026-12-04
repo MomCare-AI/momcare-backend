@@ -933,6 +933,97 @@
             "description": "Phase 16: which features are on at my hospital, read-only (only the MomCare platform team switches).\n\nPermissions: any hospital staff role (IsHospitalStaff).\n\nResponse: `{organization_id, enabled: {key: bool} (effective), features: [...], switched_by: \"platform\", detail}`. Each feature row: `key`, `label`, `description`, `locked` (a safety feature: never switchable), `depends_on` (keys it needs), `enabled` (this hospital's stored switch; a locked one is always true), `effective` (enabled AND every dependency on), `reason` (why it was last switched, blank if never), `changed_at`.\n\nA switched-off feature's endpoints answer 403 `{detail, code: \"feature_disabled\", feature}`; hide its screens. (The staff `/api/auth/me/` is unchanged; her app's `/auth/me` and `/my-home` carry `features`.)\n\nErrors: 401; 403 for a non-staff account; 404 for an account with no hospital."
           },
           "response": []
+        },
+        {
+          "name": "Get My Subscription",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/organization/me/subscription/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "organization",
+                "me",
+                "subscription",
+                ""
+              ]
+            },
+            "description": "The hospital's plan and status, and this month's usage beside the plan's soft limits. Read-only. Billing never limits clinical care (design X14): no status, limit or unpaid invoice changes what the hospital can do.\n\nPermissions: hospital_admin of the caller's own hospital (any other role 403; another hospital's id 404).\n\nResponse: `subscription: null` (with `usage`) or `id`, `organization_id`, `plan`, `status`, `status_label`, `trial_ends_on`, `current_period_start`, `current_period_end`, `billing_email`, `updated_at`, `enforcement`, `usage` (`month`, `counters`, `against_plan`). Never the console's notes."
+          },
+          "response": []
+        },
+        {
+          "name": "List My Invoices",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/organization/me/invoices/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "organization",
+                "me",
+                "invoices",
+                ""
+              ]
+            },
+            "description": "The hospital's issued, paid and voided invoices (never a draft), newest first.\n\nPermissions: hospital_admin of the caller's own hospital (any other role 403; another hospital's id 404).\n\nOptional: `?status=issued|paid|void`, `?page=`.\n\nResponse: paginated invoices (`id`, `organization_id`, `organization_name`, `number` (MC-YYYY-NNNNN once issued, null for a draft), `period` (YYYY-MM), `period_start`, `period_end`, `status` (draft | issued | paid | void), `frozen` (false: a draft's figures are a live preview), `usage` (the counters, incl. `readings_by_source`, `ai_cost_usd` as reported by the provider or null, `ai_calls_without_cost`), `lines` (`code`, `label`, `quantity`, `unit_price`, `amount`; usage lines also `used`, `included`), `subtotal`, `plan_code`, `plan_name`, `currency`, `due_on`, `issued_at`, `paid_at`, `paid_reference`, `voided_at`, `void_reason`, `created_at`, `has_file`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Invoice",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/organization/me/invoices/{{invoice_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "organization",
+                "me",
+                "invoices",
+                "{{invoice_id}}",
+                ""
+              ]
+            },
+            "description": "One of the hospital's invoices.\n\nPermissions: hospital_admin of the caller's own hospital (any other role 403; another hospital's id 404).\n\nResponse: the invoice.\n\nErrors: 404 (a draft, or another hospital's)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get My Invoice File Link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/organization/me/invoices/{{invoice_id}}/file-link/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "organization",
+                "me",
+                "invoices",
+                "{{invoice_id}}",
+                "file-link",
+                ""
+              ]
+            },
+            "description": "A 5-minute signed link to the invoice PDF.\n\nPermissions: hospital_admin of the caller's own hospital (any other role 403; another hospital's id 404).\n\nResponse: `url`, `expires_in`, `mime_type`, `filename`, `file_expires_at`.\n\nErrors: 404."
+          },
+          "response": []
         }
       ]
     },
@@ -9723,6 +9814,76 @@
             "description": "How fast alerts raised in the period were answered, grouped by `clinician` (who acknowledged it; alerts nobody acknowledged are one group, `key: null`), `location` (her branch), `level` or `source`. Durations run from the alert's escalation clock (the raise, or the transfer that handed it here); time to acknowledge over acknowledged alerts, time to resolve over alerts a clinician resolved (closures by recovery counted apart). Database aggregates only; small groups are not suppressed (staff names are governance data inside one hospital).\n\nPermissions: the hospital administrator (whole hospital; `location` narrows) or a location manager (their branches); others 403.\n\nOptional: `from`, `to` (YYYY-MM-DD; default the last six months; at most 366 days), `location`, `group_by` (default `clinician`).\n\nResponse: `{period, scope {location_ids}, group_by, generated_at, totals Row, groups [{key, label} + Row], definitions, notes}`. Row: `{alerts, acknowledged, time_to_acknowledge {median_minutes, p90_minutes}, resolved_by_clinician, time_to_resolve {median_minutes, p90_minutes}, resolved_by_recovery, resolved_without_acknowledgement, still_open, highest_tier, reached_tier_3}`.\n\nErrors: 400 (`group_by`, dates), 403, 404 (a branch outside your reach)."
           },
           "response": []
+        },
+        {
+          "name": "Create Audit Log Export",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/reports/exports/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "exports",
+                ""
+              ]
+            },
+            "description": "The hospital's access log (who read or changed which record, from which endpoint, when) for a period, as CSV through the export pipeline (202; built inline without a broker; 5-minute signed link; expires after the report-export retention).\n\nPermissions: hospital_admin only (403 `admin_only` for anyone else), feature `report_exports`.\n\nRequired: `report` = audit_log, `format` = csv (pdf: 400).\nOptional: `filters.from`, `filters.to` (YYYY-MM-DD, at most 366 days; default 6 months). `filters.location`: 400 (the log has no branch).\n\nResponse 202: the export (`id`, `report`, `format`, `filters`, `status`, `row_count`, `download`, ...). At most 50,000 rows; the file says when it was cut.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"report\": \"audit_log\",\n  \"format\": \"csv\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create Consent Report Export",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/reports/exports/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "reports",
+                "exports",
+                ""
+              ]
+            },
+            "description": "Every patient of the hospital (in your reach) with her current answer per consent purpose (granted / withdrawn with the date, or `never asked` -- which means no) and the enrolment consent date, plus the counts per purpose. CSV or PDF; no period (it is the hospital as it is now).\n\nPermissions: hospital_admin only (403 `admin_only`), feature `report_exports`.\n\nRequired: `report` = consent_report, `format` (csv | pdf).\nOptional: `filters.location` (one branch).\n\nResponse 202: the export.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"report\": \"consent_report\",\n  \"format\": \"csv\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
         }
       ],
       "description": "Phase 12: the hospital's executive report and WHO ANC indicators (computed on the server with database aggregates, replacing the portal paging every patient), CSV/PDF exports built off the request path with a 5-minute signed download link, and the clinician's daily population insight (MC-041). Clinical thresholds and indicator definitions come from named sources and have not been reviewed by an obstetrician."
@@ -9851,6 +10012,217 @@
         }
       ],
       "description": "Patients' requests to close their app accounts (Phase 13): the hospital administrator completes or rejects them. Her medical record is always kept."
+    },
+    {
+      "name": "Bulk Onboarding",
+      "item": [
+        {
+          "name": "List Import Templates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/bulk-imports/templates/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "bulk-imports",
+                "templates",
+                ""
+              ]
+            },
+            "description": "The columns of each kind of import, what each means and which are required, and the limits.\n\nPermissions: hospital_admin of the caller's hospital (others 403; another hospital's import 404), feature `bulk_import` (off: 403 `feature_disabled`).\n\nResponse: `kinds` (`kind`, `label`, `columns`: `name`, `required`, `description`), `limits` (`max_bytes` 1 MB, `max_rows` 200, `encoding`, `list_separator` `;`, `strict_onboarding`), `notes`."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Staff Import Template",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/bulk-imports/templates/staff/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "bulk-imports",
+                "templates",
+                "staff",
+                ""
+              ]
+            },
+            "description": "The staff CSV header (email, first_name, last_name, phone, role_code, locations) as a file.\n\nPermissions: hospital_admin of the caller's hospital (others 403; another hospital's import 404), feature `bulk_import` (off: 403 `feature_disabled`).\n\nResponse: text/csv.\n\nErrors: 404 unknown kind."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Patient Import Template",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/bulk-imports/templates/patients/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "bulk-imports",
+                "templates",
+                "patients",
+                ""
+              ]
+            },
+            "description": "The patient CSV header as a file (identity, address, emergency contact, LMP/EDD and care team by email, first-visit labs). Consents are not importable; `consent_date` (the enrolment consent) is.\n\nPermissions: hospital_admin of the caller's hospital (others 403; another hospital's import 404), feature `bulk_import` (off: 403 `feature_disabled`).\n\nResponse: text/csv."
+          },
+          "response": []
+        },
+        {
+          "name": "Upload Import",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/bulk-imports/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "bulk-imports",
+                ""
+              ]
+            },
+            "description": "Upload a CSV and **check it (dry run)**: every row is validated exactly as the single form would (staff: the invitation form; patients: the onboarding form, incl. D20 first-visit labs and the per-hospital MRN / national-ID checks) and checked for duplicates within the file. Nothing is created, no email is sent, no AI is called. The file is kept privately for 24 hours for the run.\n\nPermissions: hospital_admin of the caller's hospital (others 403; another hospital's import 404), feature `bulk_import` (off: 403 `feature_disabled`).\n\nRequired: `kind` (staff | patients), `file`.\n\nResponse 202: the import (`id`, `kind` (staff | patients), `status` (validated | invalid | completed | completed_with_errors), `status_label`, `original_filename`, `row_count`, `valid_count`, `error_count`, `created_count`, `failed_count`, `can_run`, `file_expires_at`, `created_at`, `ran_at`, `report` (`stage` dry_run | run, `rows`: each `row` (the file's line number), `status` (ok | error | created | failed), `errors` ({column: [message]}), `email_status` (sent | queued | failed, staff runs)), `dry_run_report` (after a run). Never a value from the file.).\n\nErrors: 400 `kind`/`file` with `code` empty_file, file_too_large, not_csv, not_utf8, no_header, unknown_columns, duplicate_columns, missing_columns, no_rows, too_many_rows (nothing stored).",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "kind",
+                  "value": "staff",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "scripts/api_check/fixtures/staff_import.csv",
+                  "description": "A CSV file (UTF-8, a BOM is fine), at most 1 MB and 200 rows. Path is relative to the repository root (newman); pick any file in Postman."
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_uploaded_import_id = b.id;",
+                  "  if (v_uploaded_import_id) {",
+                  "    pm.collectionVariables.set('uploaded_import_id', v_uploaded_import_id);",
+                  "    try { pm.environment.set('uploaded_import_id', v_uploaded_import_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Imports",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/bulk-imports/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "bulk-imports",
+                ""
+              ]
+            },
+            "description": "The hospital's imports, newest first.\n\nPermissions: hospital_admin of the caller's hospital (others 403; another hospital's import 404), feature `bulk_import` (off: 403 `feature_disabled`).\n\nResponse: paginated imports (`id`, `kind` (staff | patients), `status` (validated | invalid | completed | completed_with_errors), `status_label`, `original_filename`, `row_count`, `valid_count`, `error_count`, `created_count`, `failed_count`, `can_run`, `file_expires_at`, `created_at`, `ran_at`, `report` (`stage` dry_run | run, `rows`: each `row` (the file's line number), `status` (ok | error | created | failed), `errors` ({column: [message]}), `email_status` (sent | queued | failed, staff runs)), `dry_run_report` (after a run). Never a value from the file.)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Import",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/bulk-imports/{{import_job_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "bulk-imports",
+                "{{import_job_id}}",
+                ""
+              ]
+            },
+            "description": "One import and its report.\n\nPermissions: hospital_admin of the caller's hospital (others 403; another hospital's import 404), feature `bulk_import` (off: 403 `feature_disabled`).\n\nResponse: the import.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Import Report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/bulk-imports/{{import_job_id}}/report/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "bulk-imports",
+                "{{import_job_id}}",
+                "report",
+                ""
+              ]
+            },
+            "description": "The report as a CSV file: row, status, column, message, email_status (formula-safe; no value from the file).\n\nPermissions: hospital_admin of the caller's hospital (others 403; another hospital's import 404), feature `bulk_import` (off: 403 `feature_disabled`).\n\nResponse: text/csv.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Run Import",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/bulk-imports/{{runnable_import_job_id}}/run/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "bulk-imports",
+                "{{runnable_import_job_id}}",
+                "run",
+                ""
+              ]
+            },
+            "description": "Onboard every row of an import whose dry run found **no** error: the same stored file (its SHA-256 checked again), each row validated again and created in its own savepoint through the single endpoint's service (`onboard_staff` + the invitation email -- passwordless, a one-time link; `onboard_patient` with the first-visit labs, whose reading is scored and alerts at once). The AI summary and care plan of new patients are written by the ai-sweeps cron, not inside the request. A row that became invalid since the dry run is reported and the rest still imported. The administrator is told (in-app `import_completed`).\n\nPermissions: hospital_admin of the caller's hospital (others 403; another hospital's import 404), feature `bulk_import` (off: 403 `feature_disabled`).\n\nResponse: the import (`status` completed | completed_with_errors, `report.stage` run).\n\nErrors: 404, 409 `dry_run_has_errors` (fix the file and upload it again), `already_run`, `file_expired` (24 h), `file_changed`."
+          },
+          "response": []
+        }
+      ]
     },
     {
       "name": "Sessions",
@@ -19747,6 +20119,895 @@
         }
       ],
       "description": "NGOs' community referrals to this hospital (Phase 21, design N2). Not alerts: a woman with no pregnancy here yet. The NGO's screening values are labelled as the NGO's: measure again; they never become a reading."
+    },
+    {
+      "name": "Platform Admin — Plans & Billing",
+      "item": [
+        {
+          "name": "List Plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/plans/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "plans",
+                ""
+              ]
+            },
+            "description": "The plan catalogue, cheapest first.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nOptional: `?is_active=true|false`, `?page=`.\n\nResponse: paginated plans (`id`, `code`, `name`, `description`, `monthly_price` (decimal string), `currency` (PKR | USD), `included` (soft limits per usage counter: active_pregnancies, readings, ai_calls, emails, storage_mb, staff_seats -- shown, never enforced), `unit_prices` (price per unit above the included amount, per counter), `feature_keys` (switchable features the plan is sold with: a record, never applied automatically), `trial_days`, `is_active`, `created_at`, `updated_at`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/plans/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "plans",
+                ""
+              ]
+            },
+            "description": "Add a plan. Audited (`plan.created`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nRequired: `code` (slug, unique), `name`, `monthly_price` (>= 0).\nOptional: `description`, `currency` (PKR default, or USD), `included` and `unit_prices` (keys: active_pregnancies, readings, ai_calls, emails, storage_mb, staff_seats; whole numbers for `included`, up to 4 decimals for prices), `feature_keys` (switchable feature keys only -- a locked safety feature is in every plan), `trial_days` (0-365, default 30), `is_active`.\n\nResponse 201: the plan (`id`, `code`, `name`, `description`, `monthly_price` (decimal string), `currency` (PKR | USD), `included` (soft limits per usage counter: active_pregnancies, readings, ai_calls, emails, storage_mb, staff_seats -- shown, never enforced), `unit_prices` (price per unit above the included amount, per counter), `feature_keys` (switchable features the plan is sold with: a record, never applied automatically), `trial_days`, `is_active`, `created_at`, `updated_at`).\n\nErrors: 400 field errors (unknown counter, locked or unknown feature, duplicate code, unknown key).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"district-premium\",\n  \"name\": \"District Premium\",\n  \"description\": \"For district hospitals with several branches.\",\n  \"monthly_price\": \"60000.00\",\n  \"currency\": \"PKR\",\n  \"included\": {\n    \"active_pregnancies\": 2000,\n    \"readings\": 100000,\n    \"ai_calls\": 20000,\n    \"staff_seats\": 150\n  },\n  \"unit_prices\": {\n    \"readings\": \"0.40\",\n    \"ai_calls\": \"2.00\"\n  },\n  \"feature_keys\": [\n    \"appointments\",\n    \"nutrition\",\n    \"antenatal_visits\",\n    \"teleconsult\"\n  ],\n  \"trial_days\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_new_plan_id = b.id;",
+                  "  if (v_new_plan_id) {",
+                  "    pm.collectionVariables.set('new_plan_id', v_new_plan_id);",
+                  "    try { pm.environment.set('new_plan_id', v_new_plan_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Plan",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/plans/{{plan_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "plans",
+                "{{plan_id}}",
+                ""
+              ]
+            },
+            "description": "One plan, with how many hospitals subscribe to it (`subscriptions`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: the plan + `subscriptions`.\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Plan",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/plans/{{plan_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "plans",
+                "{{plan_id}}",
+                ""
+              ]
+            },
+            "description": "Change a plan (any field of Create, partially). A price change applies to invoices issued from now on; issued invoices are frozen. Retire with `is_active: false` (never deleted; existing subscriptions keep it). Audited (`plan.updated`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: the plan.\n\nErrors: 400, 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Up to 500 active pregnancies; readings priced above 20,000 a month.\",\n  \"monthly_price\": \"26000.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Hospital Subscription",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/hospitals/{{billing_hospital_id}}/subscription/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "hospitals",
+                "{{billing_hospital_id}}",
+                "subscription",
+                ""
+              ]
+            },
+            "description": "A hospital's subscription, this month's usage beside the plan's soft limits, and how the plan's features compare with the hospital's switches.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: `organization_id`, `organization_name`, then `subscription: null` or `id`, `plan` (the plan), `status` (trialing | active | past_due | cancelled), `status_label`, `trial_ends_on`, `current_period_start`, `current_period_end`, `billing_email`, `notes` (console only), `features` (`in_plan`, `switched_on_outside_plan`, `in_plan_but_switched_off`), `usage` (`month`, `counters`, `against_plan`: per counter `used`, `included`, `over_limit`, `snapshot`), `enforcement` (always: none). Billing never limits clinical care (design X14): no status, limit or unpaid invoice changes what the hospital can do.\n\nErrors: 404 unknown hospital."
+          },
+          "response": []
+        },
+        {
+          "name": "Set Hospital Subscription",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/hospitals/{{billing_hospital_id}}/subscription/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "hospitals",
+                "{{billing_hospital_id}}",
+                "subscription",
+                ""
+              ]
+            },
+            "description": "Create or change a hospital's subscription. A new `trialing` subscription with no `trial_ends_on` gets the plan's `trial_days` from today. A retired plan cannot be newly assigned. Audited (`subscription.created|updated`, target the hospital). Billing never limits clinical care (design X14): no status, limit or unpaid invoice changes what the hospital can do.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nRequired: `plan` (the plan's code), `status` (trialing | active | past_due | cancelled).\nOptional: `trial_ends_on`, `current_period_start`, `current_period_end`, `billing_email`, `notes` (console only, never shown to the hospital).\n\nResponse: as Get Hospital Subscription (without `usage`).\n\nErrors: 400 (unknown or retired plan, period end before start, unknown key), 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"plan\": \"api-check-standard\",\n  \"status\": \"active\",\n  \"current_period_start\": \"2026-12-01\",\n  \"current_period_end\": \"2026-12-31\",\n  \"billing_email\": \"accounts@trialclinic.example\",\n  \"notes\": \"Converted from the trial after the December review.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Usage",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/usage/?month={{invoice_month}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "usage",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "month",
+                  "value": "{{invoice_month}}"
+                }
+              ]
+            },
+            "description": "One month's usage per hospital (approved and suspended ones), derived from the source rows -- never stored until an invoice is issued.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nOptional: `?month=YYYY-MM` (UTC calendar month; default this month; a month not begun: 400), `?organization=<id>`, `?page=`.\n\nResponse: paginated rows (`organization_id`, `organization_name`, `status`, `plan`, `subscription_status`, `counters` {active_pregnancies, readings, readings_by_source, ai_calls, ai_cost_usd (as reported, null when none), ai_calls_without_cost, emails, storage_mb, staff_seats}, `against_plan`), plus `month` and `snapshot_metrics` (storage and seats are counted now, not for the month). A fixed number of queries per page.\n\nErrors: 400 `month`."
+          },
+          "response": []
+        },
+        {
+          "name": "List Invoices",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/invoices/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "invoices",
+                ""
+              ]
+            },
+            "description": "Every hospital's invoices, newest period first.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nOptional: `?organization=<id>`, `?status=draft|issued|paid|void`, `?month=YYYY-MM`, `?page=`.\n\nResponse: paginated invoices (`id`, `organization_id`, `organization_name`, `number` (MC-YYYY-NNNNN once issued, null for a draft), `period` (YYYY-MM), `period_start`, `period_end`, `status` (draft | issued | paid | void), `frozen` (false: a draft's figures are a live preview), `usage` (the counters, incl. `readings_by_source`, `ai_cost_usd` as reported by the provider or null, `ai_calls_without_cost`), `lines` (`code`, `label`, `quantity`, `unit_price`, `amount`; usage lines also `used`, `included`), `subtotal`, `plan_code`, `plan_name`, `currency`, `due_on`, `issued_at`, `paid_at`, `paid_reference`, `voided_at`, `void_reason`, `created_at`, `has_file`, plus `issued_by`, `marked_paid_by`, `voided_by` as `{id, email}`). A draft in a list shows no figures; open it for the preview."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/invoices/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "invoices",
+                ""
+              ]
+            },
+            "description": "Draft a hospital's invoice for one month. The draft's figures are a live preview until it is issued. Audited (`invoice.drafted`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nRequired: `organization` (hospital id), `month` (YYYY-MM, begun).\n\nResponse 201: the invoice (`id`, `organization_id`, `organization_name`, `number` (MC-YYYY-NNNNN once issued, null for a draft), `period` (YYYY-MM), `period_start`, `period_end`, `status` (draft | issued | paid | void), `frozen` (false: a draft's figures are a live preview), `usage` (the counters, incl. `readings_by_source`, `ai_cost_usd` as reported by the provider or null, `ai_calls_without_cost`), `lines` (`code`, `label`, `quantity`, `unit_price`, `amount`; usage lines also `used`, `included`), `subtotal`, `plan_code`, `plan_name`, `currency`, `due_on`, `issued_at`, `paid_at`, `paid_reference`, `voided_at`, `void_reason`, `created_at`, `has_file`).\n\nErrors: 400 `month`, 404 unknown hospital, 409 `no_subscription`, 409 `invoice_exists` (one live invoice per hospital per month; a voided one can be replaced).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"organization\": \"{{billing_hospital_id}}\",\n  \"month\": \"{{invoice_month}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_console_invoice_id = b.id;",
+                  "  if (v_console_invoice_id) {",
+                  "    pm.collectionVariables.set('console_invoice_id', v_console_invoice_id);",
+                  "    try { pm.environment.set('console_invoice_id', v_console_invoice_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Invoice",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/invoices/{{console_invoice_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "invoices",
+                "{{console_invoice_id}}",
+                ""
+              ]
+            },
+            "description": "One invoice (a draft with its live preview).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: the invoice (`id`, `organization_id`, `organization_name`, `number` (MC-YYYY-NNNNN once issued, null for a draft), `period` (YYYY-MM), `period_start`, `period_end`, `status` (draft | issued | paid | void), `frozen` (false: a draft's figures are a live preview), `usage` (the counters, incl. `readings_by_source`, `ai_cost_usd` as reported by the provider or null, `ai_calls_without_cost`), `lines` (`code`, `label`, `quantity`, `unit_price`, `amount`; usage lines also `used`, `included`), `subtotal`, `plan_code`, `plan_name`, `currency`, `due_on`, `issued_at`, `paid_at`, `paid_reference`, `voided_at`, `void_reason`, `created_at`, `has_file`).\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Issue Invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/invoices/{{console_invoice_id}}/issue/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "invoices",
+                "{{console_invoice_id}}",
+                "issue",
+                ""
+              ]
+            },
+            "description": "Freeze the month's usage and the plan's prices onto the invoice, number it (MC-YYYY-NNNNN) and tell the hospital's administrators (in-app `invoice_issued`). Audited (`invoice.issued`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nOptional: `due_on` (default issue date + 14 days; not in the past).\n\nResponse: the issued invoice.\n\nErrors: 400 `invalid_due_date`, 404, 409 `invalid_transition` (not a draft), `period_not_ended` (the month is still running), `in_trial` (the month falls inside the hospital's free trial), `no_subscription`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"due_on\": \"2027-01-15\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Invoice File Link",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/invoices/{{console_invoice_id}}/file-link/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "invoices",
+                "{{console_invoice_id}}",
+                "file-link",
+                ""
+              ]
+            },
+            "description": "A 5-minute signed link to the invoice PDF (built from the frozen lines; kept until it expires or the status changes). Audited (AuditLog `media-asset`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: `url`, `expires_in`, `mime_type`, `filename`, `file_expires_at`.\n\nErrors: 404, 409 `draft_has_no_file`."
+          },
+          "response": []
+        },
+        {
+          "name": "Mark Invoice Paid",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/invoices/{{console_invoice_id}}/mark-paid/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "invoices",
+                "{{console_invoice_id}}",
+                "mark-paid",
+                ""
+              ]
+            },
+            "description": "Record a payment by hand (no payment gateway is connected). Audited (`invoice.marked_paid`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nRequired: `paid_reference` (max 100).\nOptional: `paid_at` (ISO date-time; default now; not in the future, not before the invoice).\n\nResponse: the paid invoice.\n\nErrors: 400 `invalid_paid_at`, 404, 409 `invalid_transition` (only an issued invoice).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paid_reference\": \"HBL bank transfer TRX-2026-118842\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Void Invoice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/invoices/{{void_invoice_id}}/void/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "invoices",
+                "{{void_invoice_id}}",
+                "void",
+                ""
+              ]
+            },
+            "description": "Void a draft or an issued invoice (a paid one stays: a refund is outside the platform). Audited (`invoice.voided`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nRequired: `reason` (max 500).\n\nResponse: the void invoice.\n\nErrors: 400, 404, 409 `invalid_transition`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Drafted for the wrong month.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Platform Admin — AI Usage",
+      "item": [
+        {
+          "name": "Get AI Usage by Feature",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ai-usage/?group_by=feature",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ai-usage",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "group_by",
+                  "value": "feature"
+                }
+              ]
+            },
+            "description": "AI calls, tokens, reported cost and latency from `AIUsageEvent` (recorded since Phase 16). Never a prompt or an answer (never stored).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nOptional: `?from=YYYY-MM-DD&to=YYYY-MM-DD` (UTC days, default the last 30, at most 366, not in the future), `?organization=<hospital id>|platform` (platform = calls with no hospital), `?feature=` (summary, reading_advice, note_enhance, care_plan, care_plan_research, population_insight, meal_photo, template_enhance, unattributed), `?model=`, `?group_by=day|organization|feature|model` (default day).\n\nResponse: `period`, `filters`, `group_by`, `totals` (`calls`, `failures`, `prompt_tokens`, `completion_tokens`, `total_tokens`, `cost_usd` (the provider's reported cost summed where reported; null when none was -- never estimated), `calls_with_cost`, `calls_without_cost`, `latency_ms_p50`, `latency_ms_p90`), `groups` (each `key`, `label` + the same figures), `cost_currency` (USD), `notes`. A fixed number of queries.\n\nErrors: 400 (`from`, `to`, `group_by`, `organization`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get AI Usage by Hospital",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ai-usage/?group_by=organization",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ai-usage",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "group_by",
+                  "value": "organization"
+                }
+              ]
+            },
+            "description": "The same dashboard grouped by hospital (`key` null = platform-side calls).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: as Get AI Usage by Feature."
+          },
+          "response": []
+        },
+        {
+          "name": "Get AI Usage by Day",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/ai-usage/?group_by=day&organization={{organization_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "ai-usage",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "group_by",
+                  "value": "day"
+                },
+                {
+                  "key": "organization",
+                  "value": "{{organization_id}}"
+                }
+              ]
+            },
+            "description": "One hospital's AI usage per UTC day.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: as Get AI Usage by Feature."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Platform Admin — Security",
+      "item": [
+        {
+          "name": "Get Security Overview",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/security/overview/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "security",
+                "overview",
+                ""
+              ]
+            },
+            "description": "The security centre: the last 30 UTC days of sign-in events, the accounts most targeted, active sessions and the two-factor rollout. No email address or email hash anywhere (accounts by id, name, role, tenant).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: `generated_at`, `period`, `failed_sign_ins_per_day` (per day: login_failed, login_locked_out, mfa_failed, refresh_replay, ip_refused), `totals` (the same + login_succeeded), `most_targeted_accounts` (`user_id`, `name`, `role`, `organization_name`, `ngo_name`, `is_active`, `failed_sign_ins`, `last_failed_at`; top 10), `unknown_address_attempts` (`events`, `distinct_addresses`), `active_sessions` (per portal: web, mobile, total), `mfa` (`platform_admin_mfa_required`, `by_role`: role, active_accounts, enrolled, enrolment_open), `ip_allowlist` (as List IP Rules' `status`), `notes`. A fixed number of queries."
+          },
+          "response": []
+        },
+        {
+          "name": "List Auth Events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/security/auth-events/?kind=login_failed,login_locked_out",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "security",
+                "auth-events",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "kind",
+                  "value": "login_failed,login_locked_out"
+                }
+              ]
+            },
+            "description": "Sign-in events, newest first (kept 90 days by default; see Retention).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nOptional: `?kind=` (comma-separated: login_succeeded, login_failed, login_locked_out, mfa_failed, refresh_replay, session_revoked, password_reset_requested, password_changed, ip_refused, mfa_enabled, mfa_disabled), `?user=<user id>`, `?from=&to=` (as the AI dashboard), `?page=`.\n\nResponse: paginated (`id`, `kind`, `kind_label`, `user_id`, `role`, `portal`, `client_type`, `ip_prefix` (IPv4 /24, IPv6 /48), `reason` (a short code), `created_at`) + `period`. Never the email hash.\n\nErrors: 400 `from`/`to`."
+          },
+          "response": []
+        },
+        {
+          "name": "List IP Rules",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/security/ip-rules/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "security",
+                "ip-rules",
+                ""
+              ]
+            },
+            "description": "The admin IP allow-list. While any rule is active, a platform-admin sign-in, every console request and /admin/ from outside the active rules is refused (403 `ip_not_allowed`, an `ip_refused` sign-in event). No active rule = no restriction.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: `count`, `results` (`id`, `cidr`, `label`, `is_active`, `created_by`, `updated_by`, `created_at`, `updated_at`), `status`: `enforced` (an active rule exists and break-glass is off), `active_rules`, `break_glass` (DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED), `your_address`, `you_are_allowed`."
+          },
+          "response": []
+        },
+        {
+          "name": "Create IP Rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/security/ip-rules/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "security",
+                "ip-rules",
+                ""
+              ]
+            },
+            "description": "Add a network. Safe rollout: a rule that would leave your own address outside the active rules is refused unless `confirm_lockout: true`; add your own network first. Break-glass: set DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED=true on Railway. Audited (`ip_rule.created`). At most 50 rules.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nRequired: `cidr` (CIDR with host bits zero, e.g. 203.0.113.0/24, 2001:db8::/48; a bare address is a /32 or /128), `label` (max 100).\nOptional: `is_active` (default true), `confirm_lockout` (default false).\n\nResponse 201: the rule + `status`: `enforced` (an active rule exists and break-glass is off), `active_rules`, `break_glass` (DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED), `your_address`, `you_are_allowed`.\n\nErrors: 400 `cidr`, 400 `too_many_rules`, 409 `confirm_lockout_required` (with `your_address`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cidr\": \"203.0.113.0/24\",\n  \"label\": \"Head office (example)\",\n  \"is_active\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// chain-ids (generated by scripts/api_check/chain_ids.py; saves ids for the requests after this one)",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  let b = {};",
+                  "  try { b = pm.response.json(); } catch (e) {}",
+                  "  const v_ip_rule_id = b.id;",
+                  "  if (v_ip_rule_id) {",
+                  "    pm.collectionVariables.set('ip_rule_id', v_ip_rule_id);",
+                  "    try { pm.environment.set('ip_rule_id', v_ip_rule_id); } catch (e) {}",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get IP Rule",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/security/ip-rules/{{ip_rule_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "security",
+                "ip-rules",
+                "{{ip_rule_id}}",
+                ""
+              ]
+            },
+            "description": "One rule.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nErrors: 404."
+          },
+          "response": []
+        },
+        {
+          "name": "Update IP Rule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/security/ip-rules/{{ip_rule_id}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "security",
+                "ip-rules",
+                "{{ip_rule_id}}",
+                ""
+              ]
+            },
+            "description": "Change a rule's `cidr`, `label` or `is_active` (rules are switched off, never deleted). The same confirm-lockout check as Create. Audited (`ip_rule.updated`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nOptional: `cidr`, `label`, `is_active`, `confirm_lockout`.\n\nResponse: the rule + `status`.\n\nErrors: 400, 404, 409 `confirm_lockout_required`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"Head office, Blue Area (example)\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Platform Admin — Compliance",
+      "item": [
+        {
+          "name": "Export Activity Log",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/activity/export/?action=hospital",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "activity",
+                "export",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "action",
+                  "value": "hospital"
+                }
+              ]
+            },
+            "description": "The platform admin's activity log as a CSV file (formula-safe cells) behind a 5-minute signed link; the file expires after the `report_exports` retention period. At most 50,000 rows (narrow the filter for more). The export itself is audited (`activity.exported`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nOptional: the activity list's filters -- `?action=` (or a prefix), `?target_type=`, `?organization=`, `?actor=`, `?target_id=`, `?since=`, `?until=`, `?search=`.\n\nResponse: `rows`, `truncated`, `file_expires_at`, `download` (`url`, `expires_in`, `mime_type`, `filename`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Consent Counts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/compliance/consents/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "compliance",
+                "consents",
+                ""
+              ]
+            },
+            "description": "Current consent answers by purpose and status, platform-wide or for one hospital: counts only (the console never shows whose consent it is; a hospital's per-patient report is its administrator's `consent_report` export).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nOptional: `?organization=<hospital id>`.\n\nResponse: `scope` (platform | hospital), `organization_id`, `purposes` (`purpose`, `label`, `granted`, `withdrawn`, `recorded_before_enrolment` (platform scope only)), `notes`.\n\nErrors: 400 `organization`."
+          },
+          "response": []
+        },
+        {
+          "name": "List Retention Settings",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/retention/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "retention",
+                ""
+              ]
+            },
+            "description": "Every kind of data and how long it is kept. Fixed rules (clinical records never deleted, audit logs and consents kept, unsaved uploads 24 h, email bodies cleared) are shown, never changed here; operational periods can be changed inside their bounds.\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nResponse: `results` (`key`, `label`, `rule`, `unit` (days | hours | null), `value` (in force), `source` (console | environment | code | null), `default`, `editable`, `minimum`, `maximum`, `enforced_by`), `notes`."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Retention Setting",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/retention/auth_events/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "retention",
+                "auth_events",
+                ""
+              ]
+            },
+            "description": "Change one operational period (applies from the next run of the command that enforces it; a file already made keeps its expiry), or `value: null` to go back to the environment's value. Audited (`retention.changed|reset`). Editable keys: notifications_read (30-3650 days), auth_events (30-730 days), ambulance_positions (7-365 days), report_exports (1-168 hours: report exports, invoices, compliance exports), printouts (1-168 hours), data_exports (1-168 hours), deleted_documents (1-90 days).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nRequired: `value` (whole number or null), `reason` (max 500).\n\nResponse: the data class's row.\n\nErrors: 400 `retention_fixed`, `out_of_bounds`, `reason_required`; 404 unknown key.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"value\": 60,\n  \"reason\": \"Data minimisation: two months of sign-in history is enough for the security review.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reset Retention Setting",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/platform-admin/retention/auth_events/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "platform-admin",
+                "retention",
+                "auth_events",
+                ""
+              ]
+            },
+            "description": "The same request with `value: null`: the period goes back to the environment's value (DJANGO_MOMCARE_AUTH_EVENT_RETENTION_DAYS, 90). Audited (`retention.reset`).\n\nPermissions: platform admin (console; cross-tenant; refused from outside the admin IP allow-list while one is enforced: 403 `ip_not_allowed`).\n\nRequired: `value` (null), `reason`.\n\nResponse: the data class's row (`source` environment).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"value\": null,\n  \"reason\": \"Back to the environment's 90 days.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "auth": {
@@ -20274,6 +21535,54 @@
     },
     {
       "key": "training_record_id",
+      "value": ""
+    },
+    {
+      "key": "new_plan_id",
+      "value": ""
+    },
+    {
+      "key": "console_invoice_id",
+      "value": ""
+    },
+    {
+      "key": "ip_rule_id",
+      "value": ""
+    },
+    {
+      "key": "uploaded_import_id",
+      "value": ""
+    },
+    {
+      "key": "plan_id",
+      "value": ""
+    },
+    {
+      "key": "plan_code",
+      "value": ""
+    },
+    {
+      "key": "invoice_id",
+      "value": ""
+    },
+    {
+      "key": "void_invoice_id",
+      "value": ""
+    },
+    {
+      "key": "billing_hospital_id",
+      "value": ""
+    },
+    {
+      "key": "invoice_month",
+      "value": ""
+    },
+    {
+      "key": "import_job_id",
+      "value": ""
+    },
+    {
+      "key": "runnable_import_job_id",
       "value": ""
     }
   ]

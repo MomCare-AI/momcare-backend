@@ -6040,6 +6040,54 @@
     {
       "key": "training_record_id",
       "value": ""
+    },
+    {
+      "key": "new_plan_id",
+      "value": ""
+    },
+    {
+      "key": "console_invoice_id",
+      "value": ""
+    },
+    {
+      "key": "ip_rule_id",
+      "value": ""
+    },
+    {
+      "key": "uploaded_import_id",
+      "value": ""
+    },
+    {
+      "key": "plan_id",
+      "value": ""
+    },
+    {
+      "key": "plan_code",
+      "value": ""
+    },
+    {
+      "key": "invoice_id",
+      "value": ""
+    },
+    {
+      "key": "void_invoice_id",
+      "value": ""
+    },
+    {
+      "key": "billing_hospital_id",
+      "value": ""
+    },
+    {
+      "key": "invoice_month",
+      "value": ""
+    },
+    {
+      "key": "import_job_id",
+      "value": ""
+    },
+    {
+      "key": "runnable_import_job_id",
+      "value": ""
     }
   ]
 }

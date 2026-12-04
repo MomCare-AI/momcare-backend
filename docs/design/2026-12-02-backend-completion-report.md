@@ -88,3 +88,66 @@ Full steps are in `DEPLOY.md`.
 11. **Hardware (Phase 15).** Follow `docs/band-hardware-runbook.md`: connect the band through the app, record, cuff
     checks, replay, then validate.
 12. **Frontend and mobile app:** consume the new endpoints. Both Postman collections in `docs/api/` are the contract.
+
+## Expansion complete: Phases 16–23 (3–4 Dec 2026)
+
+The eight phases of the expansion approved on 3 Dec (decision D27; master design
+`2026-12-03-phases-16-23-design.md`) are built. Each has its own design doc with every **Builder's call**, its
+**Deferred** list, named sources, fault injections and verification results.
+
+| Phase | PR | Design doc | In one line |
+|---|---|---|---|
+| 16 Foundations and the antenatal visit | #53 (merged, live) | `2026-12-03-phase-16-foundations-design.md` | feature switches per hospital, the two app-only roles, sign-in and AI-usage metering, obstetric history, the structured ANC visit with IOM weight gain |
+| 17 ANC schedule and the clinician's day | #54 (merged, live) | `2026-12-03-phase-17-clinician-day-design.md` | WHO 8-contact schedule, clinical reminders that never prescribe, task inbox and SBAR handover, alert response times |
+| 18 Birth, postnatal care and mental health | #55 (merged, live) | `2026-12-03-phase-18-birth-postnatal-design.md` | the episode to postnatal discharge (`end_episode()`), birth record and newborns, EPDS/PHQ-9, antenatal card and discharge summary PDFs |
+| 19 Patient-app companions, family access, teleconsult | #56 (merged, live) | `2026-12-03-phase-19-patient-app-design.md` | baby-movement log, contraction timer, birth plan, consented read-only family access, video-link appointments |
+| 20 Content, announcements and support | #57 (merged, live) | `2026-12-04-phase-20-content-support-design.md` | content overrides with approval, weekly content with an Urdu audio slot, announcements, support desk |
+| 21 NGO field work and the referral loop | #58 (merged, live) | `2026-12-04-phase-21-ngo-field-design.md` | field-worker app with offline home visits, community referrals closed back to the NGO, feedback surveys |
+| 22 NGO operations | #59 (in review) | `2026-12-04-phase-22-ngo-operations-design.md` | camp screening, supplies ledger, live ambulance GPS with an honest ETA, rota and training, impact report |
+| 23 Admin panel | this branch's PR (in review) | `2026-12-04-phase-23-admin-design.md` | plans, usage and invoices as records (never a gate), AI cost dashboard, security centre with an admin IP allow-list, bulk CSV onboarding, compliance exports and retention |
+
+What held across all eight: no new tenant table without fail-closed RLS (`scripts/verify_rls.py` grew with each
+phase), an NGO session still reads zero rows of every hospital table, the risk engine was never changed (visits,
+history, screenings, NGO values and billing never feed it), billing never limits clinical care, and every clinical
+threshold, window and cut-off introduced is still **not reviewed by an obstetrician**.
+
+### Left for people after the expansion (collected from each phase's DEPLOY.md notes)
+
+Nothing below is needed for the live portal to keep working; each item switches on or hardens something built.
+
+1. **Migrate and verify** each phase in order as its PR merges, then run `scripts/verify_rls.py` (as the owner role)
+   against production -- it has never been run there from the build environment (no production credentials).
+2. **Verify once on Railway** that OpenRouter reports a cost: after a real AI call a row in `ai_aiusageevent` carries
+   a non-null `cost` (Phase 16); otherwise the AI dashboard shows cost as not reported (it is never estimated).
+3. **Crons (or Redis + beat)** for the periodic jobs added in this expansion, each a Railway cron service with
+   `${{web.…}}` variable references: `prune_auth_events` (daily, Phase 16), `generate_ngo_tasks` (every 15 minutes:
+   NGO low-stock and expiring-certificate tasks, Phase 22; still not scheduled since Phase 10A),
+   `prune_ambulance_positions` (daily, once ambulance tracking is in real use, Phase 22). The existing `ai-sweeps`
+   cron now also writes the AI summaries and care plans of patients brought in by bulk import (Phase 23).
+4. **Her app's switches** (`DJANGO_MOMCARE_APP_FEATURES_ENABLED`), each only once the app's screen ships:
+   `fetal_movements`, `contraction_timer`, `birth_plan` (Phase 19); `family_access` with the app's family mode;
+   `weekly_content` (Phase 20); `community_link`, `surveys` (Phase 21); `mental_health_self_screening` **only after
+   the EPDS licence for commercial digital use is confirmed** with the Royal College of Psychiatrists (Phase 18);
+   `teleconsult` **only after** `DJANGO_MOMCARE_VIDEO_JITSI_BASE_URL` points at a self-hosted or contracted video
+   service (the default public meet.jit.si is for demos; Phase 19).
+5. **`DJANGO_MOMCARE_MOBILE_APP_LINK_BASE`** must be the app's link base: family invitations (Phase 19) and field-worker
+   invitations (Phase 21) open the app through it.
+6. **`DJANGO_MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED=true`** as soon as a second platform admin exists (Phase 20);
+   **crisis helplines**: enter and publish a country's numbers only once confirmed (nothing is seeded); upload and
+   approve the Urdu recordings for weekly content (none exists yet).
+7. **Optional routing:** `DJANGO_MOMCARE_ROUTING_OSRM_URL` to a self-hosted OSRM for road ETAs (Phase 22; never the
+   public demo server). Hospital admins set each branch's coordinates so an ETA to the hospital exists.
+8. **The live portal's behaviour changes to handle** (frontend): ending a pregnancy with a live alert answers 409
+   `live_alerts` (Phase 18; move to `POST /api/pregnancies/{id}/discharge/`); appointments gain `mode` and
+   `join_window` (Phase 19).
+9. **Admin panel (Phase 23):** create plans and set subscriptions before issuing any invoice (none exists; payment is
+   marked by hand, no gateway, not a tax invoice); before adding the first admin IP rule, check that
+   `status.your_address` matches your public IP, and keep the break-glass variable
+   `DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED` in mind; hospital and NGO administrators may now turn on
+   two-factor sign-in.
+10. **Licences and reviews still open** (master design §9): EPDS commercial digital use, verbatim WHO text in a
+    commercial product (CC BY-NC-SA 3.0 IGO, incl. the existing PCPNC quotes), the INDB dish table's licence
+    (Phase 14), and the **obstetrician's review** of every threshold, schedule window and cut-off from Phases 3–23
+    (and the dietitian's for Phase 14) before real clinical use.
+11. **Frontend and mobile app:** consume the new endpoints; both Postman collections in `docs/api/` are the contract
+    (the API check runs every request green on a fresh database as the restricted role).

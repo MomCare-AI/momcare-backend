@@ -226,6 +226,7 @@ class Command(BaseCommand):
         phase20 = self._seed_phase20(org, staff, platform)
         phase21 = self._seed_phase21(org)
         phase22 = self._seed_phase22(org)
+        phase23 = self._seed_phase23(org, platform, admin)
 
         return {
             "password": PASSWORD,
@@ -274,6 +275,7 @@ class Command(BaseCommand):
                 **phase20,
                 **phase21,
                 **phase22,
+                **phase23,
             },
         }
 
@@ -1605,4 +1607,112 @@ class Command(BaseCommand):
             "crew_case_id": str(case.pk),
             "supply_item_id": str(item.pk),
             "emergency_referral_id": str(emergency_referral.pk),
+        }
+
+    def _seed_phase23(self, org, platform, admin) -> dict:
+        """Phase 23: a plan and the API Check Hospital's active subscription with
+        last month's invoice issued (the hospital's Organization requests read
+        it) and a draft from the month before (Void Invoice); a second approved
+        hospital on a trial (the console's subscription and invoice requests);
+        a few AI usage rows; two bulk imports of the hospital -- a dry run with
+        one bad row and a clean one to run. Idempotent."""
+        import types  # noqa: PLC0415
+
+        from momcare_platform.core.ai.models import AIUsageEvent  # noqa: PLC0415
+        from momcare_platform.core.billing import services as billing  # noqa: PLC0415
+        from momcare_platform.core.billing import usage as billing_usage  # noqa: PLC0415
+        from momcare_platform.core.billing.models import Invoice, Plan, Subscription  # noqa: PLC0415
+        from momcare_platform.core.bulk_import import services as imports  # noqa: PLC0415
+        from momcare_platform.core.bulk_import.models import ImportJob  # noqa: PLC0415
+
+        plan, _ = Plan.objects.get_or_create(
+            code="api-check-standard",
+            defaults={
+                "name": "Standard",
+                "description": "Up to 500 active pregnancies; readings priced above 20,000 a month.",
+                "monthly_price": Decimal("25000.00"),
+                "included": {"active_pregnancies": 500, "readings": 20000, "staff_seats": 60},
+                "unit_prices": {"readings": "0.50"},
+                "feature_keys": ["appointments", "nutrition", "antenatal_visits"],
+            },
+        )
+        Subscription.objects.get_or_create(
+            organization=org, defaults={"plan": plan, "status": "active", "billing_email": f"billing@{DOMAIN}"}
+        )
+        today = timezone.now().date()
+        last_month = billing_usage.Month.of(today.replace(day=1) - timedelta(days=1))
+        month_before = billing_usage.Month.of(last_month.first_day - timedelta(days=1))
+        issued = Invoice.objects.filter(organization=org, period_start=last_month.first_day).first()
+        if issued is None:
+            issued = billing.issue(billing.create_draft(org, last_month, by=platform), by=platform)
+        draft = Invoice.objects.filter(organization=org, period_start=month_before.first_day).first()
+        if draft is None:
+            draft = billing.create_draft(org, month_before, by=platform)
+
+        owner = _user(f"billing-owner@{DOMAIN}", settings.ROLE_HOSPITAL_ADMIN, first="Owner", last="Billing")
+        clinic = Organization.objects.filter(owner=owner).first()
+        if clinic is None:
+            clinic = Organization.objects.create(
+                name="API Check Trial Clinic",
+                owner=owner,
+                status=Organization.STATUS_APPROVED,
+                email=f"info-trial@{DOMAIN}",
+                phone="0512223344",
+                city="Rawalpindi",
+                state="Punjab",
+                country="Pakistan",
+                country_code="PK",
+            )
+        owner.organization = clinic
+        owner.save()
+        Subscription.objects.get_or_create(
+            organization=clinic,
+            defaults={"plan": plan, "status": "trialing", "trial_ends_on": today + timedelta(days=30)},
+        )
+
+        if not AIUsageEvent.objects.filter(organization=org).exists():
+            for feature, ok, cost in (
+                ("summary", True, Decimal("0.00042")),
+                ("care_plan", True, None),
+                ("reading_advice", False, None),
+            ):
+                AIUsageEvent.objects.create(
+                    organization=org,
+                    feature=feature,
+                    model="google/gemini-2.5-flash-lite",
+                    ok=ok,
+                    status_code=200 if ok else 502,
+                    prompt_tokens=900,
+                    completion_tokens=180,
+                    total_tokens=1080,
+                    cost=cost,
+                    latency_ms=1400,
+                )
+
+        request = types.SimpleNamespace(user=admin)
+
+        def job(filename: str, text: str) -> ImportJob:
+            found = ImportJob.objects.filter(organization=org, original_filename=filename).first()
+            return found or imports.create_job(kind="staff", data=text.encode(), filename=filename, request=request)
+
+        location = org.locations.order_by("name").first()
+        header = "email,first_name,last_name,phone,role_code,locations"
+        bad = job(
+            "api-check-staff-with-an-error.csv",
+            f"{header}\nbulk.nurse@{DOMAIN},Mehwish,Akram,,nurse,{location.name}\n"
+            f"bulk.second@{DOMAIN},Sadia,Noor,,surgeon,{location.name}\n",
+        )
+        clean = job(
+            "api-check-staff.csv",
+            f"{header}\nbulk.provider@{DOMAIN},Nadia,Farooq,,provider,{location.name}\n",
+        )
+        return {
+            "plan_id": str(plan.pk),
+            "plan_code": plan.code,
+            "invoice_id": str(issued.pk),
+            "void_invoice_id": str(draft.pk),
+            "billing_hospital_id": str(clinic.pk),
+            "invoice_month": last_month.label,
+            "import_job_id": str(bad.pk),
+            "runnable_import_job_id": str(clean.pk),
         }

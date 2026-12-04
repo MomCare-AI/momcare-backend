@@ -1107,6 +1107,33 @@ def main() -> int:
                     created_by=support_root,
                 )
 
+                # Phase 23: a subscription, a draft invoice and a bulk import of
+                # each hospital; an admin IP rule (platform-only) and a retention
+                # override (no RLS).
+                from momcare_platform.core.billing.models import Invoice, Plan, Subscription  # noqa: PLC0415
+                from momcare_platform.core.bulk_import.models import ImportJob  # noqa: PLC0415
+                from momcare_platform.core.platform_admin.models import (  # noqa: PLC0415
+                    PlatformAdminIpRule,
+                    RetentionSetting,
+                )
+
+                verify_plan = Plan.objects.create(code="verify", name="Verify", monthly_price=1)
+                their_user = _User.objects.create_user(
+                    email=f"verify-b-{uuid.uuid4().hex[:6]}@example.test", password=None, organization_id=theirs
+                )
+                for org_id, importer in ((ours, our_user_id), (theirs, their_user.pk)):
+                    Subscription.objects.create(organization_id=org_id, plan=verify_plan, status="active")
+                    Invoice.objects.create(
+                        organization_id=org_id,
+                        period_start=datetime.date(2026, 11, 1),
+                        period_end=datetime.date(2026, 11, 30),
+                    )
+                    ImportJob.objects.create(
+                        organization_id=org_id, created_by_id=importer, kind="staff", status="validated", file_sha256="0"
+                    )
+                PlatformAdminIpRule.objects.create(cidr="203.0.113.0/24", label="Verify")
+                RetentionSetting.objects.create(key="auth_events", value=60)
+
                 # Phase 12: one report export and one population insight per
                 # hospital (A and B), each belonging to that hospital's user.
                 from momcare_platform.modules.pregnancy.reports.models import (  # noqa: PLC0415
@@ -2048,6 +2075,54 @@ def main() -> int:
                     pruned = cur.rowcount
                     conn.rollback()
                     check("emergencies_ambulanceposition: the retention sweep (bypass) may delete fixes", pruned == 2)
+
+                # Phase 23: a hospital's subscription, invoices and imports are its
+                # own (an NGO session reads none); the admin IP rules are
+                # platform-only; the plan catalogue and retention overrides are
+                # platform numbers with no RLS.
+                with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:
+
+                    def seen23(table: str, *, org=None, ngo=None, bypass=False, where: str = "") -> int:
+                        cur.execute("BEGIN")
+                        if org is not None:
+                            cur.execute("SELECT set_config('app.current_org_id', %s, true)", [str(org)])
+                        if ngo is not None:
+                            cur.execute("SELECT set_config('app.current_ngo_id', %s, true)", [str(ngo)])
+                        if bypass:
+                            cur.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+                        cur.execute("SELECT count(*) FROM " + table + " " + where)
+                        n = cur.fetchone()[0]
+                        cur.execute("COMMIT")
+                        return n
+
+                    for table in ("billing_subscription", "billing_invoice", "bulk_import_importjob"):
+                        check(
+                            f"{table}: unscoped 0, hospital A only its own 1 (not B's), NGO A 0, bypass 2",
+                            (
+                                seen23(table),
+                                seen23(table, org=ours),
+                                seen23(table, org=ours, where=f"WHERE organization_id = '{theirs}'"),
+                                seen23(table, ngo=ngo_a),
+                                seen23(table, bypass=True),
+                            )
+                            == (0, 1, 0, 0, 2),
+                        )
+                    check(
+                        "platform_admin_platformadminiprule: platform-only (unscoped 0, hospital A 0, NGO A 0, bypass 1)",
+                        (
+                            seen23("platform_admin_platformadminiprule"),
+                            seen23("platform_admin_platformadminiprule", org=ours),
+                            seen23("platform_admin_platformadminiprule", ngo=ngo_a),
+                            seen23("platform_admin_platformadminiprule", bypass=True),
+                        )
+                        == (0, 0, 0, 1),
+                    )
+                    for table, why in (
+                        ("billing_plan", "the platform's plan catalogue"),
+                        ("platform_admin_retentionsetting", "platform retention numbers"),
+                    ):
+                        cur.execute("SELECT relrowsecurity FROM pg_class WHERE relname = %s", [table])
+                        check(f"{table} has no RLS by design ({why})", cur.fetchone()[0] is False)
 
                 # Phase 1: reference data and the audit-log write path.
                 with probe_conn(SCRATCH_DB) as conn, conn.cursor() as cur:

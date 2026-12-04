@@ -106,6 +106,8 @@ Phase 22 (NGO tenant): SupplyItem, StockMovement (append-only), CrewShift, Train
   while status dispatched/en_route/arrived (shared only while her location is) ; ScreeningResult context `camp` (+ camp;
   member NULL = a camp walk-in without consent, CHECK) ; NgoTask subject = exactly one of device, community_member,
   supply_item, training_record ; Location.latitude/longitude (hospital admin, the ETA's destination)
+Phase 23: Subscription, Invoice, ImportJob → organization ; Plan, RetentionSetting → none (platform numbers, no RLS) ;
+  PlatformAdminIpRule → PLATFORM-ONLY RLS (bypass only)
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -169,7 +171,10 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   service-areas}/`; `docs/design/2026-12-01-phase-10a-ngo-portal-design.md`). Phase 20: `content` (ContentVersion,
   `registry.py` of overridable kinds — modules register theirs in `ready()` —, `services.resolve/resolve_all`, console
   `/api/platform-admin/content/…`; the email wording catalogue is `common/email_templates.py`) and `support`
-  (Announcement, AnnouncementDismissal, SupportTicket, SupportMessage, `phi.py` screen).
+  (Announcement, AnnouncementDismissal, SupportTicket, SupportMessage, `phi.py` screen). Phase 23: `billing` (Plan,
+  Subscription, Invoice; `usage.py` derived counters, `payments.py` interface only), `bulk_import` (ImportJob, CSV
+  onboarding through the single endpoints' serializers/services); `platform_admin/{dashboards,ip_rules,compliance}.py`;
+  `common/retention.py` (the retention catalogue), `common/csvsafe.py` (`safe_cell`, one CSV-injection rule).
 - `momcare_platform/modules/pregnancy/` — `vitals` (Device, VitalReading, RiskAssessment;
   app_label **`monitoring`**, unchanged so table names/RLS didn't move) and `alerts`
   (Alert, AlertEvent; label `alerts`) and `care_plans` (weekly AI nutrition/exercise plan,
@@ -436,6 +441,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
 - **Platform-admin TOTP (Phase 9)**: enrolled account → login returns `mfa_required` + `mfa_token`, finish at
   `/api/auth/mfa/verify/`; session gets `AuthSession.mfa_verified`. `MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED`
   (default **False**, production too — the live admin has no authenticator) makes `IsPlatformAdmin` demand it.
+  Phase 23: enrolment also open (opt-in) to `hospital_admin` and `ngo_admin` (`CanEnrolMfa` = `mfa.ENROLMENT_ROLES`);
+  the REQUIRED switch binds platform admins only; on/off is an `AuthEvent` (`mfa_enabled|disabled`) for everyone.
 - **Licence scan**: `Organization.license_document` → `MediaAsset(category=hospital_licence)`; upload at
   registration (multipart `license_image`) or `/api/organization/me/license-image/`; signed links only.
 - **NGO review (Phase 10A) lives in `ngo/review.py`** — the frontend's NGO_TRANSITIONS: pending→under_review
@@ -774,7 +781,41 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   screened (said in the doc), so a slip is redacted (the one UPDATE the message trigger allows, once). Platform admins'
   notifications (`support_ticket_*`) read at `/api/platform-admin/notifications/` (their accounts have no tenant: read
   them under the bypass).
-- **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred).
+- **Plans and billing (Phase 23, A1, `docs/design/2026-12-04-phase-23-admin-design.md`)**: **billing never limits
+  clinical care (X14)** — no status, limit or unpaid invoice is checked in any request path (tested on readings, alerts,
+  the record); `included` = soft limits shown beside usage. Usage is **derived** per UTC calendar month
+  (`billing/usage.py`, one grouped query per counter: active pregnancies, readings by source, AI calls + the provider's
+  reported cost — never estimated, never priced —, sent outbox emails, stored MB and staff seats as snapshots). A draft
+  invoice is a live preview; **issue freezes** usage, prices, lines and subtotal (`MC-YYYY-NNNNN`, advisory lock), only
+  for an ended month outside the trial; one live invoice per hospital-month; paid never voided; PDF rebuilt from the
+  frozen lines, signed link only. Plan `feature_keys` is a record, never applied (switching stays per-feature). No
+  payment gateway (`payments.py` interface only; mark-paid by hand). Hospital admins read `/api/organization/me/
+  subscription|invoices/` (never drafts or console notes).
+- **AI usage and security centre (Phase 23, A3/A6)**: `/api/platform-admin/ai-usage/` and `/security/overview|
+  auth-events/` are DB aggregates with fixed query counts (tested) and carry **no prompt, answer, email address or
+  email hash** (tested); accounts by id/name/role/tenant. **Admin IP allow-list** (`platform_admin/ip_rules.py`):
+  enforced only while a `PlatformAdminIpRule` is active, at sign-in (before any token), every console request
+  (`IsPlatformAdmin`) and all of `/admin/` (`PlatformAdminIpMiddleware`) → 403 `ip_not_allowed` + `AuthEvent
+  ip_refused` (the console refusal's event is written by the middleware after DRF's rollback). A change that shuts out
+  the caller's own address needs `confirm_lockout: true`; break-glass `DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_
+  DISABLED=true`. Never touches hospital/NGO/app accounts.
+- **Bulk onboarding (Phase 23, A7, `core/bulk_import`, feature `bulk_import`, hospital_admin)**: every row through the
+  single endpoints' **own serializers and services** (`StaffOnboardSerializer` + `onboard_staff` + the invitation;
+  `PatientCreateSerializer` + `onboard_patient(schedule_summary=False)`) — never a second set of rules. **The upload is
+  always a dry run that calls no service** (tested with them patched to fail); run only a dry run with **no** error,
+  same stored bytes (SHA-256 re-checked, 24 h expiry), each row re-validated in its own savepoint. New patients' AI work
+  waits for the ai-sweeps cron (`common/tasks.py::ai_work_deferred`: a first-visit reading would otherwise run the
+  summary and care plan inline); scoring and alerts are immediate. ≤ 1 MB, ≤ 200 rows, UTF-8. **Reports never echo a
+  value** (a message containing a cell becomes generic); CSVs formula-safe. Consents are never importable.
+- **Compliance and retention (Phase 23, A8)**: hospital exports `audit_log` (CSV, whole hospital, ≤ 366 days) and
+  `consent_report` (per patient, `never asked` shown) are hospital_admin only like `patient_list`; console
+  `/api/platform-admin/activity/export/` (CSV, signed link, audited) and `/compliance/consents/` (**counts only**).
+  **`common/retention.py` is the one catalogue**: fixed rules (clinical records never deleted, audit logs kept, 24 h
+  unsaved uploads/bulk files) vs operational periods a platform admin may change inside code bounds
+  (`/api/platform-admin/retention/{key}/`, reason, audited); every prune command, `cleanup_media` and every generated
+  file read `retention.effective(key)` — never the setting directly.
+- **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred); a payment
+  gateway; tax invoicing.
 
 ## Conventions & testing
 - Pagination envelope `{count, page, page_size, total_pages, next, previous, results}`

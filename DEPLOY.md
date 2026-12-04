@@ -295,6 +295,7 @@ browsers before others, which makes it look intermittent rather than broken.
 | `DJANGO_MOMCARE_AMBULANCE_POSITION_RETENTION_DAYS` / `DJANGO_MOMCARE_AMBULANCE_POSITION_STALE_MINUTES` | Phase 22: a finished emergency's GPS fixes are deleted after 30 days (first and last kept) by `prune_ambulance_positions`; a fix older than 5 minutes is shown `stale` with its ETA. |
 | `DJANGO_MOMCARE_TRAINING_EXPIRY_WARNING_DAYS` | Phase 22: a crew certificate expiring within this many days (default 30) shows as expiring and opens a `certification_expiring` NGO task. |
 | `DJANGO_MOMCARE_COMMUNITY_LINK_CODE_MINUTES` | Phase 21: how long the six-digit "link my NGO record" code a field worker shows her stays usable (default 15; single use, throttled like sign-in). Keep it short: six digits are guessable at scale. |
+| `DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED` | Phase 23 **break-glass**: `true` switches the admin IP allow-list off whatever rules the console holds (a platform admin locked out by a wrong rule sets this on Railway, signs in, fixes the rule, and removes it again). Default `false`; with no active rule nothing is enforced anyway. |
 | `DJANGO_MOMCARE_AUTH_EVENT_RETENTION_DAYS` | Phase 16: sign-in events (`AuthEvent`, the security centre's raw data) are deleted after this many days by `prune_auth_events` (default `90`). |
 | `DJANGO_CACHE_MAX_ENTRIES` | Phase 13: the database cache's size before it culls (default `100000`; Django's own 300 let a cull delete the escalation heartbeat and deadlocked under load). Irrelevant once Redis is the cache. |
 | `DJANGO_FATSECRET_CLIENT_ID` / `DJANGO_FATSECRET_CLIENT_SECRET` | Phase 14: food search through the FatSecret Platform API (OAuth 2.0 client credentials, scope `basic`). Both empty = the local USDA SR28 table answers and every search response says `provider: "local"`, `fallback_reason: "no_api_key"`. FatSecret's developer console can restrict API calls to registered IP addresses and Railway's egress IP is not fixed: check that setting before relying on it (a refused call falls back to the local table, `provider_unavailable`). Read FatSecret's terms on storing its data before enabling it: an entry stores the nutrient numbers she logged. |
@@ -477,6 +478,46 @@ privileges. Run `scripts/verify_rls.py` after the migrate.
   admin revokes them: check the console's Device Models list once after the deploy.
 - `manage.py replay_band_recording` reads a file and touches no database; it is for the team's workstation (runbook
   `docs/band-hardware-runbook.md`), not a production job.
+
+### Plans and billing, AI usage, security centre, bulk onboarding, compliance (Phase 23)
+
+**Migrations:** `billing.0001` (`billing_plan` -- platform catalogue, **no RLS**; `billing_subscription`,
+`billing_invoice` -- RLS on `organization_id`; CHECKs: a trial has an end, an issued invoice carries its number,
+subtotal and issue time; one live invoice per hospital-month), `bulk_import.0001` (`bulk_import_importjob`, RLS),
+`platform_admin.0006` (`platform_admin_platformadminiprule` -- **platform-only** RLS; `platform_admin_retentionsetting`
+-- no RLS), `media.0010`, `notifications.0015`, `reports.0006`, `users.0014` (choice lists only). All new tables are
+empty. Run `scripts/verify_rls.py` after the migrate (new checks: the three tenant tables scoped 0 / own 1 / NGO 0,
+the IP rules platform-only, the plan and retention tables without RLS by design).
+
+- **No new service, cron or required variable.** Usage, the AI and security dashboards and the retention list are
+  computed on read; invoices are drafted and issued by a person in the console.
+- **Billing never limits care:** subscriptions start empty (no hospital has one); nothing checks a plan, a status or
+  an unpaid invoice in any request. To start billing: create plans, then set each hospital's subscription (a trial
+  gets the plan's trial days), then after a month ends draft and issue its invoice (the hospital admin is told in-app).
+  Payment is marked by hand: **no payment gateway is connected**, and invoices are records, not tax invoices.
+- **Admin IP allow-list:** nothing is enforced until a platform admin adds an active rule. Add your own network first
+  (the console refuses a rule that would shut out your current address unless `confirm_lockout`); behind Railway the
+  address is read through `DJANGO_NUM_PROXIES` (1) -- check `status.your_address` in `GET
+  /api/platform-admin/security/ip-rules/` matches your public IP **before** adding the first rule. **Break-glass:**
+  `DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED=true` on `web` (redeploy), fix the rule, then remove it.
+  The allow-list also closes `/admin/` (and its login page) to every other network while enforced.
+- **Two-factor for hospital and NGO administrators** is now available (opt-in, `/api/auth/mfa/…`). The
+  `DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED` switch still concerns platform admins only.
+- **Bulk onboarding** (new switchable key `bulk_import`, on after the deploy): a hospital admin uploads a CSV (≤ 1 MB,
+  ≤ 200 rows), reads the dry run, then runs it. Staff invitations go through the normal mailer (one email per row).
+  **New patients' AI summaries and weekly care plans are written by the existing `ai-sweeps` cron** (every 15
+  minutes), not during the import -- nothing to add; without that cron they would wait for the next reading.
+- **Retention:** every period keeps its environment value until a platform admin changes it in the console
+  (`/api/platform-admin/retention/`, audited, within code bounds); the prune commands and `cleanup_media` read the
+  value in force at each run. Fixed rules (clinical records, audit logs, 24-hour unsaved uploads) cannot be changed.
+- **Exports:** hospital admins can export the access log (`audit_log`, CSV) and the consent report; the console can
+  export its own activity log. All leave by 5-minute signed links and expire with the `report_exports` period
+  (`cleanup_media`, hourly beat; the command where there is no beat).
+- **Check once after the deploy (read-only):** as the platform admin `GET /api/platform-admin/security/ip-rules/`
+  (200, `status.enforced: false`, `your_address` = your public IP), `GET /api/platform-admin/ai-usage/` (200; if
+  `totals.calls_with_cost` is 0 while calls exist, OpenRouter is not reporting cost -- see Phase 16's check),
+  `GET /api/platform-admin/retention/` (200, every `source` `environment` or `code`); as a hospital admin
+  `GET /api/organization/me/subscription/` (200, `subscription: null`) and `GET /api/bulk-imports/templates/` (200).
 
 ### NGO field work, community referrals and feedback surveys (Phase 21)
 

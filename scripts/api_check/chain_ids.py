@@ -119,6 +119,12 @@ CREATES: dict[str, list[tuple[str, str]]] = {
     "Create Announcement": [("console_announcement_id", "b.id")],
     "Create Support Request": [("support_ticket_id", "b.id")],
     "Create NGO Support Request": [("ngo_support_ticket_id", "b.id")],
+    # Phase 23: the console's own plan, invoice and IP rule, and the import the
+    # hospital folder uploads (Get Import keeps reading the seed's).
+    "Create Plan": [("new_plan_id", "b.id")],
+    "Create Invoice": [("console_invoice_id", "b.id")],
+    "Create IP Rule": [("ip_rule_id", "b.id")],
+    "Upload Import": [("uploaded_import_id", "b.id")],
     # Phase 9: a two-factor login hands back an mfa_token for Verify Two-Factor Code.
     "Login": [("mfa_token", "b.mfa_token")],
     # Always overwritten (a session id from another account would only be a

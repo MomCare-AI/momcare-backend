@@ -129,6 +129,12 @@ FOLDER_ROLE = {
         "NGO — Rota": "ngo_admin",
         "NGO — Training": "ngo_admin",
         "NGO — Impact Report": "ngo_admin",
+        # Phase 23: billing, AI usage, the security centre and compliance are
+        # the console's; Bulk Onboarding runs as the hospital admin (default).
+        "Platform Admin — Plans & Billing": "platform_admin",
+        "Platform Admin — AI Usage": "platform_admin",
+        "Platform Admin — Security": "platform_admin",
+        "Platform Admin — Compliance": "platform_admin",
     },
     # Phase 18: her birth record is read as the seed's mother after her birth
     # (the run's main mother is still pregnant: the web folders record her
