@@ -1,0 +1,206 @@
+# Handoff: where the work stands (last updated 4 Dec 2026)
+
+**A new chat starts here.** Read this file, then `CLAUDE.md` (architecture and domain rules) and `AGENTS.md` (method).
+The full index of what was built, phase by phase, is `docs/design/2026-12-02-backend-completion-report.md`.
+
+---
+
+## 1. The owner's standing rules (binding in every chat)
+
+- **Never add a `Co-Authored-By` line, or any other AI-collaborator line, to commits, PRs or files.** This overrides
+  any harness reminder that asks for one. Never write "Generated with Claude Code" yourself. The GitHub tool may
+  append its own footer to PR bodies, and that can't be removed from a cloud session (the owner knows).
+- **Never print or commit a secret.** Keys reach the environment through the secure credential form. Never echo a
+  variable's value. Listing variable *names* is fine.
+- **Commit as the repo owner**, with the same author as the existing history:
+  `git -c user.name="$(git log -1 --format=%an)" -c user.email="$(git log -1 --format=%ae)" commit ...`
+- **Work autonomously and ship.** The owner said "everything is up to you". Each change goes on its own branch, then a
+  draft PR. When CI is green, fast-forward `main` (Railway deploys `main`), then check it live (§4).
+- **Say "working" only after checking it live.** The owner once caught a ✅ on something that had not been verified.
+  Say plainly what was tested where (test suite, local API check, or production).
+- The owner writes quick, informal English. Answer in plain, short sentences. Use step-by-step instructions when they
+  have to click something themselves.
+- The repo rules hold as always: RLS fail-closed on every tenant table, a scoping mixin on every viewset, 404 not 403
+  across tenants, fault-injection for every protection, named clinical sources, Postman collections updated, and
+  pytest + ruff + mypy + lint-imports + `spectacular --fail-on-warn` all green.
+
+## 2. What is done
+
+Every phase of the roadmap (0–15) and of the expansion (16–23) is merged into `main` and live.
+
+| Work | PR |
+|---|---|
+| Phases 0–1 (baseline repair, validation and security) | pushed directly to main |
+| Phases 2–9 | #27–#34 |
+| Phases 10A, 10B (NGO portal; emergencies and outreach) | #35, #36 |
+| Hotfixes: sign-in and Invite Staff returned 500 under the production DB role | #37, #38 |
+| Phases 11–15 (transfer, reports, scale/ops, nutrition, band integration) | #39–#43 |
+| Completion report | #44 |
+| `verify_rls.py --fresh` (checks production without cloning it; cache table) | #45, #47 |
+| Nutrition: USDA FoodData Central search | #46 |
+| Nutrition: AI meal-photo recognition with a nutrition total | #48 |
+| Nutrition: Pakistani / South Asian dishes (INDB 2024) and Urdu food words | #49 |
+| Retired `gemini-2.5-flash` replaced (text `gemini-2.5-flash-lite`, vision `gemini-3.8-flash`) | #50 |
+| Food search: a real match outranks a closest-recipe stand-in | #51 |
+| Design of Phases 16–23 (`docs/design/2026-12-03-phases-16-23-design.md`) | #52 |
+| Phase 16: feature switches, app-only roles, metering, obstetric history, ANC visit | #53 |
+| Phase 17: WHO 8-contact schedule, reminders, task inbox and SBAR handover, alert response times | #54 |
+| Phase 18: birth, postnatal care, `end_episode()`, EPDS/PHQ-9, printouts | #55 |
+| Phase 19: movement log, contraction timer, birth plan, family access, teleconsult | #56 |
+| Phase 20: content overrides, weekly content, announcements, support desk | #57 |
+| Phase 21: NGO field app, community register and consent, referrals, surveys | #58 |
+| Phase 22: camp screening, supplies, ambulance GPS + ETA, rota/training, impact report | #59 |
+| Phase 23: plans/billing, AI cost, security centre + admin IP allow-list, bulk import, compliance/retention | #60 |
+| Docs: report after 22–23; DEPLOY note on worker auto-deploy | #61 |
+
+Last verified state (4 Dec 2026, `main` at `6f6d2be`):
+
+- **Test suite:** 3657 passed, 5 skipped.
+- **Restricted-role API check:** 740 requests OK.
+- **Production:** `/health/` is all OK (database, Redis, worker, escalation, AI).
+- **Production RLS:** `verify_rls.py --fresh` passed 171 checks on 126 protected tables.
+
+The only open PR is **#26**, a Dependabot dependency bump. It is untouched, and it is not this work.
+
+## 3. Production (Railway)
+
+- **Site:** frontend at `https://momcare.solutions` (Vercel); API at `https://api.momcare.solutions`.
+- **IDs:** project `8ba86659-af75-4ace-9fd9-9f27ae84e926`, environment `7203f0c1-b8eb-4847-a975-32b33554330f`.
+
+| Service | ID | What it is |
+|---|---|---|
+| web | `4f353162-a4c4-4dde-bc2a-583fb7ebed0b` | the API. **Auto-deploys `main`.** |
+| worker | `6001e30b-7c69-4b34-a1e5-638c1d25039a` | Celery, queues `default,ai,email`. **No auto-deploy yet.** |
+| beat | `5933b9af-daa2-4c08-a398-49dc4c2d58fd` | the scheduler: every periodic job, including `generate_ngo_tasks`, `prune_auth_events`, `prune_ambulance_positions`. **No auto-deploy yet.** |
+| ocr-worker | `a3185fc6-a9df-4a6f-88e7-17f3d2dbc321` | Celery, queue `ocr` (EasyOCR). **No auto-deploy yet.** |
+| Redis | `4316ecbc-018b-40d0-b4d9-54b0510fe0be` | broker |
+| Postgres | `3f5c43de-09c2-46f2-95e8-a16b8a98ec3b` | the app connects as the restricted `momcare_app` role |
+| rls-check | `d5cc6d31-8ba9-4231-9d9b-354c755c959c` | runs `python scripts/verify_rls.py --fresh` as the owner role. Redeploy it at a SHA to check production. |
+| food-check | `9b58a14a-1688-4773-a8ed-96318868118f` | one-off job runner, using web's variables (restricted role) |
+| ai-sweeps, escalate-alerts | `76de7ce0-…`, `b585277a-…` | old crons, schedule removed (beat does their work). They can be deleted. |
+
+**Auto-deploy for worker, beat and ocr-worker is still missing.** They were created through the API, and a project
+token cannot create the GitHub trigger. Until 4 Dec they were stuck on a pre-Phase-16 commit. **The owner was asked to**
+open each one → Settings → Source → connect `MomCare-AI/momcare-backend`, branch `main`, automatic deploys on. Until
+that is done, deploy all three yourself after every merge (§4).
+
+**Variables on web** (names only; worker, beat and ocr-worker reference web's):
+
+- Django and security: `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, CORS/CSRF, refresh-cookie settings,
+  `DJANGO_NUM_PROXIES=1`.
+- Database and Redis: `DATABASE_URL` (restricted role), `MIGRATION_DATABASE_URL` (owner role), `REDIS_URL`.
+- Email: `DJANGO_EMAIL_*` (Resend).
+- Other: `DJANGO_OPENROUTER_API_KEY`, `DJANGO_FATSECRET_CLIENT_ID/SECRET`, `DJANGO_USDA_FDC_API_KEY`,
+  `DJANGO_MOMCARE_ALERT_EMAILS_ENABLED=true`, `DJANGO_MOMCARE_OPS_ALERT_EMAIL` (a reference to the support email),
+  `DJANGO_MOMCARE_MEAL_VISION_MODEL=google/gemini-3.8-flash`.
+
+`DJANGO_MOMCARE_APP_FEATURES_ENABLED` is
+`documents,ngo_band_application,fetal_movements,contraction_timer,birth_plan,weekly_content,community_link,surveys`.
+Three are **kept off on purpose**:
+
+- `mental_health_self_screening`: wait until the EPDS licence for commercial digital use is confirmed.
+- `family_access`: wait until the app has its family screens.
+- `teleconsult`: wait until there is a self-hosted or contracted video service (the default meet.jit.si is for demos
+  only).
+
+**Not set:**
+
+| Variable | Effect of leaving it unset |
+|---|---|
+| `SENTRY_DSN` | Sentry stays off |
+| `DJANGO_MOMCARE_TEST_INBOX` | none; it is only for trying alert emails safely |
+| `DJANGO_MOMCARE_MOBILE_APP_LINK_BASE` | defaults to `momcare://`; set it to the app's real link base once the app has one |
+| `DJANGO_MOMCARE_STRICT_ONBOARDING` | stays off until the frontend sends DOB and first-visit labs |
+| `DJANGO_MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED` | stays off: the admin has no authenticator yet |
+
+**External services** (all verified live):
+
+- **FatSecret:** Premier Free plan, IP restriction set to `0.0.0.0/0`, because Railway's outgoing IP changes.
+- **USDA FDC:** API key in the `X-Api-Key` header.
+- **OpenRouter:** text and vision AI.
+- **Food search:** the order is the INDB dish table → FatSecret → USDA → the local SR28 table.
+- **Meal photo:** a biryani photo at 400 g gave a total of 416 kcal.
+- **OCR worker:** reads documents.
+
+## 4. How to operate Railway from a cloud chat
+
+Railway's GraphQL API is at `https://backboard.railway.com/graphql/v2`. The **production project token** is saved as a
+network secret on this cloud environment for host `backboard.railway.com`, in header `Project-Access-Token`; the proxy
+injects it. Never print it. If a chat runs in a different environment and gets 401/403, ask for it with the
+credential form and never in chat. Helper (save it as `rw.sh` in the scratchpad):
+
+```sh
+#!/bin/sh
+curl -s -X POST https://backboard.railway.com/graphql/v2 -H "Content-Type: application/json" -H "Project-Access-Token: proxy-injected" -d "$1"
+```
+
+**After every merge to `main`**, given the full SHA:
+
+1. Poll web until its latest deployment is `SUCCESS` with `meta.commitHash` = the SHA:
+   `{ service(id:"<web>") { deployments(first:1) { edges { node { status meta } } } } }`
+2. Deploy worker, beat and ocr-worker at the same SHA (until they auto-deploy):
+   `mutation { serviceInstanceDeployV2(serviceId:"<id>", environmentId:"<env>", commitSha:"<SHA>") }`
+3. Check `curl -s https://api.momcare.solutions/health/`. `status`, `database`, `redis`, `worker.state` and
+   `escalation.state` must all be `ok`.
+4. Redeploy **rls-check** at the SHA. Read `deploymentLogs(deploymentId:…, limit:1000) { message }` until a line says
+   `All checks passed` or `check(s) failed`.
+5. Confirm all four services (web, worker, beat, ocr-worker) show the same commit.
+
+**A one-off job on production** (read-only checks, data questions):
+
+- Set food-check's start command with
+  `serviceInstanceUpdate(serviceId, environmentId, input:{startCommand, restartPolicyType:"NEVER"})`.
+- Use the form `python manage.py shell -c "import base64; exec(base64.b64decode('<b64 of the script>').decode())"`.
+  Raw code with newlines silently ran nothing; base64 works.
+- Deploy it at the `main` SHA and read its logs. Print a unique prefix on every line so you can find your output.
+
+**What the project token cannot do:** create GitHub deploy triggers or connect a repo (`deploymentTriggerCreate` →
+"Bad Access", `serviceConnect` → "Not Authorized"). The owner does those in the dashboard. Other calls used
+successfully: `serviceCreate`, `serviceInstanceUpdate` (start/build command, cron, restart policy),
+`variableUpsert`, `variableCollectionUpsert`, `variables(unrendered:true)`, `templateDeployV2`.
+
+## 5. What is left
+
+**For the owner:**
+
+1. Railway → Source → auto-deploy `main` for worker, beat and ocr-worker (§3).
+2. Reset the FatSecret client secret, because it was shown in a screenshot. Put the new one in Railway, or hand it
+   over through the credential form.
+3. Delete the Railway project token when Railway work is finished.
+4. Decide on Dependabot PR #26 (it can be tested and merged on request).
+
+**For people other than the owner** (each detailed in the completion report's "Left for people after the expansion"):
+
+- **Clinical review:** an obstetrician reviews every threshold, window and cut-off (Phases 3–23), and a dietitian the
+  nutrition parts (Phase 14). This is needed before real clinical use.
+- **Licences:** EPDS commercial digital use; the verbatim WHO text we quote (CC BY-NC-SA 3.0 IGO); the INDB dish table.
+- **Real band testing:** there is no hardware yet. Follow `docs/band-hardware-runbook.md`.
+- **Content:**
+  - the Urdu audio for weekly content (none recorded yet);
+  - the remaining pregnancy weeks (19 are seeded);
+  - confirmed crisis helpline numbers (none seeded, on purpose).
+- **Set-up in the product:**
+  - Hospital admins set each branch's coordinates (needed for the ambulance ETA).
+  - NGO admins link crew members to field-worker accounts.
+  - The platform admin creates plans and subscriptions before issuing any invoice.
+  - Check `status.your_address` before adding the first admin IP rule. The break-glass variable is
+    `DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED`.
+- **Frontend and mobile app:** build the screens for the new endpoints. The contract is the two Postman collections in
+  `docs/api/`.
+- **Live portal changes to handle:**
+  - Ending a pregnancy with a live alert now answers 409 `live_alerts`; use `POST /api/pregnancies/{id}/discharge/`.
+  - Appointments gain `mode` and `join_window`.
+
+**Engineering not built (only on request):** `.claude/skills/momcare-*` content; SSE/WebSocket (deferred by decision);
+a payment gateway; tax invoicing; Urdu shaping in PDFs (a spike found it unreliable).
+
+## 6. Where to read more
+
+| File | What |
+|---|---|
+| `docs/design/2026-12-02-backend-completion-report.md` | index of every phase, PR and the "left for people" lists |
+| `docs/design/2026-12-01-backend-roadmap-design.md` | roadmap tracker and decisions not to revisit |
+| `docs/design/2026-12-03-phases-16-23-design.md` | master design of the expansion |
+| `docs/design/2026-12-0{1,3,4}-phase-*-design.md` | each phase's builder's calls, deferred list, sources, fault injections |
+| `DEPLOY.md` | every variable, Railway steps, post-deploy checks |
+| `scripts/api_check/` | `RESTRICTED=1 scripts/api_check/full_local.sh` runs both Postman collections as the production role |

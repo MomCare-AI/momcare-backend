@@ -12,6 +12,7 @@ Both files are binding. Where they disagree, the more specific one wins.
 
 | | |
 |---|---|
+| `docs/HANDOFF.md` | Where the work stands: owner's rules, what is live, Railway operations, what is left |
 | `CLAUDE.md` | Architecture, tenancy, clinical rules, scoping paths |
 | `DEPLOY.md` | Every environment variable, and which failures are silent |
 | `docs/design/2026-12-01-backend-roadmap-design.md` | Status (progress tracker), the phases in order, decisions not to revisit |

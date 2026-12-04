@@ -7,6 +7,10 @@ section there *before* changing anything listed under "Read the reference before
 Method/workflow rules are in `AGENTS.md`. Plan/status: `docs/design/2026-12-01-backend-roadmap-design.md`
 (the phased roadmap and its progress tracker). Deploy: `DEPLOY.md`.
 
+**New chat? Read [`docs/HANDOFF.md`](docs/HANDOFF.md) first**: the owner's standing rules (no AI co-author lines,
+no secrets, commit identity, merge and live-check routine), what is done (Phases 0–23, all live), the Railway
+production setup and how to operate it, and what is left. Keep it up to date at the end of each piece of work.
+
 ## Overview
 
 `momcare_platform` is a **backend-only, API-only** Django suite for maternal-health B2B SaaS.
