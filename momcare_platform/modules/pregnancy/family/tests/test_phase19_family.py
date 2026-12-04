@@ -555,9 +555,6 @@ def _notices(user):
 
 
 def test_a_high_alert_tells_followers_with_the_alerts_view_and_both_consents(client, clinic, family):
-    raise_source_alert(clinic.pregnancy, source="mental_health", level="high", reason="Screening")
-    assert not _notices(family.user).exists()  # never a mental-health alert
-
     raise_source_alert(clinic.pregnancy, source="symptom", level="high", reason="Reported danger sign: bleeding")
     assert not _notices(family.user).exists()  # no family_alerts consent yet
 
@@ -568,6 +565,10 @@ def test_a_high_alert_tells_followers_with_the_alerts_view_and_both_consents(cli
         recorded_via="patient_app",
         user=clinic.patient.user,
     )
+    # With both consents: never for a mental-health alert (design X2) ...
+    raise_source_alert(clinic.pregnancy, source="mental_health", level="high", reason="Screening")
+    assert not _notices(family.user).exists()
+    # ... but for any other High alert.
     raise_source_alert(clinic.pregnancy, source="sos", level="high", reason="SOS")
     notice = _notices(family.user).get()
     assert notice.message.startswith("Ayesha's care team received an urgent alert")

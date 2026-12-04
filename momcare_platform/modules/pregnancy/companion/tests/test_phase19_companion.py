@@ -113,7 +113,9 @@ def test_the_log_starts_at_24_weeks_and_ends_at_the_birth(client, clinic):
     assert early.status_code == 409 and early.json()["code"] == "too_early"
     assert early.json()["report_danger_sign"] == "/api/my-symptoms/"
     assert not FetalMovementLog.objects.exists() and not SymptomReport.objects.exists()
-    at_weeks(clinic.pregnancy, 24)
+    # 24+1 today: the session (40 minutes ago) is at 24 weeks even just after
+    # midnight -- gestation is counted on the day the session started.
+    at_weeks(clinic.pregnancy, 24, 1)
     assert post(client, MOVEMENTS, clinic.mother_auth, movement()).status_code == 201
 
     record_birth(client, clinic)
