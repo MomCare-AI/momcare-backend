@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from django.utils import timezone
@@ -438,7 +439,7 @@ def test_her_data_export_holds_the_three_companions(client, clinic):
     put(client, PLAN, clinic.mother_auth, plan_body())
     user = clinic.patient.user
     with bypass_rls():
-        sections = dict(build_sections(user))
+        sections: dict[str, Any] = dict(build_sections(user))
     assert len(sections["fetal_movements"]) == 1 and sections["fetal_movements"][0]["pattern"] == "as_usual"
     assert sections["contraction_sessions"][0]["numbers"]["count"] == 3
     assert sections["birth_plans"][0]["companion_name"] == "Ammi"

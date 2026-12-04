@@ -450,6 +450,7 @@ def test_a_family_session_reads_nothing_of_hers_anywhere_else(client, clinic, fa
     none of these either."""
     her_record(clinic)
     alert = Alert.objects.filter(pregnancy=clinic.pregnancy).first()
+    assert alert is not None
     values = {
         "pregnancy_id": clinic.pregnancy.pk,
         "patient_id": clinic.patient.pk,
