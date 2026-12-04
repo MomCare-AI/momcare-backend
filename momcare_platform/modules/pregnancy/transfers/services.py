@@ -148,6 +148,10 @@ KEPT_WITH_SENDER = {
     # Phase 21 (design 4.2): the record of the community referral that
     # hospital received; the NGO keeps reading "enrolled" from the referral.
     ("community", "CommunityReferralLink"): "the referral the sender received; the NGO keeps seeing 'enrolled'",
+    # Phase 23: hospital records that only point at a generated / uploaded file
+    # (no patient on it) -- never part of her record.
+    ("billing", "Invoice"): "the hospital's own bill; its PDF has no patient on it",
+    ("bulk_import", "ImportJob"): "the sender's own import record; its CSV has no patient on it",
 }
 
 
