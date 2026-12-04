@@ -166,6 +166,14 @@ FEATURES: tuple[Feature, ...] = (
         depends_on=("appointments",),
         app_key="teleconsult",
     ),
+    # ── Phase 20 ──────────────────────────────────────────────────────────────
+    Feature(
+        "weekly_content",
+        "Weekly pregnancy content",
+        "Her week-by-week pregnancy and postnatal content in English and Urdu, with its Urdu recording where "
+        "one exists (platform content, reviewed before publication; never clinical advice for her).",
+        app_key="weekly_content",
+    ),
 )
 
 BY_KEY: dict[str, Feature] = {feature.key: feature for feature in FEATURES}

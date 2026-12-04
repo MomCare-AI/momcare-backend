@@ -67,6 +67,8 @@ GATED = [
     ("family_access", "mother_auth", "/api/my-family-access/"),
     ("teleconsult", "provider_auth", "/api/appointments/{random}/join/"),
     ("teleconsult", "mother_auth", "/api/my-appointments/{random}/join/"),
+    # Phase 20: her weekly content.
+    ("weekly_content", "mother_auth", "/api/my-weekly-content/"),
 ]
 
 
