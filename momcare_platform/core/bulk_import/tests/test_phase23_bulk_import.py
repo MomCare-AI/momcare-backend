@@ -228,10 +228,11 @@ def test_running_patients_onboards_them_like_the_form_without_inline_ai(client, 
 def test_patient_rows_meet_every_rule_of_the_form(client, hospital, make_hospital, make_staff):
     other = make_hospital("Other Import Maternity")
     stranger = make_staff(other.org, settings.ROLE_PROVIDER, "stranger@other.test")
+    branch = Location.objects.get(organization=hospital.org, name="Main Branch")
     with bypass_rls():
         Patient.objects.create(
             organization=hospital.org,
-            location=Location.objects.filter(organization=hospital.org).first(),
+            location=branch,
             first_name="Existing",
             mrn="IMP-009",
         )
@@ -302,15 +303,16 @@ def test_a_changed_or_expired_file_is_never_run(client, hospital):
     ).json()
     assert job["status"] == "validated", job["report"]
     stored = ImportJob.objects.select_related("file").get(pk=job["id"])
+    assert stored.file is not None
     stored.file.file.save("export.csv", ContentFile(b"email,role_code\nevil@import.test,hospital_admin\n"), save=True)
     changed = client.post(f"{URL}{job['id']}/run/", **hospital.headers)
     assert changed.status_code == 409 and changed.json()["code"] == "file_changed"
     second = upload(
         client, hospital.headers, "staff", staff_file("y.nurse@import.test,Yasmin,Nurse,,nurse,Main Branch")
     ).json()
-    MediaAsset.objects.filter(pk=ImportJob.objects.get(pk=second["id"]).file_id).update(
-        expires_at=timezone.now() - timedelta(minutes=1)
-    )
+    second_file_id = ImportJob.objects.get(pk=second["id"]).file_id
+    assert second_file_id is not None
+    MediaAsset.objects.filter(pk=second_file_id).update(expires_at=timezone.now() - timedelta(minutes=1))
     expired = client.post(f"{URL}{second['id']}/run/", **hospital.headers)
     assert expired.status_code == 409 and expired.json()["code"] == "file_expired"
     assert not User.objects.filter(email__in=["evil@import.test", "y.nurse@import.test"]).exists()

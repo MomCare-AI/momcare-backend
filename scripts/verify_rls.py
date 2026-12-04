@@ -1129,7 +1129,11 @@ def main() -> int:
                         period_end=datetime.date(2026, 11, 30),
                     )
                     ImportJob.objects.create(
-                        organization_id=org_id, created_by_id=importer, kind="staff", status="validated", file_sha256="0"
+                        organization_id=org_id,
+                        created_by_id=importer,
+                        kind="staff",
+                        status="validated",
+                        file_sha256="0",
                     )
                 PlatformAdminIpRule.objects.create(cidr="203.0.113.0/24", label="Verify")
                 RetentionSetting.objects.create(key="auth_events", value=60)
