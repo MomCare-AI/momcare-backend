@@ -7,7 +7,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     initial = True
 
     dependencies = [
@@ -132,11 +131,7 @@ class Migration(migrations.Migration):
             ],
             options={
                 "ordering": ["kind", "key", "-number"],
-                "indexes": [
-                    models.Index(
-                        fields=["kind", "status"], name="content_con_kind_bd0ee2_idx"
-                    )
-                ],
+                "indexes": [models.Index(fields=["kind", "status"], name="content_con_kind_bd0ee2_idx")],
                 "constraints": [
                     models.UniqueConstraint(
                         fields=("kind", "key", "number"),

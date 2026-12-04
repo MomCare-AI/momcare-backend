@@ -8,7 +8,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     initial = True
 
     dependencies = [
@@ -261,9 +260,7 @@ class Migration(migrations.Migration):
                 ("body", models.TextField()),
                 (
                     "created_at",
-                    models.DateTimeField(
-                        db_index=True, default=django.utils.timezone.now
-                    ),
+                    models.DateTimeField(db_index=True, default=django.utils.timezone.now),
                 ),
                 ("redacted_at", models.DateTimeField(blank=True, null=True)),
                 ("redaction_reason", models.CharField(blank=True, max_length=500)),
@@ -320,15 +317,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name="announcement",
-            index=models.Index(
-                fields=["status", "starts_at"], name="support_ann_status_4a17d3_idx"
-            ),
+            index=models.Index(fields=["status", "starts_at"], name="support_ann_status_4a17d3_idx"),
         ),
         migrations.AddConstraint(
             model_name="announcementdismissal",
-            constraint=models.UniqueConstraint(
-                fields=("announcement", "user"), name="one_dismissal_per_user"
-            ),
+            constraint=models.UniqueConstraint(fields=("announcement", "user"), name="one_dismissal_per_user"),
         ),
         migrations.AddIndex(
             model_name="supportticket",
@@ -339,9 +332,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name="supportticket",
-            index=models.Index(
-                fields=["ngo", "-last_message_at"], name="support_sup_ngo_id_3801a9_idx"
-            ),
+            index=models.Index(fields=["ngo", "-last_message_at"], name="support_sup_ngo_id_3801a9_idx"),
         ),
         migrations.AddIndex(
             model_name="supportticket",
@@ -364,9 +355,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="supportmessage",
             constraint=models.CheckConstraint(
-                condition=models.Q(
-                    ("is_internal", False), ("from_platform", True), _connector="OR"
-                ),
+                condition=models.Q(("is_internal", False), ("from_platform", True), _connector="OR"),
                 name="support_internal_note_is_platform",
             ),
         ),
