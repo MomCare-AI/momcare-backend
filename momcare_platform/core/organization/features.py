@@ -182,6 +182,13 @@ FEATURES: tuple[Feature, ...] = (
         "form, the outcome sent back). Off: NGOs cannot choose this hospital and its referral inbox answers "
         "403; referrals already received are kept.",
     ),
+    # ── Phase 23 ──────────────────────────────────────────────────────────────
+    Feature(
+        "bulk_import",
+        "Bulk onboarding by CSV",
+        "Inviting staff and registering patients from a CSV file (a dry run first; every row through the same "
+        "checks as the single forms). Off: the import endpoints answer 403; one-by-one onboarding is unchanged.",
+    ),
 )
 
 BY_KEY: dict[str, Feature] = {feature.key: feature for feature in FEATURES}

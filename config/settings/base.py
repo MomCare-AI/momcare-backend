@@ -183,6 +183,10 @@ LOCAL_APPS = [
     # ledger; stock on hand is derived). Ambulance positions, the crew rota and
     # training records live in emergencies; camp screening in community.
     "momcare_platform.modules.pregnancy.supplies",
+    # Phase 23: plans, subscriptions and invoices (records only, never a gate on
+    # clinical safety), and bulk onboarding by CSV through the existing services.
+    "momcare_platform.core.billing",
+    "momcare_platform.core.bulk_import",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 

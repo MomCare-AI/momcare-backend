@@ -36,6 +36,12 @@ class PlatformAuditLog(UUIDPrimaryKeyModel, AppendOnlyModel):
     TARGET_CONTENT = "content"
     TARGET_ANNOUNCEMENT = "announcement"
     TARGET_SUPPORT_TICKET = "support_ticket"
+    # Phase 23: a plan, an invoice (``target_id`` its id; ``organization`` its
+    # hospital), an admin IP rule, a retention setting (``target_id`` its key).
+    TARGET_PLAN = "plan"
+    TARGET_INVOICE = "invoice"
+    TARGET_IP_RULE = "ip_rule"
+    TARGET_RETENTION = "retention"
     TARGET_CHOICES = [
         (TARGET_ORGANIZATION, "Hospital"),
         (TARGET_DEACTIVATION_REQUEST, "Deactivation request"),
@@ -46,6 +52,10 @@ class PlatformAuditLog(UUIDPrimaryKeyModel, AppendOnlyModel):
         (TARGET_CONTENT, "Content version"),
         (TARGET_ANNOUNCEMENT, "Announcement"),
         (TARGET_SUPPORT_TICKET, "Support ticket"),
+        (TARGET_PLAN, "Plan"),
+        (TARGET_INVOICE, "Invoice"),
+        (TARGET_IP_RULE, "Admin IP rule"),
+        (TARGET_RETENTION, "Retention setting"),
     ]
 
     actor = models.ForeignKey(
@@ -83,3 +93,57 @@ class PlatformAuditLog(UUIDPrimaryKeyModel, AppendOnlyModel):
 
     def __str__(self) -> str:
         return f"{self.created_at:%Y-%m-%d %H:%M} {self.actor_email} {self.action} {self.target_label}"
+
+
+class PlatformAdminIpRule(UUIDPrimaryKeyModel):
+    """One network the platform admin may work from (Phase 23, design A6).
+
+    While **any** rule is active, a platform-admin sign-in, every console
+    request and every ``/admin/`` request from an address outside the active
+    rules is refused (403 ``ip_not_allowed``, an ``AuthEvent`` ``ip_refused``).
+    No active rule = no restriction (how the live system starts). The safe
+    rollout lives in ``ip_rules.py``: a change that would shut out the caller's
+    own address needs ``confirm_lockout``, and
+    ``DJANGO_MOMCARE_PLATFORM_ADMIN_IP_ALLOWLIST_DISABLED=true`` (a Railway
+    variable) switches enforcement off whatever the table says.
+
+    Platform-only RLS (only the bypass reads or writes it). Never deleted: a
+    rule is switched off (``is_active``), and the audit log is its history.
+    """
+
+    cidr = models.CharField(max_length=50)
+    label = models.CharField(max_length=100)
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-is_active", "label"]
+
+    def __str__(self) -> str:
+        return f"{self.cidr} ({self.label}{'' if self.is_active else ', off'})"
+
+
+class RetentionSetting(UUIDPrimaryKeyModel):
+    """A platform admin's override of one *operational* retention period
+    (Phase 23, design A8), inside the code's minimum and maximum
+    (``core/common/retention.py``, the catalogue and the only reader). No row =
+    the environment's value. Platform settings, not tenant data: no RLS (like
+    the band-model catalogue)."""
+
+    key = models.CharField(max_length=40, unique=True)
+    value = models.PositiveIntegerField()
+    reason = models.CharField(max_length=500, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"{self.key} = {self.value}"

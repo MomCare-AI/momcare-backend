@@ -81,6 +81,13 @@ class MediaAsset(UUIDPrimaryKeyModel, TimeStampedModel):
     # a platform admin, attached for ever (never expires), served by a signed
     # link to any signed-in app user.
     CATEGORY_CONTENT_AUDIO = "content_audio"
+    # Phase 23: a hospital administrator's bulk-onboarding CSV (kept for the
+    # run, expires after 24 hours like any unattached upload); an invoice PDF
+    # and a console compliance export (generated, expiring). None is ever on a
+    # patient record.
+    CATEGORY_BULK_IMPORT = "bulk_import"
+    CATEGORY_INVOICE = "invoice"
+    CATEGORY_COMPLIANCE_EXPORT = "compliance_export"
     CATEGORY_CHOICES = [
         (CATEGORY_ID_DOCUMENT, "Identity document"),
         (CATEGORY_PREGNANCY_RECORD, "Previous pregnancy record"),
@@ -93,6 +100,9 @@ class MediaAsset(UUIDPrimaryKeyModel, TimeStampedModel):
         (CATEGORY_MEAL_PHOTO, "Meal photo"),
         (CATEGORY_CLINICAL_PRINTOUT, "Clinical printout"),
         (CATEGORY_CONTENT_AUDIO, "Content audio"),
+        (CATEGORY_BULK_IMPORT, "Bulk onboarding file"),
+        (CATEGORY_INVOICE, "Invoice"),
+        (CATEGORY_COMPLIANCE_EXPORT, "Compliance export"),
     ]
 
     # Why it was uploaded, which decides its lifecycle.
@@ -103,6 +113,7 @@ class MediaAsset(UUIDPrimaryKeyModel, TimeStampedModel):
     PURPOSE_DATA_EXPORT = "data_export"  # Phase 13: her own data, generated; expires the same way
     PURPOSE_PRINTOUT = "printout"  # Phase 18: an antenatal card / discharge summary, generated; expires
     PURPOSE_CONTENT = "content"  # Phase 20: platform content (audio); attached, never expires
+    PURPOSE_BULK_IMPORT = "bulk_import"  # Phase 23: an uploaded CSV kept for its run; expires
     PURPOSE_CHOICES = [
         (PURPOSE_PREFILL, "Form pre-fill"),
         (PURPOSE_RECORD, "Patient record"),
@@ -111,6 +122,7 @@ class MediaAsset(UUIDPrimaryKeyModel, TimeStampedModel):
         (PURPOSE_DATA_EXPORT, "Patient data export"),
         (PURPOSE_PRINTOUT, "Clinical printout"),
         (PURPOSE_CONTENT, "Platform content"),
+        (PURPOSE_BULK_IMPORT, "Bulk onboarding file"),
     ]
 
     DELETED_BY_USER = "deleted"

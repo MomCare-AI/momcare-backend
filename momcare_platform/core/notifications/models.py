@@ -90,6 +90,10 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     # low, a training certificate about to expire.
     TYPE_LOW_STOCK = "low_stock"
     TYPE_CERTIFICATION_EXPIRING = "certification_expiring"
+    # Phase 23: a hospital's invoice was issued (to its administrators); a
+    # bulk import finished (to the administrator who ran it).
+    TYPE_INVOICE_ISSUED = "invoice_issued"
+    TYPE_IMPORT_COMPLETED = "import_completed"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -131,6 +135,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_COMMUNITY_REFERRAL_UPDATED, "Community referral updated by the hospital"),
         (TYPE_LOW_STOCK, "Supply running low"),
         (TYPE_CERTIFICATION_EXPIRING, "Training certificate expiring"),
+        (TYPE_INVOICE_ISSUED, "Invoice issued"),
+        (TYPE_IMPORT_COMPLETED, "Bulk import finished"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -155,6 +161,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_FAMILY_GRANT = "family_grant"
     TARGET_SUPPORT_TICKET = "support_ticket"
     TARGET_COMMUNITY_REFERRAL = "community_referral"
+    TARGET_INVOICE = "invoice"  # Phase 23
+    TARGET_IMPORT_JOB = "import_job"  # Phase 23
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -177,6 +185,8 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_FAMILY_GRANT, "Family access"),
         (TARGET_SUPPORT_TICKET, "Support request"),
         (TARGET_COMMUNITY_REFERRAL, "Community referral"),
+        (TARGET_INVOICE, "Invoice"),
+        (TARGET_IMPORT_JOB, "Bulk import"),
     ]
 
     # In-app types a person may mute (Phase 10B NGO settings). Emergencies and

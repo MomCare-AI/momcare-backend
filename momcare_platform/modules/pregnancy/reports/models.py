@@ -20,11 +20,17 @@ class ReportExport(UUIDPrimaryKeyModel, TimeStampedModel):
     REPORT_ANC_INDICATORS = "anc_indicators"
     REPORT_PATIENT_LIST = "patient_list"
     REPORT_ALERT_RESPONSE = "alert_response"  # Phase 17
+    # Phase 23 (design A8): the hospital's access log and its consent report
+    # (both hospital_admin only, like the patient list).
+    REPORT_AUDIT_LOG = "audit_log"
+    REPORT_CONSENT_REPORT = "consent_report"
     REPORT_CHOICES = [
         (REPORT_EXECUTIVE, "Executive report"),
         (REPORT_ANC_INDICATORS, "WHO ANC indicators"),
         (REPORT_PATIENT_LIST, "Patient list"),
         (REPORT_ALERT_RESPONSE, "Alert response times"),
+        (REPORT_AUDIT_LOG, "Access audit log"),
+        (REPORT_CONSENT_REPORT, "Consent report"),
     ]
 
     FORMAT_CSV = "csv"

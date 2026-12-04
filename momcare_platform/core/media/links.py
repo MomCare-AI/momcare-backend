@@ -108,6 +108,9 @@ def download(request, asset_id):
         MediaAsset.CATEGORY_REPORT_EXPORT,
         MediaAsset.CATEGORY_DATA_EXPORT,
         MediaAsset.CATEGORY_CLINICAL_PRINTOUT,  # Phase 18
+        MediaAsset.CATEGORY_INVOICE,  # Phase 23
+        MediaAsset.CATEGORY_COMPLIANCE_EXPORT,  # Phase 23
+        MediaAsset.CATEGORY_BULK_IMPORT,  # Phase 23 (never linked today; a CSV is a file to save)
     )
     disposition = "attachment" if asset.category in saved else "inline"
     response["Content-Disposition"] = f'{disposition}; filename="{asset.original_filename or "document"}"'
