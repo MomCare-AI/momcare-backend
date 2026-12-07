@@ -19,10 +19,11 @@ from rest_framework.throttling import SimpleRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.pagination import DefaultPagination
-from momcare_platform.core.common.permissions import IsHospitalStaff, IsPatient, IsPlatformAdmin
+from momcare_platform.core.common.permissions import IsHospitalStaff, IsPatient
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
 from momcare_platform.core.common.sync import read_json_body
 from momcare_platform.core.patients.models import Pregnancy
+from momcare_platform.core.platform_admin.api.console_views import PlatformConsoleView
 from momcare_platform.modules.pregnancy.vitals import approvals, ingestion
 from momcare_platform.modules.pregnancy.vitals import devices as device_services
 from momcare_platform.modules.pregnancy.vitals.api.serializers import (
@@ -342,10 +343,8 @@ def _catalogue():
     )
 
 
-class PlatformDeviceModelListView(APIView):
+class PlatformDeviceModelListView(PlatformConsoleView):
     """GET/POST /api/platform-admin/device-models/."""
-
-    permission_classes = [IsAuthenticated, IsPlatformAdmin]
 
     def get(self, request):
         models = _catalogue().order_by("manufacturer", "model_name")
@@ -367,10 +366,8 @@ class PlatformDeviceModelListView(APIView):
         return Response(DeviceModelSerializer(_catalogue().get(pk=model.pk)).data, status=status.HTTP_201_CREATED)
 
 
-class PlatformDeviceModelDetailView(APIView):
+class PlatformDeviceModelDetailView(PlatformConsoleView):
     """GET/PATCH/DELETE /api/platform-admin/device-models/<id>/."""
-
-    permission_classes = [IsAuthenticated, IsPlatformAdmin]
 
     def get_model(self, model_id):
         try:

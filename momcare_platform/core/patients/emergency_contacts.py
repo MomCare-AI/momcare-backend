@@ -53,6 +53,12 @@ def _owner_filter(owner) -> dict:
     return {"user": owner}
 
 
+def _owner_of(contact: EmergencyContact):
+    # Under the bypass: an account not enrolled anywhere is invisible to its own session.
+    with bypass_rls():
+        return contact.patient if contact.patient_id else contact.user
+
+
 def contacts_for(owner, *, include_inactive: bool = False):
     with bypass_rls():
         queryset = EmergencyContact.objects.filter(**_owner_filter(owner))
@@ -130,7 +136,7 @@ def create_contact(owner, data: dict) -> EmergencyContact:
 
 @transaction.atomic
 def update_contact(contact: EmergencyContact, data: dict) -> EmergencyContact:
-    owner = contact.patient if contact.patient_id else contact.user
+    owner = _owner_of(contact)
     with bypass_rls():
         if data.get("is_primary") is False and contact.is_primary:
             raise EmergencyContactError("Choose another contact as primary instead of un-marking this one.")
@@ -149,7 +155,7 @@ def update_contact(contact: EmergencyContact, data: dict) -> EmergencyContact:
 def remove_contact(contact: EmergencyContact, *, by=None) -> None:
     """Deactivate (never delete). The last active contact stays: a woman must
     always have somebody to call (MC-003)."""
-    owner = contact.patient if contact.patient_id else contact.user
+    owner = _owner_of(contact)
     with bypass_rls():
         others = EmergencyContact.objects.filter(**_owner_filter(owner), is_active=True).exclude(pk=contact.pk)
         if not others.exists():

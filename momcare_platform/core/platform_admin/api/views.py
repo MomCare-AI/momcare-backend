@@ -27,6 +27,7 @@ from momcare_platform.core.ai.services import (
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsPlatformAdmin
 from momcare_platform.core.platform_admin import audit
+from momcare_platform.core.platform_admin.api.console_views import PlatformConsoleView
 from momcare_platform.core.platform_admin.api.serializers import AIProviderConfigSerializer
 from momcare_platform.core.platform_admin.models import PlatformAuditLog
 
@@ -71,24 +72,12 @@ class AIAvailableModelsView(APIView):
         return Response(catalog)
 
 
-class AISummaryTemplateListCreateView(APIView):
+class AISummaryTemplateListCreateView(PlatformConsoleView):
     """Summary template history -- plain text the platform admin writes. List/create, never edit/delete.
     Creating a template activates it immediately and deactivates the previous one -- see AISummaryTemplate's own docstring.
 
-    create()'s INSERT (organization=None) only satisfies the RLS policy's
-    WITH CHECK because TenantAwareJWTAuthentication enters bypass_rls() for
-    a token with no org_id claim (a platform admin's), and SET LOCAL
-    app.rls_bypass survives RELEASE SAVEPOINT for the rest of the request --
-    not because of any Postgres-level exemption for this role (there is
-    only one connecting role, momcare_app, NOBYPASSRLS). See
-    docs/design/2026-09-28-ai-instruction-presets-design.md's Tenancy
-    section for the full account of this bypass_rls() mechanism (written
-    for the now-retired preset system, but the mechanism is identical here
-    since both go through the same TenantAwareJWTAuthentication path);
-    tightening bypass_rls() to scope itself more precisely would silently
-    break this create() with no other code change."""
-
-    permission_classes = [IsAuthenticated, IsPlatformAdmin]
+    ``PlatformConsoleView`` because a platform template has no hospital: the
+    RLS policy accepts writing one only under ``bypass_rls()``."""
 
     def get(self, request):
         templates = AISummaryTemplate.objects.filter(organization__isnull=True)
@@ -122,9 +111,7 @@ class AISummaryTemplateListCreateView(APIView):
         return Response(AISummaryTemplateSerializer(template).data, status=status.HTTP_201_CREATED)
 
 
-class AISummaryTemplateActivateView(APIView):
-    permission_classes = [IsAuthenticated, IsPlatformAdmin]
-
+class AISummaryTemplateActivateView(PlatformConsoleView):
     def post(self, request, template_id):
         template = get_object_or_404(AISummaryTemplate, pk=template_id, organization__isnull=True)
         try:
@@ -134,9 +121,7 @@ class AISummaryTemplateActivateView(APIView):
         return Response(AISummaryTemplateSerializer(template).data)
 
 
-class AISummaryTemplateDeactivateView(APIView):
-    permission_classes = [IsAuthenticated, IsPlatformAdmin]
-
+class AISummaryTemplateDeactivateView(PlatformConsoleView):
     def post(self, request, template_id):
         template = get_object_or_404(AISummaryTemplate, pk=template_id, organization__isnull=True)
         try:

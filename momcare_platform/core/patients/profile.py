@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from django.db import transaction
 
+from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.patients.models import PatientProfile
 
 ADDRESS_FIELDS = [
@@ -107,7 +108,10 @@ def save_profile(user, data: dict) -> None:
     for field, value in user_changes.items():
         setattr(user, field, value)
     if user_changes:
-        user.save(update_fields=[*user_changes, "updated_at"])
+        # Only her own row. Before a hospital enrols her she has no tenant, so RLS
+        # hides it from her session and the save would update nothing.
+        with bypass_rls():
+            user.save(update_fields=[*user_changes, "updated_at"])
 
     # Phase 7: the emergency-contact fields are a mirror of her primary contact
     # (patients.emergency_contacts); a write to them edits that contact.

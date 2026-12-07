@@ -542,7 +542,10 @@ class MeView(APIView):
     def patch(self, request):
         serializer = UserPreferencesSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        # Only request.user's own row. An account with no tenant (a woman before
+        # enrolment, a family member, a platform admin) cannot see it under RLS.
+        with bypass_rls():
+            serializer.save()
         return self.get(request)
 
     def get(self, request):
@@ -616,7 +619,9 @@ class PasswordChangeView(APIView):
 
         user = request.user
         user.set_password(serializer.validated_data["new_password"])
-        user.save(update_fields=["password"])
+        # Only request.user's own row: invisible under RLS to an account with no tenant.
+        with bypass_rls():
+            user.save(update_fields=["password"])
 
         _revoke_outstanding_refresh_tokens(user)
         auth_sessions.revoke_all(user, AuthSession.REVOKED_PASSWORD)

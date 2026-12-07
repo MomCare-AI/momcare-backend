@@ -12,7 +12,19 @@ from datetime import timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Case, Count, F, IntegerField, OuterRef, Prefetch, Q, Subquery, Value, When
+from django.db.models import (
+    Case,
+    Count,
+    F,
+    IntegerField,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Value,
+    When,
+    prefetch_related_objects,
+)
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -445,12 +457,11 @@ class PatientListCreateView(PatientScopedView):
         except ValueError:
             return None, None
         join_request = (
-            PatientJoinRequest.objects.select_related("user", "location")
-            .filter(pk=request_uuid, organization=org)
-            .first()
+            PatientJoinRequest.objects.select_related("location").filter(pk=request_uuid, organization=org).first()
         )
         if join_request is None:
             return None, Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
+        _load_applicants([join_request])
         if not join_request.is_pending:
             return None, Response(
                 {"detail": f"This request was already {join_request.status}."},
@@ -1281,6 +1292,17 @@ class JoinRequestWithdrawView(PatientSelfView):
             return Response(PatientJoinRequestSerializer(join_request).data)
 
 
+def _load_applicants(join_requests: list[PatientJoinRequest]) -> None:
+    """Read the accounts behind requests already found inside this hospital.
+
+    Never ``select_related("user")`` here: an applicant belongs to no hospital
+    until one enrols her (or to the other hospital that did), so RLS hides her
+    account from this session and the join would hide the request with it.
+    """
+    with bypass_rls():
+        prefetch_related_objects(join_requests, "user")
+
+
 def _review_row(join_request) -> dict:
     return {
         **PatientJoinRequestSerializer(join_request).data,
@@ -1301,7 +1323,7 @@ class JoinRequestBaseView(PatientScopedView):
     organization_lookup = "organization"
 
     def requests(self):
-        return self.scope_to_organization(PatientJoinRequest.objects.all()).select_related("user", "organization")
+        return self.scope_to_organization(PatientJoinRequest.objects.all()).select_related("organization")
 
 
 class JoinRequestReviewView(JoinRequestBaseView):
@@ -1321,7 +1343,9 @@ class JoinRequestReviewView(JoinRequestBaseView):
         if state:
             queryset = queryset.filter(status=state)
 
-        rows = [_review_row(r) for r in queryset.order_by("-created_at")]
+        found = list(queryset.order_by("-created_at"))
+        _load_applicants(found)
+        rows = [_review_row(r) for r in found]
         return Response({"count": len(rows), "results": rows})
 
 
@@ -1336,6 +1360,7 @@ class JoinRequestDetailView(JoinRequestBaseView):
             join_request = self.requests().get(pk=request_id)
         except PatientJoinRequest.DoesNotExist, DjangoValidationError, ValueError:
             return Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
+        _load_applicants([join_request])
         return Response(_review_row(join_request))
 
 
