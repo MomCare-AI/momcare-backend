@@ -718,12 +718,55 @@ def convert(analyte: Analyte, value: Decimal, unit: str | None) -> tuple[Decimal
     return _quantize(value), 0.6, f"unit not read; assumed {analyte.unit}"
 
 
+# "Hemoglobin A1c", "Hb A1c", "Hgb-A1C" (and "Alc", the 1 read as an l) are the
+# blood-sugar test, not the haemoglobin count: a row that opens with a haemoglobin
+# word and goes on to say A1c is HbA1c. Left alone, "Hemoglobin A1c 6.2 %" came out as
+# haemoglobin 6.2 g/dL, a severe-anaemia reading that was never measured.
+_A1C_AFTER_HB = re.compile(r"^[\s\-\u2013:(]*a\s?[1lI]\s?c(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def _resolve_a1c(analyte: Analyte, rest: str) -> tuple[Analyte, str]:
+    if analyte.code == "hemoglobin":
+        a1c = _A1C_AFTER_HB.match(rest)
+        if a1c:
+            return ANALYTES_BY_CODE["hba1c"], rest[a1c.end() :]
+    return analyte, rest
+
+
 def match_analyte(text: str) -> tuple[Analyte, str] | None:
     lowered = text.lower()
     for pattern, analyte in _SYNONYM_PATTERNS:
         m = pattern.match(lowered)
         if m:
-            return analyte, text[m.end() :]
+            return _resolve_a1c(analyte, text[m.end() :])
+    return None
+
+
+# The letters OCR swaps for one another inside a word (i, l, 1 and | look alike;
+# so do o and 0): "Hemogiobin" for "Hemoglobin". Every one maps to one letter and
+# the mapping keeps the length, so a match position in the folded text is the same
+# position in the original. Only used by the second, flagged pass below.
+_FOLD = str.maketrans({"i": "l", "1": "l", "|": "l", "!": "l", "0": "o"})
+# Only names long enough that a one-letter slip cannot turn another word into
+# them: "hb", "plt" or "tsh" are never matched this way.
+_LOOSE_MIN_LENGTH = 7
+_LOOSE_PATTERNS = [
+    (re.compile(r"^\W*(?:\d{1,2}[.)]\s*)?" + re.escape(syn.translate(_FOLD)) + r"(?![a-z0-9])"), analyte)
+    for syn, analyte in _SYNONYMS
+    if len(syn) >= _LOOSE_MIN_LENGTH
+]
+
+
+def match_analyte_loosely(text: str) -> tuple[Analyte, str, str] | None:
+    """The same, tolerating those letter swaps. Returns (analyte, rest, the label as
+    printed). The caller must flag the result for a person to check."""
+    folded = text.lower().translate(_FOLD)
+    for pattern, analyte in _LOOSE_PATTERNS:
+        m = pattern.match(folded)
+        if m:
+            printed = text[: m.end()].strip(" \t\u2022*-:|")
+            resolved, rest = _resolve_a1c(analyte, text[m.end() :])
+            return resolved, rest, printed
     return None
 
 
@@ -755,9 +798,13 @@ def _from_result_column(row: Row, column: tuple[float, float]) -> str | None:
 
 
 def parse_result_row(row: Row, column: tuple[float, float] | None = None) -> dict | None:
+    misread_label = ""
     matched = match_analyte(row.text)
     if matched is None:
-        return None
+        loose = match_analyte_loosely(row.text)
+        if loose is None:
+            return None
+        matched, misread_label = (loose[0], loose[1]), loose[2]
     analyte, rest = matched
     if column is not None and len(row.segments) > 1:
         in_column = _from_result_column(row, column)
@@ -815,6 +862,12 @@ def parse_result_row(row: Row, column: tuple[float, float] | None = None) -> dic
     attention = False
     if analyte.plausible and not (analyte.plausible[0] <= value <= analyte.plausible[1]):
         attention, note = True, note or "outside the plausible range; check the value and unit"
+    if misread_label:
+        # The test name did not match as printed; it matched once look-alike letters were
+        # treated as equal. A person confirms it is the test they expect.
+        certainty = min(certainty, 0.5)
+        attention = True
+        note = f'test name read as "{misread_label}"' + (f"; {note}" if note else "")
     result = make_field(num_str(value), row, certainty, attention=attention, note=note)
     result.update(
         {

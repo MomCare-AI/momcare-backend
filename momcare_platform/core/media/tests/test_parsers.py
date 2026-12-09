@@ -312,6 +312,75 @@ def test_hba1c_is_never_read_as_hemoglobin():
     assert results(fields) == {"hba1c": ("5.4", "%", "%"), "hemoglobin": ("11.2", "g/dL", "g/dL")}
 
 
+@pytest.mark.parametrize(
+    "row",
+    [
+        "Hemoglobin A1c 6.2 %",
+        "Haemoglobin A1C | 6.2 | % | 4.0 - 5.6",
+        "Hb A1c 6.2 %",
+        "Hgb-A1C 6.2%",
+        "Hemoglobin (A1c) 6.2 %",
+        "\u2022 Hemoglobin A1c 6,2%",
+        "Hemoglobin Alc 6.2 %",  # the 1 of "A1c" read as an l
+    ],
+)
+def test_hemoglobin_a1c_is_the_sugar_test_not_a_haemoglobin_count(row):
+    # Left alone these came out as haemoglobin 6.2 g/dL: a severe-anaemia reading
+    # that was never measured, which would be scored and alerted on once verified.
+    fields = parse_lab_report(lines_from_text(row))
+    assert results(fields) == {"hba1c": ("6.2", "%", "%")}
+    assert "hemoglobin" not in results(fields)
+
+
+def test_a_plain_haemoglobin_beside_an_a1c_row_stays_a_haemoglobin():
+    fields = parse_lab_report(lines_from_text("Hemoglobin | 10.2 | g/dL\nHemoglobin A1c | 6.2 | %"))
+    assert results(fields) == {"hemoglobin": ("10.2", "g/dL", "g/dL"), "hba1c": ("6.2", "%", "%")}
+
+
+HEALTH_SUMMARY = """
+ANNUAL HEALTH SUMMARY
+Patient Name John Doe
+Date of Birth 03/15/1870
+Review of Vitals and Lab Results
+\u2022 Blood pressure 13035 mmHg
+\u2022 Heart rate 79 bpm
+\u2022 Body mass Index 27.5
+\u2022 Cholesterel (mgd) 210 mg/dL
+\u2022 Hemogiobin A1c 6,2%
+Medical Issues Over the Year
+\u2022 Hypertension
+\u2022 Type 2 Diabetes
+"""
+
+
+def test_a_look_alike_letter_in_the_test_name_is_read_but_flagged():
+    # A real submitted document spelled "Hemoglobin" with an i for the l, which is also
+    # the commonest EasyOCR slip. Nothing was extracted; now the one lab value is, marked
+    # for a person to confirm, and the vitals and history around it are still ignored.
+    fields = parse_lab_report(lines_from_text(HEALTH_SUMMARY, confidence=0.95))
+    assert results(fields) == {"hba1c": ("6.2", "%", "%")}
+    row = fields["results"][0]
+    assert row["needs_attention"] is True
+    assert row["confidence"] <= 0.5
+    assert 'read as "Hemogiobin"' in row["note"]
+
+
+def test_a_correctly_printed_name_is_not_flagged_for_its_spelling():
+    fields = parse_lab_report(lines_from_text("Creatinine 0.8 mg/dL", confidence=0.95))
+    row = fields["results"][0]
+    assert row["needs_attention"] is False
+    assert "read as" not in row.get("note", "")
+
+
+def test_look_alike_letters_are_tolerated_only_in_long_test_names():
+    loose = parse_lab_report(lines_from_text("Creatlnine 0.8 mg/dL", confidence=0.95))
+    assert results(loose) == {"creatinine": ("0.8", "mg/dL", "mg/dL")}
+    assert loose["results"][0]["needs_attention"] is True
+    # "Pit" folds to "plt", but a short name is never matched loosely: it is a different word.
+    assert parse_lab_report(lines_from_text("Pit 250 x10^3/uL"))["results"] == []
+    assert parse_lab_report(lines_from_text("Hb1 10.2 g/dL"))["results"] == []
+
+
 def test_a_missing_unit_is_assumed_and_flagged():
     fields = parse_lab_report(lines_from_text("Haemoglobin 10.4\nGlucose (R) 6.1"))
     by_code = {r["analyte"]: r for r in fields["results"]}

@@ -342,7 +342,11 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `VitalReading(source=lab_report, recorded_at=collection date)` for Hb/glucose (scored by the
   normal signal, carried forward); `reject` needs a reason she reads. The manual reading endpoint
   never accepts `source=lab_report`. Real-document OCR accuracy is **unmeasured** (99% only on
-  synthetic printed documents).
+  synthetic printed documents). Lab parser rules (`ocr/parsers.py`): a row is read only if it STARTS with a known test name;
+  "Hemoglobin A1c" / "Hb A1c" / "Hgb A1c" are HbA1c, never a haemoglobin count (`_resolve_a1c`; it once came out as
+  Hb 6.2 g/dL, a severe-anaemia reading nobody measured); a test name of 7+ letters that matches only once look-alike letters
+  are treated as equal (i/l/1, o/0: "Hemogiobin") is read but ALWAYS flagged `needs_attention` with the printed label in
+  `note` (`match_analyte_loosely`; short names such as Hb, Plt, TSH are never matched loosely).
 - **Notifications and alert email (Phase 7, `docs/design/2026-12-01-phase-7-notifications-design.md`)**:
   every producer calls `core/notifications/channels.notify()` (in_app always; email; push/SMS are
   unregistered stubs). Feeds are per person (`/api/notifications/`, her `/api/my-notifications/`;
