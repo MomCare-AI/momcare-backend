@@ -355,11 +355,13 @@ Medical Issues Over the Year
 
 def test_a_look_alike_letter_in_the_test_name_is_read_but_flagged():
     # A real submitted document spelled "Hemoglobin" with an i for the l, which is also
-    # the commonest EasyOCR slip. Nothing was extracted; now the one lab value is, marked
-    # for a person to confirm, and the vitals and history around it are still ignored.
+    # the commonest EasyOCR slip. Nothing was extracted; now the lab value is, marked for a
+    # person to confirm, and the history around it is still ignored.
     fields = parse_lab_report(lines_from_text(HEALTH_SUMMARY, confidence=0.95))
-    assert results(fields) == {"hba1c": ("6.2", "%", "%")}
-    row = fields["results"][0]
+    # The heart rate is read too since the vital signs were added (9 Dec); "13035 mmHg" is a
+    # blood pressure whose slash was lost, so it is left unread rather than guessed.
+    assert results(fields) == {"heart_rate": ("79", "bpm", "bpm"), "hba1c": ("6.2", "%", "%")}
+    row = by_analyte(fields)["hba1c"]
     assert row["needs_attention"] is True
     assert row["confidence"] <= 0.5
     assert 'read as "Hemogiobin"' in row["note"]
@@ -441,3 +443,159 @@ def test_a_fathers_or_husbands_name_printed_first_is_never_taken_for_hers():
     text = "Husband Name: Bilal Ahmed\nFather Name: Imran Khan\nName: Ayesha Khan"
     fields = parse_id_document(lines_from_text(text))
     assert (fields["first_name"]["value"], fields["last_name"]["value"]) == ("Ayesha", "Khan")
+
+
+# ── Vital signs on a report, and reports that print a column per moment ───────────────
+
+HOSPITAL_SUMMARY = """
+Vital Signs | Admission | Discharge
+Heart Rate (beats/min) | 96 | 62
+Respiratory Rate (breaths/min) | 36 | 18
+Blood Pressure (mmHg) | 236/109 | 154/58
+Lab values
+White Blood Count (1,000/mm3) | 23.7 |
+Hemoglobin (g/dl) | 14.6 | 8.5
+BNP (mg/ml) | 562 |
+BUN (mg/dl) | 22 | 62
+Creatinine (mg/dl) | 1.5 | 1.2
+Troponin (ng/ml) | 0.01 |
+ECG
+Heart Rate (beats/min) | 99 | 106
+"""
+
+
+def by_analyte(fields: dict) -> dict:
+    return {r["analyte"]: r for r in fields["results"]}
+
+
+def test_a_report_with_a_column_per_moment_gives_the_latest_value_and_names_the_other():
+    fields = parse_lab_report(lines_from_text(HOSPITAL_SUMMARY, confidence=0.95))
+    found = by_analyte(fields)
+    assert {code: r["value"] for code, r in found.items()} == {
+        "heart_rate": "62",
+        "respiratory_rate": "18",
+        "systolic_bp": "154",
+        "diastolic_bp": "58",
+        "wbc": "23.7",
+        "hemoglobin": "8.5",
+        "creatinine": "1.2",
+    }
+    assert found["hemoglobin"]["note"] == "Discharge column used; also printed: Admission 14.6"
+    assert found["hemoglobin"]["unit"] == "g/dL" and found["hemoglobin"]["original_unit"] == "g/dl"
+    # The unit came from the label's brackets, so nothing is flagged for a missing unit.
+    assert found["hemoglobin"]["needs_attention"] is False
+    # Blood pressure is one pair: both numbers carry the same note, in mmHg.
+    assert found["systolic_bp"]["note"] == found["diastolic_bp"]["note"]
+    assert "Admission 236/109" in found["systolic_bp"]["note"]
+    assert (found["systolic_bp"]["unit"], found["diastolic_bp"]["unit"]) == ("mmHg", "mmHg")
+    # The Discharge cell is empty for this row: the Admission value is used and says so.
+    assert found["wbc"]["note"] == "only the Admission column has a value"
+    # The ECG's own "Heart Rate" row further down does not replace the vital sign above it.
+    assert found["heart_rate"]["source_text"].startswith("Heart Rate (beats/min) 96")
+
+
+def test_without_a_moment_header_the_first_value_is_read_as_before():
+    fields = parse_lab_report(lines_from_text("Heart Rate | 96 | 62\nHemoglobin | 14.6 | g/dL"))
+    assert by_analyte(fields)["heart_rate"]["value"] == "96"
+    assert "column" not in by_analyte(fields)["heart_rate"].get("note", "")
+
+
+def test_the_later_moment_wins_whichever_side_it_is_printed_on():
+    text = "Test | Current | Previous\nHemoglobin (g/dl) | 11.2 | 9.8"
+    found = by_analyte(parse_lab_report(lines_from_text(text)))
+    assert found["hemoglobin"]["value"] == "11.2"
+    assert found["hemoglobin"]["note"] == "Current column used; also printed: Previous 9.8"
+
+
+def test_two_values_read_as_one_cell_are_flagged_and_the_later_one_kept():
+    text = "Vital Signs | Admission | Discharge\nHemoglobin (g/dl) | 14.6 8.5"
+    row = by_analyte(parse_lab_report(lines_from_text(text, confidence=0.95)))["hemoglobin"]
+    assert row["value"] == "8.5"
+    assert row["needs_attention"] is True and "check which column is which" in row["note"]
+
+
+@pytest.mark.parametrize(
+    ("text", "systolic", "diastolic"),
+    [
+        ("Blood Pressure 120/80 mmHg", "120", "80"),
+        ("BP: 118 / 76", "118", "76"),
+        ("B.P 135/88 mm Hg", "135", "88"),
+        ("Blood pressure (systolic/diastolic) | 142/94", "142", "94"),
+    ],
+)
+def test_a_blood_pressure_pair_is_two_results_in_mmhg(text, systolic, diastolic):
+    found = by_analyte(parse_lab_report(lines_from_text(text, confidence=0.95)))
+    assert (found["systolic_bp"]["value"], found["diastolic_bp"]["value"]) == (systolic, diastolic)
+    assert not found["systolic_bp"]["needs_attention"] and not found["diastolic_bp"]["needs_attention"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Blood pressure 13035 mmHg",  # the slash was lost: never guessed
+        "Blood Pressure 120",
+        "BP",
+        "Blood pressure 12/8/2026",
+    ],
+)
+def test_a_blood_pressure_that_is_not_a_pair_is_not_read(text):
+    assert parse_lab_report(lines_from_text(text))["results"] == []
+
+
+def test_an_implausible_or_reversed_pair_is_read_but_flagged():
+    for text in ("BP 320/110", "BP 80/120"):
+        found = by_analyte(parse_lab_report(lines_from_text(text, confidence=0.95)))
+        assert found["systolic_bp"]["needs_attention"] and found["diastolic_bp"]["needs_attention"], text
+        assert "check the numbers" in found["systolic_bp"]["note"]
+
+
+def test_separate_systolic_and_diastolic_rows_are_read():
+    found = by_analyte(parse_lab_report(lines_from_text("Systolic BP | 128 | mmHg\nDiastolic BP | 82 | mmHg")))
+    assert (found["systolic_bp"]["value"], found["diastolic_bp"]["value"]) == ("128", "82")
+
+
+@pytest.mark.parametrize(
+    ("text", "analyte", "value", "unit"),
+    [
+        ("Pulse 79 bpm", "heart_rate", "79", "bpm"),
+        ("Heart Rate | 88 | beats/min | 60 - 100", "heart_rate", "88", "bpm"),
+        ("Respiratory rate 18 /min", "respiratory_rate", "18", "/min"),
+        ("SpO2 98 %", "spo2", "98", "%"),
+        ("Oxygen saturation (%) | 97", "spo2", "97", "%"),
+        ("Temperature 98.6 F", "temperature", "98.6", "°F"),
+        ("Temp | 37.2 | °C", "temperature", "98.96", "°F"),
+    ],
+)
+def test_the_other_vital_signs_are_read_in_the_platforms_units(text, analyte, value, unit):
+    row = by_analyte(parse_lab_report(lines_from_text(text, confidence=0.95)))[analyte]
+    assert (row["value"], row["unit"]) == (value, unit)
+
+
+def test_a_temperature_with_no_unit_that_fits_celsius_is_converted_and_flagged():
+    row = by_analyte(parse_lab_report(lines_from_text("Temperature 38.5", confidence=0.95)))["temperature"]
+    assert row["value"] == "101.3" and row["needs_attention"] is True
+    assert "assumed °C" in row["note"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Pulse pressure 45 mmHg",
+        "Heart rate variability 48 ms",
+        "Pulse oximetry 98 %",
+        "Pulse Ox 98 %",
+        "RR interval 800 ms",
+        "Heart rate (fetal) 140 bpm",
+        "Fetal heart rate 140 bpm",
+    ],
+)
+def test_a_label_that_only_starts_like_a_vital_is_not_one(text):
+    assert parse_lab_report(lines_from_text(text))["results"] == []
+
+
+def test_a_unit_in_the_label_is_read_and_a_count_in_it_is_never_her_number():
+    found = by_analyte(parse_lab_report(lines_from_text("Platelet Count (x10^3/uL) | 250", confidence=0.95)))
+    assert found["platelets"]["value"] == "250" and found["platelets"]["needs_attention"] is False
+    # A bracket naming a unit the table does not know still does not become the value.
+    other = by_analyte(parse_lab_report(lines_from_text("Creatinine (2 per dl) | 0.8", confidence=0.95)))
+    assert other["creatinine"]["value"] == "0.8"

@@ -29,20 +29,38 @@ from momcare_platform.core.media.ocr.parsers import ANALYTES_BY_CODE, convert, n
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import notify
 from momcare_platform.core.notifications.models import Notification
+from momcare_platform.modules.pregnancy.alerts.services import is_superseded_report_reading
 from momcare_platform.modules.pregnancy.labs.models import LabResult, LabReview
 from momcare_platform.modules.pregnancy.vitals.models import VitalReading
 
-# Hemoglobin and glucose are the risk model's lab inputs (D20); the others are
-# stored and trended only.
+# Hemoglobin and glucose are the risk model's lab inputs (D20); the vital signs a report
+# prints (9 Dec 2026) go into the same one reading; the other tests are stored and
+# trended only.
 READING_FIELD = {
     "hemoglobin": "hemoglobin",
     "fasting_glucose": "blood_glucose",
     "random_glucose": "blood_glucose",
     "glucose": "blood_glucose",
+    "systolic_bp": "systolic_bp",
+    "diastolic_bp": "diastolic_bp",
+    "heart_rate": "heart_rate",
+    "respiratory_rate": "respiratory_rate",
+    "temperature": "body_temp_f",
+    "spo2": "spo2",
 }
 # When a report has more than one glucose, the reading takes the fasting one:
 # its timing is known, and the safety net's fasting bands are the stricter.
 GLUCOSE_PREFERENCE = ("fasting_glucose", "random_glucose", "glucose")
+READING_ORDER = (
+    "hemoglobin",
+    *GLUCOSE_PREFERENCE,
+    "systolic_bp",
+    "diastolic_bp",
+    "heart_rate",
+    "respiratory_rate",
+    "temperature",
+    "spo2",
+)
 # Plausibility for the analytes that have no VITAL_LIMITS entry: only stops a
 # typo (a value of zero, or six digits), not a clinical judgement.
 GENERIC_MAX = Decimal("100000")
@@ -226,6 +244,23 @@ def _recorded_at(collected_on: date, organization) -> datetime:
 
 
 @transaction.atomic
+def _reading_value(reading_values: dict, field: str):
+    row = reading_values.get(field)
+    return row["value"] if row else None
+
+
+def _blood_pressure_errors(clean: list[dict]) -> dict:
+    """The same rule as the manual reading: both numbers or neither, systolic above
+    diastolic. A report that printed only one is corrected by the clinician, not guessed."""
+    systolic = next((r["value"] for r in clean if r["analyte"] == "systolic_bp"), None)
+    diastolic = next((r["value"] for r in clean if r["analyte"] == "diastolic_bp"), None)
+    if (systolic is None) != (diastolic is None):
+        return {"results": "Blood pressure needs both the systolic and the diastolic number."}
+    if systolic is not None and systolic <= diastolic:
+        return {"results": "Systolic pressure must be higher than diastolic."}
+    return {}
+
+
 def verify(review: LabReview, *, results: list, collected_on, by) -> dict:
     review = (
         LabReview.objects.select_for_update(of=("self",))
@@ -235,6 +270,7 @@ def verify(review: LabReview, *, results: list, collected_on, by) -> dict:
     if review.status != LabReview.STATUS_PENDING:
         raise LabReviewError(f"This review is already {review.status}.")
     clean, errors = clean_results(results)
+    errors.update(_blood_pressure_errors(clean))
     collected, date_error = check_collected_on(collected_on, review.organization)
     if date_error:
         errors["collected_on"] = date_error
@@ -246,7 +282,7 @@ def verify(review: LabReview, *, results: list, collected_on, by) -> dict:
     reading_note = ""
     pregnancy = review.pregnancy
     reading_values: dict = {}
-    for code in ("hemoglobin", *GLUCOSE_PREFERENCE):
+    for code in READING_ORDER:
         row = next((r for r in clean if r["analyte"] == code), None)
         if row is None:
             continue
@@ -267,10 +303,19 @@ def verify(review: LabReview, *, results: list, collected_on, by) -> dict:
                 hemoglobin=reading_values["hemoglobin"]["value"] if "hemoglobin" in reading_values else None,
                 blood_glucose=glucose["value"] if glucose else None,
                 glucose_context=(glucose["glucose_context"] or "unknown") if glucose else "",
+                systolic_bp=_reading_value(reading_values, "systolic_bp"),
+                diastolic_bp=_reading_value(reading_values, "diastolic_bp"),
+                heart_rate=_reading_value(reading_values, "heart_rate"),
+                respiratory_rate=_reading_value(reading_values, "respiratory_rate"),
+                body_temp_f=_reading_value(reading_values, "body_temp_f"),
+                spo2=_reading_value(reading_values, "spo2"),
                 source=VitalReading.SOURCE_LAB_REPORT,
                 recorded_at=_recorded_at(collected, review.organization),
                 recorded_by=by,
             )
+
+    if reading is not None and is_superseded_report_reading(reading):
+        reading_note = "She has a newer reading: this report is kept on her record and scored, but raises no alert."
 
     created = []
     for row in clean:

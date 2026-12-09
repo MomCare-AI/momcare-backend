@@ -339,14 +339,28 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   (`id_document`) attaches them (consent) or deletes them (no consent); unsaved ones expire in 24 h
   (`cleanup_media`, beat `media.cleanup`). Lab reports: her `POST /api/my-documents/` (enrolled +
   consent) → `LabReview`; clinician `verify` → `LabResult` rows + one
-  `VitalReading(source=lab_report, recorded_at=collection date)` for Hb/glucose (scored by the
-  normal signal, carried forward); `reject` needs a reason she reads. The manual reading endpoint
+  `VitalReading(source=lab_report, recorded_at=collection date)` for Hb/glucose AND the vital signs the report
+  prints (9 Dec 2026: blood pressure, heart rate, respiratory rate, temperature, SpO2; scored by the normal signal,
+  carried forward); `reject` needs a reason she reads. The manual reading endpoint
   never accepts `source=lab_report`. Real-document OCR accuracy is **unmeasured** (99% only on
   synthetic printed documents). Lab parser rules (`ocr/parsers.py`): a row is read only if it STARTS with a known test name;
   "Hemoglobin A1c" / "Hb A1c" / "Hgb A1c" are HbA1c, never a haemoglobin count (`_resolve_a1c`; it once came out as
   Hb 6.2 g/dL, a severe-anaemia reading nobody measured); a test name of 7+ letters that matches only once look-alike letters
   are treated as equal (i/l/1, o/0: "Hemogiobin") is read but ALWAYS flagged `needs_attention` with the printed label in
   `note` (`match_analyte_loosely`; short names such as Hb, Plt, TSH are never matched loosely).
+  **Report vitals (9 Dec 2026, `docs/design/2026-12-09-lab-report-vitals-extraction-plan.md`)**: analytes `systolic_bp`,
+  `diastolic_bp`, `heart_rate`, `respiratory_rate`, `temperature` (stored °F; °C converted, an unlabelled 30-45 is read as °C
+  and flagged), `spo2`, mapped to the reading by `labs/services.READING_FIELD` -- never a second reading path, nothing is
+  stored before the clinician's Verify, plausibility = `VITAL_LIMITS`. Blood pressure is read ONLY as a `120/80` pair
+  (`_blood_pressure`, a lost slash such as `13035` is left unread, never guessed) and Verify needs both numbers with the
+  systolic above the diastolic (400 `results`). A label that only starts like a vital (pulse pressure, heart rate
+  variability, pulse oximetry, RR interval, the baby's heart rate) is not one (`_NOT_HER_VITAL`). A unit printed in the
+  label's brackets (`Hemoglobin (g/dl)`) is the unit. **A report with a header naming moments (Admission / Discharge,
+  Current / Previous...) keeps the LATEST printed value per row** (`moment_columns`, rank then right-most) and quotes the
+  others in the row's `note`; two values read as one cell are flagged. **A report reading older than a newer reading of
+  hers is scored and kept but raises or sharpens no alert** (`alerts.services.is_superseded_report_reading`, Verify says so
+  in `reading_note`): before this an old report with a severe BP raised a High alert and emailed family beside her normal
+  reading from today. Real-photo accuracy of the vitals/column reading is **unmeasured** (synthetic OCR-shaped text only).
 - **Notifications and alert email (Phase 7, `docs/design/2026-12-01-phase-7-notifications-design.md`)**:
   every producer calls `core/notifications/channels.notify()` (in_app always; email; push/SMS are
   unregistered stubs). Feeds are per person (`/api/notifications/`, her `/api/my-notifications/`;

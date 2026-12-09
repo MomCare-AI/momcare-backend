@@ -30,7 +30,8 @@ Unit conversion factors (not clinical thresholds; standard SI conversions):
   Clin Chem 2004;50:166-74, the IFCC-NGSP master equation);
 - ferritin pmol/L -> ng/mL: / 2.247 (AMA SI table); ug/L = ng/mL;
 - creatinine umol/L -> mg/dL: / 88.42 (molar mass 113.12 g/mol);
-- cell counts x10^9/L = x10^3/uL; a count per uL/cmm / 1000; 1 lakh = 100 x10^3.
+- cell counts x10^9/L = x10^3/uL; a count per uL/cmm / 1000; 1 lakh = 100 x10^3;
+- temperature degC -> degF: x 1.8 + 32; blood pressure kPa -> mmHg: x 7.50062 (1 mmHg = 133.322 Pa).
 """
 
 from __future__ import annotations
@@ -505,6 +506,10 @@ def _hba1c_from_ifcc(value: Decimal) -> Decimal:
     return Decimal("0.09148") * value + Decimal("2.152")
 
 
+def _f_from_c(value: Decimal) -> Decimal:
+    return value * Decimal("1.8") + 32
+
+
 _COUNT_UNITS = {
     "x10^3/ul": 1,
     "10^3/ul": 1,
@@ -517,6 +522,10 @@ _COUNT_UNITS = {
     "lakh/cmm": 100,
     "lac/cmm": 100,
     "lakh/ul": 100,
+    "1,000/mm3": 1,
+    "1000/mm3": 1,
+    "1,000/ul": 1,
+    "1000/ul": 1,
 }
 
 ANALYTES: tuple[Analyte, ...] = (
@@ -621,6 +630,7 @@ ANALYTES: tuple[Analyte, ...] = (
             "total leucocyte count",
             "total leukocyte count",
             "white blood cells",
+            "white blood count",
             "white cell count",
             "wbc count",
             "wbc",
@@ -641,6 +651,68 @@ ANALYTES: tuple[Analyte, ...] = (
         "mg/dL",
         ("serum creatinine", "s. creatinine", "s creatinine", "creatinine"),
         {"mg/dl": 1, "umol/l": Decimal("1") / Decimal("88.42")},
+    ),
+    # Vital signs a report can print (a hospital summary, a discharge sheet). Each lands in
+    # the one reading a Verify makes (labs/services.READING_FIELD) and is scored like any
+    # other reading. Plausibility is the platform's VITAL_LIMITS, only used here to flag.
+    # Blood pressure is read as a pair (see _blood_pressure); these two serve a report that
+    # prints the numbers on separate rows.
+    Analyte(
+        "systolic_bp",
+        "Systolic BP",
+        "mmHg",
+        ("systolic blood pressure", "systolic pressure", "systolic bp", "systolic", "sbp"),
+        {"mmhg": 1, "kpa": Decimal("7.50062")},
+        (50, 300),
+    ),
+    Analyte(
+        "diastolic_bp",
+        "Diastolic BP",
+        "mmHg",
+        ("diastolic blood pressure", "diastolic pressure", "diastolic bp", "diastolic", "dbp"),
+        {"mmhg": 1, "kpa": Decimal("7.50062")},
+        (20, 200),
+    ),
+    Analyte(
+        "heart_rate",
+        "Heart rate",
+        "bpm",
+        ("heart rate", "pulse rate", "pulse", "hr"),
+        {"bpm": 1, "beats/min": 1, "beats/minute": 1, "beatspermin": 1, "/min": 1, "/minute": 1},
+        (20, 250),
+    ),
+    Analyte(
+        "respiratory_rate",
+        "Respiratory rate",
+        "/min",
+        ("respiratory rate", "respiration rate", "resp. rate", "resp rate", "rr"),
+        {"/min": 1, "/minute": 1, "breaths/min": 1, "breaths/minute": 1, "breathspermin": 1, "br/min": 1, "cpm": 1},
+        (4, 60),
+    ),
+    Analyte(
+        "temperature",
+        "Temperature",
+        "°F",
+        ("body temperature", "temperature", "temp"),
+        {
+            "°f": 1,
+            "f": 1,
+            "of": 1,
+            "degf": 1,
+            "°c": _f_from_c,
+            "c": _f_from_c,
+            "oc": _f_from_c,
+            "degc": _f_from_c,
+        },
+        (80, 115),
+    ),
+    Analyte(
+        "spo2",
+        "SpO2",
+        "%",
+        ("oxygen saturation", "o2 saturation", "spo2", "sp02", "spo₂"),
+        {"%": 1, "percent": 1},
+        (50, 100),
     ),
 )
 ANALYTES_BY_CODE = {a.code: a for a in ANALYTES}
@@ -713,6 +785,8 @@ def convert(analyte: Analyte, value: Decimal, unit: str | None) -> tuple[Decimal
     # fits it; for glucose a small number is mmol/L. Always flagged.
     if analyte.unit == "mg/dL" and analyte.code.endswith("glucose") and value < 35:
         return _quantize(value * Decimal("18.016")), 0.5, "unit not read; assumed mmol/L"
+    if analyte.code == "temperature" and Decimal(30) <= value <= Decimal(45):
+        return _quantize(_f_from_c(value)), 0.5, "unit not read; assumed °C"
     if analyte.plausible and not (analyte.plausible[0] <= value <= analyte.plausible[1]):
         return _quantize(value), 0.4, "unit not read; value outside the usual range for the platform unit"
     return _quantize(value), 0.6, f"unit not read; assumed {analyte.unit}"
@@ -797,35 +871,199 @@ def _from_result_column(row: Row, column: tuple[float, float]) -> str | None:
     return None
 
 
-def parse_result_row(row: Row, column: tuple[float, float] | None = None) -> dict | None:
+# ── Columns that are moments, not results ─────────────────────────────────────
+# A hospital summary prints each test once per moment ("Admission", "Discharge"), and its
+# header row names the columns. The value kept for a row is the LATEST one printed (the
+# rank below, then the right-most) and the others are quoted in the row's note, so the
+# clinician sees what was left out and which column the number came from. A report with
+# no such header is read exactly as before.
+_MOMENT_RANK = {
+    "admission": 0,
+    "admit": 0,
+    "initial": 0,
+    "baseline": 0,
+    "previous": 0,
+    "prior": 0,
+    "follow-up": 1,
+    "current": 2,
+    "latest": 2,
+    "final": 2,
+    "discharge": 3,
+}
+_MOMENT_HEADER = re.compile(
+    r"^(?:on |at )?(admission|admit|initial|baseline|previous|prior|follow[\s-]?up|current|latest|final|discharge)$",
+    re.IGNORECASE,
+)
+_MERGED_CELL = re.compile(r"^\s*[<>]?\d+(?:[.,]\d+)?(?:\s+[<>]?\d+(?:[.,]\d+)?)+\s*$")
+_RANGE_CELL = re.compile(r"^\s*\d+(?:\.\d+)?\s*(?:-|to)\s*\d+(?:\.\d+)?\s*$")
+
+
+@dataclass(frozen=True)
+class MomentColumn:
+    label: str  # as printed, "Admission"
+    rank: int
+    left: float
+    centre: float
+
+
+def moment_columns(rows: list[Row]) -> list[MomentColumn]:
+    """The report's moment columns from the first row that names at least two."""
+    for row in rows:
+        found: list[MomentColumn] = []
+        for seg in row.segments:
+            if len(seg.box) != 4:
+                continue
+            printed = normalize_text(seg.text).strip(" :")
+            match = _MOMENT_HEADER.match(printed)
+            if match:
+                key = re.sub(r"follow[\s-]?up", "follow-up", match.group(1).lower())
+                found.append(
+                    MomentColumn(printed.capitalize(), _MOMENT_RANK[key], seg.box[0], (seg.box[0] + seg.box[2]) / 2)
+                )
+        if len(found) >= 2 and len({round(c.left) for c in found}) == len(found):
+            return sorted(found, key=lambda c: c.left)
+    return []
+
+
+def _latest(columns: list[MomentColumn]) -> MomentColumn:
+    return max(columns, key=lambda c: (c.rank, c.left))
+
+
+def _cells_by_column(row: Row, columns: list[MomentColumn]) -> list[tuple[MomentColumn, str, bool]]:
+    """The row's number cells (everything after the label), each handed to the nearest
+    column header: (column, text, merged). Two numbers read as one cell ("14.6 8.5") are
+    "merged": the later is kept and the row is flagged, since which column is which is lost."""
+    cells: dict[int, tuple[str, bool]] = {}
+    for seg in row.segments[1:]:
+        text = normalize_text(seg.text)
+        if len(seg.box) != 4 or not re.search(r"\d", fix_digit_runs(text)) or _RANGE_CELL.match(fix_digit_runs(text)):
+            continue
+        centre = (seg.box[0] + seg.box[2]) / 2
+        index = min(
+            range(len(columns)),
+            key=lambda i: min(abs(centre - columns[i].centre), abs(seg.box[0] - columns[i].left)),
+        )
+        merged = bool(_MERGED_CELL.match(fix_digit_runs(text)))
+        cells.setdefault(index, (fix_digit_runs(text).split()[-1] if merged else text, merged))
+    return [(columns[i], *cells[i]) for i in sorted(cells)]
+
+
+# ── Vital signs a report can print ────────────────────────────────────────────
+
+_VITAL_CODES = frozenset({"systolic_bp", "diastolic_bp", "heart_rate", "respiratory_rate", "temperature", "spo2"})
+# A label that only STARTS like a vital: "Pulse pressure", "Heart rate variability", the
+# baby's heart rate. The number beside one of these is not her vital.
+_NOT_HER_VITAL = re.compile(
+    r"^\W*(?:variab|pressure\b|interval|ox(?:\b|im|y)|\(?\s*(?:fetal|foetal|fetus|baby))", re.IGNORECASE
+)
+# "Blood pressure" names two numbers, so it is not an analyte of its own: the pair is read
+# from the value, and a row that prints only one number under it is left unread.
+_BP_LABEL = re.compile(r"^\W*(?:\d{1,2}[.)]\s*)?(?:blood\s+pressure|b\.?\s?p\.?)(?![a-z0-9])", re.IGNORECASE)
+_BP_PAIR = re.compile(r"(?<![\d./])(\d{2,3})\s*/\s*(\d{2,3})(?![\d./])")
+# "Hemoglobin (g/dl) 14.6": the unit is in the label's brackets, not after the number.
+_LABEL_UNIT = re.compile(r"^\s*\(([^()]{1,24})\)\s*")
+
+
+def _blood_pressure(row: Row, rest: str, *, label_unit: str, notes: list[str], attention: bool) -> list[dict]:
+    """ "236/109" -> two results (systolic, diastolic), both flagged when either number is
+    outside the platform's plausible limits or the lower one is not the smaller."""
+    pair = _BP_PAIR.search(rest)
+    if pair is None:
+        return []
+    parts = (
+        (ANALYTES_BY_CODE["systolic_bp"], Decimal(pair.group(1))),
+        (ANALYTES_BY_CODE["diastolic_bp"], Decimal(pair.group(2))),
+    )
+    problems = []
+    for analyte, value in parts:
+        low, high = analyte.plausible or (0, 10**6)
+        if not low <= value <= high:
+            problems.append(f"{analyte.label} {num_str(value)} is outside {low}-{high} mmHg")
+    if parts[0][1] <= parts[1][1]:
+        problems.append("the second number is not lower than the first")
+    note = "; ".join([*notes, *(f"check the numbers: {p}" for p in problems[:1])])
+    results = []
+    for analyte, value in parts:
+        field_ = make_field(num_str(value), row, 1.0, attention=attention or bool(problems), note=note)
+        field_.update(
+            {
+                "analyte": analyte.code,
+                "label": analyte.label,
+                "unit": analyte.unit,
+                "original_value": num_str(value),
+                "original_unit": label_unit,
+                "reference_low": None,
+                "reference_high": None,
+                "reference_text": "",
+            }
+        )
+        results.append(field_)
+    return results
+
+
+def parse_result_rows(
+    row: Row, column: tuple[float, float] | None = None, moments: list[MomentColumn] | None = None
+) -> list[dict]:
+    """One result for a test row; two for a blood-pressure pair; none for anything else."""
     misread_label = ""
-    matched = match_analyte(row.text)
-    if matched is None:
-        loose = match_analyte_loosely(row.text)
-        if loose is None:
-            return None
-        matched, misread_label = (loose[0], loose[1]), loose[2]
-    analyte, rest = matched
-    if column is not None and len(row.segments) > 1:
+    bp_rest = None
+    blood_pressure = _BP_LABEL.match(row.text)
+    if blood_pressure:
+        bp_rest = row.text[blood_pressure.end() :]
+        analyte, rest = ANALYTES_BY_CODE["systolic_bp"], bp_rest
+    else:
+        matched = match_analyte(row.text)
+        if matched is None:
+            loose = match_analyte_loosely(row.text)
+            if loose is None:
+                return []
+            matched, misread_label = (loose[0], loose[1]), loose[2]
+        analyte, rest = matched
+        if analyte.code in _VITAL_CODES and _NOT_HER_VITAL.match(rest):
+            return []
+    label_unit = ""
+    bracket = _LABEL_UNIT.match(rest)
+    if bracket:
+        inner = bracket.group(1)
+        if analyte.units.get(unit_key(inner)) is not None:
+            label_unit, rest = inner, rest[bracket.end() :]
+        elif re.search(r"\d", inner):
+            rest = rest[bracket.end() :]  # a unit the table does not know ("1,000/mm3"), never her number
+    notes: list[str] = []
+    attention = False
+    cells = _cells_by_column(row, moments) if moments and len(row.segments) > 1 else []
+    if moments and cells:
+        chosen, rest, merged = max(cells, key=lambda c: (c[0].rank, c[0].left))
+        others = [f"{col.label} {text}" for col, text, _ in cells if col is not chosen]
+        if others:
+            notes.append(f"{chosen.label} column used; also printed: {', '.join(others)}")
+        elif chosen is not _latest(moments):
+            notes.append(f"only the {chosen.label} column has a value")
+        if merged:
+            attention = True
+            notes.append("two values were read as one cell; check which column is which")
+    elif column is not None and len(row.segments) > 1:
         in_column = _from_result_column(row, column)
         if in_column is None:
-            return None
+            return []
         rest = in_column
     rest = fix_digit_runs(rest.strip(" :-|"))
+    if bp_rest is not None:
+        return _blood_pressure(row, rest, label_unit=label_unit, notes=notes, attention=attention)
     rest = re.sub(r"^\(\s*[a-z]\s*\)\s*", "", rest, flags=re.IGNORECASE)  # "(F)" left over
     value_match = _VALUE.search(rest)
     if value_match is None:
-        return None
+        return []
     original = _decimal(value_match.group(2))
     if original is None:
-        return None
+        return []
     qualifier = value_match.group(1)
     after = rest[value_match.end() :]
     if re.match(r"\s*(?:-|to)\s*\d", after):
         # "13 - 150": the first number is the low end of the reference range,
         # so the result itself was not read (EasyOCR drops some lone digits).
         # Better no value than the range's low end passed off as hers.
-        return None
+        return []
     flag = _FLAG.match(after)
     if flag:
         after = after[flag.end() :]
@@ -841,9 +1079,11 @@ def parse_result_row(row: Row, column: tuple[float, float] | None = None) -> dic
             unit = candidate
             after = after[after.find(candidate) + len(candidate) :]
             break
+    if unit is None and label_unit:
+        unit = label_unit
     converted = convert(analyte, original, unit)
     if converted is None:
-        return None
+        return []
     value, certainty, note = converted
     if qualifier:
         certainty = min(certainty, 0.5)
@@ -859,9 +1099,10 @@ def parse_result_row(row: Row, column: tuple[float, float] | None = None) -> dic
             low_conv, high_conv = convert(analyte, low, unit), convert(analyte, high, unit)
             if low_conv and high_conv:
                 ref_low, ref_high = low_conv[0], high_conv[0]
-    attention = False
     if analyte.plausible and not (analyte.plausible[0] <= value <= analyte.plausible[1]):
         attention, note = True, note or "outside the plausible range; check the value and unit"
+    if notes:
+        note = "; ".join([note, *notes]) if note else "; ".join(notes)
     if misread_label:
         # The test name did not match as printed; it matched once look-alike letters were
         # treated as equal. A person confirms it is the test they expect.
@@ -883,7 +1124,7 @@ def parse_result_row(row: Row, column: tuple[float, float] | None = None) -> dic
     )
     if analyte.glucose_context:
         result["glucose_context"] = analyte.glucose_context
-    return result
+    return [result]
 
 
 _COLLECTED_LABELS = [
@@ -906,12 +1147,13 @@ def parse_lab_report(lines: list[OCRLine]) -> dict:
     results: list[dict] = []
     seen: set[str] = set()
     column = result_column(rows)
+    moments = moment_columns(rows)
     for row in rows:
-        result = parse_result_row(row, column)
-        if result is None or result["analyte"] in seen:
-            continue
-        seen.add(result["analyte"])
-        results.append(result)
+        for result in parse_result_rows(row, column, moments):
+            if result["analyte"] in seen:
+                continue
+            seen.add(result["analyte"])
+            results.append(result)
     fields: dict = {"results": results}
 
     collected = None
@@ -1076,14 +1318,12 @@ def parse_pregnancy_record(lines: list[OCRLine]) -> dict:
             fields[key] = make_field("no", hit.row, hit.certainty)
 
     for row in rows:
-        result = parse_result_row(row)
-        if result is None:
-            continue
-        if result["analyte"] == "hemoglobin" and "first_visit_labs.hemoglobin" not in fields:
-            fields["first_visit_labs.hemoglobin"] = {k: result[k] for k in _FIELD_KEYS if k in result}
-        elif result.get("glucose_context") and "first_visit_labs.blood_glucose" not in fields:
-            fields["first_visit_labs.blood_glucose"] = {k: result[k] for k in _FIELD_KEYS if k in result}
-            fields["first_visit_labs.glucose_context"] = make_field(result["glucose_context"], row, 1.0)
+        for result in parse_result_rows(row):
+            if result["analyte"] == "hemoglobin" and "first_visit_labs.hemoglobin" not in fields:
+                fields["first_visit_labs.hemoglobin"] = {k: result[k] for k in _FIELD_KEYS if k in result}
+            elif result.get("glucose_context") and "first_visit_labs.blood_glucose" not in fields:
+                fields["first_visit_labs.blood_glucose"] = {k: result[k] for k in _FIELD_KEYS if k in result}
+                fields["first_visit_labs.glucose_context"] = make_field(result["glucose_context"], row, 1.0)
     return fields
 
 

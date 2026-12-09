@@ -17,8 +17,10 @@ from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.media.tests.fixtures import consent
 from momcare_platform.core.media.tests.helpers import png_bytes, upload
 from momcare_platform.core.notifications.models import Notification
+from momcare_platform.modules.pregnancy.alerts.models import Alert
 from momcare_platform.modules.pregnancy.labs.models import LabResult, LabReview
 from momcare_platform.modules.pregnancy.vitals.models import RiskAssessment, VitalReading
+from momcare_platform.modules.pregnancy.vitals.services import current_risk
 
 pytestmark = pytest.mark.django_db
 
@@ -388,3 +390,172 @@ def test_a_signed_out_session_is_a_clean_401_on_her_routes(client, world):
     for url in (MY_DOCS, "/api/my-lab-results/", "/api/my-profile/extractions/00000000-0000-0000-0000-000000000000/"):
         response = client.get(url, **world.mother_auth)
         assert response.status_code == 401, (url, response.status_code)
+
+
+# ── Vital signs a report prints (9 Dec 2026) ──────────────────────────────────
+
+
+def _verify(client, world, review, results, *, days_ago=1, auth=None):
+    body = {"results": results, "collected_on": str(timezone.now().date() - timedelta(days=days_ago))}
+    return post(client, f"{REVIEWS}{review.pk}/verify/", body, auth or world.provider_auth)
+
+
+VITALS = [
+    {"analyte": "hemoglobin", "value": "11.2"},
+    {"analyte": "systolic_bp", "value": "128"},
+    {"analyte": "diastolic_bp", "value": "82"},
+    {"analyte": "heart_rate", "value": "88"},
+    {"analyte": "respiratory_rate", "value": "18"},
+    {"analyte": "temperature", "value": "98.6"},
+    {"analyte": "spo2", "value": "98"},
+]
+
+
+def test_verify_stores_every_vital_a_report_prints_in_the_one_reading(client, world, report_text):
+    review = pending_review(client, world)
+    before = RiskAssessment.objects.filter(pregnancy=world.pregnancy).count()
+    response = _verify(client, world, review, VITALS)
+    assert response.status_code == 200, response.content
+    reading = VitalReading.objects.get(source=VitalReading.SOURCE_LAB_REPORT)
+    assert (reading.systolic_bp, reading.diastolic_bp) == (Decimal("128.00"), Decimal("82.00"))
+    assert (reading.heart_rate, reading.respiratory_rate) == (Decimal("88.00"), Decimal("18.00"))
+    assert (reading.body_temp_f, reading.spo2, reading.hemoglobin) == (
+        Decimal("98.60"),
+        Decimal("98.00"),
+        Decimal("11.20"),
+    )
+    assert reading.recorded_by == world.provider
+    # One reading, scored once by the normal signal, every result pointing at it.
+    assert VitalReading.objects.filter(source=VitalReading.SOURCE_LAB_REPORT).count() == 1
+    assert RiskAssessment.objects.filter(pregnancy=world.pregnancy).count() == before + 1
+    assert set(LabResult.objects.filter(vital_reading=reading).values_list("analyte", flat=True)) == {
+        r["analyte"] for r in VITALS
+    }
+    shown = response.json()["reading"]
+    assert (shown["systolic_bp"], shown["diastolic_bp"], shown["heart_rate"]) == ("128.00", "82.00", "88.00")
+    assert shown["body_temp_f"] == "98.60" and shown["spo2"] == "98.00"
+
+
+def test_a_vital_in_another_unit_is_converted_and_the_printed_value_kept(client, world, report_text):
+    review = pending_review(client, world)
+    response = _verify(
+        client,
+        world,
+        review,
+        [
+            {"analyte": "temperature", "value": "37.5", "unit": "°C"},
+            {"analyte": "systolic_bp", "value": "16", "unit": "kPa"},
+            {"analyte": "diastolic_bp", "value": "10", "unit": "kPa"},
+        ],
+    )
+    assert response.status_code == 200, response.content
+    reading = VitalReading.objects.get(source=VitalReading.SOURCE_LAB_REPORT)
+    assert reading.body_temp_f == Decimal("99.50")
+    assert (reading.systolic_bp, reading.diastolic_bp) == (Decimal("120.01"), Decimal("75.01"))
+    temperature = LabResult.objects.get(analyte="temperature")
+    assert (temperature.original_value, temperature.original_unit, temperature.unit) == ("37.5", "°C", "°F")
+
+
+def test_blood_pressure_needs_both_numbers_and_the_systolic_above_the_diastolic(client, world, report_text):
+    review = pending_review(client, world)
+    for results, message in (
+        ([{"analyte": "systolic_bp", "value": "128"}], "both"),
+        ([{"analyte": "diastolic_bp", "value": "82"}], "both"),
+        (
+            [{"analyte": "systolic_bp", "value": "80"}, {"analyte": "diastolic_bp", "value": "120"}],
+            "higher than diastolic",
+        ),
+    ):
+        response = _verify(client, world, review, results)
+        assert response.status_code == 400, (results, response.content)
+        assert message in response.json()["results"], response.json()
+    assert not LabResult.objects.exists() and not VitalReading.objects.filter(source="lab_report").exists()
+
+
+def test_an_implausible_vital_is_refused_like_any_other_value(client, world, report_text):
+    review = pending_review(client, world)
+    for analyte, value, key in (
+        ("heart_rate", "400", "results[0].value"),
+        ("spo2", "140", "results[0].value"),
+        ("respiratory_rate", "2", "results[0].value"),
+        ("temperature", "400", "results[0].value"),
+    ):
+        response = _verify(client, world, review, [{"analyte": analyte, "value": value}])
+        assert response.status_code == 400 and key in response.json(), (analyte, response.content)
+    assert not LabResult.objects.exists()
+
+
+def test_a_report_vital_is_scored_and_a_dangerous_one_raises_the_alert(client, world, report_text):
+    review = pending_review(client, world)
+    response = _verify(
+        client,
+        world,
+        review,
+        [{"analyte": "systolic_bp", "value": "168"}, {"analyte": "diastolic_bp", "value": "112"}],
+        days_ago=0,
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["reading"]["final_risk_level"] == "high"
+    alert = Alert.objects.get(pregnancy=world.pregnancy, source=Alert.SOURCE_VITALS)
+    assert alert.level == "high" and alert.status == Alert.STATUS_OPEN
+
+
+def test_an_older_report_beside_a_newer_reading_is_scored_but_raises_no_alert(client, world, report_text):
+    # She has a normal reading from today; a report from five days ago shows a severe
+    # pressure. It stays on her record and in her risk history, and it says so, but it is
+    # not a new alarm about a moment that has passed.
+    newer = post(
+        client,
+        f"/api/pregnancies/{world.pregnancy.pk}/readings/",
+        {"systolic_bp": 118, "diastolic_bp": 76, "heart_rate": 82, "source": "manual"},
+        world.nurse_auth,
+    )
+    assert newer.status_code == 201, newer.content
+    review = pending_review(client, world)
+    response = _verify(
+        client,
+        world,
+        review,
+        [{"analyte": "systolic_bp", "value": "170"}, {"analyte": "diastolic_bp", "value": "115"}],
+        days_ago=5,
+    )
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert body["reading"]["final_risk_level"] == "high"  # scored and kept
+    assert "raises no alert" in body["reading_note"]
+    assert not Alert.objects.filter(pregnancy=world.pregnancy).exists()
+    # Her standing risk is still the newer reading's.
+    standing = current_risk(world.pregnancy)
+    assert standing is not None and standing.final_risk_level == "low"
+
+
+def test_an_older_report_does_not_sharpen_a_live_alert_either(client, world, report_text):
+    live = post(
+        client,
+        f"/api/pregnancies/{world.pregnancy.pk}/readings/",
+        {"systolic_bp": 150, "diastolic_bp": 96, "heart_rate": 82, "source": "manual"},
+        world.nurse_auth,
+    )
+    assert live.status_code == 201, live.content
+    alert = Alert.objects.get(pregnancy=world.pregnancy, source=Alert.SOURCE_VITALS)
+    level_before = alert.level
+    assert level_before == "medium"
+    review = pending_review(client, world)
+    response = _verify(
+        client,
+        world,
+        review,
+        [{"analyte": "systolic_bp", "value": "175"}, {"analyte": "diastolic_bp", "value": "118"}],
+        days_ago=5,
+    )
+    assert response.status_code == 200, response.content
+    alert.refresh_from_db()
+    assert alert.level == level_before
+
+
+def test_the_manual_reading_endpoint_is_still_the_only_way_to_a_manual_reading(client, world, report_text):
+    # The report path never lets a clinician type a reading: only OCR-read, human-verified values.
+    review = pending_review(client, world)
+    response = _verify(client, world, review, [{"analyte": "heart_rate", "value": "88"}], auth=world.mother_auth)
+    assert response.status_code in (401, 403, 404)
+    assert not VitalReading.objects.filter(source=VitalReading.SOURCE_LAB_REPORT).exists()

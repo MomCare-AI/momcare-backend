@@ -140,6 +140,17 @@ def _reading_time(assessment) -> datetime:
     return reading.recorded_at if reading is not None else assessment.assessed_at
 
 
+def is_superseded_report_reading(reading) -> bool:
+    """A lab-report reading collected before a newer reading of hers. It is scored and kept
+    (the assessment says what it found) but it is not a new alarm: the alert would describe
+    a moment that has passed, while her newer readings already speak for how she is now."""
+    if reading is None or reading.source != reading.SOURCE_LAB_REPORT:
+        return False
+    return (
+        type(reading).objects.filter(pregnancy_id=reading.pregnancy_id, recorded_at__gt=reading.recorded_at).exists()
+    )
+
+
 def _first_rule(assessment) -> str:
     reasons = assessment.safety_net_reasons or []
     worst = sorted(reasons, key=lambda r: -_SEVERITY.get(r.get("level", "low"), 0))
@@ -305,6 +316,9 @@ def sync_alert_for(assessment) -> Alert | None:
                 rule="sustained normal",
             )
             return None
+        return live
+
+    if is_superseded_report_reading(assessment.reading):
         return live
 
     if live is None:

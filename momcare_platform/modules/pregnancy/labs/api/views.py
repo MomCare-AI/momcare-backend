@@ -241,6 +241,17 @@ class LabReviewVerifyView(LabView):
                 "hemoglobin": str(reading.hemoglobin) if reading.hemoglobin is not None else None,
                 "blood_glucose": str(reading.blood_glucose) if reading.blood_glucose is not None else None,
                 "glucose_context": reading.glucose_context,
+                **{
+                    field: str(getattr(reading, field)) if getattr(reading, field) is not None else None
+                    for field in (
+                        "systolic_bp",
+                        "diastolic_bp",
+                        "heart_rate",
+                        "respiratory_rate",
+                        "body_temp_f",
+                        "spo2",
+                    )
+                },
                 "risk_assessment_id": str(assessment.pk) if assessment else None,
                 "final_risk_level": assessment.final_risk_level if assessment else None,
             }

@@ -52,6 +52,13 @@ Every phase of the roadmap (0–15) and of the expansion (16–23) is merged int
 | Phase 22: camp screening, supplies, ambulance GPS + ETA, rota/training, impact report | #59 |
 | Phase 23: plans/billing, AI cost, security centre + admin IP allow-list, bulk import, compliance/retention | #60 |
 | Docs: report after 22–23; DEPLOY note on worker auto-deploy | #61 |
+| Fix: accounts without a hospital work under the production database role | `65dc61d` (no PR) |
+| Fix: token refresh has its own rate limit; sign-in records `last_login`; a shift clash names its zone | `6908907` (no PR) |
+| Fix: "Hemoglobin A1c" is HbA1c, not haemoglobin; look-alike letters in a test name are read but flagged | `647a9ad` (no PR) |
+| Lab reports: vital signs read and stored on Verify, latest of Admission/Discharge columns, an older report raises no alert (`docs/design/2026-12-09-lab-report-vitals-extraction-plan.md`) | 9 Dec, no PR |
+
+Since 9 Dec, changes went straight to `main` from a local checkout because `gh` is not signed in there (no PR to open).
+Local full suite on 9 Dec before the lab-report push: 3733 passed, 1 skipped.
 
 Last verified state (4 Dec 2026, `main` at `6f6d2be`):
 
