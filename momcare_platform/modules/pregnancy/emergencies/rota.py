@@ -79,8 +79,11 @@ def _clash(crew_member: CrewMember, starts_at: datetime, ends_at: datetime, *, e
 def _refuse_clash(clash: CrewShift | None) -> None:
     if clash is not None:
         raise RotaError(
-            f"This person is already on a shift from {timezone.localtime(clash.starts_at):%d %b %H:%M} to "
-            f"{timezone.localtime(clash.ends_at):%d %b %H:%M}.",
+            # The zone is named: this text is read next to a rota drawn in the
+            # reader's own local time, and an unlabelled UTC time looked like a
+            # wrong one (five hours off in Pakistan).
+            f"This person is already on a shift from {timezone.localtime(clash.starts_at):%d %b %H:%M %Z} to "
+            f"{timezone.localtime(clash.ends_at):%d %b %H:%M %Z}.",
             "shift_overlap",
             409,
             field="starts_at",

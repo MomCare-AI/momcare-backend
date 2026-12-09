@@ -58,6 +58,38 @@ def test_auth_sensitive_endpoints_are_rate_limited_per_ip(client, url):
     assert 429 not in statuses[:3]
 
 
+def test_refresh_is_limited_per_ip_by_its_own_scope(make_hospital):
+    """Refresh has its own ``auth_refresh`` limit. Fault-injected: removing
+    ``throttle_classes`` from ``RefreshView`` puts it back on the default
+    classes, which know nothing of this scope, so the fourth refresh succeeds
+    and this fails."""
+    hospital = make_hospital("Refresh Limit Hospital")
+    api = APIClient()
+    assert post(api, LOGIN, {"email": hospital.admin.email, "password": hospital.password}).status_code == 200
+
+    with patch("rest_framework.throttling.ScopedRateThrottle.THROTTLE_RATES", {"auth_refresh": "3/min"}):
+        statuses = [post(api, REFRESH, {}).status_code for _ in range(4)]
+
+    assert statuses == [200, 200, 200, 429], statuses
+
+
+def test_refresh_is_not_held_to_the_anonymous_daily_allowance(make_hospital):
+    """Every page load refreshes once, and a hospital's staff share one
+    address, so the default anonymous allowance (100 a day per address) locked
+    a whole hospital out of reloading for hours (a real 429, "Expected
+    available in 21327 seconds", seen on the live site). Fault-injected: with
+    the default throttle classes back on ``RefreshView`` the third refresh
+    answers 429 under a 2/day allowance and this fails."""
+    hospital = make_hospital("Refresh Anon Hospital")
+    api = APIClient()
+    assert post(api, LOGIN, {"email": hospital.admin.email, "password": hospital.password}).status_code == 200
+
+    with patch("rest_framework.throttling.AnonRateThrottle.THROTTLE_RATES", {"anon": "2/day"}):
+        statuses = [post(api, REFRESH, {}).status_code for _ in range(5)]
+
+    assert statuses == [200] * 5, statuses
+
+
 def test_login_locks_one_account_after_repeated_failures_from_anywhere(make_hospital, settings):
     """Per-email, not per-IP: a guess spread over many addresses still counts.
     Each attempt comes from a different client IP here."""

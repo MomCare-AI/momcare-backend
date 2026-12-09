@@ -31,6 +31,12 @@ from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle, User
 #: Throttle classes for every credential / account-creating endpoint.
 AUTH_THROTTLES = [ScopedRateThrottle, AnonRateThrottle, UserRateThrottle]
 
+#: Throttle classes for the token refresh endpoint: its own scope only. The
+#: default anonymous allowance (100 a day per address) is deliberately left
+#: out -- the web app refreshes on every page load, so a hospital's staff
+#: sharing one address used it up in a morning and were locked out for hours.
+REFRESH_THROTTLES = [ScopedRateThrottle]
+
 
 class LoginFailureLimiter:
     """At most ``LOGIN_FAILURE_LIMIT`` failed logins per email per

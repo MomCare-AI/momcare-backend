@@ -262,7 +262,10 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `storage.url()` in a scoped response; no token → 401, bad/expired → 404.
 - **Auth throttles apply** (Phase 1): views list `throttle_classes = AUTH_THROTTLES`
   (`core/common/throttling.py`) — `throttle_scope` alone does nothing. Login also has a per-email
-  failed-attempt limit. Staff/secondary-provider routes are hospital-staff only (patient → 404).
+  failed-attempt limit. Token refresh has its own `auth_refresh` scope (`REFRESH_THROTTLES`, 300/min per address), never the
+  default anonymous 100/day: every page load refreshes, and a hospital shares one address. Sign-in stamps `User.last_login`
+  (`auth._record_last_login`, under the bypass; the console and NGO team list show it; it also changes Django's one-time
+  link tokens, so a sign-in ends any reset link issued before it). Staff/secondary-provider routes are hospital-staff only (patient → 404).
   Staff invitations use their own 72 h token (`core/users/tokens.py`); `email_sent` in responses.
 - **No PHI in logs**: request logs print the path only (middleware, gunicorn `%(U)s`, Sentry
   `before_send`). Audit rows are written in their own transaction inside the tenant context.

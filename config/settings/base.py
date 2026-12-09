@@ -565,6 +565,11 @@ REST_FRAMEWORK = {
         # hospital can sign in from one NAT address; the per-email failure
         # limit below is what stops guessing at one account.
         "auth_login": env("DJANGO_THROTTLE_AUTH_LOGIN", default="30/min"),
+        # Per client IP on token refresh. The web app refreshes once on every
+        # page load, and a hospital's staff often share one address, so this is
+        # far above auth_login; a refresh token is a signed secret, so the
+        # limit only has to stop a flood, not guessing.
+        "auth_refresh": env("DJANGO_THROTTLE_AUTH_REFRESH", default="300/min"),
         # Public reference data (/api/meta/): pickers search as the user types.
         "meta": env("DJANGO_THROTTLE_META", default="120/min"),
         # Per paired band (Phase 5). A phone sends a window every 5 minutes or

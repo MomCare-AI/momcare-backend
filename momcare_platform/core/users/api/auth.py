@@ -3,6 +3,7 @@ from typing import ClassVar
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.db import transaction
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status
@@ -18,7 +19,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from momcare_platform.core.common.mail import send_application_received, send_email_otp
 from momcare_platform.core.common.permissions import user_role_code
 from momcare_platform.core.common.rls import bypass_rls
-from momcare_platform.core.common.throttling import AUTH_THROTTLES, LoginFailureLimiter
+from momcare_platform.core.common.throttling import AUTH_THROTTLES, REFRESH_THROTTLES, LoginFailureLimiter
 from momcare_platform.core.media.validation import UploadRejected
 from momcare_platform.core.organization.services import store_license_document
 from momcare_platform.core.patients import profile as patient_profile
@@ -311,6 +312,23 @@ def _account_for(email: str):
         return User.objects.filter(email__iexact=email).select_related("role").first()
 
 
+def _record_last_login(user) -> None:
+    """Stamp ``last_login`` -- the console's and the NGO team list's "last
+    sign-in". ``SIMPLE_JWT["UPDATE_LAST_LOGIN"]`` only acts inside SimpleJWT's
+    own token view, which this project does not use (sessions mint the tokens),
+    so nothing ever wrote the column and every account read "never".
+
+    Under the bypass because no tenant is set at sign-in: under the production
+    role an ordinary update would match zero rows and fail silently. A queryset
+    update, not ``save()``: a sign-in is not an edit of the account, so it must
+    not move ``updated_at`` or fire the account's save signals.
+    """
+    now = timezone.now()
+    with bypass_rls():
+        User.objects.filter(pk=user.pk).update(last_login=now)
+    user.last_login = now
+
+
 def _signed_in_response(request, user, extra: dict, *, mfa_verified: bool = False) -> Response:
     """Start a session and deliver its first tokens -- the end of every sign-in.
 
@@ -329,6 +347,7 @@ def _signed_in_response(request, user, extra: dict, *, mfa_verified: bool = Fals
         return refused
     client_type = auth_sessions.client_type_for(request)
     _session, refresh = auth_sessions.start_session(user, request, client_type, mfa_verified=mfa_verified)
+    _record_last_login(user)
     auth_events.record(AuthEvent.KIND_LOGIN_SUCCEEDED, request=request, user=user)
     body = {**extra, "access": str(refresh.access_token)}
     if client_type == AuthSession.CLIENT_MOBILE:
@@ -364,6 +383,13 @@ class RefreshView(APIView):
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
+    # Its own, generous limit -- NOT the default anonymous one (100 a day per
+    # address). Every full page load of the web app refreshes once, so a
+    # hospital whose staff share one address used up that allowance in a
+    # morning and was then refused for hours, which signed everyone out. A
+    # refresh token is a signed secret, so the limit only has to stop a flood.
+    throttle_classes = REFRESH_THROTTLES
+    throttle_scope = "auth_refresh"
 
     def post(self, request):
         client_type = auth_sessions.client_type_for(request)

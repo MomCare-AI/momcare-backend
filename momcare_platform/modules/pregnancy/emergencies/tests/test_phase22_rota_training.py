@@ -65,6 +65,9 @@ def test_one_person_is_never_on_two_overlapping_shifts(client, world, driver):
     clash = post(client, SHIFTS, headers, _shift(driver, None, start + timedelta(hours=7), hours=4))
     assert clash.status_code == 409 and clash.json()["code"] == "shift_overlap"
     assert clash.json()["clashing_shift_id"]
+    # Both times name their zone: the rota beside this message is drawn in the
+    # reader's local time, and an unlabelled UTC time looked five hours wrong.
+    assert clash.json()["detail"].count("UTC") == 2, clash.json()
     # Back to back is fine; another person at the same time is fine.
     assert post(client, SHIFTS, headers, _shift(driver, None, start + timedelta(hours=8))).status_code == 201
     medic = CrewMember.objects.create(ngo=world.one.ngo, name="Sana Medic", role="paramedic", phone="03002223344")

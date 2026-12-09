@@ -61,6 +61,23 @@ def test_clinician_signs_in_and_uses_the_api_under_the_restricted_role(client, m
     assert me.status_code == 200, me.content[:300]
 
 
+def test_last_sign_in_is_recorded_under_the_restricted_role(client, make_hospital):
+    """Under the production role no tenant is set at sign-in, so an ordinary
+    update of the account matches zero rows and fails silently. Fault-injected:
+    taking ``bypass_rls()`` off the update in ``_record_last_login`` leaves
+    ``last_login`` empty and this fails."""
+    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+    from momcare_platform.core.users.models import User  # noqa: PLC0415
+
+    hospital = make_hospital("RLS Last Login Hospital")
+    _become_app_role()
+
+    assert _login(client, hospital.admin.email).status_code == 200
+
+    with bypass_rls():
+        assert User.objects.get(pk=hospital.admin.pk).last_login is not None
+
+
 def test_a_suspended_hospital_is_still_refused_under_the_restricted_role(client, make_hospital):
     from momcare_platform.core.organization.models import Organization  # noqa: PLC0415
 
