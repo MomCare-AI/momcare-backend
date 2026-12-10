@@ -62,6 +62,7 @@ Every phase of the roadmap (0–15) and of the expansion (16–23) is merged int
 
 Since 9 Dec, changes went straight to `main` from a local checkout because `gh` is not signed in there (no PR to open).
 Local full suite on 9 Dec before the lab-report push: 3733 passed, 1 skipped.
+Local full suite on 10 Dec, `main` at `cbddd3d` (after the report checks, OCR parser and summary fixes): 3795 passed, 1 skipped.
 
 Last verified state (4 Dec 2026, `main` at `6f6d2be`):
 
