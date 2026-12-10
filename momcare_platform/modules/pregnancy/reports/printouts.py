@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from momcare_platform.core.common import retention
 from momcare_platform.core.common.obstetrics import gestational_age_at_birth
+from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.common.pdf import render_pdf
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media.models import MediaAsset
@@ -86,7 +87,7 @@ def _latest_labs(pregnancy, organization_id) -> list[list[str]]:
     readings = _readings(pregnancy, organization_id)
     rows = []
     for field, label, unit in (("hemoglobin", "Haemoglobin", "g/dL"), ("blood_glucose", "Blood glucose", "mg/dL")):
-        latest = readings.filter(**{f"{field}__isnull": False}).order_by("-recorded_at").first()
+        latest = readings.filter(**{f"{field}__isnull": False}).order_by(*NEWEST_FIRST).first()
         if latest is not None:
             rows.append([label, f"{getattr(latest, field)} {unit}", _when(latest.recorded_at), latest.source])
     return rows

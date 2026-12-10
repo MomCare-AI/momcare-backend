@@ -175,6 +175,50 @@ def test_latest_returns_the_most_recently_recorded_reading(make_hospital, pregna
     assert latest.id == newest.id
 
 
+def test_two_readings_stamped_the_same_moment_the_one_saved_last_is_latest(client, make_hospital, pregnancy_for, auth):
+    """Two lab reports collected the same day are both stamped 09:00 that day. Seen live on
+    10 Dec 2026: her summary and the portal's snapshot called the OLDER report's values her
+    latest, because the tie fell to Postgres (or, in lists, to the random UUID). The newest
+    in clinical time, then the one saved last (``core.common.ordering.NEWEST_FIRST``)."""
+    import uuid  # noqa: PLC0415
+
+    from momcare_platform.core.ai.services import _build_data_snapshot  # noqa: PLC0415
+
+    hospital = make_hospital("Tie Hospital")
+    pregnancy = pregnancy_for(hospital)
+    moment = timezone.now() - timedelta(hours=3)
+    # UUIDs chosen so the old tie-break (ascending id) would put the earlier report first.
+    VitalReading.objects.create(
+        id=uuid.UUID("00000000-0000-4000-8000-000000000001"),
+        pregnancy=pregnancy,
+        source=VitalReading.SOURCE_LAB_REPORT,
+        blood_glucose=92,
+        hemoglobin=10.6,
+        recorded_at=moment,
+    )
+    newer = VitalReading.objects.create(
+        id=uuid.UUID("ffffffff-ffff-4fff-bfff-ffffffffffff"),
+        pregnancy=pregnancy,
+        source=VitalReading.SOURCE_LAB_REPORT,
+        blood_glucose=104,
+        hemoglobin=11.2,
+        recorded_at=moment,
+    )
+
+    latest = latest_readings(pregnancy)
+    assert latest is not None
+    assert latest.id == newer.id
+
+    response = client.get(readings_url(pregnancy.id), **auth(hospital.admin.email))
+    assert response.status_code == 200
+    first = response.json()["results"][0]
+    assert first["id"] == str(newer.id)
+
+    snapshot = _build_data_snapshot(pregnancy.patient)
+    assert snapshot["latest_readings"]["blood_glucose"] == 104
+    assert float(snapshot["latest_readings"]["hemoglobin"]) == 11.2
+
+
 def test_no_readings_yet_is_absent_not_a_fabricated_normal_value(client, make_hospital, pregnancy_for, auth):
     """Missing data must stay visibly missing. A screen that looks calm because
     readings stopped arriving is the worst failure this system could have."""

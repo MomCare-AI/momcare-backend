@@ -12,6 +12,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsClinician, IsHospitalAdmin, IsHospitalStaff
 from momcare_platform.core.common.scoping import (
@@ -97,7 +98,7 @@ class ReadingListCreateView(MonitoringView):
             return Response(exc.detail, status=status.HTTP_400_BAD_REQUEST)
 
         paginator = DefaultPagination()
-        page = paginator.paginate_queryset(readings.order_by("-recorded_at", "id"), request, view=self)
+        page = paginator.paginate_queryset(readings.order_by(*NEWEST_FIRST, "id"), request, view=self)
         body = paginator.get_paginated_response(VitalReadingSerializer(page, many=True).data)
         body.data["statistics"] = statistics
         return body

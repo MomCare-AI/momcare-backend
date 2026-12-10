@@ -310,7 +310,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `final_source` model/safety_net/both; also `safety_net_reasons`, `bounds_snapshot`, `completeness`,
   `missing_metrics`, `level_changed`. Confidence below the threshold → `flagged_for_review`, never
   changes the final level. A missing value never reads as Low. `current_risk()` = latest by
-  `reading__recorded_at`. Thresholds/sources: never edit without the design doc's source table.
+  `reading__recorded_at`. Her latest *reading* (summary, snapshot, lists, carry-forward) orders by
+  `core/common/ordering.NEWEST_FIRST` = recorded_at then created_at: two lab reports collected the same day are both
+  stamped 09:00 (10 Dec 2026: without it the older report's values were shown as her latest). Thresholds/sources: never edit without the design doc's source table.
 - **Band data (Phase 5, `docs/design/2026-12-01-phase-5-device-ingestion-design.md`)**:
   `/api/my-device/` (+ `pair|unpair|status|windows`) resolves through HER active pregnancy
   (enrolment required, D18; no ids in the URLs). Pairing needs a band her hospital registered;

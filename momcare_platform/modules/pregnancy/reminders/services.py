@@ -22,6 +22,7 @@ from momcare_platform.core.common.obstetrics import (
     calculate_gestational_age,
     postnatal_day,
 )
+from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.reminders import catalogue
@@ -272,7 +273,7 @@ def _gdm_context(pregnancy, organization_id) -> dict:
     readings = (
         VitalReading.objects.filter(pregnancy=pregnancy, blood_glucose__isnull=False)
         .only("id", "recorded_at", "blood_glucose", "glucose_context", "source", "pregnancy_id")
-        .order_by("-recorded_at")[:3]
+        .order_by(*NEWEST_FIRST)[:3]
     )
     labs = (
         LabResult.objects.filter(

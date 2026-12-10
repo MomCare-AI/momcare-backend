@@ -18,6 +18,7 @@ from momcare_platform.core.ai.usage import ai_usage
 from momcare_platform.core.analytics.models import PatientAnalytics
 from momcare_platform.core.common.formatting import humanize_days_ago
 from momcare_platform.core.common.gating import feature_enabled
+from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.tasks import background_jobs_enabled, enqueue
 from momcare_platform.core.monitoring.services import format_duration
@@ -109,7 +110,7 @@ def _build_data_snapshot(patient) -> dict:
         snapshot["thirty_day_average"] = vitals_summary["last_30_days_average"]
         snapshot["risk_this_month"] = vitals_summary["risk_this_month"]
 
-        latest_reading = VitalReading.objects.filter(pregnancy=pregnancy).order_by("-recorded_at").first()
+        latest_reading = VitalReading.objects.filter(pregnancy=pregnancy).order_by(*NEWEST_FIRST).first()
         if latest_reading is not None:
             snapshot["latest_readings"] = {
                 "systolic_bp": latest_reading.systolic_bp,

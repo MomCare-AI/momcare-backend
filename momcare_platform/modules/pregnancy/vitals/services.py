@@ -13,6 +13,7 @@ from rest_framework import serializers
 
 from momcare_model import clinical_categories, safety_net
 from momcare_model.statistics import allocate_percentages, round_metric_value
+from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.monitoring.services import month_bounds
 from momcare_platform.core.patients.models import Pregnancy
@@ -102,7 +103,7 @@ def carried_value(pregnancy, reading: VitalReading, field: str) -> dict | None:
     )
     if field == "blood_glucose":
         earlier = earlier.filter(recorded_at__gte=reading.recorded_at - GLUCOSE_CARRY_WINDOW)
-    prior = earlier.order_by("-recorded_at", "-created_at").first()
+    prior = earlier.order_by(*NEWEST_FIRST).first()
     if prior is None:
         return None
     value = getattr(prior, field)
@@ -607,7 +608,7 @@ def latest_readings(pregnancy) -> VitalReading | None:
     A reading event carries every vital known at that moment together (wide
     format), so there is exactly one "latest" — not one per type.
     """
-    return VitalReading.objects.filter(pregnancy=pregnancy).order_by("-recorded_at").first()
+    return VitalReading.objects.filter(pregnancy=pregnancy).order_by(*NEWEST_FIRST).first()
 
 
 # ── Reading statistics & vitals summary ─────────────────────────────────────

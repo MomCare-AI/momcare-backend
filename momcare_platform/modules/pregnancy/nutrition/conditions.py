@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from momcare_model.safety_net import platform_rule
 from momcare_platform.core.common.obstetrics import calculate_gestational_age
+from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.nutrition.requirements import ANAEMIA, DIABETES, HYPERTENSION
 
@@ -45,7 +46,7 @@ def conditions_for(pregnancy: Pregnancy) -> dict[str, dict]:
 
     hb = (
         readings.filter(hemoglobin__isnull=False)
-        .order_by("-recorded_at")
+        .order_by(*NEWEST_FIRST)
         .values("hemoglobin", "recorded_at", "source")
         .first()
     )
@@ -65,7 +66,7 @@ def conditions_for(pregnancy: Pregnancy) -> dict[str, dict]:
     else:
         bp = (
             readings.filter(systolic_bp__isnull=False, diastolic_bp__isnull=False)
-            .order_by("-recorded_at")
+            .order_by(*NEWEST_FIRST)
             .values("systolic_bp", "diastolic_bp", "recorded_at")
             .first()
         )
