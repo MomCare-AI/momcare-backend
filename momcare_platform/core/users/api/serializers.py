@@ -10,6 +10,7 @@ from rest_framework import serializers
 from momcare_platform.core.common.languages import SUPPORTED_LANGUAGES
 from momcare_platform.core.common.mail import send_email_otp
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.time_zones import timezone_for_country
 from momcare_platform.core.common.validators import ValidatedFieldsMixin, validate_password_shape
 from momcare_platform.core.geo.addresses import AddressInputSerializer, StructuredAddressMixin
 from momcare_platform.core.organization.models import Organization
@@ -108,6 +109,8 @@ class RegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, AddressIn
             country_code=validated_data["country_code"],
             admin1=validated_data.get("admin1"),
             admin2=validated_data.get("admin2"),
+            # Derived like the region: a one-zone country's zone, else the default for the admin to set.
+            timezone=timezone_for_country(validated_data["country_code"]) or "UTC",
         )
 
         user.organization = org

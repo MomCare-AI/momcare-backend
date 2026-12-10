@@ -176,3 +176,42 @@ def test_region_is_read_only_over_the_api(client, make_hospital, auth):
 
     hospital.org.refresh_from_db()
     assert hospital.org.region == regions.REGION_ASIA
+
+
+# ── Time zone (10 Dec 2026) ──────────────────────────────────────────────────
+
+
+def test_a_one_zone_country_gets_its_time_zone_at_registration(client):
+    """Seen live: a Pakistan hospital sat on UTC, so a lab report collected on a date was stamped
+    2 PM Karachi time and every 'today' window ran five hours early. Derived like the region."""
+    organization = _register(client)
+
+    assert str(organization.timezone) == "Asia/Karachi"
+
+
+def test_a_country_with_several_zones_keeps_the_default_for_the_admin_to_choose(client):
+    """Nothing is guessed: the US has many zones, so the hospital starts on UTC as before."""
+    organization = _register(client, country="United States", org_name="Boston Birth Center")
+
+    assert str(organization.timezone) == "UTC"
+
+
+@pytest.mark.parametrize(
+    ("code", "zone"),
+    [
+        ("PK", "Asia/Karachi"),
+        ("pk", "Asia/Karachi"),
+        ("IN", "Asia/Kolkata"),
+        ("BD", "Asia/Dhaka"),
+        ("NG", "Africa/Lagos"),
+        ("US", None),
+        ("BR", None),
+        ("", None),
+        (None, None),
+        ("ZZ", None),
+    ],
+)
+def test_timezone_for_country(code, zone):
+    from momcare_platform.core.common.time_zones import timezone_for_country  # noqa: PLC0415
+
+    assert timezone_for_country(code) == zone

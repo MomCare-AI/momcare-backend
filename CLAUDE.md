@@ -245,7 +245,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `requires_password_reset=True`, emailed one-time link). Keeps alert acknowledgement provable.
 - **Region is derived, never asked**: `core/common/regions.py::region_for_country(country_code)` —
   an ISO alpha-2 lookup since Phase 1 (`_BY_CODE` is derived from the name table `_BY_COUNTRY`;
-  `region_for_country_name()` keeps the name lookup); do not add a region field. Unsupported
+  `region_for_country_name()` keeps the name lookup); do not add a region field. The hospital's **time zone** is derived the same way at registration
+  (`core/common/time_zones.timezone_for_country`, IANA `zone.tab` from `tzdata`: a one-zone country only, else UTC for the admin). Unsupported
   country → `None`. Mapping is duplicated in the frontend (`hospital-onboarding/regions.ts`) — edit
   both; a test checks they agree (skipped when the frontend checkout is not beside this repo).
 - **Input validation has one home** (Phase 1): `core/common/validators.py` mirrors the frontend's
