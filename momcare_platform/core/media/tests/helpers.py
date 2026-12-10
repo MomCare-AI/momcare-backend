@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+_FONT = Path(__file__).resolve().parents[2] / "common" / "fonts" / "DejaVuSans.ttf"
 
 
 def png_bytes(size=(120, 80), text="Hb 10.2") -> bytes:
@@ -13,6 +16,33 @@ def png_bytes(size=(120, 80), text="Hb 10.2") -> bytes:
     ImageDraw.Draw(image).text((5, 5), text, fill="black")
     out = io.BytesIO()
     image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def report_photo_bytes(*, blur: float = 0.0, brightness: float = 1.0, size=(900, 1200), fmt="PNG") -> bytes:
+    """A readable photo of a printed report (clear enough for the upload photo
+    check in ``core/media/quality.py``); ``blur``/``brightness`` spoil it."""
+    image = Image.new("RGB", size, (245, 243, 238))
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.truetype(str(_FONT), max(12, size[0] // 45))
+    y = size[1] // 12
+    for line in (
+        "City Diagnostic Lab",
+        "Patient Name: Ayesha Khan    Age: 28",
+        "Sample Collected: 20/11/2026",
+        "Test            Result   Unit     Reference",
+        "Haemoglobin     10.2     g/dL     11.5 - 15.5",
+        "Blood Glucose   94       mg/dL    70 - 100",
+        "Serum Ferritin  18       ng/mL    15 - 150",
+    ) * 2:
+        draw.text((size[0] // 14, y), line, fill=(20, 20, 20), font=font)
+        y += size[1] // 24
+    if blur:
+        image = image.filter(ImageFilter.GaussianBlur(blur))
+    if brightness != 1.0:
+        image = Image.eval(image, lambda v: int(v * brightness))
+    out = io.BytesIO()
+    image.save(out, format=fmt)
     return out.getvalue()
 
 

@@ -168,6 +168,7 @@ class LabReviewListCreateView(LabView):
                 uploaded_by=request.user,
                 patient=patient,
                 attached=True,
+                check_report_photo=True,
             )
         except UploadRejected as exc:
             return rejected(exc)
@@ -363,6 +364,10 @@ def _my_document_body(asset) -> dict:
             "status_display": review.get_status_display(),
             "reject_reason": review.reject_reason,
             "reviewed_at": review.reviewed_at,
+            # 10 Dec 2026: sent back by the automatic checks (labs/checks.py) --
+            # her app shows reject_reason with an "Upload again" button.
+            "auto_check": review.auto_check,
+            "upload_again": review.status == LabReview.STATUS_REJECTED,
         }
         if review
         else None
@@ -410,6 +415,7 @@ class MyDocumentListCreateView(MyView):
                 patient=patient,
                 owner=request.user,
                 attached=True,
+                check_report_photo=True,
             )
         except UploadRejected as exc:
             return rejected(exc)

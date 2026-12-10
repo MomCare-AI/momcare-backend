@@ -361,6 +361,14 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   hers is scored and kept but raises or sharpens no alert** (`alerts.services.is_superseded_report_reading`, Verify says so
   in `reading_note`): before this an old report with a severe BP raised a High alert and emailed family beside her normal
   reading from today. Real-photo accuracy of the vitals/column reading is **unmeasured** (synthetic OCR-shaped text only).
+  **Report checks (10 Dec 2026, `docs/design/2026-12-10-lab-report-checks.md`)**: both lab uploads refuse an unclear
+  photo at once (`core/media/quality.py`: too small/dark/blank/blurry, 400 `photo_*`, nothing stored; PDFs unchecked);
+  after OCR `labs/checks.py::apply_checks` (worker: `core.media.signals.extraction_finished`; inline: `open_review`)
+  closes the review as `rejected` with `auto_check` = unreadable | no_results | name_mismatch (a name read with
+  confidence sharing NO word with hers; one shared word passes, a married name included; an unclear or missing name is
+  only `name_check` for the clinician) and asks the uploader for a new one. A check only refuses, never stores; an OCR
+  failure that is not the photo's fault never closes a review. Her care team is notified only once her upload passes.
+  Photo thresholds are settings, calibrated on synthetic pages only.
 - **Notifications and alert email (Phase 7, `docs/design/2026-12-01-phase-7-notifications-design.md`)**:
   every producer calls `core/notifications/channels.notify()` (in_app always; email; push/SMS are
   unregistered stubs). Feeds are per person (`/api/notifications/`, her `/api/my-notifications/`;

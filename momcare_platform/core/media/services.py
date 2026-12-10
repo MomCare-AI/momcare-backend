@@ -60,9 +60,17 @@ def store_upload(
     owner=None,
     description: str = "",
     attached: bool = False,
+    check_report_photo: bool = False,
 ) -> MediaAsset:
-    """Validate and store one file. Raises ``UploadRejected`` (a 400)."""
+    """Validate and store one file. Raises ``UploadRejected`` (a 400).
+
+    ``check_report_photo``: a lab report photo must also be clear enough to read
+    (``quality.py``); nothing is stored when it is not."""
     clean = check_upload(uploaded)
+    if check_report_photo:
+        from momcare_platform.core.media.quality import check_report_photo as check_photo  # noqa: PLC0415
+
+        check_photo(clean.data, clean.mime_type)
     now = timezone.now()
     asset = MediaAsset(
         organization=organization if organization is not None else (patient.organization if patient else None),
@@ -320,7 +328,23 @@ def run_extraction(extraction: DocumentExtraction) -> DocumentExtraction:
     extraction.total_ms = int((time.monotonic() - started) * 1000)
     extraction.save()
     _tell_requester(extraction)
+    _announce_finished(extraction)
     return extraction
+
+
+def _announce_finished(extraction: DocumentExtraction) -> None:
+    """``signals.extraction_finished``: a listener's failure is logged, never
+    raised -- the reading itself is saved and stays usable by hand."""
+    from momcare_platform.core.media.signals import extraction_finished  # noqa: PLC0415
+
+    for receiver, result in extraction_finished.send_robust(sender=DocumentExtraction, extraction=extraction):
+        if isinstance(result, Exception):
+            logger.error(
+                "extraction_finished receiver %r failed for extraction %s",
+                getattr(receiver, "__qualname__", receiver),
+                extraction.pk,
+                exc_info=result,
+            )
 
 
 def _tell_requester(extraction: DocumentExtraction) -> None:

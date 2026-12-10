@@ -68,6 +68,21 @@ class LabReview(UUIDPrimaryKeyModel, TimeStampedModel):
     # Shown to her in the app (Phase 7 adds a notification).
     reject_reason = models.CharField(max_length=500, blank=True)
 
+    # 10 Dec 2026 (labs/checks.py): once OCR has finished, the report is checked
+    # before anyone reviews it. A report that cannot be used is closed here
+    # (status rejected, reviewed_by NULL, reject_reason = what to do) and whoever
+    # uploaded it is asked for a new one; nothing from it is stored.
+    CHECK_UNREADABLE = "unreadable"
+    CHECK_NO_RESULTS = "no_results"
+    CHECK_NAME_MISMATCH = "name_mismatch"
+    CHECK_CHOICES = [
+        (CHECK_UNREADABLE, "The photo could not be read"),
+        (CHECK_NO_RESULTS, "No test results could be read"),
+        (CHECK_NAME_MISMATCH, "The name on the report is someone else's"),
+    ]
+    auto_check = models.CharField(max_length=20, choices=CHECK_CHOICES, blank=True)
+    checked_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["organization", "status", "-created_at"])]

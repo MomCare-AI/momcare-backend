@@ -2,6 +2,8 @@
 
 ``open_review`` -- a lab report arrived (her app or staff): store-side work is
 already done by ``core.media``; this starts the OCR job and opens the review.
+When OCR has finished, ``checks.apply_checks`` sends back a report that cannot
+be used (unreadable, no results, someone else's name) before anyone reviews it.
 
 ``verify`` -- the clinician's Verify: ``LabResult`` rows, and for hemoglobin
 and glucose one ``VitalReading(source=lab_report, recorded_at=collection
@@ -30,6 +32,7 @@ from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import notify
 from momcare_platform.core.notifications.models import Notification
 from momcare_platform.modules.pregnancy.alerts.services import is_superseded_report_reading
+from momcare_platform.modules.pregnancy.labs import checks
 from momcare_platform.modules.pregnancy.labs.models import LabResult, LabReview
 from momcare_platform.modules.pregnancy.vitals.models import VitalReading
 
@@ -89,17 +92,11 @@ def open_review(*, asset: MediaAsset, patient, pregnancy, source: str, uploaded_
         source=source,
         uploaded_by=uploaded_by,
     )
-    if source == LabReview.SOURCE_PATIENT_APP:
-        # Phase 7: her care team (else the hospital's administrators), per person.
-        notify(
-            recipients.care_team(pregnancy)
-            if pregnancy is not None
-            else recipients.hospital_admins(patient.organization_id),
-            notification_type=Notification.TYPE_LAB_REVIEW_PENDING,
-            text=f"{patient.full_name} uploaded a lab report to review.",
-            target_kind=Notification.TARGET_LAB_REVIEW,
-            target_id=review.pk,
-        )
+    if extraction.is_finished:
+        # OCR ran inside this request (no broker): check it now. On a worker the
+        # extraction_finished signal does it (labs/checks.py). Either way her care
+        # team hears of her upload only once it has passed the checks.
+        review = checks.apply_checks(review)
     return review
 
 

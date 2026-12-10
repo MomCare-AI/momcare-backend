@@ -5,7 +5,7 @@ from rest_framework import serializers
 from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.media.api.serializers import MediaAssetSerializer, person
 from momcare_platform.core.media.ocr.parsers import ANALYTES_BY_CODE
-from momcare_platform.modules.pregnancy.labs import services
+from momcare_platform.modules.pregnancy.labs import checks, services
 from momcare_platform.modules.pregnancy.labs.models import LabResult, LabReview
 
 
@@ -44,6 +44,10 @@ class LabReviewSerializer(serializers.ModelSerializer):
             "reviewed_by",
             "reviewed_at",
             "reject_reason",
+            "auto_check",
+            # Null until the after-OCR checks have run (labs/checks.py): the
+            # portal keeps refreshing until then.
+            "checked_at",
             "created_at",
         ]
         read_only_fields = fields
@@ -63,6 +67,8 @@ class LabReviewDetailSerializer(LabReviewSerializer):
     document = MediaAssetSerializer(read_only=True)
     extraction = serializers.SerializerMethodField()
     name_on_report = serializers.SerializerMethodField()
+    # match | mismatch | unclear | not_found, from what OCR read (labs/checks.py).
+    name_check = serializers.SerializerMethodField()
     edited_by = serializers.SerializerMethodField()
     results = serializers.SerializerMethodField()
 
@@ -71,6 +77,7 @@ class LabReviewDetailSerializer(LabReviewSerializer):
             *LabReviewSerializer.Meta.fields,
             "fields_",
             "name_on_report",
+            "name_check",
             "document",
             "extraction",
             "edited_by",
@@ -90,6 +97,9 @@ class LabReviewDetailSerializer(LabReviewSerializer):
     def get_name_on_report(self, obj):
         found = services.current_fields(obj).get("patient_name")
         return found.get("value") if isinstance(found, dict) else None
+
+    def get_name_check(self, obj):
+        return checks.name_check(obj)["status"]
 
     def get_extraction(self, obj):
         e = obj.extraction

@@ -810,6 +810,17 @@ MOMCARE_OCR_ATTENTION_THRESHOLD = env.float("DJANGO_MOMCARE_OCR_ATTENTION_THRESH
 # Test/dev only: text the fake engine "reads" (one line per row) instead of its
 # built-in sample for the purpose.
 MOMCARE_FAKE_OCR_TEXT: str | None = None
+# Lab report photos (10 Dec 2026, core/media/quality.py): an upload below any of
+# these is refused at once with "take it again". Calibrated on synthetic pages
+# only; tune here once real phone photos have been measured.
+MOMCARE_REPORT_PHOTO_MIN_SIDE_PX = env.int("DJANGO_MOMCARE_REPORT_PHOTO_MIN_SIDE_PX", default=400)
+MOMCARE_REPORT_PHOTO_MIN_BRIGHTNESS = env.float("DJANGO_MOMCARE_REPORT_PHOTO_MIN_BRIGHTNESS", default=40.0)
+MOMCARE_REPORT_PHOTO_MIN_SPREAD = env.float("DJANGO_MOMCARE_REPORT_PHOTO_MIN_SPREAD", default=25.0)
+MOMCARE_REPORT_PHOTO_MIN_SHARPNESS = env.float("DJANGO_MOMCARE_REPORT_PHOTO_MIN_SHARPNESS", default=20.0)
+# After OCR (modules/pregnancy/labs/checks.py): a report whose patient name was
+# read with at least this confidence and shares no word with hers is closed and
+# a new upload asked for. A less certain name is only flagged for the clinician.
+MOMCARE_REPORT_NAME_CHECK_MIN_CONFIDENCE = env.float("DJANGO_MOMCARE_REPORT_NAME_CHECK_MIN_CONFIDENCE", default=0.75)
 
 # ── Nutrition daily log (Phase 14) ───────────────────────────────────────────
 # FatSecret Platform API (OAuth 2.0 client credentials). Both empty = food

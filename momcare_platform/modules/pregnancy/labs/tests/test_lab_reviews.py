@@ -15,7 +15,7 @@ from django.utils import timezone
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.media.tests.fixtures import consent
-from momcare_platform.core.media.tests.helpers import png_bytes, upload
+from momcare_platform.core.media.tests.helpers import report_photo_bytes, upload
 from momcare_platform.core.notifications.models import Notification
 from momcare_platform.modules.pregnancy.alerts.models import Alert
 from momcare_platform.modules.pregnancy.labs.models import LabResult, LabReview
@@ -48,7 +48,7 @@ def report_text(settings):
 
 
 def her_upload(client, w):
-    return client.post(MY_DOCS, data={"file": upload(png_bytes(), name="cbc.jpg")}, **w.mother_auth)
+    return client.post(MY_DOCS, data={"file": upload(report_photo_bytes(), name="cbc.jpg")}, **w.mother_auth)
 
 
 def pending_review(client, w):
@@ -323,7 +323,7 @@ def test_reject_needs_a_reason_and_she_can_read_it(client, world, report_text):
 def test_staff_upload_and_verify_straight_away(client, world, report_text):
     consent(world.patient)
     response = client.post(
-        REVIEWS, data={"file": upload(png_bytes()), "patient": str(world.patient.pk)}, **world.provider_auth
+        REVIEWS, data={"file": upload(report_photo_bytes()), "patient": str(world.patient.pk)}, **world.provider_auth
     )
     assert response.status_code == 202, response.content
     review_id = response.json()["id"]
@@ -334,12 +334,14 @@ def test_staff_upload_and_verify_straight_away(client, world, report_text):
 
 def test_staff_upload_needs_consent_and_own_patient(client, world, report_text):
     response = client.post(
-        REVIEWS, data={"file": upload(png_bytes()), "patient": str(world.patient.pk)}, **world.provider_auth
+        REVIEWS, data={"file": upload(report_photo_bytes()), "patient": str(world.patient.pk)}, **world.provider_auth
     )
     assert response.status_code == 409
     consent(world.other_patient)
     response = client.post(
-        REVIEWS, data={"file": upload(png_bytes()), "patient": str(world.other_patient.pk)}, **world.provider_auth
+        REVIEWS,
+        data={"file": upload(report_photo_bytes()), "patient": str(world.other_patient.pk)},
+        **world.provider_auth,
     )
     assert response.status_code == 404
 
