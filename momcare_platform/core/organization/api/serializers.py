@@ -1,7 +1,12 @@
 from rest_framework import serializers
 from timezone_field.rest_framework import TimeZoneSerializerField
 
-from momcare_platform.core.common.validators import ValidatedFieldsMixin
+from momcare_platform.core.common.validators import (
+    REASON_MAX,
+    ValidatedFieldsMixin,
+    check_not_future,
+    check_text_length,
+)
 from momcare_platform.core.geo.addresses import StructuredAddressMixin
 from momcare_platform.core.organization.models import (
     AuditLog,
@@ -57,6 +62,9 @@ class OrganizationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seria
     # (``organization/me/license-image/``), never a URL in this payload.
     has_license_image = serializers.SerializerMethodField()
     license_image_uploaded_at = serializers.SerializerMethodField()
+
+    def validate_established_date(self, value):
+        return check_not_future(value, "The established date")
 
     class Meta:
         model = Organization
@@ -162,6 +170,9 @@ class OrganizationDeactivationRequestCreateSerializer(serializers.Serializer):
     up if none is given."""
 
     reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate_reason(self, value):
+        return check_text_length(value, REASON_MAX)
 
 
 class OrganizationConfidenceThresholdSerializer(serializers.ModelSerializer):

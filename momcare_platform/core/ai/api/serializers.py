@@ -2,9 +2,13 @@ from rest_framework import serializers
 
 from momcare_platform.core.ai.models import AISummary, AISummaryTemplate
 from momcare_platform.core.ai.services import template_word_count, validate_template_content
+from momcare_platform.core.common.validators import LONG_TEXT_MAX, check_text_length
 
 
 class AISummarySerializer(serializers.ModelSerializer):
+    def validate_content(self, value):
+        return check_text_length(value, LONG_TEXT_MAX)
+
     class Meta:
         model = AISummary
         fields = ["content", "generated_at", "model_used", "citations"]
@@ -32,6 +36,7 @@ class AISummaryTemplateSerializer(serializers.ModelSerializer):
         return template_word_count(obj.content)
 
     def validate_content(self, value):
+        check_text_length(value, LONG_TEXT_MAX)
         errors = validate_template_content(value)
         if errors:
             raise serializers.ValidationError(errors)
@@ -47,6 +52,7 @@ class SummaryTemplateReviewRequestSerializer(serializers.Serializer):
     content = serializers.CharField(trim_whitespace=False)
 
     def validate_content(self, value):
+        check_text_length(value, LONG_TEXT_MAX)
         errors = validate_template_content(value)
         if errors:
             raise serializers.ValidationError(errors)

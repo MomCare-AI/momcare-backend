@@ -2,8 +2,10 @@ from rest_framework import serializers
 
 from momcare_platform.core.common.validators import (
     GLUCOSE_CONTEXT_CHOICES,
+    REASON_MAX,
     VITAL_LIMITS,
     ValidatedFieldsMixin,
+    check_text_length,
     validate_recorded_at,
     vital_range_message,
 )
@@ -177,6 +179,9 @@ class DeviceModelSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     device_count = serializers.SerializerMethodField()
     active_validations = serializers.SerializerMethodField()
 
+    def validate_notes(self, value):
+        return check_text_length(value, REASON_MAX)
+
     class Meta:
         model = DeviceModel
         fields = [
@@ -286,6 +291,9 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     # Phase 15: why its readings are flagged unverified (None = verified).
     unverified_reason = serializers.CharField(read_only=True, allow_null=True)
 
+    def validate_notes(self, value):
+        return check_text_length(value, REASON_MAX)
+
     class Meta:
         model = Device
         fields = [
@@ -354,6 +362,9 @@ class DeviceUpdateSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
+
+    def validate_notes(self, value):
+        return check_text_length(value, REASON_MAX)
 
     class Meta:
         model = Device

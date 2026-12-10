@@ -12,10 +12,13 @@ from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.validators import (
     BODY_MEASURE_LIMITS,
     GLUCOSE_CONTEXT_CHOICES,
+    NOTE_MAX,
     VITAL_LIMITS,
     ValidatedFieldsMixin,
     body_measure_message,
     check_gravida_para,
+    check_not_future,
+    check_text_length,
     validate_recorded_at,
     vital_range_message,
 )
@@ -105,6 +108,9 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "max_value": body_measure_message("pre_pregnancy_weight_kg"),
         },
     )
+
+    def validate_notes(self, value):
+        return check_text_length(value, NOTE_MAX)
 
     class Meta:
         model = Pregnancy
@@ -292,6 +298,9 @@ class PregnancyWriteSerializer(PregnancySerializer):
 
     class Meta(PregnancySerializer.Meta):
         read_only_fields = PregnancySerializer.Meta.read_only_fields
+
+    def validate_notes(self, value):
+        return check_text_length(value, NOTE_MAX)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -615,6 +624,9 @@ class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seri
     # are the deprecated mirror of the primary one.
     emergency_contacts = serializers.SerializerMethodField()
 
+    def validate_consent_date(self, value):
+        return check_not_future(value, "The consent date")
+
     class Meta:
         model = Patient
         fields = [
@@ -844,6 +856,9 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
         "consent_date",
         *ADDRESS_FIELDS,
     ]
+
+    def validate_consent_date(self, value):
+        return check_not_future(value, "The consent date")
 
     def validate_mrn(self, value):
         # "" becomes None so the database stores NULL, never an empty string —

@@ -2,7 +2,7 @@ from django.core.validators import RegexValidator
 from django.utils import timezone
 from rest_framework import serializers
 
-from momcare_platform.core.common.validators import ValidatedFieldsMixin
+from momcare_platform.core.common.validators import NOTE_MAX, ValidatedFieldsMixin, check_text_length
 from momcare_platform.core.monitoring.models import (
     MAX_SESSION_DURATION_SECONDS,
     ClinicalTag,
@@ -61,6 +61,9 @@ class NoteTemplateSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
 
     created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default="")
     updated_by_name = serializers.CharField(source="updated_by.get_full_name", read_only=True, default="")
+
+    def validate_content(self, value):
+        return check_text_length(value, NOTE_MAX)
 
     class Meta:
         model = NoteTemplate
@@ -219,6 +222,7 @@ class MonitoringNoteSerializer(serializers.ModelSerializer):
         ]
 
     def validate_note(self, value):
+        check_text_length(value, NOTE_MAX)
         cleaned = value.strip()
         if not cleaned:
             raise serializers.ValidationError("note cannot be blank.")
@@ -260,6 +264,9 @@ class CombinedMonitoringSerializer(serializers.Serializer):
     tags = TagSpecSerializer(many=True, required=False, allow_null=True, default=list)
     left_voicemail = serializers.BooleanField(required=False, default=False)
     two_way_communication = serializers.BooleanField(required=False, default=False)
+
+    def validate_note(self, value):
+        return check_text_length(value, NOTE_MAX)
 
     def validate_duration_seconds(self, value):
         if value is None:

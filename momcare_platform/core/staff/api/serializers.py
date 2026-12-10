@@ -2,7 +2,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from momcare_platform.core.common.rls import bypass_rls
-from momcare_platform.core.common.validators import ValidatedFieldsMixin
+from momcare_platform.core.common.validators import ValidatedFieldsMixin, check_not_future
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.staff.models import SecondaryProvider, Staff
 from momcare_platform.core.staff.services import STAFF_ROLE_CODES
@@ -71,6 +71,9 @@ class StaffProfileUpdateSerializer(ValidatedFieldsMixin, serializers.ModelSerial
     employee_id, role, or anything tenant-membership-related."""
 
     field_rules = {"registration_number": "registration_number"}
+
+    def validate_practicing_since(self, value):
+        return check_not_future(value, "Practising since")
 
     class Meta:
         model = Staff
@@ -223,6 +226,9 @@ class StaffUpdateSerializer(ValidatedFieldsMixin, serializers.Serializer):
     registration_number = serializers.CharField(max_length=100, required=False, allow_blank=True)
     registration_authority = serializers.CharField(max_length=150, required=False, allow_blank=True)
     practicing_since = serializers.DateField(required=False, allow_null=True)
+
+    def validate_practicing_since(self, value):
+        return check_not_future(value, "Practising since")
 
     def validate_email(self, value):
         value = value.lower().strip()

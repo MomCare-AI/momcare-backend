@@ -91,6 +91,11 @@ RECORDED_AT_SKEW = timedelta(minutes=5)
 GRAVIDA_MIN, GRAVIDA_MAX = 1, 20
 PARA_MIN, PARA_MAX = 0, 20
 LABEL_MAX = 100
+# Free text (10 Dec 2026 audit: notes, reasons and templates had no cap at all). The
+# portal's boxes carry the same numbers as maxLength.
+NOTE_MAX = 5000
+REASON_MAX = 2000
+LONG_TEXT_MAX = 20000
 
 
 def _fail(message: str) -> None:
@@ -235,6 +240,32 @@ def validate_date_of_birth(value: date) -> None:
         _fail("Date of birth cannot be in the future.")
     if (today - value).days > DOB_MAX_YEARS * 365.25:
         _fail(f"Check the date of birth: it is over {DOB_MAX_YEARS} years ago.")
+
+
+def check_text_length(value: Any, limit: int) -> Any:
+    """``value`` unchanged when it is at most ``limit`` characters (None and "" pass)."""
+    if value and len(str(value)) > limit:
+        _fail(f"Must be {limit} characters or fewer (this is {len(str(value))}).")
+    return value
+
+
+def _as_date(value: date | datetime) -> date:
+    return value.date() if isinstance(value, datetime) else value
+
+
+def check_not_future(value: date | datetime | None, label: str) -> Any:
+    """For something that has already happened. One day of slack: the server's "today"
+    runs on UTC and a hospital ahead of it is already on tomorrow's date."""
+    if value is not None and _as_date(value) > timezone.localdate() + timedelta(days=1):
+        _fail(f"{label} cannot be in the future.")
+    return value
+
+
+def check_not_past(value: date | datetime | None, label: str) -> Any:
+    """For a date still to come (a band due back), with the same one day of slack."""
+    if value is not None and _as_date(value) < timezone.localdate() - timedelta(days=1):
+        _fail(f"{label} cannot be in the past.")
+    return value
 
 
 def validate_lmp(value: date) -> None:

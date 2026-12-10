@@ -13,6 +13,7 @@ from typing import Any
 
 from rest_framework import serializers
 
+from momcare_platform.core.common.validators import check_not_past
 from momcare_platform.modules.pregnancy.bands import services
 from momcare_platform.modules.pregnancy.bands.models import (
     SUBSIDY_CHOICES,
@@ -244,11 +245,17 @@ class LendSerializer(serializers.Serializer):
     due_back_on = serializers.DateField(required=False, allow_null=True)
     note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
 
+    def validate_due_back_on(self, value):
+        return check_not_past(value, "The due-back date")
+
 
 class AllocateSerializer(serializers.Serializer):
     band = serializers.UUIDField(required=False, allow_null=True)
     subsidy_level = serializers.ChoiceField(choices=SUBSIDY_CHOICES, default="standard")
     due_back_on = serializers.DateField(required=False, allow_null=True)
+
+    def validate_due_back_on(self, value):
+        return check_not_past(value, "The due-back date")
 
 
 class EligibilitySerializer(serializers.Serializer):
