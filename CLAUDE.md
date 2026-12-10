@@ -352,6 +352,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   brackets only) files it as random/fasting (`_resolve_glucose_timing`). Under a "Reference Range" header, a range
   EasyOCR read as two cells with its dash lost ("70", "140") is read when there are exactly two numbers, low before
   high (`range_column`, `_split_range`); without the header two loose numbers are never a range (10 Dec 2026).
+  A count unit is read with its exponent misread ("X1OA9/L": o for 0, a/e for ^; whole unit only, 10^3/10^9 per L/uL,
+  `_COUNT_LOOKALIKE`) and without its x ("245 10^9/L" is the unit, not the range's start).
   **Report vitals (9 Dec 2026, `docs/design/2026-12-09-lab-report-vitals-extraction-plan.md`)**: analytes `systolic_bp`,
   `diastolic_bp`, `heart_rate`, `respiratory_rate`, `temperature` (stored °F; °C converted, an unlabelled 30-45 is read as °C
   and flagged), `spo2`, mapped to the reading by `labs/services.READING_FIELD` -- never a second reading path, nothing is

@@ -19,6 +19,7 @@ from momcare_platform.core.media.ocr.parsers import (
     parse_id_document,
     parse_lab_report,
     parse_pregnancy_record,
+    unit_key,
 )
 
 
@@ -683,3 +684,30 @@ def test_two_loose_numbers_are_a_range_only_under_the_header_low_before_high(hea
     (result,) = parse_lab_report(lines)["results"]
     assert result["value"] == "118"
     assert (result["reference_low"], result["reference_high"]) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "printed", ["X1OA9/L", "x10A9/L", "X1O^9/L", "x1Oe9/L", "10A9/L", "X1OA3/µL", "10^9/L", "10^3/uL", "10⁹/L"]
+)
+def test_a_count_unit_with_its_exponent_misread_is_still_the_printed_unit(printed):
+    # EasyOCR read "X10^9/L" as "X1OA9/L" on a synthetic CBC, and a unit printed without
+    # its "x" ("10^9/L") was cut off as if it were the range: both rows used to fall back
+    # to "unit not read; assumed", flagged, with the printed unit thrown away.
+    fields = parse_lab_report(lines_from_text(f"Platelet Count 245 {printed} 150 - 400"))
+    row = fields["results"][0]
+    assert (row["analyte"], row["value"], row["original_unit"]) == ("platelets", "245", printed)
+    assert "unit not read" not in (row.get("note") or "")
+
+
+@pytest.mark.parametrize("printed", ["1OA9", "x1OA9/dL", "x1OA6/L", "mg1OA9/L"])
+def test_only_a_whole_count_unit_is_read_through_lookalikes(printed):
+    # Nothing that is not exactly 10^3 or 10^9 per L/uL becomes a count unit.
+    assert unit_key(printed) not in ("x10^9/l", "10^9/l", "x10^3/ul", "10^3/ul")
+
+
+def test_a_count_unit_without_its_x_still_leaves_the_range_readable():
+    text = "Platelet Count 245 10^9/L 150 - 400\nWBC 7.4 10^9/L 4.0 - 11.0"
+    fields = parse_lab_report(lines_from_text(text))
+    rows = {r["analyte"]: r for r in fields["results"]}
+    assert (rows["platelets"]["reference_low"], rows["platelets"]["reference_high"]) == ("150", "400")
+    assert (rows["wbc"]["value"], rows["wbc"]["reference_low"], rows["wbc"]["reference_high"]) == ("7.4", "4", "11")

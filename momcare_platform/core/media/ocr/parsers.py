@@ -728,6 +728,9 @@ _SYNONYM_PATTERNS = [
 ]
 
 
+_COUNT_LOOKALIKE = re.compile(r"^(x?)1[0o][\^ae]([39])/(l|ul)$")
+
+
 def unit_key(raw: str) -> str:
     """A unit as printed -> the compact key the tables above use."""
     text = raw.strip().lower().replace("μ", "u").replace("µ", "u").replace("cumm", "cmm").replace("c.mm", "cmm")
@@ -736,6 +739,10 @@ def unit_key(raw: str) -> str:
     text = text.replace("10e3", "10^3").replace("10*3", "10^3").replace("10³", "10^3").replace("x103", "x10^3")
     text = text.replace("lacs", "lac").replace("lakhs", "lakh").replace("/mm³", "/mm3")
     text = text.replace("×", "x")
+    # A cell count's exponent as EasyOCR misreads it: the 0 read as the letter o and
+    # the ^ as "a" or "e" ("X1OA9/L" on a synthetic CBC). Only the whole unit, and
+    # only 10^3 or 10^9 per L/uL, so nothing else can be turned into a count.
+    text = _COUNT_LOOKALIKE.sub(r"\g<1>10^\g<2>/\g<3>", text)
     # "/" read as "l" or lost ("mgldL", "mg dL" in the spike).
     fixes = {"mgldl": "mg/dl", "mgdl": "mg/dl", "gldl": "g/dl", "gdl": "g/dl", "gmdl": "g/dl", "mmoll": "mmol/l"}
     return fixes.get(text, text)
@@ -1139,7 +1146,9 @@ def parse_result_rows(
     # The unit is whatever stands before the next number or bracket (the
     # reference range); the longest run of words the analyte's table knows wins,
     # spaces ignored ("mg dL" as read in the spike = mg/dL).
-    head = re.split(r"\s(?=[<>]?\d)|\(", after, maxsplit=1)[0]
+    # A count unit printed without its "x" ("245 10^9/L") starts with a digit but is
+    # the unit, not the range.
+    head = re.split(r"\s(?=[<>]?\d)(?!1[0oO][\^aAeE*]?[39⁹³]\s*/)|\(", after, maxsplit=1)[0]
     tokens = head.split()
     for size in range(len(tokens), 0, -1):
         candidate = " ".join(tokens[:size])
