@@ -56,6 +56,9 @@ Every phase of the roadmap (0–15) and of the expansion (16–23) is merged int
 | Fix: token refresh has its own rate limit; sign-in records `last_login`; a shift clash names its zone | `6908907` (no PR) |
 | Fix: "Hemoglobin A1c" is HbA1c, not haemoglobin; look-alike letters in a test name are read but flagged | `647a9ad` (no PR) |
 | Lab reports: vital signs read and stored on Verify, latest of Admission/Discharge columns, an older report raises no alert (`docs/design/2026-12-09-lab-report-vitals-extraction-plan.md`) | 9 Dec, no PR |
+| Lab report checks: an unclear photo refused at upload; after OCR an unreadable report, one with no results or another person's name sent back (`docs/design/2026-12-10-lab-report-checks.md`) | 10 Dec, no PR (`15e1caf`) |
+| OCR parser: glucose timing printed after the name, a reference range whose dash was lost, cell-count units misread ("X1OA9/L") or printed without the x | 10 Dec, no PR (`7e8b911`, `dbb8bc6`) |
+| A verified lab report always refreshes the AI summary (the debounce stays for band windows) | 10 Dec, no PR (`01856ea`) |
 
 Since 9 Dec, changes went straight to `main` from a local checkout because `gh` is not signed in there (no PR to open).
 Local full suite on 9 Dec before the lab-report push: 3733 passed, 1 skipped.
