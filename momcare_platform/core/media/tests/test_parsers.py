@@ -6,7 +6,7 @@ errors the spike actually saw -- "CN|C", "mg dL" with the slash lost, "00B"
 for "DOB" -- plus the usual O/0 and l/1 swaps.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -412,6 +412,22 @@ def test_report_date_is_a_flagged_fallback_for_collection_date():
     fields = parse_lab_report(lines_from_text("Reported on: 21/11/2026\nHb 11 g/dL"))
     assert fields["collected_on"]["value"] == "2026-11-21"
     assert fields["collected_on"]["needs_attention"] is True
+
+
+def test_a_collection_date_of_tomorrow_on_the_server_clock_is_not_in_the_future():
+    # The server's day is UTC's: a report collected today in Pakistan and read before 5 AM
+    # there carried tomorrow's date and was flagged "in the future" (11 Dec 2026).
+    tomorrow = date.today() + timedelta(days=1)
+    fields = parse_lab_report(lines_from_text(f"Sample Collected: {tomorrow:%d/%m/%Y}\nHb 11 g/dL"))
+    assert fields["collected_on"]["value"] == tomorrow.isoformat()
+    assert fields["collected_on"]["needs_attention"] is False
+
+
+def test_a_collection_date_two_days_ahead_is_in_the_future():
+    later = date.today() + timedelta(days=2)
+    fields = parse_lab_report(lines_from_text(f"Sample Collected: {later:%d/%m/%Y}\nHb 11 g/dL"))
+    assert fields["collected_on"]["needs_attention"] is True
+    assert fields["collected_on"]["note"] == "in the future"
 
 
 def test_each_analyte_once_first_row_wins():

@@ -39,7 +39,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from momcare_platform.core.media.ocr.engine import OCRLine
@@ -1287,7 +1287,10 @@ def parse_lab_report(lines: list[OCRLine]) -> dict:
         parsed = parse_date(hit.value) if hit else None
         if hit and parsed:
             value, sure = parsed
-            future = value > date.today()
+            # One day of slack, as the server's date rules (validators.check_not_future): the
+            # server's day is UTC's, and a report collected today in Pakistan, read before
+            # 5 AM there, was flagged "in the future" (11 Dec 2026).
+            future = value > date.today() + timedelta(days=1)
             collected = make_field(
                 value.isoformat(),
                 hit.row,
