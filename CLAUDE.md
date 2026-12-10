@@ -424,7 +424,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   return `EmailOutcome` sent/queued/failed (truthy unless failed); staff invite/resend responses
   add `email_status`. **AI summary on a reading is debounced** (only if the final risk level changed
   or the summary is >24 h old) and coalesced per patient with a broker — this re-narrows the 27 Sep
-  "every reading" rule on purpose (roadmap Phase 2). RiskAssessment `post_save` hooks (AI, care plan)
+  "every reading" rule on purpose (roadmap Phase 2); a **verified lab report** always refreshes it (10 Dec 2026,
+  `ai.services._from_verified_report`: rare, clinician-signed, else the summary quoted the older value as her latest).
+  RiskAssessment `post_save` hooks (AI, care plan)
   fire on **create only**; a review save triggers nothing. Beat schedule is in `CELERY_BEAT_SCHEDULE`
   (code, file scheduler). Gunicorn options live in `gunicorn.conf.py` (path-only access log).
   Production `NUM_PROXIES` defaults to 1. Patient search uses the `patient_search_trgm` trigram

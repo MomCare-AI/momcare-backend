@@ -167,3 +167,23 @@ def test_reviewing_an_assessment_does_not_regenerate_the_summary(make_hospital):
 
     assert not mock_generate.called
     assert AISummary.objects.get(patient=patient).content == "Before review."
+
+
+def test_a_verified_lab_report_refreshes_a_fresh_summary_at_the_same_level(make_hospital):
+    """The debounce is for the band's five-minute windows. A verified report is rare and
+    brings her newest Hb/glucose: left debounced, the summary kept calling the older value
+    "her latest" (seen live 10 Dec 2026: glucose 118 shown after a verified 92)."""
+    patient = _onboard_with_summary(make_hospital("Report Refresh Hospital"), "Hina", risk_level="low")
+
+    with patch(
+        "momcare_platform.core.ai.openrouter_client.generate", return_value="After the report."
+    ) as mock_generate:
+        VitalReading.objects.create(
+            pregnancy=patient.current_pregnancy,
+            recorded_at=timezone.now(),
+            source=VitalReading.SOURCE_LAB_REPORT,
+            **LOW_VITALS,
+        )
+
+    assert mock_generate.called
+    assert AISummary.objects.get(patient=patient).content == "After the report."

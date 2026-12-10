@@ -594,9 +594,26 @@ def regenerate_for_new_reading(risk_assessment) -> None:
     patient_id = risk_assessment.pregnancy.patient_id
     if not Patient.objects.filter(pk=patient_id, is_active=True).exists():
         return
-    if not summary_due_after_reading(patient_id, risk_assessment.final_risk_level):
+    if not _from_verified_report(risk_assessment) and not summary_due_after_reading(
+        patient_id, risk_assessment.final_risk_level
+    ):
         return
     schedule_patient_summary(risk_assessment.pregnancy.patient)
+
+
+def _from_verified_report(risk_assessment) -> bool:
+    """A verified lab report always refreshes the summary (10 Dec 2026). The debounce
+    exists for the band's five-minute windows; a report is rare, a clinician signed it
+    off, and it usually brings the newest Hb or glucose. Without this, a verify at the
+    same risk level left the summary quoting the older value as "her latest" until the
+    refresh sweep ran (seen live: glucose 118 shown after a verified 92)."""
+    reading_model = django_apps.get_model("monitoring", "VitalReading")
+    source = (
+        reading_model.objects.filter(pk=risk_assessment.reading_id).values_list("source", flat=True).first()
+        if risk_assessment.reading_id
+        else None
+    )
+    return source == reading_model.SOURCE_LAB_REPORT
 
 
 def _lock_scope(resource_kind: str, organization_id) -> None:
