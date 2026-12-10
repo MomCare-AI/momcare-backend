@@ -157,11 +157,6 @@ if _OBJECT_STORAGE_CONFIGURED:
     }
     MEDIA_URL = f"{AWS_S3_ENDPOINT_URL}/{AWS_STORAGE_BUCKET_NAME}/media/"
 else:
-    logging.getLogger(__name__).warning(
-        "Object storage is not configured (DJANGO_STORAGE_*). Uploaded files will be "
-        "written to local disk and WILL BE LOST on the next deploy. Configure it before "
-        "any real upload.",
-    )
     _default_storage = {"BACKEND": "django.core.files.storage.FileSystemStorage"}
 
 # Phase 6 documents: the bucket when there is one; otherwise Postgres, not the
@@ -170,6 +165,18 @@ else:
 MOMCARE_MEDIA_STORAGE = env(
     "DJANGO_MOMCARE_MEDIA_STORAGE", default="default" if _OBJECT_STORAGE_CONFIGURED else "database"
 )
+
+# Loud only when uploads would really land on the container's disk. Every file
+# field stores in Postgres (DatabaseStorage) or in MOMCARE_MEDIA_STORAGE, so
+# without a bucket nothing is lost unless that was set to a disk on purpose
+# (11 Dec 2026: the old warning fired on every boot and said files WOULD be
+# lost while every document was safely in the database).
+if not _OBJECT_STORAGE_CONFIGURED and MOMCARE_MEDIA_STORAGE not in ("database",):
+    logging.getLogger(__name__).warning(
+        "DJANGO_MOMCARE_MEDIA_STORAGE=%s without object storage (DJANGO_STORAGE_*): uploaded "
+        "documents are written to the container's disk and WILL BE LOST on the next deploy.",
+        MOMCARE_MEDIA_STORAGE,
+    )
 
 STORAGES = {
     "default": _default_storage,

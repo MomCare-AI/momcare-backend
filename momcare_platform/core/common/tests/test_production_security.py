@@ -96,3 +96,33 @@ def test_hsts_is_configurable_without_editing_code():
     """
     source = Path("config/settings/production.py").read_text(encoding="utf-8")
     assert "SECURE_HSTS_SECONDS = env.int(" in source
+
+
+def _boot_warnings(caplog, extra: dict[str, str]) -> list[str]:
+    """Re-import production settings with ``extra`` set, returning the storage warnings it logged."""
+    import sys  # noqa: PLC0415
+
+    saved = {k: os.environ.get(k) for k in extra}
+    os.environ.update(extra)
+    try:
+        sys.modules.pop("config.settings.production", None)
+        with caplog.at_level("WARNING", logger="config.settings.production"):
+            importlib.import_module("config.settings.production")
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        sys.modules.pop("config.settings.production", None)
+    return [r.getMessage() for r in caplog.records if "WILL BE LOST" in r.getMessage()]
+
+
+def test_no_lost_files_warning_while_documents_are_kept_in_the_database(production, caplog):
+    # 11 Dec 2026: every boot warned that uploads WOULD be lost, while every file field
+    # stores in Postgres without a bucket. A warning that is always on is never read.
+    assert _boot_warnings(caplog, {"DJANGO_MOMCARE_MEDIA_STORAGE": "database"}) == []
+
+
+def test_the_warning_stays_when_documents_would_go_to_the_container_disk(production, caplog):
+    assert _boot_warnings(caplog, {"DJANGO_MOMCARE_MEDIA_STORAGE": "local"})
