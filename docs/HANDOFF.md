@@ -59,6 +59,8 @@ Every phase of the roadmap (0–15) and of the expansion (16–23) is merged int
 | Lab report checks: an unclear photo refused at upload; after OCR an unreadable report, one with no results or another person's name sent back (`docs/design/2026-12-10-lab-report-checks.md`) | 10 Dec, no PR (`15e1caf`) |
 | OCR parser: glucose timing printed after the name, a reference range whose dash was lost, cell-count units misread ("X1OA9/L") or printed without the x | 10 Dec, no PR (`7e8b911`, `dbb8bc6`) |
 | A verified lab report always refreshes the AI summary (the debounce stays for band windows) | 10 Dec, no PR (`01856ea`) |
+| Her latest reading breaks a same-moment tie by the one saved last (`core/common/ordering.NEWEST_FIRST`) | 10 Dec, no PR (`9decb2f`) |
+| A new hospital gets its country's time zone (one-zone countries); a branch with no zone takes its hospital's | 10 Dec, no PR (`3ff7d38`, `b941a3e`) |
 
 Since 9 Dec, changes went straight to `main` from a local checkout because `gh` is not signed in there (no PR to open).
 Local full suite on 9 Dec before the lab-report push: 3733 passed, 1 skipped.
