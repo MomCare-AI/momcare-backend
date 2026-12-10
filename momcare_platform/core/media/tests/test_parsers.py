@@ -599,3 +599,87 @@ def test_a_unit_in_the_label_is_read_and_a_count_in_it_is_never_her_number():
     # A bracket naming a unit the table does not know still does not become the value.
     other = by_analyte(parse_lab_report(lines_from_text("Creatinine (2 per dl) | 0.8", confidence=0.95)))
     assert other["creatinine"]["value"] == "0.8"
+
+
+# ── Glucose timing printed after the name; ranges whose dash was lost (10 Dec 2026) ──
+
+
+@pytest.mark.parametrize(
+    ("row", "analyte"),
+    [
+        ("Blood Glucose (Random) 118 mg/dL", "random_glucose"),
+        ("Blood Glucose Random 118 mg/dL", "random_glucose"),
+        ("Blood Sugar - Random 118 mg/dl", "random_glucose"),
+        ("Plasma Glucose (R) 118 mg/dL", "random_glucose"),
+        ("Blood Glucose (Random 118 mg/dL", "random_glucose"),  # closing bracket not read
+        ("Blood Glucose (Fasting) 92 mg/dL", "fasting_glucose"),
+        ("Plasma Glucose [F] 92 mg/dL", "fasting_glucose"),
+        ("Blood Glucose 118 mg/dL", "glucose"),
+        ("Blood Glucose (2 hr PP) 140 mg/dL", "glucose"),  # a timing we do not file stays "not stated"
+    ],
+)
+def test_the_glucose_timing_printed_after_the_name_is_kept(row, analyte):
+    # Live 10 Dec: "Blood Glucose (Random)" was filed as timing not stated, because the
+    # longest name at the start of the row is "blood glucose".
+    found = parse_lab_report(lines_from_text(row))["results"]
+    assert [(r["analyte"], r["value"]) for r in found] == [(analyte, row.split()[-2])]
+
+
+def _boxed(rows: list[list[tuple[int, int, str]]]) -> list[OCRLine]:
+    lines = []
+    for number, row in enumerate(rows):
+        top = 100.0 + number * 70
+        lines += [OCRLine(text=t, confidence=0.99, box=[float(x0), top, float(x1), top + 36]) for x0, x1, t in row]
+    return lines
+
+
+_HEADER = [(89, 163, "Test"), (360, 467, "Result"), (513, 583, "Unit"), (644, 921, "Reference Range")]
+
+
+def test_a_range_read_as_two_cells_under_the_range_header_is_read():
+    # EasyOCR's own output for the live test page of 10 Dec 2026: two of the three ranges came
+    # back as two cells with the dash lost, and neither was read.
+    lines = _boxed(
+        [
+            _HEADER,
+            [(86, 298, "Haemoglobin"), (435, 507, "10.6"), (571, 645, "gldL"), (710, 879, "11.5 - 15.5")],
+            [
+                (88, 480, "Blood Glucose (Random)"),
+                (517, 579, "118"),
+                (650, 757, "mgldL"),
+                (809, 859, "70"),
+                (877, 941, "140"),
+            ],
+            [
+                (88, 311, "Platelet Count"),
+                (417, 483, "245"),
+                (555, 683, "X1OA9/L"),
+                (721, 787, "150"),
+                (805, 869, "400"),
+            ],
+        ]
+    )
+    found = {
+        r["analyte"]: (r["value"], r["reference_low"], r["reference_high"]) for r in parse_lab_report(lines)["results"]
+    }
+    assert found == {
+        "hemoglobin": ("10.6", "11.5", "15.5"),
+        "random_glucose": ("118", "70", "140"),
+        "platelets": ("245", "150", "400"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("header", "cells"),
+    [
+        ([h for h in _HEADER if h[2] != "Reference Range"], [(809, 859, "70"), (877, 941, "140")]),  # no range header
+        (_HEADER, [(809, 859, "140"), (877, 941, "70")]),  # high before low
+        (_HEADER, [(700, 750, "70"), (780, 830, "100"), (877, 941, "140")]),  # three numbers
+        (_HEADER, [(809, 859, "70")]),  # one number
+    ],
+)
+def test_two_loose_numbers_are_a_range_only_under_the_header_low_before_high(header, cells):
+    lines = _boxed([header, [(88, 300, "Blood Sugar"), (517, 579, "118"), (650, 757, "mg/dL"), *cells]])
+    (result,) = parse_lab_report(lines)["results"]
+    assert result["value"] == "118"
+    assert (result["reference_low"], result["reference_high"]) == (None, None)

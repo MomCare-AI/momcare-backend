@@ -807,12 +807,42 @@ def _resolve_a1c(analyte: Analyte, rest: str) -> tuple[Analyte, str]:
     return analyte, rest
 
 
+# The timing printed AFTER a generic glucose name: "Blood Glucose (Random)", "Blood Sugar - Fasting",
+# "Glucose (F)". The longest name at the start of the row is "blood glucose", so without this the
+# value was filed as timing not stated although the report says which it is. A bare R or F counts
+# only in brackets: a lone letter beside the name is too easily something else.
+_GLUCOSE_TIMING_AFTER = re.compile(
+    r"^[\s\-–:,]*(?:[(\[]\s*(?P<letter>[rf])\s*[)\]]|[(\[]?\s*(?P<word>random|fasting)(?![a-z0-9])\s*[)\]]?)",
+    re.IGNORECASE,
+)
+_GLUCOSE_TIMING = {
+    "r": "random_glucose",
+    "random": "random_glucose",
+    "f": "fasting_glucose",
+    "fasting": "fasting_glucose",
+}
+
+
+def _resolve_glucose_timing(analyte: Analyte, rest: str) -> tuple[Analyte, str]:
+    if analyte.code == "glucose":
+        timing = _GLUCOSE_TIMING_AFTER.match(rest)
+        if timing:
+            word = (timing.group("letter") or timing.group("word")).lower()
+            return ANALYTES_BY_CODE[_GLUCOSE_TIMING[word]], rest[timing.end() :]
+    return analyte, rest
+
+
+def _resolve(analyte: Analyte, rest: str) -> tuple[Analyte, str]:
+    """What follows the matched name can change which test it is (HbA1c after Hb, the glucose timing)."""
+    return _resolve_glucose_timing(*_resolve_a1c(analyte, rest))
+
+
 def match_analyte(text: str) -> tuple[Analyte, str] | None:
     lowered = text.lower()
     for pattern, analyte in _SYNONYM_PATTERNS:
         m = pattern.match(lowered)
         if m:
-            return _resolve_a1c(analyte, text[m.end() :])
+            return _resolve(analyte, text[m.end() :])
     return None
 
 
@@ -839,7 +869,7 @@ def match_analyte_loosely(text: str) -> tuple[Analyte, str, str] | None:
         m = pattern.match(folded)
         if m:
             printed = text[: m.end()].strip(" \t\u2022*-:|")
-            resolved, rest = _resolve_a1c(analyte, text[m.end() :])
+            resolved, rest = _resolve(analyte, text[m.end() :])
             return resolved, rest, printed
     return None
 
@@ -869,6 +899,41 @@ def _from_result_column(row: Row, column: tuple[float, float]) -> str | None:
         if column[0] <= centre <= column[1] and re.search(r"\d", fix_digit_runs(seg.text)):
             return " ".join(normalize_text(s.text) for s in row.segments[index:])
     return None
+
+
+_RANGE_HEADER = re.compile(
+    r"^(?:(?:biological\s+)?ref(?:erence)?\.?(?:\s*(?:range|ranges|interval|values?))?|normal\s+(?:range|ranges|values?))$",
+    re.IGNORECASE,
+)
+_NUMBER_CELL = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*$")
+
+
+def range_column(rows: list[Row]) -> float | None:
+    """Where a table's "Reference Range" column starts, when the report has a header naming it."""
+    for row in rows:
+        for seg in row.segments:
+            if len(seg.box) == 4 and _RANGE_HEADER.match(normalize_text(seg.text).strip(" :")):
+                return seg.box[0]
+    return None
+
+
+def _split_range(row: Row, starts_at: float) -> tuple[str, str] | None:
+    """A reference range EasyOCR read as two cells, its dash lost ("70", "140" for "70 - 140").
+    Only the numeric cells under the range header count, exactly two of them, low before high;
+    anything else is left unread rather than guessed."""
+    numbers = []
+    for seg in row.segments[1:]:
+        if len(seg.box) != 4 or (seg.box[0] + seg.box[2]) / 2 < starts_at:
+            continue
+        cell = _NUMBER_CELL.match(fix_digit_runs(normalize_text(seg.text)))
+        if cell:
+            numbers.append(cell.group(1))
+    if len(numbers) != 2:
+        return None
+    low, high = _decimal(numbers[0]), _decimal(numbers[1])
+    if low is None or high is None or low >= high:
+        return None
+    return numbers[0], numbers[1]
 
 
 # ── Columns that are moments, not results ─────────────────────────────────────
@@ -1002,7 +1067,10 @@ def _blood_pressure(row: Row, rest: str, *, label_unit: str, notes: list[str], a
 
 
 def parse_result_rows(
-    row: Row, column: tuple[float, float] | None = None, moments: list[MomentColumn] | None = None
+    row: Row,
+    column: tuple[float, float] | None = None,
+    moments: list[MomentColumn] | None = None,
+    ranges_at: float | None = None,
 ) -> list[dict]:
     """One result for a test row; two for a blood-pressure pair; none for anything else."""
     misread_label = ""
@@ -1092,9 +1160,14 @@ def parse_result_rows(
     ref_low = ref_high = None
     ref_text = ""
     range_match = _RANGE.search(after)
-    if range_match:
-        ref_text = range_match.group(0)
-        low, high = _decimal(range_match.group(1)), _decimal(range_match.group(2))
+    split = None if range_match or ranges_at is None else _split_range(row, ranges_at)
+    if range_match or split:
+        if range_match:
+            ref_text, low_text, high_text = range_match.group(0), range_match.group(1), range_match.group(2)
+        elif split is not None:
+            low_text, high_text = split
+            ref_text = f"{low_text} - {high_text}"
+        low, high = _decimal(low_text), _decimal(high_text)
         if low is not None and high is not None:
             low_conv, high_conv = convert(analyte, low, unit), convert(analyte, high, unit)
             if low_conv and high_conv:
@@ -1148,8 +1221,9 @@ def parse_lab_report(lines: list[OCRLine]) -> dict:
     seen: set[str] = set()
     column = result_column(rows)
     moments = moment_columns(rows)
+    ranges_at = range_column(rows)
     for row in rows:
-        for result in parse_result_rows(row, column, moments):
+        for result in parse_result_rows(row, column, moments, ranges_at):
             if result["analyte"] in seen:
                 continue
             seen.add(result["analyte"])

@@ -348,6 +348,10 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   Hb 6.2 g/dL, a severe-anaemia reading nobody measured); a test name of 7+ letters that matches only once look-alike letters
   are treated as equal (i/l/1, o/0: "Hemogiobin") is read but ALWAYS flagged `needs_attention` with the printed label in
   `note` (`match_analyte_loosely`; short names such as Hb, Plt, TSH are never matched loosely).
+  A glucose timing printed after a generic name ("Blood Glucose (Random)", "Blood Sugar - Fasting", "(R)"/"(F)" in
+  brackets only) files it as random/fasting (`_resolve_glucose_timing`). Under a "Reference Range" header, a range
+  EasyOCR read as two cells with its dash lost ("70", "140") is read when there are exactly two numbers, low before
+  high (`range_column`, `_split_range`); without the header two loose numbers are never a range (10 Dec 2026).
   **Report vitals (9 Dec 2026, `docs/design/2026-12-09-lab-report-vitals-extraction-plan.md`)**: analytes `systolic_bp`,
   `diastolic_bp`, `heart_rate`, `respiratory_rate`, `temperature` (stored °F; °C converted, an unlabelled 30-45 is read as °C
   and flagged), `spo2`, mapped to the reading by `labs/services.READING_FIELD` -- never a second reading path, nothing is
