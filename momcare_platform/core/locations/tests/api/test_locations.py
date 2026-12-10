@@ -69,6 +69,54 @@ def test_a_hospital_admin_can_add_a_second_location(client, make_hospital, make_
     assert body["location_manager_name"] == nurse.get_full_name()
 
 
+@pytest.mark.parametrize("zone", ["", None, "omitted"])
+def test_a_branch_added_without_a_time_zone_takes_its_hospitals(client, make_hospital, make_staff, auth, zone):
+    """Seen live on 10 Dec 2026: the New Location form sent ``timezone: ""`` when the box was left
+    empty, the server answered 400 "may not be blank", and the admin read only "Could not add this
+    location." Blank means not given; the branch takes the hospital's zone, never UTC."""
+    hospital = make_hospital("Zoned Hospital")
+    hospital.org.timezone = "Asia/Karachi"
+    hospital.org.save(update_fields=["timezone", "updated_at"])
+    nurse = make_staff(hospital.org, settings.ROLE_NURSE, "nurse@zoned.test")
+    fields = {
+        "name": "East Wing",
+        "address_line1": "9 East Road",
+        "city": "Lahore",
+        "state": "Punjab",
+        "postal_code": "54000",
+        "country": "Pakistan",
+        "location_manager": str(nurse.id),
+    }
+    if zone != "omitted":
+        fields["timezone"] = zone
+
+    response = post(client, auth(hospital.admin.email), **fields)
+
+    assert response.status_code == 201, response.content
+    assert response.json()["timezone"] == "Asia/Karachi"
+
+
+def test_a_wrong_time_zone_name_is_still_refused(client, make_hospital, make_staff, auth):
+    hospital = make_hospital("Typo Hospital")
+    nurse = make_staff(hospital.org, settings.ROLE_NURSE, "nurse@typo.test")
+
+    response = post(
+        client,
+        auth(hospital.admin.email),
+        name="West Wing",
+        address_line1="9 West Road",
+        city="Lahore",
+        state="Punjab",
+        postal_code="54000",
+        country="Pakistan",
+        timezone="Asia/Lahore",
+        location_manager=str(nurse.id),
+    )
+
+    assert response.status_code == 400
+    assert "timezone" in response.json()
+
+
 def test_creating_a_location_without_a_manager_is_refused(client, make_hospital, auth):
     hospital = make_hospital("No Manager Hospital")
 

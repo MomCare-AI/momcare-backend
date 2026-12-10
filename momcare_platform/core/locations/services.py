@@ -156,6 +156,8 @@ def create_location(*, organization, name: str, location_manager, **fields) -> L
     ``ensure_default_location`` instead, which has an actual person (the
     owner) to fall back to; this function has no such fallback to offer.
     """
+    # No zone given: the hospital's, like the Main Branch (``ensure_default_location``), never UTC.
+    fields.setdefault("timezone", organization.timezone)
     return Location.objects.create(
         organization=organization,
         name=name,

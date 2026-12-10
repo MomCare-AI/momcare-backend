@@ -67,6 +67,14 @@ class LocationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, serialize
     active_patient_count = serializers.IntegerField(read_only=True)
     effective_date_format = serializers.CharField(read_only=True)
 
+    def to_internal_value(self, data):
+        # A blank time zone is "not given", never an error: the New Location form left it empty and
+        # the 400 ("may not be blank") reached the admin only as "Could not add this location."
+        # (10 Dec 2026). A new branch then takes its hospital's zone (``create_location``).
+        if hasattr(data, "get") and data.get("timezone") in ("", None) and "timezone" in data:
+            data = {key: value for key, value in data.items() if key != "timezone"}
+        return super().to_internal_value(data)
+
     class Meta:
         model = Location
         fields = [
