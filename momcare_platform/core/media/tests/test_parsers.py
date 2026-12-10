@@ -294,7 +294,7 @@ def test_spike_output_slash_lost_and_letter_digits():
     text = "Haemoglobin 1O.2 g dL\nBlood Glucose (F) 94 mgldL"
     assert results(parse_lab_report(lines_from_text(text, confidence=0.45))) == {
         "hemoglobin": ("10.2", "g/dL", "g dL"),
-        "fasting_glucose": ("94", "mg/dL", "mgldL"),
+        "fasting_glucose": ("94", "mg/dL", "mg/dL"),  # the "/" EasyOCR read as "l", put back
     }
 
 
@@ -711,3 +711,41 @@ def test_a_count_unit_without_its_x_still_leaves_the_range_readable():
     rows = {r["analyte"]: r for r in fields["results"]}
     assert (rows["platelets"]["reference_low"], rows["platelets"]["reference_high"]) == ("150", "400")
     assert (rows["wbc"]["value"], rows["wbc"]["reference_low"], rows["wbc"]["reference_high"]) == ("7.4", "4", "11")
+
+
+def test_units_whose_slash_ocr_read_as_a_letter_are_read_and_shown_as_printed():
+    # EasyOCR on a synthetic report (10 Dec 2026) read every "/" as "l" or "I": each of these
+    # rows fell back to "unit not read; assumed ...", flagged, and HbA1c ("HbAIc") was lost.
+    text = "\n".join(
+        [
+            "Platelet Count 245 X1OAIIL 150 - 400",
+            "Serum Ferritin 18 nglmL 15 - 150",
+            "TSH 2.1 mlUIL 0.1 - 2.5",
+            "Respiratory Rate 18 Imin 12 - 20",
+            "HbAIc 5.4 % 4.0 - 5.6",
+        ]
+    )
+    rows = {r["analyte"]: r for r in parse_lab_report(lines_from_text(text))["results"]}
+    assert {code: (r["value"], r["original_unit"]) for code, r in rows.items()} == {
+        "platelets": ("245", "X1OAIIL"),
+        "ferritin": ("18", "ng/mL"),
+        "tsh": ("2.1", "miU/L"),
+        "respiratory_rate": ("18", "/min"),
+        "hba1c": ("5.4", "%"),
+    }
+    assert not any("unit not read" in (r.get("note") or "") for r in rows.values())
+
+
+@pytest.mark.parametrize(
+    ("row", "analyte"),
+    [
+        ("Serum Ferritin 18 mlUIL 15 - 150", "ferritin"),  # a TSH unit is not a ferritin unit
+        ("TSH 2.1 nglmL 0.1 - 2.5", "tsh"),  # nor the other way round
+        ("Serum Ferritin 18 nglmLl 15 - 150", "ferritin"),  # one slash only, the rest as read
+    ],
+)
+def test_a_letter_is_read_as_a_slash_only_into_a_unit_of_that_test(row, analyte):
+    rows = parse_lab_report(lines_from_text(row))["results"]
+    assert [r["analyte"] for r in rows] in ([], [analyte])
+    for r in rows:
+        assert "/" not in r["original_unit"]

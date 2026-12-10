@@ -603,6 +603,9 @@ ANALYTES: tuple[Analyte, ...] = (
             "glycosylated hemoglobin",
             "glycosylated haemoglobin",
             "hba1c",
+            # EasyOCR read the 1 as I ("HbAIc", synthetic report 10 Dec 2026): the row was lost.
+            "hbaic",
+            "hbalc",
             "a1c",
         ),
         {"%": 1, "mmol/mol": _hba1c_from_ifcc},
@@ -728,7 +731,16 @@ _SYNONYM_PATTERNS = [
 ]
 
 
-_COUNT_LOOKALIKE = re.compile(r"^(x?)1[0o][\^ae]([39])/(l|ul)$")
+_COUNT_LOOKALIKE = re.compile(r"^(x?)1[0o][\^ae]([39il])[/il](l|ul)$")
+
+
+def _count_unit(match: re.Match) -> str:
+    # The exponent itself read as a letter ("X1OAIIL" for x10^9/L, 10 Dec 2026): per litre is
+    # 10^9, per microlitre 10^3 -- the two the table holds, and the same number either way.
+    exponent = match.group(2)
+    if exponent in "il":
+        exponent = "9" if match.group(3) == "l" else "3"
+    return f"{match.group(1)}10^{exponent}/{match.group(3)}"
 
 
 def unit_key(raw: str) -> str:
@@ -742,10 +754,39 @@ def unit_key(raw: str) -> str:
     # A cell count's exponent as EasyOCR misreads it: the 0 read as the letter o and
     # the ^ as "a" or "e" ("X1OA9/L" on a synthetic CBC). Only the whole unit, and
     # only 10^3 or 10^9 per L/uL, so nothing else can be turned into a count.
-    text = _COUNT_LOOKALIKE.sub(r"\g<1>10^\g<2>/\g<3>", text)
-    # "/" read as "l" or lost ("mgldL", "mg dL" in the spike).
-    fixes = {"mgldl": "mg/dl", "mgdl": "mg/dl", "gldl": "g/dl", "gdl": "g/dl", "gmdl": "g/dl", "mmoll": "mmol/l"}
+    text = _COUNT_LOOKALIKE.sub(_count_unit, text)
+    # "/" lost altogether ("mg dL" in the spike). A "/" read as "l" or "I" is _known_unit's.
+    fixes = {"mgdl": "mg/dl", "gdl": "g/dl", "gmdl": "g/dl"}
     return fixes.get(text, text)
+
+
+_SLASH_LOOKALIKES = "lLiI|"
+_SWAP = {"l": "i", "L": "I", "i": "l", "I": "L", "|": "|"}
+
+
+def _known_unit(analyte: Analyte, printed: str) -> str | None:
+    """``printed`` as a unit this analyte's table knows, with a "/" that EasyOCR read as
+    "l", "I" or "|" put back ("nglmL" = ng/mL, "mlUIL" = mIU/L, "Imin" = /min; all seen on a
+    synthetic report, 10 Dec 2026, each thrown away as "unit not read"). Only a unit of THIS
+    test is ever accepted, so a stray letter cannot turn into some other unit. The text
+    returned is the unit as read with those letters put right ("miU/L"), which the
+    conversion then reads like any printed unit."""
+    if analyte.units.get(unit_key(printed)) is not None:
+        return printed
+    spots = [i for i, ch in enumerate(printed) if ch in _SLASH_LOOKALIKES]
+    if not spots or len(spots) > 4 or "/" in printed:
+        return None
+    for slash in spots:
+        others = [i for i in spots if i != slash]
+        for mask in range(1 << len(others)):  # each other l/I may itself be an I/l
+            chars = list(printed)
+            chars[slash] = "/"
+            for bit, i in enumerate(others):
+                if mask >> bit & 1:
+                    chars[i] = _SWAP[chars[i]]
+            if analyte.units.get(unit_key("".join(chars))) is not None:
+                return "".join(chars)
+    return None
 
 
 _VALUE = re.compile(r"(?<![\w.])([<>]?)\s*(\d+(?:[.,]\d+)?)(?![\w])")
@@ -1152,8 +1193,9 @@ def parse_result_rows(
     tokens = head.split()
     for size in range(len(tokens), 0, -1):
         candidate = " ".join(tokens[:size])
-        if analyte.units.get(unit_key(candidate)) is not None:
-            unit = candidate
+        known = _known_unit(analyte, candidate)
+        if known is not None:
+            unit = known
             after = after[after.find(candidate) + len(candidate) :]
             break
     if unit is None and label_unit:
