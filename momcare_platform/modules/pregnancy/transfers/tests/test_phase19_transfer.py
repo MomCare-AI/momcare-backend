@@ -63,3 +63,25 @@ def test_her_companion_rows_move_and_her_family_grant_is_untouched(world, phase1
         assert BirthPlan.objects.get().organization_id == receiver
         grant = FamilyAccessGrant.objects.get()
     assert grant.status == "active" and grant.pk == phase19_rows.pk
+
+
+@pytest.fixture
+def water_rows(world):
+    from momcare_platform.modules.pregnancy.nutrition.models import HydrationEntry  # noqa: PLC0415
+
+    return HydrationEntry.objects.create(
+        organization=world.sender.org,
+        patient=world.patient,
+        pregnancy=world.pregnancy,
+        log_date=timezone.localdate(),
+        amount_ml=250,
+        logged_by=world.patient.user,
+    )
+
+
+def test_her_water_log_moves_with_her(world, water_rows, completed):
+    # 11 Dec 2026: her water log is her record (transfers._DENORMALISED).
+    from momcare_platform.modules.pregnancy.nutrition.models import HydrationEntry  # noqa: PLC0415
+
+    with bypass_rls():
+        assert HydrationEntry.objects.get().organization_id == world.receiver.org.pk

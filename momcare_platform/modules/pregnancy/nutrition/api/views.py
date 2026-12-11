@@ -12,6 +12,12 @@ Mobile (hers; enrolled pregnancy required for anything that logs or scores, D18)
   ``GET|PATCH|DELETE /api/my-nutrition/entries/{id}/`` -- today/yesterday only
   for writes.
 - ``GET /api/my-nutrition/score/?date=`` and ``GET /api/my-nutrition/scores/?from=&to=``.
+- ``GET|POST /api/my-nutrition/water/`` (``?date=``, default her today; POST
+  ``{amount_ml, drink?, date?, client_id?}`` -> 201, a replayed client_id ->
+  200 ``sync_status: duplicate``), ``GET|PATCH|DELETE
+  /api/my-nutrition/water/{id}/`` (today/yesterday only for writes) and
+  ``GET /api/my-nutrition/water/days/?from=&to=`` (daily totals). The list and
+  days answers carry the cited ``reference`` (never a score).
 - ``POST /api/my-nutrition/photos/`` (multipart; the analysis runs inline, or
   on the ``ai`` queue with a broker -- poll ``GET .../photos/{id}/`` while
   ``analysis.status`` is ``pending``), ``POST .../photos/{id}/analyse/``
@@ -22,6 +28,7 @@ Mobile (hers; enrolled pregnancy required for anything that logs or scores, D18)
 Web (hospital staff, scoped to the caller's hospital before every lookup):
 ``GET /api/pregnancies/{id}/nutrition-log/?from=&to=`` and
 ``GET /api/pregnancies/{id}/nutrition-score/?date=``. Staff never write her log.
+The log's days carry ``water`` (her drinks' total and count, 11 Dec 2026).
 
 Meta: ``GET /api/meta/nutrition-requirements/`` -- the sourced table.
 """
@@ -41,17 +48,20 @@ from momcare_platform.core.media import links
 from momcare_platform.core.media.api.views import UPLOAD_THROTTLES, rejected
 from momcare_platform.core.media.validation import UploadRejected
 from momcare_platform.core.patients.models import Pregnancy
-from momcare_platform.modules.pregnancy.nutrition import foods, photo_analysis, services
+from momcare_platform.modules.pregnancy.nutrition import foods, photo_analysis, services, water
 from momcare_platform.modules.pregnancy.nutrition.api.serializers import (
     EntryCreateSerializer,
     EntryUpdateSerializer,
     PhotoConfirmSerializer,
     PhotoEstimateSerializer,
     PhotoUploadSerializer,
+    WaterCreateSerializer,
+    WaterUpdateSerializer,
     entry_body,
     photo_body,
+    water_body,
 )
-from momcare_platform.modules.pregnancy.nutrition.models import MealEntry, MealPhoto
+from momcare_platform.modules.pregnancy.nutrition.models import HydrationEntry, MealEntry, MealPhoto
 from momcare_platform.modules.pregnancy.nutrition.requirements import reference_payload
 from momcare_platform.modules.pregnancy.shared import (
     ENROLMENT_REQUIRED,
@@ -64,6 +74,7 @@ from momcare_platform.modules.pregnancy.shared import (
 )
 
 ENTRY_NOT_FOUND = {"detail": "Food entry not found."}
+DRINK_NOT_FOUND = {"detail": "Drink not found."}
 PHOTO_NOT_FOUND = {"detail": "Meal photo not found."}
 FOOD_NOT_FOUND = {"detail": "Food not found."}
 MIN_QUERY = 2
@@ -241,6 +252,121 @@ class MyEntryDetailView(MyNutritionView):
         except services.NutritionError as exc:
             return _error(exc)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MyWaterView(MyNutritionView):
+    def my_drinks(self):
+        return self.her_rows(HydrationEntry.objects.filter(is_deleted=False))
+
+    def my_drink(self, drink_id):
+        pk = as_uuid(drink_id)
+        if pk is None:
+            return None
+        return self.my_drinks().filter(pk=pk).select_related("pregnancy__patient__location").first()
+
+
+class MyWaterListCreateView(MyWaterView):
+    def get(self, request):
+        """Her drinks on one day (default her today), the day's total and the reference."""
+        pregnancy = self.her_pregnancy()
+        if pregnancy is None:
+            return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
+        day, error = parse_day(request.query_params.get("date"), field="date")
+        if error:
+            return error
+        day = day or local_today(pregnancy)
+        drinks = list(self.my_drinks().filter(pregnancy=pregnancy, log_date=day).order_by("created_at", "id"))
+        editable = services.editable(pregnancy, day)
+        return Response(
+            {
+                "date": day,
+                "editable": editable,
+                "total_ml": sum(d.amount_ml for d in drinks),
+                "reference": water.reference_for(pregnancy),
+                "reviewed_by_clinician": False,
+                "drinks": [water_body(d, editable=editable) for d in drinks],
+            }
+        )
+
+    def post(self, request):
+        """Log one drink (today or yesterday). A replayed ``client_id`` answers the stored drink."""
+        pregnancy = self.her_pregnancy()
+        if pregnancy is None:
+            return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
+        serializer = WaterCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            entry, created = water.add_drink(
+                pregnancy,
+                by=request.user,
+                day=data.get("date") or local_today(pregnancy),
+                amount_ml=data["amount_ml"],
+                drink=data["drink"],
+                client_id=data.get("client_id"),
+            )
+        except services.NutritionError as exc:
+            return _error(exc)
+        body = {
+            **water_body(entry, editable=not entry.is_deleted and services.editable(pregnancy, entry.log_date)),
+            "sync_status": "created" if created else "duplicate",
+        }
+        return Response(body, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+class MyWaterDetailView(MyWaterView):
+    def get(self, request, drink_id):
+        """One of her drinks."""
+        entry = self.my_drink(drink_id)
+        if entry is None:
+            return Response(DRINK_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        return Response(water_body(entry, editable=services.editable(entry.pregnancy, entry.log_date)))
+
+    def patch(self, request, drink_id):
+        """Change the amount or the kind of drink (today or yesterday)."""
+        entry = self.my_drink(drink_id)
+        if entry is None:
+            return Response(DRINK_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        serializer = WaterUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            entry = water.update_drink(entry, serializer.validated_data)
+        except services.NutritionError as exc:
+            return _error(exc)
+        return Response(water_body(entry, editable=True))
+
+    def delete(self, request, drink_id):
+        """Remove a mistake (today or yesterday); the row stays, marked removed."""
+        entry = self.my_drink(drink_id)
+        if entry is None:
+            return Response(DRINK_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        try:
+            water.delete_drink(entry)
+        except services.NutritionError as exc:
+            return _error(exc)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MyWaterDaysView(MyWaterView):
+    def get(self, request):
+        """Her daily totals, newest first (default the last 7 days, at most 31)."""
+        pregnancy = self.her_pregnancy()
+        if pregnancy is None:
+            return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
+        start, end, error = _range(request, local_today(pregnancy), default_days=DEFAULT_LOG_DAYS)
+        if error:
+            return error
+        totals = water.totals_by_day(self.my_drinks().filter(pregnancy=pregnancy), start, end)
+        empty = {"total_ml": 0, "drinks": 0}
+        return Response(
+            {
+                "from": start,
+                "to": end,
+                "reference": water.reference_for(pregnancy),
+                "reviewed_by_clinician": False,
+                "days": [{"date": day, **totals.get(day, empty)} for day in water.days_between(start, end)],
+            }
+        )
 
 
 class MyScoreView(MyNutritionView):
@@ -433,11 +559,23 @@ class NutritionLogView(FeatureGatedView, StaffScopedView):
         by_day: dict[date, list] = {}
         for entry in entries:
             by_day.setdefault(entry.log_date, []).append(entry)
+        drinks = water.totals_by_day(
+            self.scope_to_organization(HydrationEntry.objects.filter(is_deleted=False)).filter(pregnancy=pregnancy),
+            start,
+            end,
+        )
+        no_drinks = {"total_ml": 0, "drinks": 0}
         days = []
         day = end
         while day >= start:
             score = services.day_score(pregnancy, day, entries=by_day.get(day, []), context=context)
-            days.append({**score, "entries": [entry_body(e) for e in by_day.get(day, [])]})
+            days.append(
+                {
+                    **score,
+                    "entries": [entry_body(e) for e in by_day.get(day, [])],
+                    "water": drinks.get(day, no_drinks),
+                }
+            )
             day -= timedelta(days=1)
         logged = [d["score"] for d in days if d["score"] is not None]
         return Response(
@@ -452,6 +590,7 @@ class NutritionLogView(FeatureGatedView, StaffScopedView):
                 "days_logged": len(logged),
                 "average_score": round(sum(logged) / len(logged)) if logged else None,
                 "reviewed_by_clinician": False,
+                "water_reference": water.reference_for(pregnancy),
                 "days": days,
             }
         )

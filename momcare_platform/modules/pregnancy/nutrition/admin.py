@@ -3,7 +3,7 @@ the app, today and yesterday only); no list shows food names."""
 
 from django.contrib import admin
 
-from momcare_platform.modules.pregnancy.nutrition.models import MealEntry, MealPhoto
+from momcare_platform.modules.pregnancy.nutrition.models import HydrationEntry, MealEntry, MealPhoto
 
 
 class _ReadOnly(admin.ModelAdmin):
@@ -27,3 +27,9 @@ class MealEntryAdmin(_ReadOnly):
 class MealPhotoAdmin(_ReadOnly):
     list_display = ("id", "organization", "log_date", "status", "engine", "photo_kept")
     list_filter = ("status", "engine")
+
+
+@admin.register(HydrationEntry)
+class HydrationEntryAdmin(_ReadOnly):
+    list_display = ("id", "organization", "log_date", "amount_ml", "drink", "is_deleted")
+    list_filter = ("drink",)

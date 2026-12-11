@@ -57,7 +57,7 @@ from momcare_platform.modules.pregnancy.delivery.models import BirthRecord, Newb
 from momcare_platform.modules.pregnancy.family.models import FamilyAccessGrant
 from momcare_platform.modules.pregnancy.labs.models import LabResult
 from momcare_platform.modules.pregnancy.mental_health.models import MentalHealthScreening
-from momcare_platform.modules.pregnancy.nutrition.models import NUTRIENT_FIELDS, MealEntry
+from momcare_platform.modules.pregnancy.nutrition.models import NUTRIENT_FIELDS, HydrationEntry, MealEntry
 from momcare_platform.modules.pregnancy.privacy.models import PatientDataExport
 from momcare_platform.modules.pregnancy.visits import schedule as anc_schedule_rules
 from momcare_platform.modules.pregnancy.visits import services as visit_services
@@ -297,6 +297,11 @@ def build_sections(user) -> list[tuple[str, object]]:
             "created_at",
         ],
     )
+    # 11 Dec 2026: her water log as she sees it (removed drinks excluded).
+    water_log = _rows(
+        HydrationEntry.objects.filter(patient_id__in=patient_ids, is_deleted=False).order_by("log_date", "created_at"),
+        ["log_date", "amount_ml", "drink", "created_at"],
+    )
     # Phase 16: her antenatal visits as her app shows them (no clinician notes).
     visit_rows = list(
         ClinicalVisit.objects.filter(pregnancy_id__in=pregnancy_ids)
@@ -431,6 +436,7 @@ def build_sections(user) -> list[tuple[str, object]]:
         ("lab_results", labs),
         ("documents", documents),
         ("food_log", food_log),
+        ("water_log", water_log),
         ("antenatal_visits", visits),
         ("anc_schedule", anc_schedule),
         ("births", births),

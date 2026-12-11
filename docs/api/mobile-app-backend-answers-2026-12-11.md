@@ -177,5 +177,35 @@ builds at a local backend.
 | Notification deletion | **New:** `DELETE /api/my-notifications/{id}/` returns 204, or 404 if the notice is not hers. Only the notice goes. The alert itself stays in `/api/my-alerts/`. |
 | In-app video calls | Exists, behind the hospital's `teleconsult` switch and the app rollout list. Steps:<br>1. List video slots: `available-slots/?mode=video`.<br>2. Book with `video_terms_acknowledged: true` and `video_terms_version: "2026-12-03"`.<br>3. Join through `GET /api/my-appointments/{id}/join/`, from 15 minutes before the start to 30 minutes after the end.<br>The public meet.jit.si is a demo service; real use needs a hosted Jitsi (owner decision). |
 | Privacy switches | Exists. `GET /api/my-consents/` lists the six purposes, and `PUT /api/my-consents/{purpose}/` turns one on or off. Treat `not_recorded` as off. Related: family access `/api/my-family-access/`, data export `POST /api/my-data-export/`, account closure `POST /api/my-account/closure/`. Alerts and emergency notices cannot be muted, by design. |
-| Water and supplement tracking | Supplements the doctor prescribed already work: `GET /api/my-medicines/doses/?date=`, and confirm with `POST /api/my-medicines/doses/{id}/confirm/ {"status": "taken" \| "skipped"}`. Supplements she adds herself stay as reminders on the phone. Water: no endpoint yet; keep the water screen on the phone until we add one under `/api/my-nutrition/`. A daily target needs a cited source first. |
+| Water and supplement tracking | Supplements the doctor prescribed already work: `GET /api/my-medicines/doses/?date=`, and confirm with `POST /api/my-medicines/doses/{id}/confirm/ {"status": "taken" \| "skipped"}`. Supplements she adds herself stay as reminders on the phone. **New:** water, see the section below. |
 | Clinic care requests | Please say what the screen is for. Joining a hospital is `POST /api/my-requests/`, a visit is the appointments endpoints, and feeling unwell is `POST /api/my-symptoms/`. There is no free-text message to the clinic, on purpose: nobody watches that channel, and urgent matters go through symptoms and alerts. |
+
+## Water log — **New**
+
+Behind the hospital's `nutrition` switch. Without an enrolled pregnancy, the list, POST and `days/` calls answer 403
+`enrolment_required`; a `{id}/` call for a drink that is not hers answers 404 `Drink not found.`
+
+- `POST /api/my-nutrition/water/` with `{"amount_ml": 250, "drink": "water", "date": "YYYY-MM-DD", "client_id": "<uuid>"}`.
+  - Only `amount_ml` is required (10–2000). `drink` is one of `water`, `milk`, `lassi`, `tea_coffee`, `juice`, `soup`,
+    `other`, and defaults to `water`. `date` defaults to her today; only today and yesterday are accepted.
+  - Answers 201 with `sync_status: "created"`. The same `client_id` again answers 200 with `sync_status: "duplicate"` and
+    the stored drink, even after its day has closed. Send a `client_id` from the phone so an offline retry never logs a drink twice.
+    If she removed that drink meanwhile, the replay answers it with `removed: true`: drop it on the phone.
+  - A day above 10,000 ml is refused: 400 `water_day_too_high`.
+- `GET /api/my-nutrition/water/?date=` returns `{date, editable, total_ml, reference, reviewed_by_clinician, drinks: [{id, date,
+  amount_ml, drink, drink_display, client_id, removed, editable, created_at, updated_at}]}`. POST, PATCH and `GET {id}/`
+  return one drink in that shape (POST adds `sync_status`), with no `reference`.
+- `PATCH /api/my-nutrition/water/{id}/` takes `{amount_ml?, drink?}`; `DELETE` answers 204. Both work today and yesterday only.
+- `GET /api/my-nutrition/water/days/?from=&to=` returns `{from, to, reference, reviewed_by_clinician, days: [{date, total_ml,
+  drinks}]}`, newest first (7 days by default, at most 31).
+
+`reference` is `{drinks_ml, applies_to, reason, note, sources}`. Show it as a reference line, not as a goal she failed:
+- During pregnancy it is 2300 ml (`applies_to: "pregnancy"`).
+- After the birth it is 3100 ml (`applies_to: "breastfeeding"`, `note` starts "If you are breastfeeding.") only once a
+  clinician has recorded breastfeeding at a postnatal visit. Otherwise it is the general women's 2200 ml
+  (`applies_to: "women"`), which never mentions a baby. Do not add breastfeeding or baby wording of your own around it: some
+  mothers will have lost their baby.
+- With kidney disease on her record, `drinks_ml` is null and `reason` is `"ask_care_team"`.
+
+Always show `note`. It says this is a general reference, that she may need more in hot weather, and that her care team's
+advice to limit fluids comes first. Nothing here is scored or raises an alert.

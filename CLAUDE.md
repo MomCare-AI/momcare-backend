@@ -79,7 +79,8 @@ Phase 11: PatientTransfer → from_organization OR to_organization (exactly its 
   PatientTransferEvent (append-only) → via its transfer ; TransferredPatientSnapshot, TransferSnapshotItem
   (append-only, the sender's frozen copy) → organization (= the sender)
 Phase 12: ReportExport, PopulationInsight → organization (+ the views filter the one person each belongs to)
-Phase 14: MealEntry, MealPhoto → organization (copied from her patient; enrolment required) + her views ALWAYS patient__user
+Phase 14: MealEntry, MealPhoto, HydrationEntry (water log, 11 Dec 2026) → organization (copied from her patient; enrolment
+  required; moved on transfer) + her views ALWAYS patient__user
 Phase 16: ModuleRegistry (feature switches) → organization ; AIUsageEvent → organization (NULL = platform-side call,
   bypass only) ; ClinicalVisit → organization (copied from her patient; moved on transfer) ; app scoping
   pregnancy__patient__location__organization ; her views ALWAYS patient__user
@@ -614,6 +615,12 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   safety-net line, chronic hypertension or latest BP ≥140/90, `Pregnancy.diabetes == yes`). The weekly care plan's
   nutrition prompt gets `week_summary` lines (counts/averages of the last 7 days, **no food names**). Not reviewed by
   an obstetrician or a dietitian.
+  **Water log** (11 Dec 2026, `nutrition/water.py`, `docs/design/2026-12-11-water-log-design.md`): her `/api/my-nutrition/water/`
+  (+ `{id}/`, `days/`), drinks only, today/yesterday, soft delete, `client_id` replay; a day's total beside a cited
+  REFERENCE (IOM 2005 drinks: 2300 ml pregnancy; after the birth 3100 ml "if breastfeeding" ONLY when her latest postnatal
+  visit's feeding answer is exclusive/mixed AND a newborn is `live_birth` -- opt-in, so a bereaved mother never reads it --
+  else the women's 2200 ml; hidden when
+  `chronic_kidney_disease` is yes) -- never scored, never an alert, never a reading; staff nutrition-log days carry `water`.
 - **Real band integration (Phase 15, `docs/design/2026-12-01-phase-15-band-integration-design.md`, runbook
   `docs/band-hardware-runbook.md`)**: backend side only — **no hardware was available, nothing was measured on a real
   band, no model is validated**. Her app reports `firmware`/`hardware_version`/`app_version` on pair, status and

@@ -71,7 +71,31 @@ SOURCES: dict[str, str] = {
         "during pregnancy solely to prevent gestational hypertension or pre-eclampsia -- why the sodium line here "
         "is the general CDRR, not a stricter restriction"
     ),
+    "IOM_WATER": (
+        "Institute of Medicine (Food and Nutrition Board). Dietary Reference Intakes for Water, Potassium, Sodium, "
+        "Chloride, and Sulfate. National Academies Press, 2005 -- Adequate Intake of water, pregnancy 14-50 y: "
+        "3.0 L/d total water, of which about 2.3 L/d as beverages including drinking water; lactation 14-50 y: "
+        "3.8 L/d total, about 3.1 L/d as beverages; women 19-50 y: 2.7 L/d total, about 2.2 L/d as beverages. "
+        "An AI for healthy people in temperate climates, not a minimum; "
+        "no upper limit set"
+    ),
+    "WHO_WATER_2020": (
+        "Howard G, Bartram J, Williams A, Overbo A, Fuente D, Geere J-A. Domestic water quantity, service level and "
+        "health, second edition. Geneva: WHO, 2020 -- Table 3 reproduces the IOM 2005 values (beverages / total "
+        "water, L/d): females 19+ 2.2 / 2.7, pregnancy 2.3 / 3.0, lactation 3.1 / 3.8; needs rise with heat and work"
+    ),
 }
+
+# Her water log (11 Dec 2026): a population REFERENCE shown beside her day's
+# total -- never scored, never a target she is judged against, never an alert.
+# Drinks only (her log counts drinks; the IOM total also counts food water).
+WATER_DRINKS_ML_PREGNANCY = 2300
+WATER_DRINKS_ML_BREASTFEEDING = 3100
+WATER_DRINKS_ML_WOMEN = 2200
+WATER_REFERENCE_NOTE = (
+    "A general reference for healthy women, not a personal target. You may need more in hot weather or when "
+    "active. If your care team has told you to limit fluids, follow their advice instead."
+)
 
 # Product decisions (NOT from a source): how much a condition's nutrient
 # weighs in the score. Recorded as builder's calls; awaiting clinical review.
@@ -200,5 +224,59 @@ def reference_payload() -> dict:
             "supplements": "Iron and folic acid tablets are medication, decided by her clinician.",
         },
         "weights_note": "Weights (1, and 2 for a condition's nutrient) are a product decision awaiting review.",
+        "water": {
+            "pregnancy_drinks_ml": WATER_DRINKS_ML_PREGNANCY,
+            "breastfeeding_drinks_ml": WATER_DRINKS_ML_BREASTFEEDING,
+            "women_drinks_ml": WATER_DRINKS_ML_WOMEN,
+            "note": WATER_REFERENCE_NOTE,
+            "scored": False,
+            "sources": ["IOM_WATER", "WHO_WATER_2020"],
+        },
         "sources": SOURCES,
+    }
+
+
+def water_reference(*, phase: str, fluids_need_advice: bool, lactating: bool | None = None) -> dict:
+    """What her water screen shows beside her total.
+
+    - Before the birth: the pregnancy reference.
+    - After the birth: the breastfeeding reference only when ``lactating`` is
+      True (a clinician recorded breastfeeding at a postnatal visit, after a
+      live birth: ``water._lactating``), worded "if you are breastfeeding".
+      Otherwise the general women's reference, which never mentions a baby
+      (11 Dec 2026 review: a bereaved mother must never be shown a
+      breastfeeding line).
+    - A recorded kidney disease hides the number: fluids are her clinician's
+      call there (``reason``)."""
+    if fluids_need_advice:
+        return {
+            "drinks_ml": None,
+            "applies_to": None,
+            "reason": "ask_care_team",
+            "note": "Ask your care team how much to drink each day.",
+            "sources": [],
+        }
+    sources = ["IOM_WATER", "WHO_WATER_2020"]
+    if phase != "postnatal":
+        return {
+            "drinks_ml": WATER_DRINKS_ML_PREGNANCY,
+            "applies_to": "pregnancy",
+            "reason": None,
+            "note": WATER_REFERENCE_NOTE,
+            "sources": sources,
+        }
+    if not lactating:
+        return {
+            "drinks_ml": WATER_DRINKS_ML_WOMEN,
+            "applies_to": "women",
+            "reason": None,
+            "note": WATER_REFERENCE_NOTE,
+            "sources": sources,
+        }
+    return {
+        "drinks_ml": WATER_DRINKS_ML_BREASTFEEDING,
+        "applies_to": "breastfeeding",
+        "reason": None,
+        "note": f"If you are breastfeeding. {WATER_REFERENCE_NOTE}",
+        "sources": sources,
     }

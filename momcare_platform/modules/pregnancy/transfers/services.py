@@ -75,6 +75,8 @@ _DENORMALISED: tuple[tuple[str, str, str], ...] = (
     # MediaAsset moves with the other documents above).
     ("nutrition", "MealEntry", "patient"),
     ("nutrition", "MealPhoto", "patient"),
+    # 11 Dec 2026: her water log is her record too.
+    ("nutrition", "HydrationEntry", "patient"),
     # Phase 16: her antenatal visits are her clinical record (design 4.2).
     ("visits", "ClinicalVisit", "pregnancy"),
     # Phase 17: what clinicians recorded on her reminders (GDM screen, Td

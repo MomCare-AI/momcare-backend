@@ -14,7 +14,12 @@ on confirm it is kept only with her ``document_storage`` consent, otherwise its
 bytes are removed at once (the Phase 6 pre-fill rule, D22). Nothing a
 recognition engine suggested becomes an entry until she confirms it.
 
-Tenancy: both carry ``organization`` (copied from her patient: the RLS path and
+``HydrationEntry`` (11 Dec 2026) is one drink she logged: which day, how many
+millilitres, what kind of drink. Arithmetic only -- a day's total beside a
+cited population reference (``requirements.water_reference()``); never scored,
+never an alert, never a reading.
+
+Tenancy: all three carry ``organization`` (copied from her patient: the RLS path and
 the scoping lookup). Enrolment is required to log (D18), so it is never NULL.
 Entries are soft-deleted (she may remove a mistake today or yesterday); the
 row stays.
@@ -176,3 +181,65 @@ class MealEntry(UUIDPrimaryKeyModel, TimeStampedModel):
     @property
     def has_nutrients(self) -> bool:
         return any(getattr(self, field) is not None for field in NUTRIENT_FIELDS)
+
+
+DRINK_WATER = "water"
+DRINK_MILK = "milk"
+DRINK_LASSI = "lassi"
+DRINK_TEA_COFFEE = "tea_coffee"
+DRINK_JUICE = "juice"
+DRINK_SOUP = "soup"
+DRINK_OTHER = "other"
+DRINK_CHOICES = [
+    (DRINK_WATER, "Water"),
+    (DRINK_MILK, "Milk"),
+    (DRINK_LASSI, "Lassi"),
+    (DRINK_TEA_COFFEE, "Tea or coffee"),
+    (DRINK_JUICE, "Juice"),
+    (DRINK_SOUP, "Soup"),
+    (DRINK_OTHER, "Other drink"),
+]
+# One drink: a sip is not worth a row, two litres in one go is already a lot.
+WATER_MIN_ML = 10
+WATER_MAX_ML = 2000
+# A day's total above this is refused as a typing slip (about three times
+# the reference for breastfeeding); the reference is not a limit.
+WATER_DAY_MAX_ML = 10000
+
+
+class HydrationEntry(UUIDPrimaryKeyModel, TimeStampedModel):
+    """One drink she logged (her water log). Soft-deleted, like a food entry."""
+
+    organization = models.ForeignKey("organization.Organization", on_delete=models.PROTECT, related_name="+")
+    patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="hydration_entries")
+    pregnancy = models.ForeignKey("patients.Pregnancy", on_delete=models.PROTECT, related_name="hydration_entries")
+    log_date = models.DateField()
+    amount_ml = models.PositiveIntegerField()
+    drink = models.CharField(max_length=12, choices=DRINK_CHOICES, default=DRINK_WATER)
+    # Offline replay key (``core/common/sync.py``): the same client_id twice is
+    # the stored row, never a second drink.
+    client_id = models.UUIDField(null=True, blank=True)
+    logged_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    is_deleted = models.BooleanField(default=False)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["log_date", "created_at"]
+        indexes = [
+            models.Index(fields=["pregnancy", "log_date"]),
+            models.Index(fields=["organization", "log_date"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["pregnancy", "client_id"],
+                condition=models.Q(client_id__isnull=False),
+                name="one_hydration_entry_per_client_id",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount_ml__gte=WATER_MIN_ML, amount_ml__lte=WATER_MAX_ML),
+                name="hydration_entry_amount_in_range",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.amount_ml} ml {self.drink} on {self.log_date}"

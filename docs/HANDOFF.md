@@ -62,6 +62,7 @@ Every phase of the roadmap (0–15) and of the expansion (16–23) is merged int
 | Her latest reading breaks a same-moment tie by the one saved last (`core/common/ordering.NEWEST_FIRST`) | 10 Dec, no PR (`9decb2f`) |
 | A new hospital gets its country's time zone (one-zone countries); a branch with no zone takes its hospital's | 10 Dec, no PR (`3ff7d38`, `b941a3e`) |
 | Mobile app asks (`docs/api/mobile-app-backend-answers-2026-12-11.md`): CORS allows `X-Client-Type`/`X-App-Version`/`Content-Encoding`; unverified login 403 carries `code: email_unverified`; signup says `email_status`; app config shows a published consent version; she deletes one notice (`DELETE /api/my-notifications/{id}/`); her slots carry `staff_id` and filter by `?staff=`; local `ALLOWED_HOSTS` adds the emulator's `10.0.2.2` | 11 Dec, no PR |
+| Her water log (`docs/design/2026-12-11-water-log-design.md`): `/api/my-nutrition/water/`, a day's total beside the cited IOM 2005 drinks reference (never scored); staff food log shows daily water | 11 Dec, no PR |
 
 Since 9 Dec, changes went straight to `main` from a local checkout because `gh` is not signed in there (no PR to open).
 Local full suite on 9 Dec before the lab-report push: 3733 passed, 1 skipped.

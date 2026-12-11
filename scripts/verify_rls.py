@@ -611,6 +611,14 @@ def main() -> int:
                         photo=meal_photo,
                         logged_by=clinician,
                     )
+                    nut.HydrationEntry.objects.create(
+                        organization_id=org_id,
+                        patient=patient,
+                        pregnancy=pregnancy,
+                        log_date=today,
+                        amount_ml=250,
+                        logged_by=clinician,
+                    )
                     # Phase 16: one antenatal visit, one feature switch and one
                     # AI usage row per hospital.
                     from momcare_platform.core.ai.models import AIUsageEvent  # noqa: PLC0415
@@ -1265,6 +1273,7 @@ def main() -> int:
                         "guidance_patientinstruction",
                         # Phase 14: her food log and meal photos.
                         "nutrition_mealentry",
+                        "nutrition_hydrationentry",
                         "nutrition_mealphoto",
                         # Phase 16: antenatal visits, feature switches, AI usage
                         # (its platform-side NULL-hospital row is in neither count).

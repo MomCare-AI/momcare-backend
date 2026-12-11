@@ -6,8 +6,13 @@ from rest_framework import serializers
 
 from momcare_platform.modules.pregnancy.nutrition import photo_analysis
 from momcare_platform.modules.pregnancy.nutrition.models import (
+    DRINK_CHOICES,
+    DRINK_WATER,
     MEAL_SLOT_CHOICES,
     NUTRIENT_FIELDS,
+    WATER_MAX_ML,
+    WATER_MIN_ML,
+    HydrationEntry,
     MealEntry,
     MealPhoto,
 )
@@ -123,6 +128,44 @@ def entry_body(entry: MealEntry, *, editable: bool | None = None) -> dict:
         "nutrients": {field: _num(getattr(entry, field)) for field in NUTRIENT_FIELDS},
         "has_nutrients": entry.has_nutrients,
         "photo_id": str(entry.photo_id) if entry.photo_id else None,
+        "created_at": entry.created_at,
+        "updated_at": entry.updated_at,
+    }
+    if editable is not None:
+        body["editable"] = editable
+    return body
+
+
+# ── Her water log (11 Dec 2026) ──────────────────────────────────────────────
+
+
+class WaterCreateSerializer(serializers.Serializer):
+    amount_ml = serializers.IntegerField(min_value=WATER_MIN_ML, max_value=WATER_MAX_ML)
+    drink = serializers.ChoiceField(choices=DRINK_CHOICES, required=False, default=DRINK_WATER)
+    date = serializers.DateField(required=False)
+    client_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class WaterUpdateSerializer(serializers.Serializer):
+    amount_ml = serializers.IntegerField(min_value=WATER_MIN_ML, max_value=WATER_MAX_ML, required=False)
+    drink = serializers.ChoiceField(choices=DRINK_CHOICES, required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError({"detail": ["Nothing to change."]})
+        return attrs
+
+
+def water_body(entry: HydrationEntry, *, editable: bool | None = None) -> dict:
+    body = {
+        "id": str(entry.pk),
+        "date": entry.log_date,
+        "amount_ml": entry.amount_ml,
+        "drink": entry.drink,
+        "drink_display": entry.get_drink_display(),
+        "client_id": str(entry.client_id) if entry.client_id else None,
+        # True only on a replay of a drink she has since removed: drop it locally.
+        "removed": entry.is_deleted,
         "created_at": entry.created_at,
         "updated_at": entry.updated_at,
     }

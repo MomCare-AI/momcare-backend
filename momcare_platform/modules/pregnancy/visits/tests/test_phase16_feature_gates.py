@@ -31,6 +31,7 @@ def switch_off(org, key: str) -> None:
 # for hospital staff and (where she has one) her app.
 GATED = [
     ("nutrition", "mother_auth", "/api/my-nutrition/entries/"),
+    ("nutrition", "mother_auth", "/api/my-nutrition/water/"),
     ("nutrition", "provider_auth", "/api/pregnancies/{pregnancy}/nutrition-log/"),
     ("meal_photo_ai", "mother_auth", "/api/my-nutrition/photos/{random}/"),
     ("lab_documents", "mother_auth", "/api/my-documents/"),
