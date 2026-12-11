@@ -17,7 +17,7 @@ from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.monitoring.services import month_bounds
 from momcare_platform.core.patients.models import Pregnancy
-from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment, VitalReading
+from momcare_platform.modules.pregnancy.vitals.models import Device, DeviceEvent, RiskAssessment, VitalReading
 
 
 class MonitoringError(Exception):
@@ -74,6 +74,11 @@ def unassign_device(*, device: Device, status: str = Device.STATUS_RETURNED) -> 
     device.paired_at = None
     device.status = status
     device.save(update_fields=["assigned_pregnancy", "assigned_at", "paired_at", "status", "updated_at"])
+    # Her open notices (no data, low battery) end with her: left open, they
+    # stopped the next wearer's own notices being opened at all.
+    DeviceEvent.objects.filter(device=device, event_type__in=DeviceEvent.NOTICE_TYPES, resolved_at=None).update(
+        resolved_at=timezone.now()
+    )
     return device
 
 

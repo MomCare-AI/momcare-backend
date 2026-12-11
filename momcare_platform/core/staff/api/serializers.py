@@ -258,6 +258,20 @@ class StaffUpdateSerializer(ValidatedFieldsMixin, serializers.Serializer):
         requester_is_admin = requester.role_code == settings.ROLE_HOSPITAL_ADMIN
         effective_role_code = attrs.get("role_code", self.instance.user.role_code)
 
+        new_email = attrs.get("email")
+        user = self.instance.user
+        if (
+            new_email is not None
+            and new_email.lower() != (user.email or "").lower()
+            and (user.last_login is not None or user.has_usable_password())
+        ):
+            # Changing an active account's address and then asking for a reset
+            # signed the admin in as that clinician: the same as choosing their
+            # password, which staff accounts never allow.
+            raise serializers.ValidationError(
+                {"email": "This account is in use: its owner keeps their sign-in address."}
+            )
+
         if not requester_is_admin and attrs.get("role_code") == settings.ROLE_HOSPITAL_ADMIN:
             raise serializers.ValidationError(
                 {"role_code": "Only a hospital administrator can promote someone to hospital administrator."},

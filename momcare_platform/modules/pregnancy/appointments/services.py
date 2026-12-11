@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from momcare_platform.core.common import email_templates
 from momcare_platform.core.common.gating import feature_enabled, require_feature
+from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import EMAIL, IN_APP, EmailContent, notify
@@ -152,6 +153,9 @@ def update_slot(slot: AvailabilitySlot, *, changes: dict) -> AvailabilitySlot:
         setattr(slot, key, value)
     if slot.ends_at <= slot.starts_at:
         raise AppointmentError("The slot must end after it starts.")
+    if slot.ends_at - slot.starts_at > timedelta(hours=12):
+        # The POST's rule; a PATCH stretched one slot over the doctor's month.
+        raise AppointmentError("A slot is at most 12 hours long.")
     if moving and _overlapping(slot.staff, slot.starts_at, slot.ends_at, exclude_pk=slot.pk):
         raise AppointmentError("This overlaps another slot of the same staff member.")
     slot.save()
@@ -343,7 +347,11 @@ def _tell(appointment: Appointment, notification_type: str, *, by, what: str) ->
     appointment says so -- never its link."""
     when = local_when(appointment.starts_at, appointment.location)
     label = label_for(appointment)
-    patient = appointment.patient
+    patient = related_or_none(appointment, "patient")
+    if patient is None:
+        # She has moved to another hospital (her row is no longer readable
+        # here); the sender may still close its own past booking.
+        return
     if by is not None and by.pk == patient.user_id:
         notify(
             _staff_user(appointment),

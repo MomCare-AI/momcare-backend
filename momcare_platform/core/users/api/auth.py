@@ -239,7 +239,7 @@ class LoginView(APIView):
             )
         LoginFailureLimiter.reset(email)
 
-        if not user.is_active:
+        if not user.is_active or staff_deactivated(user):
             auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="inactive")
             return Response(
                 {"detail": "Account is inactive."},
@@ -349,6 +349,10 @@ def _signed_in_response(request, user, extra: dict, *, mfa_verified: bool = Fals
         # reached after two-factor and email verification).
         auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="role_not_supported")
         return Response(ROLE_NOT_SUPPORTED, status=status.HTTP_403_FORBIDDEN)
+    if staff_deactivated(user):
+        # Also after two-factor: the hospital deactivated this staff member.
+        auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="inactive")
+        return Response({"detail": "Account is inactive."}, status=status.HTTP_403_FORBIDDEN)
     refused = ip_refusal(request, user)
     if refused is not None:
         return refused
@@ -365,6 +369,17 @@ def _signed_in_response(request, user, extra: dict, *, mfa_verified: bool = Fals
     response = Response(body)
     _set_refresh_cookie(response, str(refresh))
     return response
+
+
+def staff_deactivated(user) -> bool:
+    """A hospital deactivated this staff member (``Staff.is_active``). The
+    account itself stays active -- the platform's own suspension is
+    ``User.is_active`` and must not be undone by a reactivation -- so sign-in
+    checks both. Under the bypass: a yes/no only."""
+    from django.apps import apps  # noqa: PLC0415
+
+    with bypass_rls():
+        return apps.get_model("staff", "Staff").objects.filter(user_id=user.pk, is_active=False).exists()
 
 
 class RefreshView(APIView):

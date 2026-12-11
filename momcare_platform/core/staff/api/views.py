@@ -383,7 +383,7 @@ class StaffDeactivateView(StaffScopedView):
             )
 
         try:
-            deactivate_staff(member, by=request.user, reason=request.data.get("reason", ""))
+            deactivate_staff(member, by=request.user, reason=str(request.data.get("reason") or "")[:1000])
         except StaffError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

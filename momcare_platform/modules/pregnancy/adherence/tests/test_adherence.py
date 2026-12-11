@@ -279,3 +279,38 @@ def test_she_logs_exercise_from_her_plan_and_staff_see_it(client, clinic, plan):
     staff = client.get(url, **clinic.nurse_auth).json()
     assert staff["days_with_exercise"] == 1 and staff["logs"][0]["label"] == "Walk for 20 minutes"
     assert client.get(url, **clinic.other_auth).status_code == 404
+
+
+def test_removing_a_medicine_stops_its_dose_schedule(client, clinic, medication):
+    """Its schedule could no longer be reached once the medicine was removed,
+    and kept asking her to take it (12 Dec 2026)."""
+    url = schedule_url(medication)
+    assert put(client, url, clinic.provider_auth, {"times": ["08:00"]}).status_code == 201
+    removed = client.delete(
+        f"/api/care-plans/{medication.care_plan_id}/medications/{medication.pk}/",
+        data={"reason": "Stopped."},
+        content_type="application/json",
+        **clinic.provider_auth,
+    )
+    assert removed.status_code == 200, removed.content
+    assert not MedicationSchedule.objects.filter(medication=medication, is_active=True).exists()
+
+
+def test_only_its_author_edits_a_care_plan_row(client, clinic, medication):
+    from momcare_platform.modules.pregnancy.care_plans.models import CarePlanNote  # noqa: PLC0415
+
+    note = CarePlanNote.objects.create(
+        care_plan=medication.care_plan, text="Rest after lunch.", added_by=clinic.provider
+    )
+    url = f"/api/care-plans/{note.care_plan_id}/notes/{note.pk}/"
+    body = {"text": "Something the provider never wrote."}
+    other = client.patch(url, data=body, content_type="application/json", **clinic.nurse_auth)
+    assert other.status_code == 403, other.content
+    note.refresh_from_db()
+    assert note.text == "Rest after lunch."
+    own = client.patch(
+        url, data={"text": "Rest after lunch, 30 minutes."}, content_type="application/json", **clinic.provider_auth
+    )
+    assert own.status_code == 200, own.content
+    note.refresh_from_db()
+    assert note.text == "Rest after lunch, 30 minutes."

@@ -114,8 +114,11 @@ class WindowPayloadError(ValueError):
 
 
 def _is_number(value: Any) -> bool:
-    # bool is an int in Python; a band never means True by 1 bpm.
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    # bool is an int in Python; a band never means True by 1 bpm. A 400-digit
+    # integer is no measurement either, and float() of it raised OverflowError.
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return not isinstance(value, int) or abs(value) < 10**12
 
 
 def window_value(samples: list, low: float, high: float) -> tuple[float | None, dict]:
@@ -223,6 +226,9 @@ def parse_batch(data: Any) -> list[ParsedWindow]:
         start = _moment(raw.get("window_start"))
         if start is None or timezone.is_naive(start):
             raise WindowPayloadError(f"{where}.window_start must be an ISO 8601 date-time with a time zone.")
+        if not 2000 <= start.year <= 2100:
+            # 9999-12-31T23:58 overflowed when the window's end was computed.
+            raise WindowPayloadError(f"{where}.window_start is not a plausible time.")
         if start in seen:
             raise WindowPayloadError(f"{where}.window_start appears twice in this batch.")
         seen.add(start)

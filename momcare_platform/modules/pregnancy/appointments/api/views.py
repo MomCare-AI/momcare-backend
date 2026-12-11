@@ -141,6 +141,10 @@ def _window(request, tz, *, default_days: int = DEFAULT_RANGE_DAYS):
     end, error = parse_day(request.query_params.get("to"), field="to")
     if error:
         return None, None, error
+    for day, field in ((start, "from"), (end, "to")):
+        if day is not None and not 1900 <= day.year <= 2100:
+            # 9999-12-31 overflowed when the day's end was computed (500).
+            return None, None, Response({field: ["Use a date between 1900 and 2100."]}, status=400)
     today = timezone.localtime(timezone.now(), tz).date()
     start = start or today
     end = end or start + timedelta(days=default_days - 1)
@@ -322,8 +326,13 @@ class AppointmentStaffView(FeatureGatedView, StaffScopedView):
     feature_key = "appointments"
 
     def appointments(self):
-        return self.scope_to_organization(Appointment.objects.all()).select_related(
-            "patient", "location", "staff__user"
+        # Her row is prefetched, never joined: appointments stay with the sender
+        # after a transfer while her patient row moves, and an INNER JOIN under
+        # RLS dropped the sender's own bookings from its calendar.
+        return (
+            self.scope_to_organization(Appointment.objects.all())
+            .select_related("location", "staff__user")
+            .prefetch_related("patient")
         )
 
     def get_appointment(self, appointment_id):

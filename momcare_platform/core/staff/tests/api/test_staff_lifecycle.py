@@ -283,8 +283,12 @@ def test_deleting_an_active_staff_member_is_refused(client, make_hospital, make_
 
 
 def test_hospital_admin_can_delete_a_deactivated_staff_member_with_no_history(client, make_hospital, make_staff, auth):
+    """Only an invitation nobody accepted: no password, never signed in."""
     hospital = make_hospital("Delete Clean Staff Hospital")
     nurse = make_staff(hospital.org, settings.ROLE_NURSE, "nurse@deletecleanstaff.test")
+    nurse.set_unusable_password()
+    nurse.last_login = None
+    nurse.save()
     nurse.staff.deactivate()
     user_id = nurse.id
 

@@ -12,12 +12,14 @@ medium/high risk earns short ``ReadingAdvice`` and only a worse state that
 
 from __future__ import annotations
 
+import importlib
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, time, timedelta
 from typing import NamedTuple
 
+from django.apps import apps
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -1037,6 +1039,15 @@ def deactivate(obj, user, reason: str = "") -> None:
     obj.deactivated_by = user
     obj.deactivation_reason = reason
     obj.save(update_fields=["is_active", "deactivated_at", "deactivated_by", "deactivation_reason", "updated_at"])
+    if isinstance(obj, CarePlanMedication):
+        # A removed medicine's dose schedule could no longer be reached (the
+        # schedule endpoint finds active medicines only) and kept asking her to
+        # take it, flagging her "missed".
+        schedule_model = apps.get_model("adherence", "MedicationSchedule")
+        schedule = schedule_model.objects.filter(medication=obj, is_active=True).first()
+        if schedule is not None:
+            adherence = importlib.import_module("momcare_platform.modules.pregnancy.adherence.services")
+            adherence.stop_schedule(schedule, by=user, reason="Medicine removed from the care plan.")
 
 
 def add_medication(plan, user, text: str) -> CarePlanMedication:

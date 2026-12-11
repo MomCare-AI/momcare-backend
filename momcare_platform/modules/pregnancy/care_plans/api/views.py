@@ -307,6 +307,16 @@ class _TextRowDetailView(CarePlanScopedView):
         plan, row, error = self._load(plan_id, **kwargs)
         if error:
             return error
+        if row.added_by_id != request.user.id or not row.is_active:
+            # Her app shows the row under its author's name; another clinician's
+            # rewrite (or a removed row's) was shown as theirs, with no history.
+            return Response(
+                {
+                    "detail": "Only its author can edit an active entry. Remove it and add a new one instead.",
+                    "code": "not_author",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
         serializer = TextSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:

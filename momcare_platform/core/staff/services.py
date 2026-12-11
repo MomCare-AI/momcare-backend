@@ -16,7 +16,8 @@ from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.monitoring.models import MonitoringNote, MonitoringSession
 from momcare_platform.core.monitoring.services import monitoring_period_totals
 from momcare_platform.core.staff.models import Staff
-from momcare_platform.core.users.models import Role, User
+from momcare_platform.core.users import sessions as auth_sessions
+from momcare_platform.core.users.models import AuthSession, Role, User
 
 
 class StaffError(Exception):
@@ -119,6 +120,10 @@ def can_manage_staff(requester, staff) -> bool:
     manager split already used for onboarding and for Locations."""
     if requester.role_code == settings.ROLE_HOSPITAL_ADMIN:
         return True
+    if staff.user.role_code == settings.ROLE_HOSPITAL_ADMIN:
+        # A hospital admin may also cover a branch; that branch's manager (a
+        # nurse, say) could then demote them or change their email.
+        return False
     return staff.user.locations.filter(location_manager=requester).exists()
 
 
@@ -134,6 +139,10 @@ def deactivate_staff(staff, *, by=None, reason: str = "") -> Staff:
         )
         raise StaffError(msg)
     staff.deactivate(by=by, reason=reason)
+    # Deactivating ended nothing: their tokens kept working and they could sign
+    # in again with full access. Sign-in now refuses a deactivated staff record
+    # (users/api/auth.staff_deactivated); this ends what is already open.
+    auth_sessions.end_all(staff.user, AuthSession.REVOKED_ORG_ACCESS)
     return staff
 
 
@@ -253,6 +262,15 @@ def delete_staff(staff) -> None:
     """
     if staff.is_active:
         raise StaffError("This staff member must be deactivated before they can be deleted.")
+    user = staff.user
+    if user.last_login is not None or user.has_usable_password():
+        # Someone who ever signed in has records naming them that are SET_NULL,
+        # not PROTECT (alert acknowledgements, audit rows, sign-in events):
+        # deleting them erased who did what, or failed on the append-only
+        # sign-in log. Only an invitation nobody accepted may be removed.
+        raise StaffError(
+            "Only an invitation that was never accepted can be deleted; this staff member stays deactivated."
+        )
     try:
         staff.user.delete()
     except ProtectedError as exc:

@@ -537,3 +537,60 @@ def test_an_impossible_window_time_is_a_400_and_a_bp_with_one_is_dropped(client,
     good["bp"][0]["measured_at"] = "2026-12-11T25:00:00+00:00"
     response = upload(client, setup.mine, [good])
     assert response.status_code == 201, response.content
+
+
+# -- review fixes (12 Dec 2026) --------------------------------------------------
+
+
+def test_an_impossible_window_start_or_huge_number_is_a_400_not_a_500(client, setup):
+    pair(client, setup)
+    far = upload(client, setup.mine, [{"window_start": "9999-12-31T23:58:00+00:00"}])
+    assert far.status_code == 400, far.content
+
+    start = starts(1)[0]
+    huge = window(start)
+    huge["bp"] = [{"systolic": 10**400, "diastolic": 80, "measured_at": (start + timedelta(seconds=60)).isoformat()}]
+    response = upload(client, setup.mine, [huge])
+    assert response.status_code in (200, 201), response.content
+    reading = VitalReading.objects.get(device=setup.device, window_start=start)
+    assert reading.systolic_bp is None
+
+
+def test_taking_the_band_back_ends_its_notices_so_the_next_wearer_gets_her_own(client, setup, make_hospital):
+    pair(client, setup)
+    Device.objects.filter(pk=setup.device.pk).update(last_data_at=timezone.now() - timedelta(hours=5))
+    assert check_device_offline() == 1
+
+    response = client.delete(f"/api/pregnancies/{setup.pregnancy.id}/device/", **setup.staff)
+    assert response.status_code == 200, response.content
+    assert not DeviceEvent.objects.filter(device=setup.device, event_type="offline", resolved_at=None).exists()
+
+    second = make_mother(setup.hospital, "second@band.test", first_name="Sana")
+    setup.device.refresh_from_db()
+    handed_over(setup.device, second.current_pregnancy)
+    Device.objects.filter(pk=setup.device.pk).update(
+        paired_at=timezone.now() - timedelta(hours=6), last_data_at=timezone.now() - timedelta(hours=5)
+    )
+    assert check_device_offline() == 1
+    assert DeviceEvent.objects.filter(
+        device=setup.device, event_type="offline", resolved_at=None, pregnancy=second.current_pregnancy
+    ).exists()
+
+
+def test_coverage_months_must_be_ascii_digits(client, setup):
+    response = client.get(f"/api/devices/{setup.device.id}/coverage/?months=%C2%B2", **setup.staff)
+    assert response.status_code == 400, response.content
+
+
+def test_a_band_silent_again_after_data_returned_gets_a_new_notice(client, setup):
+    """The idempotency exclude matched the resolved offline notice and the open
+    "paired" event as one: after her first silence ended, a second one was
+    never reported."""
+    pair(client, setup)
+    Device.objects.filter(pk=setup.device.pk).update(last_data_at=timezone.now() - timedelta(hours=5))
+    assert check_device_offline() == 1
+    upload(client, setup.mine, [window(starts(1)[0])])  # data again: the notice ends
+    assert client.get(MINE, **setup.mine).json()["notices"] == []
+
+    Device.objects.filter(pk=setup.device.pk).update(last_data_at=timezone.now() - timedelta(hours=5))
+    assert check_device_offline() == 1

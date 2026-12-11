@@ -108,7 +108,21 @@ class AISummaryTemplateListCreateView(PlatformConsoleView):
             # Saving a new template makes it the one in use: it becomes the
             # active template and the previous one is switched off, together.
             activate_summary_template(template)
+            _template_audit(request, template, "ai_summary_template.create")
         return Response(AISummaryTemplateSerializer(template).data, status=status.HTTP_201_CREATED)
+
+
+def _template_audit(request, template, action: str) -> None:
+    """The template every clinician's AI summary is built from: changing it is
+    a platform-admin action like the AI config beside it (Phase 9)."""
+    audit.record(
+        actor=request.user,
+        action=action,
+        target_type=PlatformAuditLog.TARGET_PLATFORM,
+        target_id=str(template.pk),
+        target_label="AI summary template",
+        request=request,
+    )
 
 
 class AISummaryTemplateActivateView(PlatformConsoleView):
@@ -118,6 +132,7 @@ class AISummaryTemplateActivateView(PlatformConsoleView):
             activate_summary_template(template)
         except ActivationStateError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        _template_audit(request, template, "ai_summary_template.activate")
         return Response(AISummaryTemplateSerializer(template).data)
 
 
@@ -128,6 +143,7 @@ class AISummaryTemplateDeactivateView(PlatformConsoleView):
             deactivate_summary_template(template)
         except ActivationStateError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        _template_audit(request, template, "ai_summary_template.deactivate")
         return Response(AISummaryTemplateSerializer(template).data)
 
 

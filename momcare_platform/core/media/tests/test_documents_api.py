@@ -423,3 +423,14 @@ def test_uploads_are_throttled_per_user_but_reading_is_not(client, world):
         assert client.get(DOCS, **world.provider_auth).status_code == 200
         # Another user has their own budget.
         assert post_document(client, world, headers=world.nurse_auth).status_code == 201
+
+
+@pytest.mark.parametrize("category", ["content_audio", "bulk_import", "invoice", "compliance_export", "report_export"])
+def test_a_server_only_category_is_refused_for_a_patient_document(client, world, category):
+    """A patient document filed as content audio was downloaded with no access
+    audit row (12 Dec 2026): staff may file only the four patient kinds."""
+    consent(world.patient)
+    response = post_document(client, world, category=category)
+    assert response.status_code == 400, response.content
+    assert "category" in response.json()
+    assert not MediaAsset.objects.filter(category=category).exists()

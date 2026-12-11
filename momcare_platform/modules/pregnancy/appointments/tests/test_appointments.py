@@ -353,3 +353,25 @@ def test_rescheduling_needs_her_open_pregnancy_like_booking(client, clinic, slot
 
     assert moved.status_code == 403 and moved.json()["code"] == "enrolment_required"
     assert not Appointment.objects.filter(slot=later).exists()
+
+
+def test_a_slot_patch_keeps_the_12_hour_limit(client, clinic, slot, slot_times):
+    start, _end = slot_times
+    response = client.patch(
+        f"{SLOTS}{slot['id']}/",
+        data={"ends_at": iso(start + timedelta(days=30))},
+        content_type="application/json",
+        **clinic.admin_auth,
+    )
+    assert response.status_code in (400, 409), response.content
+    assert AvailabilitySlot.objects.get(pk=slot["id"]).ends_at - AvailabilitySlot.objects.get(
+        pk=slot["id"]
+    ).starts_at == timedelta(minutes=30)
+
+
+@pytest.mark.parametrize(
+    "query", ["?from=9999-12-31", "?from=9999-12-31&to=9999-12-31", "?from=0001-01-01&to=0001-01-01"]
+)
+def test_calendar_dates_at_the_edges_are_a_400_not_a_500(client, clinic, query):
+    assert client.get(f"{APPTS}{query}", **clinic.admin_auth).status_code == 400
+    assert client.get(f"{SLOTS}{query}", **clinic.admin_auth).status_code == 400

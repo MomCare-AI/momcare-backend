@@ -43,6 +43,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from momcare_platform.core.common.people import related_or_none
 from momcare_platform.modules.pregnancy.vitals.agreement import agreement
 from momcare_platform.modules.pregnancy.vitals.models import Device, DeviceCalibrationCheck, VitalReading
 
@@ -177,7 +178,11 @@ def rematch(check: DeviceCalibrationCheck, readings) -> DeviceCalibrationCheck:
         raise CalibrationError("This check was voided.", status=409, code="voided")
     if check.match_status == DeviceCalibrationCheck.MATCH_MATCHED:
         return check
-    reading = find_window(check.device, check.measured_at, readings.filter(pregnancy_id=check.pregnancy_id))
+    device = related_or_none(check, "device")
+    if device is None:
+        # The band was lent back or unpaired: this hospital can no longer read it.
+        raise CalibrationError("This band is no longer visible to your hospital.", status=409, code="band_unavailable")
+    reading = find_window(device, check.measured_at, readings.filter(pregnancy_id=check.pregnancy_id))
     if reading is not None:
         _apply_match(check, reading)
         check.save()

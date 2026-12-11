@@ -306,7 +306,7 @@ class DeviceCoverageView(StaffDeviceBase):
         if device is None:
             return Response(DEVICE_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         raw = request.query_params.get("months", "6")
-        if not raw.isdigit() or not 1 <= int(raw) <= 24:
+        if not (raw.isascii() and raw.isdigit()) or not 1 <= int(raw) <= 24:
             return Response({"months": "Must be a whole number from 1 to 24."}, status=status.HTTP_400_BAD_REQUEST)
         tz = device_services.device_timezone(device)
         return Response(

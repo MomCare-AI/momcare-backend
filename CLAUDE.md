@@ -243,7 +243,10 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   ngo_field_worker; Phase 19 family invitations too); reset and email-verification links use
   `MOMCARE_MOBILE_APP_LINK_BASE` (`core/common/links.py`); staff emails/invites keep `FRONTEND_URL`.
 - **Staff are invited, never given a password by an admin** (passwordless account,
-  `requires_password_reset=True`, emailed one-time link). Keeps alert acknowledgement provable.
+  `requires_password_reset=True`, emailed one-time link). Keeps alert acknowledgement provable. So (12 Dec 2026) an
+  activated account's email is not editable by an admin (change-then-reset = choosing their password); deactivating
+  staff ends their sessions and sign-in refuses a deactivated `Staff` row (`auth.staff_deactivated`); only a hospital
+  admin manages a hospital admin; only a never-accepted invitation may be hard-deleted (SET_NULL accountability).
 - **Region is derived, never asked**: `core/common/regions.py::region_for_country(country_code)` —
   an ISO alpha-2 lookup since Phase 1 (`_BY_CODE` is derived from the name table `_BY_COUNTRY`;
   `region_for_country_name()` keeps the name lookup); do not add a region field. The hospital's **time zone** is derived the same way at registration

@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import Coalesce, TruncDate, TruncMonth
 from django.utils import timezone
 
@@ -391,7 +391,16 @@ def check_device_offline(*, now: datetime | None = None) -> int:
         )
         .annotate(last=Coalesce("last_data_at", "paired_at"))
         .filter(last__lt=cutoff)
-        .exclude(events__event_type=DeviceEvent.TYPE_OFFLINE, events__resolved_at__isnull=True)
+        # One subquery, one event: exclude() with two lookups across the
+        # relation matched them on DIFFERENT events (a resolved offline notice
+        # + the open "paired" row), so a band's second silence was never said.
+        .exclude(
+            Exists(
+                DeviceEvent.objects.filter(
+                    device=OuterRef("pk"), event_type=DeviceEvent.TYPE_OFFLINE, resolved_at__isnull=True
+                )
+            )
+        )
         .select_related("assigned_pregnancy__patient")
     )
     opened = 0

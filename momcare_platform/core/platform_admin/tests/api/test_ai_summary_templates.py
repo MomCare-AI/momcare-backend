@@ -296,3 +296,39 @@ def test_extra_instructions_is_no_longer_part_of_a_template(client, platform_adm
 
     assert response.status_code == 201
     assert "extra_instructions" not in response.json()
+
+
+def test_creating_and_activating_a_template_is_audited_with_the_real_address(client, platform_admin_auth):
+    """Every platform-admin action writes PlatformAuditLog (12 Dec 2026: the
+    template every AI summary is built from changed with no audit row). The
+    address is the one DRF trusts, never the client's own X-Forwarded-For --
+    a junk value there failed the insert with a 500."""
+    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+    from momcare_platform.core.platform_admin.models import PlatformAuditLog  # noqa: PLC0415
+
+    created = client.post(
+        TEMPLATES_URL,
+        data=json.dumps({"name": "Baseline", "content": _full_content()}),
+        content_type="application/json",
+        HTTP_X_FORWARDED_FOR="junk, 10.0.0.9",
+        **platform_admin_auth,
+    )
+    assert created.status_code == 201, created.content
+    second = client.post(
+        TEMPLATES_URL,
+        data=json.dumps({"name": "Second", "content": _full_content()}),
+        content_type="application/json",
+        **platform_admin_auth,
+    )
+    first_id = created.json()["id"]
+    activated = client.post(f"{TEMPLATES_URL}{first_id}/activate/", **platform_admin_auth)
+    assert second.status_code == 201 and activated.status_code == 200, activated.content
+
+    with bypass_rls():
+        rows = list(PlatformAuditLog.objects.filter(action__startswith="ai_summary_template.").order_by("created_at"))
+    assert [r.action for r in rows] == [
+        "ai_summary_template.create",
+        "ai_summary_template.create",
+        "ai_summary_template.activate",
+    ]
+    assert rows[0].ip_address != "junk"
