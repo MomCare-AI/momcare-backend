@@ -240,8 +240,8 @@ stored row and `sync_status: "duplicate"`; the first answer is 201 with `sync_st
 
 **Other fixes**
 - `GET /api/my-symptoms/{id}/` shows the published danger-sign wording, as the list does.
-- Dates in her screening message, her care plan's "this month", and the 24-week rule for baby movements and contractions
-  follow her hospital's day, not the server's UTC day.
+- Dates in her screening message, her care plan's "this month", and the 24-week rule for baby movements and the 37-week flag
+  (`before_37_weeks`) and advice on contraction sessions follow her hospital's day, not the server's UTC day.
 - `POST /api/my-appointments/{id}/reschedule/` needs her open pregnancy, like booking (403 `enrolment_required`). Slots of a
   doctor who has been deactivated, or of a closed branch, are no longer listed or bookable (409).
 - Impossible dates (`2026-02-30T10:00:00+05:00`) in contraction sessions and band windows answer 400, not 500.

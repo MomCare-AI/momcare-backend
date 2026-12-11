@@ -429,3 +429,21 @@ def test_her_message_dates_the_screening_on_her_own_calendar_day(client, clinic)
     body = her_payload(screening, clinic.a.org)
 
     assert "12 Dec 2026" in body["message"]["en"]
+
+
+def test_her_list_costs_a_fixed_number_of_queries(client, clinic):
+    """Her message dates each screening on her local day (her branch's zone):
+    the branch must come with the list, not one query per row."""
+    url = "/api/my-mental-health-screenings/"
+
+    def selects() -> int:
+        with CaptureQueriesContext(connection) as ctx:
+            assert client.get(url, **clinic.mother_auth).status_code == 200
+        return sum(1 for q in ctx.captured_queries if q["sql"].lstrip().upper().startswith("SELECT"))
+
+    post(client, url, clinic.mother_auth, {"instrument": "epds", "answers": epds()})
+    selects()
+    before = selects()
+    for _ in range(3):
+        post(client, url, clinic.mother_auth, {"instrument": "epds", "answers": epds()})
+    assert selects() == before

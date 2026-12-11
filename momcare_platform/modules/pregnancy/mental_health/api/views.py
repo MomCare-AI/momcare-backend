@@ -323,7 +323,8 @@ class MyScreeningListCreateView(FeatureGatedView, HerView):
             return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
         queryset = (
             self.her_rows(MentalHealthScreening.objects.all())
-            .select_related("organization")
+            # Her branch: the message dates the screening on her local day.
+            .select_related("organization", "patient__location__organization")
             .order_by("-completed_at", "id")
         )
         paginator = DefaultPagination()
