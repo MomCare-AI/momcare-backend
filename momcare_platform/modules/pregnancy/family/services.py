@@ -231,12 +231,17 @@ def revoke(grant: FamilyAccessGrant, *, by, reason: str = FamilyAccessGrant.REVO
         )
         if not grant.is_live:
             return grant
+        # Only an accepted grant ever gave access to end. Cancelling an invitation
+        # nobody accepted signed out whoever holds that address (maybe following
+        # another woman): any patient could sign out any family account she knew.
+        was_active = grant.status == FamilyAccessGrant.STATUS_ACTIVE
         grant.status = FamilyAccessGrant.STATUS_REVOKED
         grant.revoked_at = timezone.now()
         grant.revoked_by = by
         grant.revoke_reason = reason
         grant.save(update_fields=["status", "revoked_at", "revoked_by", "revoke_reason", "updated_at"])
-        _end_follower_sessions(grant)
+        if was_active:
+            _end_follower_sessions(grant)
     return grant
 
 

@@ -417,9 +417,13 @@ class DeactivationRequestDecisionView(PlatformConsoleView):
 def _parse_moment(value: str | None, *, end: bool = False) -> datetime | None:
     if not value:
         return None
-    moment = parse_datetime(value)
+    # Well formed but impossible (2026-02-30) raises: ignored like any unreadable value, never a 500.
+    try:
+        moment = parse_datetime(value)
+        day = parse_date(value) if moment is None else None
+    except ValueError:
+        return None
     if moment is None:
-        day = parse_date(value)
         if day is None:
             return None
         moment = datetime.combine(day, datetime.min.time())

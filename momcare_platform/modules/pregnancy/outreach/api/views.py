@@ -154,7 +154,11 @@ class CampListView(CampBase):
             queryset = queryset.filter(status=params["status"])
         if params.get("upcoming") == "true":
             queryset = services.camp_filter_upcoming(queryset)
-        start, end = parse_date(params.get("from") or ""), parse_date(params.get("to") or "")
+        try:
+            # The reports' rule: a bad or impossible date (2026-02-30) is a 400, never a 500.
+            start, end = _period_params(params)
+        except services.OutreachError as exc:
+            return _error(exc)
         if start:
             queryset = queryset.filter(starts_at__date__gte=start)
         if end:

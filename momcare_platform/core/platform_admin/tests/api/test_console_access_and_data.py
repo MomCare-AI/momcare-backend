@@ -286,6 +286,9 @@ def test_activity_lists_every_platform_decision_and_filters(client, root, make_h
     assert client.get(f"{CONSOLE}/activity/?search=No licence", **root).json()["count"] == 1
     tomorrow = (timezone.now() + timedelta(days=1)).date().isoformat()
     assert client.get(f"{CONSOLE}/activity/?since={tomorrow}", **root).json()["count"] == 0
+    # Well formed but impossible: ignored like any unreadable value (it was a 500).
+    assert client.get(f"{CONSOLE}/activity/?since=2026-02-30", **root).json()["count"] == 3
+    assert client.get(f"{CONSOLE}/activity/?until=2026-12-11T25:00:00Z", **root).status_code == 200
 
 
 def test_directory_lists_live_and_suspended_with_counts(client, root, make_hospital, make_staff):

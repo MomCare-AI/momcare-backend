@@ -60,6 +60,9 @@ def test_schedule_edit_complete_and_cancel_camps(client, world):
     one = world.ngo_one()
     made = _json(client, "post", "/api/ngo/camps/", one, _camp_body(world))
     assert made.status_code == 201, made.content
+    # An impossible date in the list filter is a 400, as in the reports (it was a 500).
+    assert client.get("/api/ngo/camps/?from=2026-02-30", **one).status_code == 400
+    assert client.get("/api/ngo/camps/?to=soon", **one).status_code == 400
     camp = made.json()
     assert camp["status"] == "scheduled" and camp["coordinators"][0]["id"] == str(world.coordinator.pk)
     assert camp["area"]["district"] == "Lahore" and camp["resources"][0]["item"] == "BP cuffs"

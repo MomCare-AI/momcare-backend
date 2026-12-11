@@ -182,10 +182,13 @@ class LoginView(APIView):
     throttle_scope = "auth_login"
 
     def post(self, request):
-        email = str(request.data.get("email", "")).lower().strip()
-        password = request.data.get("password", "")
+        # A JSON array body or a non-text password was a 500 (the password
+        # hasher refuses an int): both are the same 400 as a missing field.
+        data = request.data if hasattr(request.data, "get") else {}
+        email = str(data.get("email", "")).lower().strip()
+        password = data.get("password", "")
 
-        if not email or not password:
+        if not email or not password or not isinstance(password, str):
             return Response(
                 {"detail": "Email and password are required."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -831,10 +834,11 @@ class VerifyPatientEmailView(APIView):
     def post(self, request):
         from momcare_platform.core.users.models import EmailVerificationCode
 
-        email = str(request.data.get("email") or "").strip().lower()
+        data = request.data if hasattr(request.data, "get") else {}  # a JSON array body was a 500
+        email = str(data.get("email") or "").strip().lower()
         # The app may send the six digits as a number: never a 500, and a code
         # starting with 0 keeps its leading zeros (012345 arrives as 12345).
-        raw_code = request.data.get("code")
+        raw_code = data.get("code")
         if isinstance(raw_code, int) and not isinstance(raw_code, bool) and 0 <= raw_code < 1_000_000:
             code = f"{raw_code:06d}"
         else:
@@ -886,7 +890,8 @@ class ResendPatientVerificationView(APIView):
     def post(self, request):
         from momcare_platform.core.users.models import EmailVerificationCode
 
-        email = str(request.data.get("email") or "").strip().lower()
+        data = request.data if hasattr(request.data, "get") else {}  # a JSON array body was a 500
+        email = str(data.get("email") or "").strip().lower()
         if not email:
             return Response({"detail": "Email is required."}, status=status.HTTP_400_BAD_REQUEST)
 

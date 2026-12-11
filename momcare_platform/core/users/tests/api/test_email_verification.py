@@ -394,3 +394,19 @@ def test_the_code_may_arrive_as_a_number_and_keeps_its_leading_zero(client, monk
         VERIFY, data=json.dumps({"email": "zero@example.test", "code": 12345}), content_type="application/json"
     )
     assert response.status_code == 200, response.content
+
+
+@pytest.mark.parametrize("url", [LOGIN, VERIFY, RESEND])
+def test_a_json_array_body_is_a_400_not_a_500(client, url):
+    response = client.post(url, data="[]", content_type="application/json")
+
+    assert response.status_code == 400, response.content
+
+
+def test_a_password_that_is_not_text_is_a_400_not_a_500(client):
+    register(client)
+    for email in ("ayesha@example.test", "nobody@example.test"):
+        response = client.post(
+            LOGIN, data=json.dumps({"email": email, "password": 12345678}), content_type="application/json"
+        )
+        assert response.status_code == 400, response.content

@@ -90,7 +90,19 @@ class _HerFamilyView(FeatureGatedView, APIView):
         return self.mine().filter(pk=pk).first() if pk else None
 
 
-class MyFamilyAccessListCreateView(_HerFamilyView):
+class _SendsInvitationMail(APIView):
+    """Each POST emails an address she typed: throttled like the other auth
+    mail (``auth_sensitive``), so a loop cannot mail-bomb a stranger from our
+    sender or spend the shared quota. Her list (GET) is not throttled."""
+
+    def get_throttles(self):
+        if self.request.method == "POST":
+            self.throttle_scope = "auth_sensitive"
+            return [throttle() for throttle in AUTH_THROTTLES]
+        return super().get_throttles()
+
+
+class MyFamilyAccessListCreateView(_SendsInvitationMail, _HerFamilyView):
     def get(self, request):
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(self.mine().order_by("-created_at", "id"), request, view=self)
@@ -136,7 +148,7 @@ class MyFamilyAccessRevokeView(_HerFamilyView):
         return Response(her_grant_payload(grant))
 
 
-class MyFamilyAccessResendView(_HerFamilyView):
+class MyFamilyAccessResendView(_SendsInvitationMail, _HerFamilyView):
     def post(self, request, grant_id):
         grant = self.get_mine(grant_id)
         if grant is None:

@@ -3,6 +3,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils.encoding import DjangoUnicodeDecodeError
 from django.utils.http import urlsafe_base64_decode
 from rest_framework import serializers
@@ -321,6 +322,14 @@ class ResetPasswordSerializer(serializers.Serializer):
         return attrs
 
 
+# A family account a patient's invitation created and nobody ever used: no
+# password was set (Django marks an unusable one with "!") and it never signed
+# in. Patient sign-up may claim it (PatientRegisterSerializer.create).
+_UNCLAIMED_FAMILY_ACCOUNT = Q(
+    role__code=settings.ROLE_FAMILY_MEMBER, is_active=True, password__startswith="!", last_login__isnull=True
+)
+
+
 class PatientRegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, AddressInputSerializer):
     """A woman creating her own account from the mobile app.
 
@@ -381,9 +390,10 @@ class PatientRegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Ad
         # signup — and 500 the moment that admin owns an Organization
         # (a protected FK), instead of failing as a clean validation error.
         with bypass_rls():
-            blocked = User.objects.filter(email__iexact=value).exclude(
-                role__code=settings.ROLE_PATIENT,
-                is_email_verified=False,
+            blocked = (
+                User.objects.filter(email__iexact=value)
+                .exclude(role__code=settings.ROLE_PATIENT, is_email_verified=False)
+                .exclude(_UNCLAIMED_FAMILY_ACCOUNT)
             )
             if blocked.exists():
                 raise serializers.ValidationError("An account with this email already exists.")
@@ -403,10 +413,11 @@ class PatientRegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Ad
         if not value:
             return value
         with bypass_rls():
-            taken = User.objects.filter(phone=value).exclude(
-                email__iexact=(self.initial_data.get("email") or "").strip(),
-                role__code=settings.ROLE_PATIENT,
-                is_email_verified=False,
+            own_email = (self.initial_data.get("email") or "").strip()
+            taken = (
+                User.objects.filter(phone=value)
+                .exclude(email__iexact=own_email, role__code=settings.ROLE_PATIENT, is_email_verified=False)
+                .exclude(Q(email__iexact=own_email) & _UNCLAIMED_FAMILY_ACCOUNT)
             )
             if taken.exists():
                 raise serializers.ValidationError("This phone number is already registered.")
@@ -417,6 +428,26 @@ class PatientRegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Ad
         from momcare_platform.core.users.models import AuthEvent, EmailVerificationCode
 
         with bypass_rls():
+            # A family invitation made a passwordless account for this address
+            # (and an earlier sign-up may have turned it into an unverified
+            # patient). Invitations point at it (PROTECT), so it is never deleted:
+            # it becomes her sign-up, and she accepts any invitation signed in.
+            # Before, one invitation blocked the address from patient sign-up for good.
+            reusable = (
+                User.objects.filter(email__iexact=validated_data["email"])
+                .filter(
+                    _UNCLAIMED_FAMILY_ACCOUNT
+                    | Q(
+                        role__code=settings.ROLE_PATIENT, is_email_verified=False, family_grants_received__isnull=False
+                    )
+                )
+                .first()
+            )
+            if reusable is not None:
+                user = self._sign_up_on(reusable, validated_data)
+                _, code = EmailVerificationCode.issue(user)
+                self.email_outcome = send_email_otp(user, code)
+                return user
             abandoned = list(
                 User.objects.filter(
                     email__iexact=validated_data["email"],
@@ -454,3 +485,28 @@ class PatientRegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Ad
         # Kept for the view: the app can tell her the email did not leave.
         self.email_outcome = send_email_otp(user, code)
         return user
+
+    @staticmethod
+    def _sign_up_on(account, data):
+        """Her sign-up on an existing unclaimed account (see create)."""
+        account.role = Role.objects.get(code=settings.ROLE_PATIENT)
+        account.set_password(data["password"])
+        account.is_email_verified = False
+        account.requires_password_reset = False
+        account.phone = data.get("phone") or None
+        for field in (
+            "first_name",
+            "last_name",
+            "address_line1",
+            "address_line2",
+            "city",
+            "state",
+            "postal_code",
+            "country",
+            "country_code",
+        ):
+            setattr(account, field, data[field])
+        account.admin1 = data.get("admin1")
+        account.admin2 = data.get("admin2")
+        account.save()
+        return account

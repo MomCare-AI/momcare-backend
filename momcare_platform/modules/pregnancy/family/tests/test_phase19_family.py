@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from django.conf import settings
 from django.core import mail
+from django.core.cache import cache
 from django.urls import URLPattern, URLResolver, get_resolver
 from django.utils import timezone
 
@@ -303,8 +304,10 @@ def test_addresses_that_cannot_be_used(client, clinic):
     assert invite(client, clinic.mother_auth).status_code == 201
     again = invite(client, clinic.mother_auth)
     assert again.status_code == 409 and again.json()["code"] == "already_invited"
+    cache.clear()  # invitation mail is throttled (10/min): this test sends more than that
     for n in range(settings.MOMCARE_FAMILY_MAX_GRANTS - 1):
         assert invite(client, clinic.mother_auth, email=f"relative{n}@family.test").status_code == 201
+    cache.clear()
     too_many = invite(client, clinic.mother_auth, email="one-more@family.test")
     assert too_many.status_code == 409 and too_many.json()["code"] == "too_many"
     assert invite(client, clinic.mother_auth, scopes=["readings"]).status_code == 400
@@ -675,3 +678,64 @@ def test_an_unfinished_patient_signup_cannot_be_invited_and_her_own_retry_still_
         content_type="application/json",
     )
     assert again.status_code == 201, again.content
+
+
+def test_an_invited_address_can_still_sign_up_as_a_patient_and_accept_signed_in(client, clinic):
+    """The invitation's passwordless account blocked that address from patient
+    sign-up for good: one invitation from any patient claimed it."""
+    from momcare_platform.core.users.tests.api.test_email_verification import (
+        ADDRESS,
+        LOGIN,
+        PASSWORD,
+        REGISTER,
+        VERIFY,
+        code_from_email,
+    )
+
+    assert invite(client, clinic.mother_auth, email="sister@family.test", relation="Sister").status_code == 201
+    grant = FamilyAccessGrant.objects.get()
+    body = {"email": "sister@family.test", "password": PASSWORD, "first_name": "Sana", "last_name": "Bibi", **ADDRESS}
+
+    for _ in range(2):  # a retry of her unfinished sign-up keeps the same account (the grant points at it)
+        signed_up = client.post(REGISTER, data=json.dumps(body), content_type="application/json")
+        assert signed_up.status_code == 201, signed_up.content
+    account = User.objects.get(email="sister@family.test")
+    assert account.pk == grant.family_user_id and account.role_code == settings.ROLE_PATIENT
+    assert not account.is_email_verified
+
+    code = code_from_email(mail.outbox[-1])
+    verified = post(client, VERIFY, None, {"email": "sister@family.test", "code": code})
+    assert verified.status_code == 200, verified.content
+    login = post(client, LOGIN, None, {"email": "sister@family.test", "password": PASSWORD}).json()
+    headers = {"HTTP_AUTHORIZATION": f"Bearer {login['access']}"}
+    grant.refresh_from_db()
+    assert accept(client, grant, password=None, headers=headers).status_code == 200
+
+
+def test_an_address_whose_family_account_was_used_stays_blocked(client, clinic, family):
+    from momcare_platform.core.users.tests.api.test_email_verification import ADDRESS, PASSWORD, REGISTER
+
+    body = {"email": family.user.email, "password": PASSWORD, "first_name": "Bilal", "last_name": "Ahmed", **ADDRESS}
+    taken = client.post(REGISTER, data=json.dumps(body), content_type="application/json")
+
+    assert taken.status_code == 400
+    assert User.objects.get(pk=family.user.pk).role_code == settings.ROLE_FAMILY_MEMBER
+
+
+def test_cancelling_an_invitation_nobody_accepted_signs_nobody_out(client, clinic, family):
+    """Any patient could sign out any family account whose address she knew."""
+    other = invite(client, clinic.other_mother_auth, email=family.user.email)
+    assert other.status_code == 201, other.content
+
+    assert post(client, f"{MINE}{other.json()['id']}/revoke/", clinic.other_mother_auth).status_code == 200
+
+    assert client.get(f"/api/family/{family.grant.pk}/summary/", **family.headers).status_code == 200
+
+
+def test_invitation_mail_is_throttled(client, clinic):
+    """Resend looped an email to an address she typed, as often as she liked."""
+    grant_id = invite(client, clinic.mother_auth).json()["id"]
+    answers = [post(client, f"{MINE}{grant_id}/resend/", clinic.mother_auth).status_code for _ in range(12)]
+
+    assert 429 in answers
+    assert client.get(MINE, **clinic.mother_auth).status_code == 200  # her list is not throttled
