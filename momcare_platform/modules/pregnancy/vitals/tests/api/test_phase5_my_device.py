@@ -523,3 +523,17 @@ def test_the_out_of_order_and_offline_scenarios_store_each_window_once(client, s
     assert statuses.count("created") == 30
     assert statuses.count("duplicate") == len(simulator.upload_plan("offline_buffering", windows)[-1])
     assert VitalReading.objects.filter(device=setup.device).count() == 30
+
+
+def test_an_impossible_window_time_is_a_400_and_a_bp_with_one_is_dropped(client, setup):
+    """Well formed but no such moment (30 Feb, hour 25): parse_datetime raised
+    ValueError, a 500 for the whole batch."""
+    pair(client, setup)
+    bad = window(starts(1)[0])
+    bad["window_start"] = "2026-02-30T10:00:00+00:00"
+    assert upload(client, setup.mine, [bad]).status_code == 400
+
+    good = window(starts(1)[0], bp=(118, 76))
+    good["bp"][0]["measured_at"] = "2026-12-11T25:00:00+00:00"
+    response = upload(client, setup.mine, [good])
+    assert response.status_code == 201, response.content

@@ -94,6 +94,11 @@ def _account_for_invitation(her, email: str, name: str) -> User:
         raise FamilyError("You cannot invite yourself.", code="invite_self", field="email")
     if not account.is_active or account.role_code not in (settings.ROLE_FAMILY_MEMBER, settings.ROLE_PATIENT):
         raise FamilyError(ADDRESS_NOT_AVAILABLE, code="address_not_available", status=409)
+    if account.role_code == settings.ROLE_PATIENT and not account.is_email_verified:
+        # An unfinished signup is not yet anybody's account: whoever typed the
+        # address may not own it, and her own retry (which replaces an abandoned
+        # signup) must not collide with a grant pointing at it.
+        raise FamilyError(ADDRESS_NOT_AVAILABLE, code="address_not_available", status=409)
     return account
 
 

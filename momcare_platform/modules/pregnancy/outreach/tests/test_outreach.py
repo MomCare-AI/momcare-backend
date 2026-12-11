@@ -137,6 +137,10 @@ def test_mothers_see_upcoming_camps_nearby(client, world):
     # With neither, her profile's area.
     assert client.get("/api/health-camps/", **mother).json()["count"] == 2
     assert client.get("/api/health-camps/?latitude=91&longitude=0", **mother).status_code == 400
+    # NaN parses as a Decimal but cannot be compared; "²" passed isdigit() but not int(). Both were 500s.
+    assert client.get("/api/health-camps/?latitude=NaN&longitude=74", **mother).status_code == 400
+    assert client.get("/api/health-camps/?latitude=31&longitude=74&radius_km=nan", **mother).status_code == 400
+    assert client.get("/api/health-camps/?admin1=%C2%B2", **mother).status_code == 400
     assert client.get("/api/health-camps/?latitude=31&longitude=74&radius_km=500", **mother).status_code == 400
     assert client.get("/api/health-camps/").status_code == 401
 

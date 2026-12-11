@@ -223,16 +223,30 @@ class WeightGainView(VisitStaffView):
 
 
 class MyVisitListView(FeatureGatedView, HerView):
-    """Her own visits at her hospital, newest first (every pregnancy there)."""
+    """Her own visits at her hospital, newest first (every pregnancy there).
+
+    ``?kind=anc|pnc`` narrows the list. Like the staff list, ``?kind=pnc`` is not
+    behind ``antenatal_visits``: postnatal visits belong to the locked
+    ``postnatal_care`` (Phase 18), so switching the antenatal form off never hides
+    them from her."""
 
     feature_key = FEATURE
+
+    def initial(self, request, *args, **kwargs):
+        if _asks_for_postnatal(request):
+            self.feature_key = ""
+        super().initial(request, *args, **kwargs)
 
     def get(self, request):
         if request.user.organization_id is None:
             return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
-        queryset = (
-            self.her_rows(ClinicalVisit.objects.all()).prefetch_related("location").order_by("-visited_at", "id")
-        )
+        queryset = self.her_rows(ClinicalVisit.objects.all())
+        kind = request.query_params.get("kind")
+        if kind:
+            if kind not in (ClinicalVisit.KIND_ANC, ClinicalVisit.KIND_PNC):
+                return Response({"kind": ["Choose anc or pnc."]}, status=status.HTTP_400_BAD_REQUEST)
+            queryset = queryset.filter(kind=kind)
+        queryset = queryset.prefetch_related("location").order_by("-visited_at", "id")
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
         readings = _readings_by_id(page, request.user.organization_id)
@@ -269,7 +283,8 @@ class AncScheduleView(VisitStaffView):
                 "pregnancy_status": pregnancy.status,
                 "edd": pregnancy.edd,
                 "as_of": today,
-                "gestational_age": _gestational_age(pregnancy.edd, today),
+                # Frozen at the birth (Phase 18): the EDD keeps counting after it.
+                "gestational_age": _gestational_age(pregnancy.edd, pregnancy.delivered_on or today),
                 "booked_on": services.booked_on(pregnancy, visits),
                 **schedule.staff_schedule(rows),
                 "next_contact": (
@@ -299,7 +314,8 @@ class MyAncScheduleView(FeatureGatedView, HerView):
         return Response(
             {
                 "edd": pregnancy.edd,
-                "gestational_age": _gestational_age(pregnancy.edd, today),
+                # Frozen at the birth (Phase 18): the EDD keeps counting after it.
+                "gestational_age": _gestational_age(pregnancy.edd, pregnancy.delivered_on or today),
                 "contacts": [schedule.her_contact(row) for row in rows],
                 "next_contact": schedule.her_next_contact(rows),
                 "note": "Eight check-ups, following the World Health Organization's plan for pregnancy care.",

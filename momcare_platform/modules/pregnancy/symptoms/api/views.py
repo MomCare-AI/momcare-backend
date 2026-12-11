@@ -110,21 +110,23 @@ class MySymptomListCreateView(HerView):
         serializer = SymptomReportCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            report = services.create_report(
+            report, created = services.file_report(
                 pregnancy,
                 signs=serializer.validated_data.get("signs") or [],
                 note=serializer.validated_data.get("note") or "",
                 by=request.user,
+                client_id=serializer.validated_data.get("client_id"),
             )
         except services.SignNotForPhase as exc:
             return Response(
                 {"signs": [str(exc)], "code": "sign_not_for_phase", "phase": exc.phase},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response(
-            MySymptomReportSerializer(report, context={"display": symptom_content.display()}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        body = {
+            **MySymptomReportSerializer(report, context={"display": symptom_content.display()}).data,
+            "sync_status": "created" if created else "duplicate",
+        }
+        return Response(body, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
 class MySymptomDetailView(HerView):
@@ -133,4 +135,5 @@ class MySymptomDetailView(HerView):
         report = self.her_rows(SymptomReport.objects.all()).filter(pk=pk).first() if pk else None
         if report is None:
             return Response(NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
-        return Response(MySymptomReportSerializer(report).data)
+        # The published danger-sign wording, as on her list and the POST answer.
+        return Response(MySymptomReportSerializer(report, context={"display": symptom_content.display()}).data)

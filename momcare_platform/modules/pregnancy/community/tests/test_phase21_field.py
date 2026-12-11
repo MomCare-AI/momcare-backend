@@ -700,3 +700,19 @@ def test_bootstrap_carries_what_the_app_needs_offline(client, field):
     assert body["consent_text_versions"]["community_outreach"] == "2026-12-04"
     assert [h["name"] for h in body["hospitals"]] == ["Mayo Clinic", "Services Hospital"]
     assert body["limits"]["max_items_per_batch"] == 100
+
+
+def test_a_code_refused_as_already_linked_is_still_spent(client, field):
+    """The 409 was raised inside the transaction that spent the code, so the
+    spend rolled back and the code stayed live for its full 15 minutes."""
+    first = register(client, field.worker_auth())
+    second = register(client, field.worker_auth(), first_name="Rubina")
+    code = post(client, f"{FIELD}/members/{first}/link-code/", field.worker_auth()).json()["code"]
+    assert post(client, "/api/my-community/link/", field.mother_auth(), {"code": code}).status_code == 201
+    code = post(client, f"{FIELD}/members/{second}/link-code/", field.worker_auth()).json()["code"]
+
+    refused = post(client, "/api/my-community/link/", field.mother_auth(), {"code": code})
+
+    assert refused.status_code == 409 and refused.json()["code"] == "already_linked"
+    assert CommunityMember.objects.get(pk=second).link_code_hash == ""
+    assert post(client, "/api/my-community/link/", field.mother_auth(), {"code": code}).status_code == 400

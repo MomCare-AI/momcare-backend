@@ -319,3 +319,37 @@ def test_reminders_once_24_hours_before_in_app_and_through_the_outbox(client, cl
         row = EmailOutbox.objects.get(audience="patient")
     assert row.recipient_user_id == clinic.patient.user.pk
     assert row.target_kind == "appointment"
+
+
+@pytest.mark.parametrize("closed", ["doctor", "account", "branch"])
+def test_a_slot_of_a_deactivated_doctor_or_a_closed_branch_is_neither_listed_nor_bookable(client, clinic, closed):
+    """Before, the open slots of a doctor who left (or of a closed branch) stayed
+    bookable from her app and nobody was there to see her."""
+    slot = make_slot(clinic, timezone.now() + timedelta(days=3))
+    with bypass_rls():
+        if closed == "doctor":
+            type(clinic.provider.staff).objects.filter(pk=clinic.provider.staff.pk).update(is_active=False)
+        elif closed == "account":
+            type(clinic.provider).objects.filter(pk=clinic.provider.pk).update(is_active=False)
+        else:
+            type(clinic.location).objects.filter(pk=clinic.location.pk).update(is_active=False)
+
+    listed = client.get(f"{MINE}available-slots/", **clinic.mother_auth).json()
+    assert str(slot.pk) not in [row["id"] for row in listed["results"]]
+    booked = post(client, MINE, clinic.mother_auth, {"slot": str(slot.pk)})
+    assert booked.status_code == 409, booked.content
+    assert not Appointment.objects.filter(slot=slot).exists()
+
+
+def test_rescheduling_needs_her_open_pregnancy_like_booking(client, clinic, slot):
+    from momcare_platform.core.patients.models import Pregnancy
+
+    appointment = post(client, MINE, clinic.mother_auth, {"slot": slot["id"]}).json()
+    later = make_slot(clinic, timezone.now() + timedelta(days=4))
+    with bypass_rls():
+        Pregnancy.objects.filter(pk=clinic.pregnancy.pk).update(status=Pregnancy.STATUS_DELIVERED)
+
+    moved = post(client, f"{MINE}{appointment['id']}/reschedule/", clinic.mother_auth, {"slot": str(later.pk)})
+
+    assert moved.status_code == 403 and moved.json()["code"] == "enrolment_required"
+    assert not Appointment.objects.filter(slot=later).exists()

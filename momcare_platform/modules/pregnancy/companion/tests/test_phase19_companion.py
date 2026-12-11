@@ -222,6 +222,7 @@ def test_before_37_weeks_the_sourced_contact_now_text_whatever_the_numbers(clien
         ("long", "implausible_duration"),
         ("naive", "invalid_time"),
         ("future", "invalid_time"),
+        ("impossible", "invalid_time"),
     ],
 )
 def test_bad_sessions_are_refused(client, clinic, items, code):
@@ -241,6 +242,8 @@ def test_bad_sessions_are_refused(client, clinic, items, code):
         ]
     elif items == "naive":
         items = [{"start": "2026-12-03T10:00:00", "end": "2026-12-03T10:01:00"}]
+    elif items == "impossible":  # well formed, no such day: parse_datetime raised a 500
+        items = [{"start": "2026-02-30T10:00:00+05:00", "end": "2026-02-30T10:01:00+05:00"}]
     elif items == "future":
         items = [
             {"start": (now + timedelta(hours=1)).isoformat(), "end": (now + timedelta(hours=1, minutes=1)).isoformat()}
@@ -505,3 +508,19 @@ def test_the_antenatal_card_names_her_planned_place_of_birth(client, clinic):
         "Birth plan: planned place of birth Another health facility: Lady Willingdon Hospital (not yet reviewed)."
         in lines
     )
+
+
+def test_gestation_is_counted_on_her_local_day_not_the_servers_utc_one(clinic):
+    """01:00 in Lahore is still yesterday in UTC: a session in her first hour of
+    24+0 weeks was counted at 23+6 and refused as too early."""
+    from datetime import UTC, date, datetime  # noqa: PLC0415
+
+    from momcare_platform.core.common.obstetrics import calculate_gestational_age  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.companion.services import gestational_age_at  # noqa: PLC0415
+
+    clinic.location.timezone = "Asia/Karachi"
+    clinic.location.save(update_fields=["timezone"])
+    pregnancy = type(clinic.pregnancy).objects.select_related("patient__location").get(pk=clinic.pregnancy.pk)
+    moment = datetime(2026, 12, 11, 20, 0, tzinfo=UTC)  # 12 Dec, 01:00 in Lahore
+
+    assert gestational_age_at(pregnancy, moment) == calculate_gestational_age(pregnancy.edd, date(2026, 12, 12))

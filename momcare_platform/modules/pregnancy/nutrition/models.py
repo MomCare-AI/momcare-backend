@@ -167,12 +167,22 @@ class MealEntry(UUIDPrimaryKeyModel, TimeStampedModel):
     logged_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     is_deleted = models.BooleanField(default=False)
     deleted_at = models.DateTimeField(null=True, blank=True)
+    # Her app's id for a food she logged (optional, core/common/sync.py rule): an
+    # offline retry answers the stored entry instead of counting the food twice.
+    client_id = models.UUIDField(null=True, blank=True)
 
     class Meta:
         ordering = ["log_date", "created_at"]
         indexes = [
             models.Index(fields=["pregnancy", "log_date"]),
             models.Index(fields=["organization", "log_date"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["pregnancy", "client_id"],
+                condition=models.Q(client_id__isnull=False),
+                name="one_meal_entry_per_client_id",
+            ),
         ]
 
     def __str__(self) -> str:

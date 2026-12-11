@@ -1163,6 +1163,9 @@ class HospitalDirectoryView(APIView):
         return paginator.get_paginated_response(rows)
 
 
+WITHDRAW_NOTE_MAX = 500
+
+
 class PatientJoinRequestView(PatientSelfView):
     """Ask a hospital to take her on, and see what she has already asked."""
 
@@ -1175,6 +1178,21 @@ class PatientJoinRequestView(PatientSelfView):
 
     def post(self, request):
         from momcare_platform.core.organization.models import Organization
+
+        # A woman already on a hospital's record cannot be onboarded again
+        # (Patient.user is one-to-one; moving hospitals is a transfer, D24). The
+        # approval refuses it, so taking the request would leave it pending for
+        # ever and hand another hospital her details for nothing.
+        with bypass_rls():
+            already_enrolled = Patient.objects.filter(user=request.user).exists()
+        if already_enrolled:
+            return Response(
+                {
+                    "detail": "You are already registered with a hospital. Ask your hospital to transfer your care.",
+                    "code": "already_enrolled",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
         # Her profile is what travels, so it has to be whole before anything is
         # sent: a hospital should never be handed a request it cannot act on.
@@ -1286,7 +1304,18 @@ class JoinRequestWithdrawView(PatientSelfView):
 
             join_request.status = PatientJoinRequest.STATUS_WITHDRAWN
             join_request.decided_at = timezone.now()
-            join_request.decision_note = request.data.get("note", "")
+            # Optional, hers: an absent or null note is blank, never the 409 a NOT
+            # NULL column raised; capped like every other free text (ad96637).
+            note = request.data.get("note")
+            if note is not None and not isinstance(note, str):
+                return Response({"note": ["Write the note as text."]}, status=status.HTTP_400_BAD_REQUEST)
+            note = (note or "").strip()
+            if len(note) > WITHDRAW_NOTE_MAX:
+                return Response(
+                    {"note": [f"Keep the note to {WITHDRAW_NOTE_MAX} characters."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            join_request.decision_note = note
             join_request.save(update_fields=["status", "decided_at", "decision_note", "updated_at"])
 
             return Response(PatientJoinRequestSerializer(join_request).data)

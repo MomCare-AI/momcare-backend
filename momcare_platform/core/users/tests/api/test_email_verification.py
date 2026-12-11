@@ -338,3 +338,59 @@ def test_signup_says_so_when_the_code_email_did_not_leave(client, monkeypatch):
     )
     assert response.status_code == 201  # the account exists; she can ask for a new code
     assert response.json()["email_status"] == "failed"
+
+
+def test_registering_again_after_a_sign_in_attempt_replaces_the_old_attempt(client):
+    """An unverified sign-in attempt writes an AuthEvent. Deleting the abandoned
+    account used to UPDATE that event (SET_NULL), the append-only trigger refused,
+    and every later signup with the address answered 500 for 90 days."""
+    from momcare_platform.core.users.models import AuthEvent
+
+    register(client, email="came-back@example.test")
+    refused = post(client, LOGIN, email="came-back@example.test", password=PASSWORD)
+    assert refused.status_code == 403
+    wrong = post(client, LOGIN, email="came-back@example.test", password="not-it-1A!")
+    assert wrong.status_code in (400, 401)
+    old = User.objects.get(email="came-back@example.test")
+    assert AuthEvent.objects.filter(user=old).exists()
+
+    again = post(
+        client,
+        REGISTER,
+        email="came-back@example.test",
+        password=PASSWORD,
+        first_name="Ayesha",
+        last_name="Bibi",
+        **ADDRESS,
+    )
+    assert again.status_code == 201, again.content
+    assert User.objects.filter(email="came-back@example.test").count() == 1
+    assert not AuthEvent.objects.filter(user_id=old.pk).exists()
+
+
+@pytest.mark.parametrize("body", [{"email": 5, "code": "123456"}, {"email": ["a@x.test"], "code": "1"}])
+def test_verify_email_with_a_value_that_is_not_text_is_a_400_not_a_500(client, body):
+    response = client.post(VERIFY, data=json.dumps(body), content_type="application/json")
+    assert response.status_code == 400
+
+
+def test_resend_with_an_email_that_is_not_text_is_not_a_500(client):
+    response = client.post(RESEND, data=json.dumps({"email": 5}), content_type="application/json")
+    assert response.status_code < 500
+
+
+def test_the_code_may_arrive_as_a_number_and_keeps_its_leading_zero(client, monkeypatch):
+    import secrets as secrets_module
+
+    digits = iter("012345")
+    real_choice = secrets_module.choice
+    monkeypatch.setattr(
+        secrets_module,
+        "choice",
+        lambda alphabet: next(digits) if alphabet == "0123456789" else real_choice(alphabet),
+    )
+    register(client, email="zero@example.test")
+    response = client.post(
+        VERIFY, data=json.dumps({"email": "zero@example.test", "code": 12345}), content_type="application/json"
+    )
+    assert response.status_code == 200, response.content

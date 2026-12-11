@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from django.db import transaction
 
+from momcare_platform.core.common import sync
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import notify
 from momcare_platform.core.notifications.models import Notification
@@ -71,7 +72,19 @@ class SignNotForPhase(ValueError):
 
 
 @transaction.atomic
-def create_report(pregnancy, *, signs: list[str], note: str, by) -> SymptomReport:
+def file_report(pregnancy, *, signs: list[str], note: str, by, client_id=None) -> tuple[SymptomReport, bool]:
+    """Her app's report: ``create_report``, or for a replayed ``client_id`` the
+    stored report with nothing raised or sent again. Returns ``(report, created)``."""
+    if client_id is None:
+        return create_report(pregnancy, signs=signs, note=note, by=by), True
+    return sync.find_or_create(
+        SymptomReport,
+        lookup={"pregnancy": pregnancy, "client_id": client_id},
+        create=lambda: create_report(pregnancy, signs=signs, note=note, by=by, client_id=client_id),
+    )
+
+
+def create_report(pregnancy, *, signs: list[str], note: str, by, client_id=None) -> SymptomReport:
     """Store the report; a danger sign raises (or sharpens) the symptom alert.
 
     The risk level is never touched (D19). Without a danger sign the care team
@@ -94,6 +107,7 @@ def create_report(pregnancy, *, signs: list[str], note: str, by) -> SymptomRepor
         severity=severity,
         vitals_snapshot=vitals_snapshot(pregnancy),
         reported_by=by,
+        client_id=client_id,
     )
     if severity in ALERT_LEVEL:
         report.alert = raise_source_alert(

@@ -61,6 +61,8 @@ class ItemSerializer(serializers.Serializer):
 class EntryCreateSerializer(ItemSerializer):
     meal_slot = serializers.ChoiceField(choices=MEAL_SLOT_CHOICES)
     date = serializers.DateField(required=False)
+    # Optional: her app's id for this entry; a retry answers the stored one.
+    client_id = serializers.UUIDField(required=False)
 
 
 class EntryUpdateSerializer(serializers.Serializer):
@@ -128,6 +130,8 @@ def entry_body(entry: MealEntry, *, editable: bool | None = None) -> dict:
         "nutrients": {field: _num(getattr(entry, field)) for field in NUTRIENT_FIELDS},
         "has_nutrients": entry.has_nutrients,
         "photo_id": str(entry.photo_id) if entry.photo_id else None,
+        "client_id": str(entry.client_id) if entry.client_id else None,
+        "removed": entry.is_deleted,
         "created_at": entry.created_at,
         "updated_at": entry.updated_at,
     }

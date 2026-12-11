@@ -590,6 +590,11 @@ class MyAppointmentRescheduleView(MyAppointmentsView):
         appointment = self.get_mine(appointment_id)
         if appointment is None:
             return Response(APPOINTMENT_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        # A reschedule books a new slot: the same enrolment rule as booking (a
+        # discharged episode or a deactivated record books nothing new).
+        pregnancy = self.her_pregnancy()
+        if pregnancy is None or (appointment.pregnancy_id and appointment.pregnancy_id != pregnancy.pk):
+            return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
         serializer = RescheduleSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:

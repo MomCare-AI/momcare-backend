@@ -994,3 +994,66 @@ def test_there_is_no_way_to_edit_a_submitted_request(client, make_hospital, read
             detail, data=json.dumps({"profile": {"first_name": "Changed"}}), content_type="application/json", **headers
         )
         assert response.status_code in (404, 405), f"{method.__name__} returned {response.status_code}"
+
+
+def test_once_enrolled_a_request_to_another_hospital_is_refused_up_front(client, make_hospital, ready_patient, auth):
+    """The approval refuses her (one record per woman; moving is a transfer), so
+    taking the request left it pending for ever with her details at H2."""
+    first = make_hospital("First Enrolled Hospital")
+    second = make_hospital("Second Asked Hospital")
+    _user, headers = ready_patient()
+    request_id = send(client, first, headers).json()["id"]
+    assert onboard(client, auth(first.admin.email), request_id).status_code == 201
+
+    response = send(client, second, headers)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "already_enrolled"
+    assert not PatientJoinRequest.objects.filter(organization=second.org).exists()
+
+
+def test_a_closure_she_asked_for_before_enrolment_passes_to_the_hospital_that_enrols_her(
+    client, make_hospital, ready_patient, auth
+):
+    from django.apps import apps  # noqa: PLC0415 -- core never imports modules (import-linter)
+
+    AccountClosureRequest = apps.get_model("privacy", "AccountClosureRequest")  # noqa: N806
+
+    hospital = make_hospital("Closure Follows Hospital")
+    _user, headers = ready_patient()
+    asked = post_json(client, "/api/my-account/closure/", {"confirm": True}, headers)
+    assert asked.status_code in (200, 201, 202), asked.content
+    closure = AccountClosureRequest.objects.get()
+    assert closure.organization_id is None
+
+    request_id = send(client, hospital, headers).json()["id"]
+    assert onboard(client, auth(hospital.admin.email), request_id).status_code == 201
+
+    closure.refresh_from_db()
+    assert closure.organization_id == hospital.org.id
+    listed = client.get("/api/account-closures/", **auth(hospital.admin.email)).json()
+    assert str(closure.id) in [row["id"] for row in listed["results"]]
+
+
+@pytest.mark.parametrize("body", [{"note": None}, {}])
+def test_withdrawing_with_no_note_or_a_null_one_works(client, make_hospital, ready_patient, body):
+    hospital = make_hospital("Null Note Hospital")
+    _user, headers = ready_patient()
+    request_id = send(client, hospital, headers).json()["id"]
+
+    response = post_json(client, withdraw_url(request_id), body, headers)
+
+    assert response.status_code == 200, response.content
+    assert response.json()["status"] == "withdrawn"
+
+
+@pytest.mark.parametrize("note", ["x" * 501, 42])
+def test_a_withdrawal_note_too_long_or_not_text_is_a_400(client, make_hospital, ready_patient, note):
+    hospital = make_hospital("Long Note Hospital")
+    _user, headers = ready_patient()
+    request_id = send(client, hospital, headers).json()["id"]
+
+    response = post_json(client, withdraw_url(request_id), {"note": note}, headers)
+
+    assert response.status_code == 400
+    assert PatientJoinRequest.objects.get(pk=request_id).status == "pending"

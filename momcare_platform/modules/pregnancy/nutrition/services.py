@@ -28,6 +28,7 @@ from django.utils import timezone
 
 from momcare_platform.core.ai.models import AIUsageEvent
 from momcare_platform.core.ai.usage import ai_usage
+from momcare_platform.core.common import sync
 from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.common.obstetrics import calculate_gestational_age, trimester_for
 from momcare_platform.core.common.tasks import enqueue
@@ -140,8 +141,28 @@ def _apply_item(entry: MealEntry, item: dict) -> None:
         setattr(entry, field, value)
 
 
+def log_food(
+    pregnancy: Pregnancy, *, by, day: date, meal_slot: str, item: dict, source: str, client_id=None
+) -> tuple[MealEntry, bool]:
+    """Her app's food entry: ``add_entry``, or for a replayed ``client_id`` the
+    stored one (even after the day closed or she removed it), before any check.
+    Returns ``(entry, created)``."""
+    if client_id is None:
+        return add_entry(pregnancy, by=by, day=day, meal_slot=meal_slot, item=item, source=source), True
+    existing = MealEntry.objects.filter(pregnancy=pregnancy, client_id=client_id).first()
+    if existing is not None:
+        return existing, False
+    return sync.find_or_create(
+        MealEntry,
+        lookup={"pregnancy": pregnancy, "client_id": client_id},
+        create=lambda: add_entry(
+            pregnancy, by=by, day=day, meal_slot=meal_slot, item=item, source=source, client_id=client_id
+        ),
+    )
+
+
 def add_entry(
-    pregnancy: Pregnancy, *, by, day: date, meal_slot: str, item: dict, source: str, photo=None
+    pregnancy: Pregnancy, *, by, day: date, meal_slot: str, item: dict, source: str, photo=None, client_id=None
 ) -> MealEntry:
     _check_editable(pregnancy, day)
     patient = pregnancy.patient
@@ -155,6 +176,7 @@ def add_entry(
         note=item.get("note") or "",
         photo=photo,
         logged_by=by,
+        client_id=client_id,
     )
     _apply_item(entry, item)
     entry.save()
@@ -454,16 +476,29 @@ def _photo_usable(photo: MealPhoto) -> bool:
     return asset.has_file and (asset.expires_at is None or asset.expires_at > timezone.now())
 
 
+def _locked_awaiting(photo: MealPhoto) -> MealPhoto:
+    """The photo re-read under a row lock; 409 unless it still awaits her answer."""
+    locked = (
+        MealPhoto.objects.select_for_update(of=("self",))
+        .select_related("asset", "pregnancy", "patient")
+        .get(pk=photo.pk)
+    )
+    if locked.status != MealPhoto.STATUS_AWAITING:
+        raise NutritionError("This photo was already answered.", status=409, code="photo_already_decided")
+    return locked
+
+
 def confirm_photo(photo: MealPhoto, *, by, items: list[dict], meal_slot: str, day: date | None = None):
     """She says what she ate: the entries are written now, and the photo is
     kept (consent) or its bytes removed (no consent)."""
-    if photo.status != MealPhoto.STATUS_AWAITING:
-        raise NutritionError("This photo was already answered.", status=409, code="photo_already_decided")
-    if not _photo_usable(photo):
-        raise NutritionError("This photo has expired. Take it again.", status=409, code="photo_expired")
-    day = day or photo.log_date
-    pregnancy = photo.pregnancy
     with transaction.atomic():
+        # Row lock, then the status check: two confirms at once (a double tap,
+        # an offline retry) both passed an unlocked check and logged the meal twice.
+        photo = _locked_awaiting(photo)
+        if not _photo_usable(photo):
+            raise NutritionError("This photo has expired. Take it again.", status=409, code="photo_expired")
+        day = day or photo.log_date
+        pregnancy = photo.pregnancy
         entries = [
             add_entry(
                 pregnancy, by=by, day=day, meal_slot=meal_slot, item=item, source=MealEntry.SOURCE_PHOTO, photo=photo
@@ -485,9 +520,8 @@ def confirm_photo(photo: MealPhoto, *, by, items: list[dict], meal_slot: str, da
 
 
 def discard_photo(photo: MealPhoto, *, by) -> MealPhoto:
-    if photo.status != MealPhoto.STATUS_AWAITING:
-        raise NutritionError("This photo was already answered.", status=409, code="photo_already_decided")
     with transaction.atomic():
+        photo = _locked_awaiting(photo)
         if photo.asset.has_file:
             media_services.soft_delete(photo.asset, by=by, remove_now=True)
         photo.status = MealPhoto.STATUS_DISCARDED

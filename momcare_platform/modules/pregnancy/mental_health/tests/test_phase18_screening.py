@@ -412,3 +412,20 @@ def test_the_staff_list_costs_a_fixed_number_of_queries(client, clinic):
             {"outcome": "contacted"},
         )
     assert selects() == before
+
+
+def test_her_message_dates_the_screening_on_her_own_calendar_day(client, clinic):
+    """20:00 UTC is 01:00 the next day in Lahore: the message gave the UTC day."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from momcare_platform.modules.pregnancy.mental_health.api.views import her_payload  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.mental_health.models import MentalHealthScreening  # noqa: PLC0415
+
+    post(client, "/api/my-mental-health-screenings/", clinic.mother_auth, {"instrument": "epds", "answers": epds()})
+    screening = MentalHealthScreening.objects.select_related("patient__location").get()
+    screening.completed_at = datetime(2026, 12, 11, 20, 0, tzinfo=UTC)  # in memory only: the row is append-only
+    screening.patient.location.timezone = "Asia/Karachi"
+
+    body = her_payload(screening, clinic.a.org)
+
+    assert "12 Dec 2026" in body["message"]["en"]

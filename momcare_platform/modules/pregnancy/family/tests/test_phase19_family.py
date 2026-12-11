@@ -6,6 +6,7 @@ cross-woman / cross-hospital isolation."""
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from datetime import timedelta
@@ -634,3 +635,43 @@ def test_family_password_choices_follow_the_usual_rules(client, clinic):
     weak = accept(client, grant, password="password")
     assert weak.status_code == 400 and weak.json()["code"] == "weak_password"
     assert DEFAULT_PASSWORD  # the staff default is not reused here
+
+
+def test_an_unfinished_patient_signup_cannot_be_invited_and_her_own_retry_still_works(client, clinic):
+    """Linking a grant to somebody's unverified signup let a stranger's typo claim
+    the address; her own retry of the signup then collided with the grant."""
+    from momcare_platform.core.users.tests.api.test_email_verification import ADDRESS, PASSWORD, REGISTER
+
+    started = client.post(
+        REGISTER,
+        data=json.dumps(
+            {
+                "email": "half-done@clinic.test",
+                "password": PASSWORD,
+                "first_name": "Sana",
+                "last_name": "Bibi",
+                **ADDRESS,
+            }
+        ),
+        content_type="application/json",
+    )
+    assert started.status_code == 201, started.content
+
+    response = invite(client, clinic.mother_auth, email="half-done@clinic.test", relation="Sister")
+
+    assert response.status_code == 409 and response.json()["code"] == "address_not_available"
+    assert not FamilyAccessGrant.objects.exists()
+    again = client.post(
+        REGISTER,
+        data=json.dumps(
+            {
+                "email": "half-done@clinic.test",
+                "password": PASSWORD,
+                "first_name": "Sana",
+                "last_name": "Bibi",
+                **ADDRESS,
+            }
+        ),
+        content_type="application/json",
+    )
+    assert again.status_code == 201, again.content

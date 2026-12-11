@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from datetime import timedelta
 from decimal import Decimal
 
@@ -243,6 +244,9 @@ class NearbyCampListView(APIView):
             lat = Decimal(params["latitude"]) if params.get("latitude") else None
             lng = Decimal(params["longitude"]) if params.get("longitude") else None
             radius = float(params.get("radius_km") or 50)
+            # "NaN" parses but cannot be compared (InvalidOperation below the try).
+            if any(v is not None and not v.is_finite() for v in (lat, lng)) or not math.isfinite(radius):
+                raise ValueError
         except ArithmeticError, ValueError:
             return Response({"latitude": ["Send numbers for latitude, longitude and radius_km."]}, status=400)
         if (lat is None) != (lng is None) or (
@@ -252,7 +256,8 @@ class NearbyCampListView(APIView):
         if not 0 < radius <= MAX_RADIUS_KM:
             return Response({"radius_km": [f"Choose a radius from 1 to {MAX_RADIUS_KM} km."]}, status=400)
         admin1, admin2 = params.get("admin1"), params.get("admin2")
-        if (admin1 and not admin1.isdigit()) or (admin2 and not admin2.isdigit()):
+        # isdecimal, not isdigit: "²" is a digit that int() refuses (a 500).
+        if (admin1 and not admin1.isdecimal()) or (admin2 and not admin2.isdecimal()):
             return Response({"admin1": ["Choose a province / state (and optionally a district) by id."]}, status=400)
         if lat is None and not admin1:
             admin1 = str(request.user.admin1_id) if request.user.admin1_id else None

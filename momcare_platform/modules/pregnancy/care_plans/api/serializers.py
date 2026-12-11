@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from django.utils import timezone
 from rest_framework import serializers
 
 from momcare_platform.core.common.obstetrics import calculate_gestational_age as _gestational_age
@@ -199,7 +198,8 @@ def items_section_payload(plan: CarePlan, section: str) -> dict:
 def plan_payload(plan: CarePlan, *, for_patient: bool = False) -> dict:
     pregnancy = plan.pregnancy
     patient = pregnancy.patient
-    today = timezone.localdate()
+    # Her day, not the server's UTC one ("contact your care team", current month).
+    today = services.local_today(pregnancy)
     state = plan.current_state or {}
     trimester = state.get("trimester")
     if trimester is None:

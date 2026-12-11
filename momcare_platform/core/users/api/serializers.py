@@ -414,14 +414,23 @@ class PatientRegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Ad
 
     @transaction.atomic
     def create(self, validated_data):
-        from momcare_platform.core.users.models import EmailVerificationCode
+        from momcare_platform.core.users.models import AuthEvent, EmailVerificationCode
 
         with bypass_rls():
-            User.objects.filter(
-                email__iexact=validated_data["email"],
-                role__code=settings.ROLE_PATIENT,
-                is_email_verified=False,
-            ).delete()
+            abandoned = list(
+                User.objects.filter(
+                    email__iexact=validated_data["email"],
+                    role__code=settings.ROLE_PATIENT,
+                    is_email_verified=False,
+                ).values_list("pk", flat=True)
+            )
+            if abandoned:
+                # A sign-in attempt on the abandoned signup wrote AuthEvent rows.
+                # Their FK is SET_NULL, and the table's append-only trigger refuses
+                # that UPDATE: the delete below came back as a 500 on every retry
+                # for 90 days. DELETE is allowed (it is what pruning does).
+                AuthEvent.objects.filter(user_id__in=abandoned).delete()
+                User.objects.filter(pk__in=abandoned).delete()
 
             user = User.objects.create_user(
                 email=validated_data["email"],

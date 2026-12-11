@@ -14,6 +14,7 @@ from django.utils.dateparse import parse_datetime
 from momcare_platform.core.common import sync
 from momcare_platform.core.common.obstetrics import PHASE_POSTNATAL, calculate_gestational_age
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.patients.emergency_contacts import contacts_for, owner_for_user
 from momcare_platform.core.patients.models import Patient, Pregnancy
 from momcare_platform.modules.pregnancy.companion import guidance
@@ -45,12 +46,15 @@ class CompanionError(Exception):
         return {"detail": str(self), "code": self.code, **self.extra}
 
 
-def _local_day(moment: datetime):
-    return timezone.localtime(moment).date()
+def _local_day(pregnancy: Pregnancy, moment: datetime):
+    """The calendar day where she is (her branch's zone, else her hospital's):
+    the server runs in UTC, so 02:00 in Lahore was still "yesterday" and a
+    session in her first hour of 24+0 weeks was refused as too early."""
+    return timezone.localtime(moment, resolve_location_tz(pregnancy.patient.location)).date()
 
 
 def gestational_age_at(pregnancy: Pregnancy, moment: datetime):
-    return calculate_gestational_age(pregnancy.edd, _local_day(moment))
+    return calculate_gestational_age(pregnancy.edd, _local_day(pregnancy, moment))
 
 
 def _require_open_antenatal(pregnancy: Pregnancy, what: str) -> None:
@@ -157,7 +161,10 @@ def movement_payload(log: FetalMovementLog, *, for_her: bool) -> dict:
 
 
 def _parse_moment(value, label: str) -> datetime:
-    moment = value if isinstance(value, datetime) else parse_datetime(str(value)) if value else None
+    try:
+        moment = value if isinstance(value, datetime) else parse_datetime(str(value)) if value else None
+    except ValueError:  # well formed but impossible (2026-02-30T10:00Z): a 400, never a 500
+        moment = None
     if moment is None:
         raise CompanionError(f"{label}: enter a date and time (ISO 8601).", code="invalid_time", field="contractions")
     if timezone.is_naive(moment):

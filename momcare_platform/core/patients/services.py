@@ -161,6 +161,13 @@ def onboard_from_join_request(
         link_user_contacts_to_patient(patient)
         # Phase 19: and the birth plan she drafted (core never imports modules).
         importlib.import_module("momcare_platform.modules.pregnancy.companion.services").link_unattached_plan(patient)
+        # Phase 13: a closure request she sent before any hospital had her was the
+        # console's to decide (organization NULL). Her hospital decides from now
+        # on, as after a transfer; left NULL, the console could close the account
+        # of a hospital's enrolled patient and her hospital would never see it.
+        django_apps.get_model("privacy", "AccountClosureRequest").objects.filter(
+            user=applicant, status="pending", organization__isnull=True
+        ).update(organization=organization, updated_at=timezone.now())
 
         join_request.status = PatientJoinRequest.STATUS_APPROVED
         join_request.patient = patient

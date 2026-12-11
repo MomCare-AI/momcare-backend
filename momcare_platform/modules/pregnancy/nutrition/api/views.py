@@ -211,17 +211,22 @@ class MyEntryListCreateView(MyNutritionView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         try:
-            entry = services.add_entry(
+            entry, created = services.log_food(
                 pregnancy,
                 by=request.user,
                 day=data.get("date") or local_today(pregnancy),
                 meal_slot=data["meal_slot"],
                 item=data,
                 source=MealEntry.SOURCE_TYPED if data.get("typed_name") else MealEntry.SOURCE_SEARCH,
+                client_id=data.get("client_id"),
             )
         except services.NutritionError as exc:
             return _error(exc)
-        return Response(entry_body(entry, editable=True), status=status.HTTP_201_CREATED)
+        body = {
+            **entry_body(entry, editable=not entry.is_deleted and services.editable(pregnancy, entry.log_date)),
+            "sync_status": "created" if created else "duplicate",
+        }
+        return Response(body, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
 class MyEntryDetailView(MyNutritionView):

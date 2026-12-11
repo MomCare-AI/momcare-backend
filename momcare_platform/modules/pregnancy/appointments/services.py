@@ -72,9 +72,22 @@ def slot_taken_q():
     return Exists(Appointment.objects.filter(slot=OuterRef("pk"), status__in=Appointment.HOLDS_SLOT))
 
 
+# A slot is only as bookable as the doctor and the branch behind it: a
+# deactivated doctor's or closed branch's open slots stayed bookable, and nobody
+# was there to see the appointment.
+BOOKABLE_STAFF_AND_BRANCH = {
+    "staff__is_active": True,
+    "staff__user__is_active": True,
+    "location__is_active": True,
+}
+
+
 def bookable_slots(queryset):
-    """Active, in the future, and not already held by an appointment."""
-    return queryset.filter(is_active=True, starts_at__gt=timezone.now()).exclude(slot_taken_q())
+    """Active, in the future, not already held by an appointment, and with an
+    active doctor at an open branch."""
+    return queryset.filter(is_active=True, starts_at__gt=timezone.now(), **BOOKABLE_STAFF_AND_BRANCH).exclude(
+        slot_taken_q()
+    )
 
 
 def local_when(moment, location) -> str:
@@ -165,7 +178,11 @@ def _locked_bookable(slot_pk, organization_id) -> AvailabilitySlot:
     )
     if slot is None:
         raise LookupError("Slot not found.")
-    if not slot.is_active or slot.starts_at <= timezone.now():
+    if (
+        not slot.is_active
+        or slot.starts_at <= timezone.now()
+        or not (slot.staff.is_active and slot.staff.user.is_active and slot.location.is_active)
+    ):
         raise AppointmentError("This slot is no longer available.")
     if slot_is_held(slot):
         raise AppointmentError("This slot has just been booked by someone else. Please choose another.")

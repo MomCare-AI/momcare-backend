@@ -498,3 +498,43 @@ def test_her_food_log_is_in_her_data_export(clinic, client):
     food_log = sections["food_log"]
     assert isinstance(food_log, list)
     assert [row["food_name"] for row in food_log] == [LENTILS["name"]]
+
+
+def test_a_replayed_client_id_answers_the_stored_entry_and_counts_the_food_once(client, clinic):
+    """An offline retry of a food she logged counted it twice and raised her score."""
+    import uuid  # noqa: PLC0415
+
+    key = str(uuid.uuid4())
+    first = log_lentils(client, clinic, client_id=key)
+    assert first.status_code == 201 and first.json()["sync_status"] == "created"
+    again = log_lentils(client, clinic, client_id=key)
+    assert again.status_code == 200, again.content
+    assert again.json()["sync_status"] == "duplicate" and again.json()["id"] == first.json()["id"]
+    assert MealEntry.objects.filter(is_deleted=False).count() == 1
+    # Another woman's identical id is her own entry.
+    other = post(
+        client,
+        ENTRIES,
+        clinic.neighbour_auth,
+        {"meal_slot": "lunch", "provider": "local", "food_id": "lentils_cooked", "serving_id": "m1", "client_id": key},
+    )
+    assert other.status_code == 201
+
+
+def test_a_second_confirm_from_a_stale_copy_of_the_photo_logs_nothing(client, clinic):
+    """Two confirms at once (double tap, retry) both passed an unlocked status
+    check on their own copy and wrote the meal twice."""
+    from momcare_platform.modules.pregnancy.nutrition import services  # noqa: PLC0415
+
+    consent(clinic.patient)  # the photo stays usable after the first confirm (no "expired" short cut)
+    body = send_photo(client, clinic).json()
+    first_copy = MealPhoto.objects.get(pk=body["id"])
+    second_copy = MealPhoto.objects.get(pk=body["id"])
+    services.confirm_photo(first_copy, by=clinic.patient.user, items=[{"typed_name": "Rice"}], meal_slot="dinner")
+
+    with pytest.raises(services.NutritionError) as raised:
+        services.confirm_photo(second_copy, by=clinic.patient.user, items=[{"typed_name": "Rice"}], meal_slot="dinner")
+    assert raised.value.status == 409
+    assert MealEntry.objects.filter(photo_id=body["id"]).count() == 1
+    with pytest.raises(services.NutritionError):
+        services.discard_photo(MealPhoto.objects.get(pk=body["id"]), by=clinic.patient.user)

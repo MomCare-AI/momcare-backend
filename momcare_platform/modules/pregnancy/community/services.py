@@ -477,16 +477,18 @@ def issue_link_code(member: CommunityMember) -> tuple[str, datetime]:
     return code, expires
 
 
-@transaction.atomic
 def link_by_code(user, code: str) -> CommunityMember:
     """She entered a worker's code in her app: her account is linked to that
     NGO record. Under the bypass (she has no NGO tenant) and filtered on the
-    code's hash; the code is spent whatever happens next."""
+    code's hash; the code is spent whatever happens next -- the refusal is
+    raised only once the spend has committed (raised inside the transaction,
+    it rolled the spend back and the code stayed live)."""
     code = (code or "").strip()
     if not (len(code) == 6 and code.isdigit()):
         raise CommunityError("Enter the six-digit code your health worker showed you.", "invalid_code", field="code")
     now = timezone.now()
-    with bypass_rls():
+    conflict = False
+    with transaction.atomic(), bypass_rls():
         member = (
             CommunityMember.objects.select_for_update()
             .select_related("ngo")
@@ -500,13 +502,16 @@ def link_by_code(user, code: str) -> CommunityMember:
         member.link_code_hash, member.link_code_expires_at = "", None
         if CommunityMember.objects.filter(ngo_id=member.ngo_id, user=user).exclude(pk=member.pk).exists():
             member.save(update_fields=["link_code_hash", "link_code_expires_at", "updated_at"])
-            raise CommunityError(
-                "Your app is already linked to another record of this NGO. Ask your health worker.",
-                "already_linked",
-                409,
-            )
-        member.user, member.linked_at = user, now
-        member.save(update_fields=["user", "linked_at", "link_code_hash", "link_code_expires_at", "updated_at"])
+            conflict = True
+        else:
+            member.user, member.linked_at = user, now
+            member.save(update_fields=["user", "linked_at", "link_code_hash", "link_code_expires_at", "updated_at"])
+    if conflict:
+        raise CommunityError(
+            "Your app is already linked to another record of this NGO. Ask your health worker.",
+            "already_linked",
+            409,
+        )
     return member
 
 

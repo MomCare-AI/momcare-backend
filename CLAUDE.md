@@ -404,7 +404,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `POST /api/my-symptoms/` (enrolment required) stores her signs + note + latest-reading snapshot and
   raises a **symptom-source alert** via `alerts.services.raise_source_alert()` (emergency → High,
   urgent → Medium; folds into the one live symptom alert, `reason_text` names the sign; closed only by a
-  clinician). **Symptoms never write a RiskAssessment (D19).** Medicines: `MedicationSchedule` on a
+  clinician; her app's optional `client_id` replays the stored report, `services.file_report`, 11 Dec). **Symptoms never write a RiskAssessment (D19).** Medicines: `MedicationSchedule` on a
   `CarePlanMedication` (provider-only PUT), doses generated lazily, she confirms today/yesterday only;
   3 days in a row with a dose not taken → `MedicationMissedFlag` (once per streak, cleared by a taken
   dose). Appointments: capacity-1 slots, no double booking (row lock + partial unique index), reschedule

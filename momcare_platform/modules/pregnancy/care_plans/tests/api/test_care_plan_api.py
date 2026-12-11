@@ -931,3 +931,18 @@ def test_each_section_comes_with_its_own_progress_in_the_plan_and_in_its_own_end
     assert exercise["progress"] == body["exercise"]["progress"]
     assert nutrition["progress"]["facts"]["axes"] == ["hemoglobin", "glucose", "bp"]
     assert exercise["progress"]["facts"]["axes"] == ["heart_rate", "activity", "stress", "bp"]
+
+
+def test_the_plan_payload_dates_today_on_her_local_day_not_the_servers(client, setup, monkeypatch):
+    """At 01:00 in Lahore the server's UTC date is still yesterday: the month
+    edge and the "contact your care team" warning were a day off."""
+    from datetime import timedelta  # noqa: PLC0415
+
+    from momcare_platform.modules.pregnancy.care_plans import services  # noqa: PLC0415
+
+    plan = setup.plan
+    monkeypatch.setattr(services, "local_today", lambda pregnancy: plan.period_end + timedelta(days=1))
+
+    body = call(client, "get", plan_url(plan), **setup.h("nurse")).json()
+
+    assert body["is_current_month"] is False

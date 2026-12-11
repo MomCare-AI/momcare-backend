@@ -38,12 +38,22 @@ class SymptomReport(UUIDPrimaryKeyModel):
     )
     reported_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     reported_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    # Her app's id for this report (optional, core/common/sync.py rule): an
+    # offline retry answers the stored report instead of filing it twice.
+    client_id = models.UUIDField(null=True, blank=True)
 
     class Meta:
         ordering = ["-reported_at"]
         indexes = [
             models.Index(fields=["organization", "-reported_at"]),
             models.Index(fields=["pregnancy", "-reported_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["pregnancy", "client_id"],
+                condition=models.Q(client_id__isnull=False),
+                name="one_symptom_report_per_client_id",
+            ),
         ]
 
     def __str__(self) -> str:

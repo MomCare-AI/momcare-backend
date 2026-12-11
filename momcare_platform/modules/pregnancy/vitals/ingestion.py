@@ -45,6 +45,19 @@ from momcare_platform.core.common.validators import RECORDED_AT_SKEW, VITAL_LIMI
 from momcare_platform.modules.pregnancy.vitals.models import Device, DeviceEvent, VitalReading
 
 WINDOW_SECONDS = 300
+
+
+def _moment(value):
+    """An ISO 8601 string as a datetime, else None. ``parse_datetime`` raises on
+    a well-formed but impossible value (2026-02-30T25:00Z) -- a 500 before."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return parse_datetime(value)
+    except ValueError:
+        return None
+
+
 WINDOW = timedelta(seconds=WINDOW_SECONDS)
 # At least half the window must be usable before a median means anything
 # (roadmap Phase 5 / the paper's window rule).
@@ -207,7 +220,7 @@ def parse_batch(data: Any) -> list[ParsedWindow]:
         }
         if unknown:
             raise WindowPayloadError(f"{where}: unknown field(s) {sorted(unknown)}.")
-        start = parse_datetime(raw["window_start"]) if isinstance(raw.get("window_start"), str) else None
+        start = _moment(raw.get("window_start"))
         if start is None or timezone.is_naive(start):
             raise WindowPayloadError(f"{where}.window_start must be an ISO 8601 date-time with a time zone.")
         if start in seen:
@@ -262,7 +275,7 @@ def _last_valid_bp(window: ParsedWindow) -> tuple[dict | None, dict]:
         if not (_is_number(raw_systolic) and _is_number(raw_diastolic)):
             continue
         systolic, diastolic = float(raw_systolic), float(raw_diastolic)  # type: ignore[arg-type]
-        measured = parse_datetime(entry["measured_at"]) if isinstance(entry.get("measured_at"), str) else None
+        measured = _moment(entry.get("measured_at"))
         if (
             measured is not None
             and not timezone.is_naive(measured)

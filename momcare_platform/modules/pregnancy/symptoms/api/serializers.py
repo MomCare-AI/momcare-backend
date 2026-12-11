@@ -19,6 +19,8 @@ class SymptomReportCreateSerializer(serializers.Serializer):
         child=serializers.ChoiceField(choices=sorted(catalogue.SIGNS_BY_CODE)), required=False, max_length=12
     )
     note = serializers.CharField(required=False, allow_blank=True, max_length=NOTE_MAX, trim_whitespace=True)
+    # Optional: her app's id for this report; a retry answers the stored one.
+    client_id = serializers.UUIDField(required=False)
 
     def validate(self, attrs):
         if not attrs.get("signs") and not (attrs.get("note") or "").strip():

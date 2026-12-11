@@ -831,8 +831,14 @@ class VerifyPatientEmailView(APIView):
     def post(self, request):
         from momcare_platform.core.users.models import EmailVerificationCode
 
-        email = (request.data.get("email") or "").strip().lower()
-        code = (request.data.get("code") or "").strip()
+        email = str(request.data.get("email") or "").strip().lower()
+        # The app may send the six digits as a number: never a 500, and a code
+        # starting with 0 keeps its leading zeros (012345 arrives as 12345).
+        raw_code = request.data.get("code")
+        if isinstance(raw_code, int) and not isinstance(raw_code, bool) and 0 <= raw_code < 1_000_000:
+            code = f"{raw_code:06d}"
+        else:
+            code = str(raw_code or "").strip()
         if not email or not code:
             return Response(
                 {"detail": "Email and code are required."},
@@ -880,7 +886,7 @@ class ResendPatientVerificationView(APIView):
     def post(self, request):
         from momcare_platform.core.users.models import EmailVerificationCode
 
-        email = (request.data.get("email") or "").strip().lower()
+        email = str(request.data.get("email") or "").strip().lower()
         if not email:
             return Response({"detail": "Email is required."}, status=status.HTTP_400_BAD_REQUEST)
 

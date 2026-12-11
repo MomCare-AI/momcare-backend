@@ -45,7 +45,11 @@ def mark_read(instruction: PatientInstruction) -> PatientInstruction:
 
 
 def current_week(pregnancy) -> int | None:
-    age = calculate_gestational_age(pregnancy.edd, local_today(pregnancy)) if pregnancy else None
+    """Her pregnancy week today; None without dating, and None after the birth
+    (the EDD keeps counting then, and antenatal tips would follow her home)."""
+    if pregnancy is None or pregnancy.delivered_on is not None:
+        return None
+    age = calculate_gestational_age(pregnancy.edd, local_today(pregnancy))
     return age.weeks if age else None
 
 

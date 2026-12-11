@@ -163,3 +163,38 @@ def test_every_sign_has_a_known_severity():
     )
     assert catalogue.worst_severity(["fever", "convulsions"]) == "emergency"
     assert catalogue.worst_severity([]) == "none"
+
+
+def test_a_replayed_client_id_files_the_report_once(client, clinic):
+    """An offline retry filed her report twice (and told her twice)."""
+    import uuid  # noqa: PLC0415
+
+    key = str(uuid.uuid4())
+    first = report(client, clinic.mother_auth, note="Headache since morning", client_id=key)
+    assert first.status_code == 201 and first.json()["sync_status"] == "created"
+    told = Notification.objects.filter(recipient=clinic.patient.user).count()
+
+    again = report(client, clinic.mother_auth, note="Headache since morning", client_id=key)
+
+    assert again.status_code == 200, again.content
+    assert again.json()["sync_status"] == "duplicate" and again.json()["id"] == first.json()["id"]
+    assert SymptomReport.objects.count() == 1
+    assert Notification.objects.filter(recipient=clinic.patient.user).count() == told
+    assert report(client, clinic.neighbour_auth, note="Tired", client_id=key).status_code == 201
+
+
+def test_her_report_detail_uses_the_same_published_wording_as_her_list(client, clinic, monkeypatch):
+    from momcare_platform.modules.pregnancy.symptoms import content as symptom_content  # noqa: PLC0415
+
+    sign = next(code for code in catalogue.allowed_codes(clinic.pregnancy.phase))
+    created = report(client, clinic.mother_auth, signs=[sign]).json()
+    real = symptom_content.display_texts
+
+    def published():
+        return {**real(), sign: {"label_en": "Published wording", "label_ur": "Published wording"}}
+
+    monkeypatch.setattr(symptom_content, "display_texts", published)
+    listed = client.get(MINE, **clinic.mother_auth).json()["results"][0]
+    detail = client.get(f"{MINE}{created['id']}/", **clinic.mother_auth).json()
+    assert detail["signs"] == listed["signs"]
+    assert "Published wording" in str(detail["signs"])

@@ -83,7 +83,7 @@ class MyFetalMovementListCreateView(FeatureGatedView, HerView):
     def get(self, request):
         queryset = (
             self.her_rows(FetalMovementLog.objects.all())
-            .select_related("pregnancy__patient__organization")
+            .select_related("pregnancy__patient__organization", "pregnancy__patient__location__organization")
             .order_by("-started_at", "id")
         )
         paginator = DefaultPagination()
@@ -110,7 +110,7 @@ class MyContractionListCreateView(FeatureGatedView, HerView):
     def get(self, request):
         queryset = (
             self.her_rows(ContractionSession.objects.all())
-            .select_related("pregnancy__patient__organization")
+            .select_related("pregnancy__patient__organization", "pregnancy__patient__location__organization")
             .order_by("-started_at", "id")
         )
         paginator = DefaultPagination()
@@ -167,7 +167,8 @@ class _StaffPregnancyView(FeatureGatedView, StaffScopedView):
             return Response(PREGNANCY_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         queryset = (
             self.scope_to_organization(model.objects.filter(pregnancy=pregnancy))
-            .select_related("pregnancy")
+            # Her branch: the gestation is counted on her local day (its zone).
+            .select_related("pregnancy__patient__location__organization")
             .order_by("-started_at", "id")
         )
         if model is FetalMovementLog:

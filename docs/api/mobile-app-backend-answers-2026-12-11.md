@@ -209,3 +209,41 @@ Behind the hospital's `nutrition` switch. Without an enrolled pregnancy, the lis
 
 Always show `note`. It says this is a general reference, that she may need more in hot weather, and that her care team's
 advice to limit fluids comes first. Nothing here is scored or raises an alert.
+
+## Fixes from a review of the app's endpoints — **New**
+
+On 11 Dec we reviewed every `/api/my-*` endpoint the app calls. These changes are live, and they change what the app may
+receive:
+
+**Sign-up and joining a hospital**
+- `verify-email` accepts the code as a number too (`"code": 12345` for `012345` keeps its leading zero). A field that is not
+  text gets a 400, never a 500.
+- Registering again with an unverified address after a sign-in attempt used to answer 500. It now replaces the old attempt
+  (201), as it always did without the sign-in attempt.
+- `POST /api/my-requests/` from a woman a hospital has already enrolled answers 409 `{"code": "already_enrolled"}`. A move to
+  another hospital is a transfer that her hospital starts.
+- `POST /api/my-requests/{id}/withdraw/` accepts no `note`, a `null` one, or text up to 500 characters (before, `null`
+  answered a misleading 409).
+- A family invitation to an address whose patient sign-up is not yet verified answers 409 `address_not_available`.
+
+**Offline retries.** Send a `client_id` (UUID made on the phone) so a retry never files twice. A replay answers 200 with the
+stored row and `sync_status: "duplicate"`; the first answer is 201 with `sync_status: "created"`.
+- `POST /api/my-symptoms/` takes an optional `client_id`. A replay sends nothing to her or the care team again.
+- `POST /api/my-nutrition/entries/` takes an optional `client_id`. Each entry now also carries `client_id` and `removed`.
+- Confirming a meal photo twice at once now logs it once; the second answers 409 `photo_already_decided`.
+
+**After the birth**
+- `GET /api/my-tips/` without `?week=` answers `{week: null, tips: []}` after the birth, like her home.
+- `GET /api/my-anc-schedule/` keeps the gestational age at the birth instead of counting on from the due date.
+- `GET /api/my-visits/` takes `?kind=anc|pnc`. With the hospital's antenatal visits switched off, `?kind=pnc` still lists her
+  postnatal visits (the list without `kind` answers 403 `feature_disabled`, as before).
+
+**Other fixes**
+- `GET /api/my-symptoms/{id}/` shows the published danger-sign wording, as the list does.
+- Dates in her screening message, her care plan's "this month", and the 24-week rule for baby movements and contractions
+  follow her hospital's day, not the server's UTC day.
+- `POST /api/my-appointments/{id}/reschedule/` needs her open pregnancy, like booking (403 `enrolment_required`). Slots of a
+  doctor who has been deactivated, or of a closed branch, are no longer listed or bookable (409).
+- Impossible dates (`2026-02-30T10:00:00+05:00`) in contraction sessions and band windows answer 400, not 500.
+- `GET /api/health-camps/` answers 400 for `latitude=NaN` and similar input, not 500.
+- An NGO link code refused as `already_linked` is now spent: asking again with it answers 400.

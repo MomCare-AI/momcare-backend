@@ -21,6 +21,7 @@ label; a self-harm answer shows the crisis text.
 from __future__ import annotations
 
 from django.db.models import Prefetch
+from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -31,6 +32,7 @@ from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.common.permissions import IsClinician
+from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.content.public import helplines_for
 from momcare_platform.core.users.models import User
 from momcare_platform.modules.pregnancy.mental_health import instruments, services
@@ -159,7 +161,8 @@ def crisis_text(organization) -> dict:
 def her_payload(screening: MentalHealthScreening, organization) -> dict:
     """What she sees: the questionnaire's name, when, her own answers, and a
     plain message. Never the score, the threshold or a label."""
-    day = f"{screening.completed_at:%d %b %Y}"
+    # Her calendar day, not the server's UTC one (01:00 in Lahore is still "yesterday" in UTC).
+    day = f"{timezone.localtime(screening.completed_at, resolve_location_tz(screening.patient.location)):%d %b %Y}"
     body = {
         "id": str(screening.pk),
         "instrument": screening.instrument,

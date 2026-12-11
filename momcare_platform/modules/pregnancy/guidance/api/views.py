@@ -144,7 +144,11 @@ class MyTipsView(HerView):
             if not 1 <= week <= 42:
                 return Response({"week": ["A week from 1 to 42."]}, status=status.HTTP_400_BAD_REQUEST)
         else:
-            week = services.current_week(self.her_pregnancy())
+            pregnancy = self.her_pregnancy()
+            if pregnancy is not None and pregnancy.delivered_on is not None:
+                # Pregnancy tips are antenatal content, as on her home.
+                return Response({"week": None, "tips": [], "detail": "Pregnancy tips end once your baby is born."})
+            week = services.current_week(pregnancy)
         if week is None:
             return Response({"week": None, "tips": [], "detail": "Your hospital has not recorded your due date yet."})
         return Response(
