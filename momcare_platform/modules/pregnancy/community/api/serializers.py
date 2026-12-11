@@ -32,6 +32,7 @@ from momcare_platform.modules.pregnancy.community.models import (
     HomeVisit,
 )
 from momcare_platform.modules.pregnancy.community.referrals import CANCEL_REASONS, OUTCOME_REASONS
+from momcare_platform.modules.pregnancy.emergencies.api.serializers import CoordinateField
 
 # A self-reported month of birth: up to 3 months past (she may be met just
 # after the birth) and at most 10 months ahead (a pregnancy is ~9 months).
@@ -213,12 +214,10 @@ class ScreeningValuesSerializer(serializers.Serializer):
 
 class CheckinSerializer(serializers.Serializer):
     method = serializers.ChoiceField(choices=[c for c, _ in HomeVisit.CHECKIN_CHOICES])
-    latitude = serializers.DecimalField(
-        max_digits=9, decimal_places=6, min_value=-90, max_value=90, required=False, allow_null=True
-    )
-    longitude = serializers.DecimalField(
-        max_digits=9, decimal_places=6, min_value=-180, max_value=180, required=False, allow_null=True
-    )
+    # Phones send 7+ decimals: rounded to the column's 6 (a "max 9 digits"
+    # refusal dropped the whole visit, its screening and its referral).
+    latitude = CoordinateField(min_value=-90, max_value=90, required=False, allow_null=True)
+    longitude = CoordinateField(min_value=-180, max_value=180, required=False, allow_null=True)
     accuracy_m = serializers.IntegerField(min_value=0, max_value=100_000, required=False, allow_null=True)
     captured_at = serializers.DateTimeField(required=False, allow_null=True, validators=[client_time])
 

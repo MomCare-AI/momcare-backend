@@ -751,10 +751,12 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   only WITH her NGO-side `community_outreach` consent (`CommunityConsent` + append-only events, `services.record_consent`
   the one writer, wording versions `MOMCARE_COMMUNITY_CONSENT_TEXT_VERSIONS`), her home's coordinates only with
   `home_location`; withdrawing `community_outreach` de-identifies her in place (name, phone, village, DOB, home, app link,
-  visits' notes + check-in cleared; counts kept; irreversible -- register her again). Field app `/api/ngo/field/`
+  visits' notes, checklist text answers + check-in cleared, her name replaced in task titles, a cancelled referral's note;
+  an offline GRANT recorded before her newer withdrawal is kept as history only, never current (a withdrawal always applies); counts kept; irreversible -- register her again). Field app `/api/ngo/field/`
   (`IsNgoFieldStaff`): bootstrap, `sync` (first user of `core/common/sync.py`: member|consent|visit|screening|referral|
   survey_response, `member_client_id` names a woman from this or an earlier batch, nested rows take uuid5 client ids of
-  their visit, a refused item keeps nothing), `changes?since=`, link code (6 digits, HMAC stored, 15 min, single use;
+  their visit, a refused item keeps nothing), `changes?since=` (every `server_time` is 2 minutes back, `field_views.SYNC_OVERLAP`: rows still committing are sent
+  again, never skipped), link code (6 digits, HMAC stored, 15 min, single use;
   she enters it at `POST /api/my-community/link/`). Danger signs = the existing catalogue's codes; field advice is our
   wording (`FIELD_ADVICE`); **no hospital alert**; a sign without a referral opens an `NgoTask`. Screenings: `VITAL_LIMITS`
   + `safety_net.evaluate()` platform rules only, `gestational_weeks=None`; **never a VitalReading**. Visits/screenings

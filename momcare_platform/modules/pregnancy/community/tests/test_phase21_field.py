@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -716,3 +717,142 @@ def test_a_code_refused_as_already_linked_is_still_spent(client, field):
     assert refused.status_code == 409 and refused.json()["code"] == "already_linked"
     assert CommunityMember.objects.get(pk=second).link_code_hash == ""
     assert post(client, "/api/my-community/link/", field.mother_auth(), {"code": code}).status_code == 400
+
+
+# ── Review of the field app (11 Dec) ───────────────────────────────────────
+
+
+def test_malformed_input_is_refused_never_a_500_for_the_whole_batch(client, field):
+    """Each of these answered 500: ATOMIC_REQUESTS rolled the whole batch back
+    and the app resent it forever."""
+    headers = field.worker_auth()
+    member = member_item()
+    impossible = visit_item(member_client_id=member["client_id"], visited_at="2026-02-30T10:00:00+05:00")
+    results = sync(client, headers, [member, impossible]).json()["results"]
+    assert [r["status"] for r in results] == ["created", "rejected"]
+    assert "visited_at" in results[1]["errors"]
+
+    surrogate = '{"items": [{"type": "member", "client_id": "' + cid() + '", "name": "\\ud800"}]}'
+    response = client.post(f"{FIELD}/sync/", data=surrogate, content_type="application/json", **headers)
+    assert response.status_code == 400
+    deep = client.post(f"{FIELD}/sync/", data="[" * 100_000, content_type="application/json", **headers)
+    assert deep.status_code == 400
+    assert client.get(f"{FIELD}/changes/?since=2026-02-30T00:00:00Z", **headers).status_code == 400
+
+
+def test_a_number_answer_too_large_for_a_float_is_refused():
+    from momcare_platform.modules.pregnancy.community import services  # noqa: PLC0415
+
+    assert services._finite(3.5) and not services._finite(10**400)
+
+
+def test_a_replay_answers_its_stored_row_before_any_check(client, field):
+    """A lost answer retried after midnight was refused (the expected month
+    had moved), so the worker registered her again."""
+    headers = field.worker_auth()
+    item = member_item()
+    first = sync(client, headers, [item]).json()["results"][0]
+    stale = {**item, "expected_delivery_month": "2000-01"}  # would fail validation today
+
+    replay = sync(client, headers, [stale]).json()["results"][0]
+
+    assert replay["status"] == "duplicate" and replay["id"] == first["id"]
+    consent = {
+        "type": "consent",
+        "client_id": cid(),
+        "member": first["id"],
+        "purpose": "home_location",
+        "status": "granted",
+        "method": "verbal",
+        "text_version": "2026-12-04",
+    }
+    assert sync(client, headers, [consent]).json()["results"][0]["status"] == "created"
+    again = sync(client, headers, [{**consent, "member": cid()}]).json()["results"][0]
+    assert again["status"] == "duplicate"
+
+
+def test_a_grant_recorded_offline_before_her_withdrawal_does_not_bring_consent_back(client, field):
+    headers = field.worker_auth()
+    member_id = register(client, headers)
+    body = {"purpose": "home_location", "method": "verbal", "text_version": "2026-12-04"}
+    withdrawn = post(
+        client,
+        f"/api/ngo/community-members/{member_id}/consent/",
+        field.coordinator_auth(),
+        {**body, "status": "withdrawn"},
+    )
+    assert withdrawn.status_code == 200, withdrawn.content
+    late = {
+        "type": "consent",
+        "client_id": cid(),
+        "member": member_id,
+        "status": "granted",
+        "recorded_at": (timezone.now() - timedelta(days=2)).isoformat(),
+        **body,
+    }
+
+    assert sync(client, headers, [late]).json()["results"][0]["status"] == "created"  # kept as history
+
+    assert CommunityConsent.objects.get(member_id=uuid.UUID(member_id), purpose="home_location").status == "withdrawn"
+    assert (
+        CommunityConsentEvent.objects.filter(member_id=uuid.UUID(member_id), purpose="home_location").count() == 2
+    )  # her withdrawal + the late grant
+
+
+def test_de_identification_clears_her_name_from_tasks_and_her_text_answers(client, field):
+    headers = field.worker_auth()
+    member_id = register(client, headers, name="Rukhsana Parveen")
+    checklist = post(
+        client,
+        "/api/ngo/visit-checklists/",
+        field.ngo_admin(),
+        {
+            "name": "Home visit",
+            "phase": "antenatal",
+            "items": [
+                {"code": "ifa", "label": "IFA?", "type": "yes_no"},
+                {"code": "remarks", "label": "Remarks", "type": "text"},
+            ],
+        },
+    ).json()["id"]
+    assert post(client, f"/api/ngo/visit-checklists/{checklist}/publish/", field.ngo_admin()).status_code == 200
+    visit = visit_item(
+        member_id,
+        danger_signs=["swelling_face_hands_legs"],
+        checklist=checklist,
+        answers={"ifa": True, "remarks": "Husband works in Dubai"},
+    )
+    assert sync(client, headers, [visit]).json()["results"][0]["status"] == "created"
+    assert "Rukhsana" in NgoTask.objects.get(community_member_id=uuid.UUID(member_id)).title
+
+    response = post(
+        client,
+        f"/api/ngo/community-members/{member_id}/consent/",
+        field.coordinator_auth(),
+        {"purpose": "community_outreach", "status": "withdrawn", "method": "verbal", "text_version": "2026-12-04"},
+    )
+
+    assert response.status_code == 200, response.content
+    assert "Rukhsana" not in NgoTask.objects.get(community_member_id=uuid.UUID(member_id)).title
+    assert HomeVisit.objects.get(member_id=uuid.UUID(member_id)).answers == {"ifa": True, "remarks": ""}
+
+
+def test_a_check_in_with_seven_decimals_is_rounded_not_refused(client, field):
+    headers = field.worker_auth()
+    member_id = register(client, headers)
+    visit = visit_item(member_id, checkin={"method": "gps", "latitude": 31.5203701, "longitude": 74.3587149})
+
+    result = sync(client, headers, [visit]).json()["results"][0]
+
+    assert result["status"] == "created", result
+    assert str(HomeVisit.objects.get().checkin_latitude) == "31.520370"
+
+
+def test_the_next_since_reaches_back_past_rows_still_committing(client, field):
+    headers = field.worker_auth()
+    before = timezone.now()
+    body = client.get(f"{FIELD}/bootstrap/", **headers).json()
+    from django.utils.dateparse import parse_datetime  # noqa: PLC0415
+
+    server_time = parse_datetime(body["server_time"])
+    assert server_time is not None and server_time <= before - timedelta(minutes=1)

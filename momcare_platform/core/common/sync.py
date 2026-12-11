@@ -87,9 +87,13 @@ def read_json_body(request, *, max_bytes: int = MAX_BODY_BYTES) -> tuple[Any, Re
         raise ValueError(f"{name} is not allowed")
 
     try:
-        return json.loads(raw, parse_constant=_no_constants), None
-    except ValueError, UnicodeDecodeError:
+        body = json.loads(raw, parse_constant=_no_constants)
+        # A lone surrogate ("\ud800") parses but cannot be stored or answered in
+        # UTF-8: it was a 500 for the whole batch (or for the response echoing it).
+        json.dumps(body, ensure_ascii=False).encode("utf-8")
+    except ValueError, UnicodeError, RecursionError:  # RecursionError: 100k nested "["
         return None, Response({"detail": "The body is not valid JSON."}, status=status.HTTP_400_BAD_REQUEST)
+    return body, None
 
 
 def read_batch(request, *, key: str = "items", max_items: int = MAX_ITEMS) -> tuple[list[dict], Response | None]:

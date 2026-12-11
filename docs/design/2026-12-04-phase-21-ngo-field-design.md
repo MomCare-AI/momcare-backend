@@ -87,6 +87,11 @@ hospital reading.
   referral is refused is resent whole. Client times: 30 days back to 5 minutes ahead.
 - `GET /api/ngo/field/changes/?since=`: her women changed since (and the ids reassigned away), checklists, the
   referrals' statuses, my tasks, surveys.
+- (11 Dec) Every `server_time` (bootstrap, sync, changes) is 2 minutes in the past (`SYNC_OVERLAP`): a row's
+  `updated_at` is stamped before its request commits, so a `changes` call in that gap skipped it for good. The app
+  receives a few rows twice; they are full copies, replaced by id. A body that is not storable JSON (a lone surrogate,
+  very deep nesting) is a 400; a well-formed but impossible date in an item rejects that item only. A `member` or
+  `consent` replay answers `duplicate` before any check. Check-in coordinates are rounded to 6 decimals.
 - `ItemResult` gained a `data` field for what the app shows for a stored item.
 
 ### 5. Community referral with a closed loop (N2)

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
@@ -61,6 +62,18 @@ def _version(payload) -> str:
     """A short content hash, so the app knows when to refresh a catalogue."""
     raw = json.dumps(payload, sort_keys=True, cls=DjangoJSONEncoder).encode()
     return hashlib.sha256(raw).hexdigest()[:12]
+
+
+# A row's updated_at is stamped when it is saved, but it becomes visible only
+# when its request commits (a 100-item batch can take seconds). Answering "now"
+# let a changes call taken in that gap skip the row for good (a de-identified
+# woman's name stayed on the worker's phone). The next since starts this far
+# back; the app gets a few rows twice, full copies it replaces by id.
+SYNC_OVERLAP = timedelta(minutes=2)
+
+
+def sync_point():
+    return timezone.now() - SYNC_OVERLAP
 
 
 class FieldView(NgoScopedQuerysetMixin, APIView):
@@ -135,7 +148,7 @@ class FieldBootstrapView(FieldView):
 
         return Response(
             {
-                "server_time": timezone.now(),
+                "server_time": sync_point(),
                 "me": {
                     "id": str(user.pk),
                     "name": user.full_name or user.email,
@@ -184,7 +197,7 @@ class FieldSyncView(FieldView):
         items, error = sync.read_batch(request)
         if error is not None:
             return error
-        return Response({**FieldSync(request.user).run(items), "server_time": timezone.now()})
+        return Response({**FieldSync(request.user).run(items), "server_time": sync_point()})
 
 
 class FieldChangesView(FieldView):
@@ -195,13 +208,16 @@ class FieldChangesView(FieldView):
 
     def get(self, request):
         raw = request.query_params.get("since") or ""
-        since = parse_datetime(raw.replace(" ", "+"))
+        try:
+            since = parse_datetime(raw.replace(" ", "+"))
+        except ValueError:  # well formed but impossible (2026-02-30): was a 500
+            since = None
         if since is None or timezone.is_naive(since):
             return Response(
                 {"since": ["Send the server_time of your last bootstrap or changes call (ISO 8601 with zone)."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        now = timezone.now()
+        now = sync_point()
         task_payload, tasks = self.my_tasks()
         from momcare_platform.modules.pregnancy.outreach import surveys  # noqa: PLC0415
         from momcare_platform.modules.pregnancy.outreach.models import Survey  # noqa: PLC0415

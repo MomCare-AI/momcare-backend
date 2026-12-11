@@ -23,6 +23,8 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import F, Value
+from django.db.models.functions import Replace
 from django.utils import timezone
 
 from momcare_model import safety_net
@@ -152,7 +154,19 @@ def record_consent(
     now = timezone.now()
     current = CommunityConsent.objects.select_for_update().filter(member=member, purpose=purpose).first()
     previous = current.status if current else ""
-    if current is None:
+    # A grant recorded offline before her newer withdrawal (synced late) is
+    # history only: an older "yes" never brings back consent she took away
+    # since. A withdrawal always applies, however late it arrives.
+    outdated_grant = (
+        status == GRANTED
+        and current is not None
+        and current.status == WITHDRAWN
+        and recorded_at is not None
+        and recorded_at < current.changed_at
+    )
+    if outdated_grant:
+        pass
+    elif current is None:
         CommunityConsent.objects.create(
             ngo_id=member.ngo_id,
             member=member,
@@ -204,6 +218,12 @@ def deidentify(member: CommunityMember, *, by) -> None:
     from momcare_platform.modules.pregnancy.bands.models import NgoTask  # noqa: PLC0415
 
     now = timezone.now()
+    if member.name:
+        # Task titles quoted her name ("Follow up Ayesha Khan: ..."), and the
+        # field app's changes feed sent them back after her name was cleared.
+        NgoTask.objects.filter(community_member=member).update(
+            title=Replace(F("title"), Value(member.name), Value("a member")), updated_at=now
+        )
     member.name = ""
     member.phone = ""
     member.village = ""
@@ -216,9 +236,18 @@ def deidentify(member: CommunityMember, *, by) -> None:
     member.status = CommunityMember.STATUS_WITHDRAWN
     member.deidentified_at = now
     member.save()
-    HomeVisit.objects.filter(member=member, deidentified_at__isnull=True).update(
-        notes="", checkin_latitude=None, checkin_longitude=None, deidentified_at=now
-    )
+    for visit in HomeVisit.objects.filter(member=member, deidentified_at__isnull=True).select_related("checklist"):
+        # Checklist text answers are free text too (the trigger allows this
+        # one de-identifying update, community 0004).
+        text_codes = {
+            item.get("code")
+            for item in ((visit.checklist.items if visit.checklist else None) or [])
+            if item.get("type") == ITEM_TEXT
+        }
+        answers = {code: ("" if code in text_codes else value) for code, value in (visit.answers or {}).items()}
+        HomeVisit.objects.filter(pk=visit.pk).update(
+            notes="", answers=answers, checkin_latitude=None, checkin_longitude=None, deidentified_at=now
+        )
     for referral in CommunityReferral.objects.select_for_update().filter(
         member=member, status=CommunityReferral.STATUS_SENT
     ):
@@ -226,7 +255,8 @@ def deidentify(member: CommunityMember, *, by) -> None:
         referral.cancelled_at = now
         referral.outcome_reason = "consent_withdrawn"
         referral.summary = strip_identity(referral.summary)
-        referral.save(update_fields=["status", "cancelled_at", "outcome_reason", "summary", "updated_at"])
+        referral.note = ""  # the worker's free text about her
+        referral.save(update_fields=["status", "cancelled_at", "outcome_reason", "summary", "note", "updated_at"])
         CommunityReferralEvent.objects.create(
             referral=referral,
             side=CommunityReferralEvent.SIDE_NGO,
@@ -573,6 +603,15 @@ def clean_items(items) -> list[dict]:
     return cleaned
 
 
+def _finite(value) -> bool:
+    """A 400-digit integer made ``math.isfinite`` raise OverflowError (a 500
+    for the whole field batch): too large to be an answer."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def clean_answers(checklist: VisitChecklist | None, answers) -> dict:
     """The answers of one visit, checked against the exact checklist version
     the worker used. Unknown codes are refused; a required item must be there."""
@@ -599,7 +638,7 @@ def clean_answers(checklist: VisitChecklist | None, answers) -> dict:
         if kind == ITEM_CHOICE and value not in item["choices"]:
             raise CommunityError(f"'{item['label']}': choose one of the options.", "invalid_answers", field="answers")
         if kind == ITEM_NUMBER:
-            if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+            if isinstance(value, bool) or not isinstance(value, int | float) or not _finite(value):
                 raise CommunityError(f"'{item['label']}': a number.", "invalid_answers", field="answers")
             if (item.get("min") is not None and value < item["min"]) or (
                 item.get("max") is not None and value > item["max"]

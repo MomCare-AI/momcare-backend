@@ -49,6 +49,7 @@ from momcare_platform.modules.pregnancy.community.api.serializers import (
 from momcare_platform.modules.pregnancy.community.models import (
     PURPOSE_COMMUNITY_OUTREACH,
     VIA_FIELD_APP,
+    CommunityConsentEvent,
     CommunityMember,
     HomeVisit,
     ScreeningResult,
@@ -159,6 +160,13 @@ class FieldSync:
                 raise sync.SyncConflict(server=services.member_payload(fresh)) from None
             status = sync.CREATED if applied else sync.DUPLICATE
             return sync.ItemResult(str(client_id), status, id=str(member.pk), data={"updated_at": member.updated_at})
+        # A replay answers its stored row before any check: a lost answer
+        # retried after midnight was refused (the expected month had moved).
+        stored = CommunityMember.objects.filter(ngo=self.ngo, created_by=self.user, client_id=client_id).first()
+        if stored is not None:
+            return sync.ItemResult(
+                str(client_id), sync.DUPLICATE, id=str(stored.pk), data={"updated_at": stored.updated_at}
+            )
         data = _valid(MemberCreateSerializer(data=item, context=context))
         consent = data.pop("consent")
         member, created = services.create_member(
@@ -172,6 +180,9 @@ class FieldSync:
         )
 
     def _consent(self, item: dict, client_id) -> sync.ItemResult:
+        stored = CommunityConsentEvent.objects.filter(ngo=self.ngo, recorded_by=self.user, client_id=client_id).first()
+        if stored is not None:  # a replay: stored, even if she is no longer on this worker's list
+            return sync.ItemResult(str(client_id), sync.DUPLICATE, id=str(stored.pk))
         member = self.member_of(item)
         data = _valid(ConsentChangeSerializer(data=item))
         with transaction.atomic():
@@ -482,7 +493,12 @@ class FieldSync:
                 if item.get("visit")
                 else {"client_id": sync.parse_client_id(item["visit_client_id"]), "worker": self.user}
             )
-            visit = HomeVisit.objects.filter(ngo=self.ngo, **lookup).select_related("member").first()
+            # Only a visit to a woman on this worker's own list, like every other lookup.
+            visit = (
+                HomeVisit.objects.filter(ngo=self.ngo, member__in=self._members(), **lookup)
+                .select_related("member")
+                .first()
+            )
             if visit is None:
                 raise ValidationError({"visit": ["Home visit not found."]})
             member = member or visit.member
@@ -558,7 +574,10 @@ def _now():
 def _datetime(value, field: str):
     from django.utils.dateparse import parse_datetime  # noqa: PLC0415
 
-    parsed = parse_datetime(str(value)) if value else None
+    try:
+        parsed = parse_datetime(str(value)) if value else None
+    except ValueError:  # well formed but impossible (2026-02-30): was a 500 for the whole batch
+        parsed = None
     if parsed is None:
         raise ValidationError({field: ["A date and time with its zone (ISO 8601) is required."]})
     return parsed

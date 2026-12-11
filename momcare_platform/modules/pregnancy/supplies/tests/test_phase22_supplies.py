@@ -257,3 +257,25 @@ def test_list_query_counts_are_fixed(client, field):
     assert count(f"{SUPPLIES}{first['id']}/movements/") == ledger_three
     assert count(f"{SUPPLIES}low-stock/") == low_one
     assert SupplyItem.objects.count() == 6
+
+
+def test_a_distribution_cannot_name_another_workers_visit(client, field):
+    """The visit was looked up across the whole NGO: a worker could file a
+    hand-out against a woman they do not work."""
+    item = _item(client, field.ngo_admin())
+    other_headers = field.other_worker_auth()
+    other_member = register(client, other_headers)
+    their_visit = sync(client, other_headers, [visit_item(other_member)]).json()["results"][0]["id"]
+    handed = {
+        "type": "distribution",
+        "client_id": cid(),
+        "supply_item": item["id"],
+        "quantity": 1,
+        "occurred_at": (timezone.now() - timedelta(hours=1)).isoformat(),
+        "visit": their_visit,
+    }
+
+    result = sync(client, field.worker_auth(), [handed]).json()["results"][0]
+
+    assert result["status"] == "rejected" and "visit" in result["errors"]
+    assert not StockMovement.objects.exists()
