@@ -14,7 +14,12 @@ SECRET_KEY = env(
     "DJANGO_SECRET_KEY",
     default="!!!SET DJANGO_SECRET_KEY!!!",
 )
-ALLOWED_HOSTS = ["localhost", "0.0.0.0", "127.0.0.1"]  # noqa: S104
+# 10.0.2.2 is the host as the Android emulator sees it; a phone on the same Wi-Fi
+# adds the laptop's address through DJANGO_ALLOWED_HOSTS (local only).
+ALLOWED_HOSTS = env.list(
+    "DJANGO_ALLOWED_HOSTS",
+    default=["localhost", "0.0.0.0", "127.0.0.1", "10.0.2.2"],  # noqa: S104
+)
 
 # CACHES
 # ------------------------------------------------------------------------------

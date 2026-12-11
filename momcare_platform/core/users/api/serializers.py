@@ -442,5 +442,6 @@ class PatientRegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Ad
             )
 
         _, code = EmailVerificationCode.issue(user)
-        send_email_otp(user, code)
+        # Kept for the view: the app can tell her the email did not leave.
+        self.email_outcome = send_email_otp(user, code)
         return user

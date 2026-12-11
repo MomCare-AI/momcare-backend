@@ -137,6 +137,24 @@ def test_she_books_a_listed_slot_and_nobody_can_book_it_twice(client, clinic, sl
     )
 
 
+def test_she_sees_whose_slot_it_is_and_can_ask_for_one_doctor(client, clinic, slot_times):
+    # 11 Dec 2026, asked for by the app: choose a doctor for this appointment.
+    by_provider = make_slot(clinic, slot_times[0])
+    by_nurse = make_slot(clinic, slot_times[1], staff=clinic.nurse.staff)
+    url = f"{MINE}available-slots/"
+    listed = {s["id"]: s for s in client.get(url, **clinic.mother_auth).json()["results"]}
+    assert listed[str(by_provider.pk)]["staff_id"] == str(clinic.provider.staff.pk)
+    assert listed[str(by_nurse.pk)]["staff_id"] == str(clinic.nurse.staff.pk)
+    assert "notes" not in listed[str(by_provider.pk)] and "created_by" not in listed[str(by_provider.pk)]
+
+    only = client.get(url, {"staff": str(clinic.nurse.staff.pk)}, **clinic.mother_auth).json()
+    assert [s["id"] for s in only["results"]] == [str(by_nurse.pk)]
+    # Another hospital's clinician, an unknown id or a bad one: nothing, never a 500.
+    other = client.get(url, {"staff": str(clinic.other_provider.staff.pk)}, **clinic.mother_auth).json()
+    assert other["count"] == 0
+    assert client.get(url, {"staff": "not-a-uuid"}, **clinic.mother_auth).json()["count"] == 0
+
+
 def test_the_database_holds_one_live_appointment_per_slot(clinic, slot_times):
     """Fault-injection target: the partial unique index, independent of the
     row lock in ``services.book``."""

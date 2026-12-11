@@ -259,7 +259,11 @@ class LoginView(APIView):
         if user.role_code == settings.ROLE_PATIENT and not user.is_email_verified:
             auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="email_unverified")
             return Response(
-                {"detail": "Confirm your email before signing in.", "requires_email_verification": True},
+                {
+                    "detail": "Confirm your email before signing in.",
+                    "code": "email_unverified",
+                    "requires_email_verification": True,
+                },
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -799,6 +803,9 @@ class PatientRegisterView(APIView):
             {
                 "detail": "Almost done — enter the code we emailed you to finish creating your account.",
                 "email": user.email,
+                # sent | queued | failed: on failed the app offers resend-verification
+                # rather than waiting for a code that never left (11 Dec 2026).
+                "email_status": serializer.email_outcome.value,
             },
             status=status.HTTP_201_CREATED,
         )

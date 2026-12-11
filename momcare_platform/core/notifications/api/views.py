@@ -183,6 +183,24 @@ class MyNotificationMarkAllReadView(MyFeedView):
         return self.mark_all_response()
 
 
+class MyNotificationDeleteView(MyFeedView):
+    """``DELETE /api/my-notifications/{id}/``: she removes one notice from her own feed
+    (11 Dec 2026, asked for by the app). Only the notice: the alert, its events, the
+    email outbox and her alert history are untouched -- a notification is not a
+    clinical or audit row, and read ones are pruned anyway. Someone else's id or an
+    unknown one is 404."""
+
+    def delete(self, request, notification_id):
+        with self.scope():
+            try:
+                deleted, _ = self.mine().filter(pk=notification_id).delete()
+            except DjangoValidationError, ValueError:
+                deleted = 0
+        if not deleted:
+            return Response(NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 # ── NGO members (Phase 10B) ───────────────────────────────────────────────────
 
 

@@ -376,6 +376,15 @@ def test_a_consent_text_is_published_as_a_new_version_and_never_changes(client, 
     assert client.get("/api/meta/consent-texts/", {"purpose": "nope"}).status_code == 400
 
 
+def test_the_app_config_reports_a_published_consent_version(client, root):
+    # /api/app/config/ read the code's list only and kept reporting 2026-12-01 after a publish,
+    # while /my-consents/ and /meta/consent-texts/ said the new one (11 Dec 2026).
+    publish_new(client, root, "consent_text", "document_storage", {**CONSENT, "version": "v9"})
+    config = client.get("/api/app/config/").json()
+    assert config["consent_text_versions"]["document_storage"] == "v9"
+    assert config["consent_text_versions"]["family_alerts"] == "2026-12-01"
+
+
 def test_a_second_consent_version_becomes_current_and_the_first_stays(client, root):
     publish_new(client, root, "consent_text", "document_storage", {**CONSENT, "version": "v2"})
     publish_new(client, root, "consent_text", "document_storage", {**CONSENT, "version": "v3"})

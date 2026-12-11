@@ -380,7 +380,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   Photo thresholds are settings, calibrated on synthetic pages only.
 - **Notifications and alert email (Phase 7, `docs/design/2026-12-01-phase-7-notifications-design.md`)**:
   every producer calls `core/notifications/channels.notify()` (in_app always; email; push/SMS are
-  unregistered stubs). Feeds are per person (`/api/notifications/`, her `/api/my-notifications/`;
+  unregistered stubs). Feeds are per person (`/api/notifications/`, her `/api/my-notifications/` -- she may DELETE one of her own notices (11 Dec
+  2026, her row only; the alert itself stays);
   `/api/organization/me/notifications/` = alias for the live portal). Alert emails returned only
   with the P1 safeguards (commit `da94b70` removed the unguarded ones — shared Resend quota):
   `MOMCARE_ALERT_EMAILS_ENABLED` (**off in production by default**), every email to

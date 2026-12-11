@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.languages import SUPPORTED_LANGUAGES
+from momcare_platform.core.patients import consents
 
 
 def parse_version(value: str) -> tuple[int, ...] | None:
@@ -46,8 +47,10 @@ class AppConfigView(APIView):
             "latest_version": latest,
             "features": {key: key in enabled for key in settings.MOMCARE_APP_FEATURE_KEYS},
             "languages": SUPPORTED_LANGUAGES,
+            # The current version of each, published ones included: the code's list
+            # alone still said 2026-12-02 after a console publish (11 Dec 2026).
             "consent_text_versions": {
-                purpose: versions[-1] for purpose, versions in settings.MOMCARE_CONSENT_TEXT_VERSIONS.items()
+                purpose: versions[-1] for purpose, versions in consents.all_text_versions().items() if versions
             },
             "mobile_refresh_token_days": settings.MOBILE_REFRESH_TOKEN_LIFETIME.days,
             # Filled only when the app says which version it is (X-App-Version);

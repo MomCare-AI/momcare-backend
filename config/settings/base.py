@@ -851,7 +851,16 @@ CORS_ALLOWED_ORIGINS = env.list(
     "DJANGO_CORS_ALLOWED_ORIGINS",
     default=["http://localhost:3000", "http://127.0.0.1:3000"],
 )
-CORS_ALLOW_HEADERS = [*default_headers, "ngrok-skip-browser-warning"]
+# The app's own headers (Phase 4 token mode, its version, a gzip upload) must pass a
+# browser's preflight too, or a Flutter web build on an allowed origin cannot use
+# mobile token mode. Headers only: no origin is added here (11 Dec 2026).
+CORS_ALLOW_HEADERS = [
+    *default_headers,
+    "ngrok-skip-browser-warning",
+    "x-client-type",
+    "x-app-version",
+    "content-encoding",
+]
 CSRF_TRUSTED_ORIGINS = env.list(
     "DJANGO_CSRF_TRUSTED_ORIGINS",
     default=CORS_ALLOWED_ORIGINS,

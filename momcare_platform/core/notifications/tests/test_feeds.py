@@ -179,6 +179,29 @@ def test_her_feed_before_enrolment(client, auth):
     assert theirs.is_read is False
 
 
+def test_she_deletes_one_of_her_own_notices_and_nobody_elses(client, auth, two_hospitals):
+    # Asked for by the app, 11 Dec 2026: one notice off her feed; someone else's is 404.
+    alpha, _ = two_hospitals
+    mother = make_mother("delete@myfeed.test", org=alpha.org)
+    other = make_mother("keep@myfeed.test")
+    first = make(mother, kind=Notification.TYPE_DOCUMENT_EXTRACTION_READY, text="Read.")
+    second = make(mother, kind=Notification.TYPE_DOCUMENT_EXTRACTION_READY, text="Also read.")
+    theirs = make(other, text="Not hers.")
+    staff_row = make(alpha.admin, text="Staff only.")
+    headers = auth(mother.email, PATIENT_PASSWORD)
+
+    assert client.delete(f"{MINE}{first.id}/", **headers).status_code == 204
+    body = client.get(MINE, **headers).json()
+    assert [row["message"] for row in body["results"]] == ["Also read."]
+    assert body["unread_count"] == 1
+    assert client.delete(f"{MINE}{first.id}/", **headers).status_code == 404  # already gone
+    assert client.delete(f"{MINE}{theirs.id}/", **headers).status_code == 404
+    assert client.delete(f"{MINE}{staff_row.id}/", **headers).status_code == 404
+    assert Notification.objects.filter(pk__in=[second.pk, theirs.pk, staff_row.pk]).count() == 3
+    # Staff have no delete on her route.
+    assert client.delete(f"{MINE}{second.id}/", **auth(alpha.admin.email)).status_code == 403
+
+
 def test_staff_cannot_use_her_feed(client, auth, two_hospitals):
     alpha, _ = two_hospitals
     assert client.get(MINE, **auth(alpha.admin.email)).status_code == 403

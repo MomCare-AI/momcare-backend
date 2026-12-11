@@ -74,6 +74,10 @@ class MySlotSerializer(serializers.ModelSerializer):
 
     location_id = serializers.UUIDField(read_only=True)
     location_name = serializers.CharField(source="location.name", read_only=True)
+    # The clinician's Staff id: her app can group slots by doctor and ask for one
+    # doctor's slots (?staff=) -- she picks a doctor for this appointment only, never
+    # her care team, which clinicians set (11 Dec 2026).
+    staff_id = serializers.UUIDField(read_only=True)
     staff_name = serializers.SerializerMethodField()
     appointment_type_display = serializers.CharField(source="get_appointment_type_display", read_only=True)
 
@@ -83,6 +87,7 @@ class MySlotSerializer(serializers.ModelSerializer):
             "id",
             "location_id",
             "location_name",
+            "staff_id",
             "staff_name",
             "starts_at",
             "ends_at",

@@ -98,6 +98,7 @@ from momcare_platform.core.ngo.api.views import (
     ServiceAreaListView,
 )
 from momcare_platform.core.notifications.api.views import (
+    MyNotificationDeleteView,
     MyNotificationListView,
     MyNotificationMarkAllReadView,
     MyNotificationMarkReadView,
@@ -896,6 +897,11 @@ core_urlpatterns = [
         r"^my-notifications/(?P<notification_id>[0-9a-f-]{36})/mark-read/?$",
         MyNotificationMarkReadView.as_view(),
         name="my-notification-mark-read",
+    ),
+    re_path(
+        r"^my-notifications/(?P<notification_id>[0-9a-f-]{36})/?$",
+        MyNotificationDeleteView.as_view(),
+        name="my-notification-delete",
     ),
     re_path(r"^my-emergency-contacts/?$", MyEmergencyContactListView.as_view(), name="my-emergency-contacts"),
     re_path(

@@ -240,6 +240,10 @@ def test_an_unverified_patient_cannot_log_in(client):
 
     assert response.status_code == 403
     assert response.json()["requires_email_verification"] is True
+    # A stable code for the app, like role_not_supported; login itself sends no new
+    # code -- the app calls resend-verification (11 Dec 2026).
+    assert response.json()["code"] == "email_unverified"
+    assert len(mail.outbox) == 1
 
 
 def test_a_verified_patient_can_log_in_normally(client):
@@ -309,3 +313,28 @@ def test_resend_does_not_email_a_hospital_admin_a_patient_otp(client, make_hospi
     assert response.status_code == 200, response.content
     assert len(mail.outbox) == 0
     assert not EmailVerificationCode.objects.filter(user=hospital.admin).exists()
+
+
+# ── Whether the code email left (11 Dec 2026) ─────────────────────────────────
+
+
+def test_signup_says_the_code_email_was_sent(client):
+    response = post(
+        client, REGISTER, email="sana@example.test", password=PASSWORD, first_name="Sana", last_name="Ali", **ADDRESS
+    )
+    assert response.status_code == 201
+    assert response.json()["email_status"] == "sent"
+
+
+def test_signup_says_so_when_the_code_email_did_not_leave(client, monkeypatch):
+    from momcare_platform.core.common import mail as mail_module
+
+    def refuse(*args, **kwargs):
+        raise OSError("mail server unreachable")
+
+    monkeypatch.setattr(mail_module, "deliver_now", refuse)
+    response = post(
+        client, REGISTER, email="sana@example.test", password=PASSWORD, first_name="Sana", last_name="Ali", **ADDRESS
+    )
+    assert response.status_code == 201  # the account exists; she can ask for a new code
+    assert response.json()["email_status"] == "failed"

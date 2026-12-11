@@ -521,6 +521,7 @@ class MyAvailableSlotsView(MyAppointmentsView):
             AvailabilitySlot.objects.filter(organization_id=org_id, starts_at__gte=start, starts_at__lt=end)
         ).select_related("location", "staff__user")
         queryset = _filter_uuid(queryset, request, "location", "location_id")
+        queryset = _filter_uuid(queryset, request, "staff", "staff_id")
         requested = request.query_params.get("type")
         if requested:
             if requested not in dict(TYPE_CHOICES):
