@@ -165,7 +165,10 @@ class VisitFieldsSerializer(StrictSerializer):
             if not isinstance(checked, bool):
                 raise serializers.ValidationError(f"{where}: danger_signs_checked is true or false.")
             found = check.get("danger_signs_found") or []
-            if not isinstance(found, list) or any(code not in NEWBORN_CODES for code in found):
+            if not isinstance(found, list) or any(
+                not isinstance(code, str) or code not in NEWBORN_CODES
+                for code in found  # {} was a 500
+            ):
                 raise serializers.ValidationError(
                     f"{where}: danger_signs_found lists newborn danger-sign codes (GET "
                     "/api/meta/danger-signs/?phase=newborn)."

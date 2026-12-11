@@ -289,6 +289,7 @@ MIDDLEWARE = [
     "momcare_platform.core.common.middleware.DisplayTimezoneMiddleware",
     "momcare_platform.core.common.middleware.RequestLoggingMiddleware",
     "momcare_platform.core.common.middleware.NoCacheAPIMiddleware",
+    "momcare_platform.core.common.middleware.RefuseNulQueryMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.locale.LocaleMiddleware",
@@ -538,6 +539,13 @@ MOMCARE_AI_SUMMARY_COALESCE_SECONDS = env.int("DJANGO_MOMCARE_AI_SUMMARY_COALESC
 # django-rest-framework
 # -------------------------------------------------------------------------------
 REST_FRAMEWORK = {
+    # DRF's defaults, with a JSON parser that answers 400 (not 500) for very
+    # deep nesting and lone surrogates (core/common/parsers.py).
+    "DEFAULT_PARSER_CLASSES": [
+        "momcare_platform.core.common.parsers.SafeJSONParser",
+        "rest_framework.parsers.FormParser",
+        "rest_framework.parsers.MultiPartParser",
+    ],
     "DEFAULT_AUTHENTICATION_CLASSES": [
         # JWT bearer tokens are the primary API auth. Session auth is kept for the
         # Django admin and the browsable API / Swagger docs only.

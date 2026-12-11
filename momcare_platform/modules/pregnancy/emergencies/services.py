@@ -294,6 +294,13 @@ def send_sos(
         )
     with bypass_rls():
         existing = _open_case_for_user(user)
+        if existing is not None and existing.status == S.STATUS_HANDED_TO_HOSPITAL:
+            # That emergency is over (she is with the hospital) but nobody closed
+            # the case, and nothing closes it on its own. Folding a new press into
+            # it reached nobody: no offer, no alert, and the owner NGO's grant had
+            # ended. Close it and route this press as the new emergency it is.
+            close(existing, side=S.SIDE_SYSTEM, by=None, note="Closed by a new SOS after the handover.")
+            existing = None
         if existing is not None:
             _update_location(
                 existing, latitude=latitude, longitude=longitude, accuracy_m=accuracy_m, address=address, by=user
@@ -675,8 +682,13 @@ def accept(case: EmergencyCase, *, ngo_id, by) -> EmergencyCase:
 def decline(case: EmergencyCase, *, ngo_id, by, reason: str = "") -> EmergencyOffer:
     """An NGO cannot take it (no vehicle free, too far). Its view closes; when
     every offer is declined the hospital hears at once rather than waiting."""
+    # Lock the case first (accept's own order) and re-read it: a decline racing
+    # another NGO's accept read "requested" from its stale copy and could hand
+    # an accepted case to the hospital as unaccepted. Once accepted by another
+    # NGO the row is no longer visible to this one: the same refusal.
+    locked = EmergencyCase.objects.select_for_update().filter(pk=case.pk).first()
     offer = EmergencyOffer.objects.select_for_update().filter(case=case, ngo_id=ngo_id).first()
-    if offer is None or case.status != S.STATUS_REQUESTED:
+    if locked is None or offer is None or locked.status != S.STATUS_REQUESTED:
         raise EmergencyError("Only a waiting request can be declined.", "not_declinable")
     if offer.declined_at is not None:
         raise EmergencyError("Your NGO already declined this request.", "already_declined", status=409)
@@ -687,7 +699,7 @@ def decline(case: EmergencyCase, *, ngo_id, by, reason: str = "") -> EmergencyOf
     offer.save(update_fields=["declined_at", "declined_by", "decline_reason"])
     with bypass_rls():
         all_declined = not EmergencyOffer.objects.filter(case=case, declined_at__isnull=True).exists()
-        if all_declined and case.transport_escalated_at is None:
+        if all_declined and locked.transport_escalated_at is None:
             _escalate(EmergencyCase.objects.get(pk=case.pk), reason="Every NGO covering her area declined.")
     return offer
 
@@ -799,10 +811,20 @@ def set_destination(case: EmergencyCase, *, ngo_id, by, organization_id) -> Emer
         )
     if hospital is None:
         raise EmergencyError("Hospital not found.", "hospital_not_found", status=404, field="organization")
+    previous_destination = case.destination_organization_id
     case.destination_organization_id = hospital.pk
     case.destination_name = hospital.name
     fields = ["destination_organization", "destination_name", "updated_at"]
-    newly_responsible = case.organization_id is None
+    # Her SOS before enrolment: the hospital she is taken to is the case's
+    # hospital. A corrected destination moves that too -- before, the first
+    # (wrong) hospital kept the case and her location and callback for good,
+    # while the right one was told she was coming and got a 404.
+    newly_responsible = case.organization_id is None or (
+        case.source == S.SOURCE_SOS
+        and case.patient_id is None
+        and case.organization_id == previous_destination
+        and previous_destination != hospital.pk
+    )
     if newly_responsible:
         case.organization_id = hospital.pk
         fields.append("organization")
@@ -907,13 +929,18 @@ def cancel(case: EmergencyCase, *, side: str, by, ngo_id=None, reason: str = "")
 # ── No acceptance in time (D15) ─────────────────────────────────────────────
 
 
-def _escalate(case: EmergencyCase, *, reason: str) -> None:
+def _escalate(case: EmergencyCase, *, reason: str) -> bool:
     """Tell her hospital to arrange transport (and her, if she has none).
     Caller holds the bypass. The case stays open: an NGO may still accept."""
     now = timezone.now()
-    EmergencyCase.objects.filter(pk=case.pk, transport_escalated_at__isnull=True).update(
-        transport_escalated_at=now, updated_at=now
-    )
+    changed = EmergencyCase.objects.filter(
+        pk=case.pk, status=S.STATUS_REQUESTED, transport_escalated_at__isnull=True
+    ).update(transport_escalated_at=now, updated_at=now)
+    if not changed:
+        # Accepted, cancelled or already escalated since it was read (the sweep
+        # and a last decline can race): nobody is told "no NGO accepted" twice,
+        # or after one did.
+        return False
     case.transport_escalated_at = now
     _event(case, EmergencyEvent.TYPE_ESCALATED, side=S.SIDE_SYSTEM, note=reason)
     hospital = hospital_people(case)
@@ -934,6 +961,7 @@ def _escalate(case: EmergencyCase, *, reason: str) -> None:
             case,
             "No responder has accepted yet. If you can, call your local emergency number or go to the nearest hospital.",
         )
+    return True
 
 
 def escalate_unaccepted(*, now: datetime | None = None) -> int:
@@ -948,8 +976,8 @@ def escalate_unaccepted(*, now: datetime | None = None) -> int:
     count = 0
     for case in due:
         minutes = settings.MOMCARE_EMERGENCY_ACCEPT_MINUTES
-        _escalate(case, reason=f"Nobody accepted within {minutes} minutes.")
-        count += 1
+        if _escalate(case, reason=f"Nobody accepted within {minutes} minutes."):
+            count += 1
     return count
 
 

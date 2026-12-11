@@ -25,6 +25,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from momcare_platform.core.common.mail import EmailOutcome
+from momcare_platform.core.common.time_zones import timezone_for_country
 from momcare_platform.core.ngo import emails
 from momcare_platform.core.ngo.models import Ngo, NgoDocument, NgoInfoRequest
 from momcare_platform.core.platform_admin import audit
@@ -135,6 +136,7 @@ def _create_admin_account(ngo: Ngo) -> User:
         last_name=last.strip()[:60],
         role=Role.objects.get(code=settings.ROLE_NGO_ADMIN),
         ngo=ngo,
+        timezone=timezone_for_country(ngo.country_code) or "UTC",
         requires_password_reset=True,
     )
     return user

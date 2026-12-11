@@ -8,7 +8,7 @@ error), never a 403; the request sets only ``app.current_ngo_id``.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
@@ -54,6 +54,8 @@ def _date(raw: str | None):
         value = parse_date(raw)
     except ValueError:
         value = None
+    if value is not None and not date(1900, 1, 1) <= value <= date(2100, 12, 31):
+        value = None  # 9999-12-31 overflowed the next day's bound: a 500
     return value, value is None
 
 

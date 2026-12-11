@@ -403,3 +403,21 @@ def test_no_billing_state_changes_any_clinical_endpoint(
     hospital.org.refresh_from_db()
     assert hospital.org.status == Organization.STATUS_APPROVED and hospital.org.is_active
     assert Subscription.objects.get(organization=hospital.org).status == billing_status
+
+
+def test_a_total_too_large_for_the_column_is_refused(client, root, plan, make_hospital):
+    """1e12 or more overflowed numeric(14, 2): a 500 after the number was taken."""
+    hospital = make_hospital("Huge Maternity")
+    subscribe(client, root, hospital.org)
+    plan.unit_prices = {"readings": "9999999999.99"}
+    plan.included = {"readings": 0}
+    plan.save()
+    pregnancy = mother(hospital.org).current_pregnancy
+    last_month = datetime.combine(last_month_start(), datetime.min.time(), tzinfo=UTC) + timedelta(days=2)
+    for _ in range(101):
+        reading(pregnancy, created_at=last_month)
+    draft = _last_month_invoice(client, root, hospital.org)
+    response = post(client, f"{CONSOLE}/invoices/{draft['id']}/issue/", root)
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "too_large"
+    assert client.get(f"{CONSOLE}/invoices/{draft['id']}/", **root).json()["number"] is None

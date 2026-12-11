@@ -17,13 +17,14 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.mail import EmailOutcome
 from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.common.parsers import SafeJSONParser
 from momcare_platform.core.common.permissions import IsNgoAdmin, IsNgoMember
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.scoping import NgoScopedQuerysetMixin
@@ -66,7 +67,7 @@ class NgoApplicationView(APIView):
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
-    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    parser_classes = [MultiPartParser, FormParser, SafeJSONParser]
     throttle_classes = AUTH_THROTTLES
     throttle_scope = "auth_sensitive"
 
@@ -114,7 +115,7 @@ class NgoDirectoryView(APIView):
     def get(self, request):
         admin1 = request.query_params.get("admin1")
         admin2 = request.query_params.get("admin2") or None
-        if not (admin1 and admin1.isdigit()) or (admin2 and not admin2.isdigit()):
+        if not (admin1 and admin1.isdecimal()) or (admin2 and not admin2.isdecimal()):
             return Response(
                 {"admin1": ["Choose a province / state (and optionally a district) by id."]},
                 status=status.HTTP_400_BAD_REQUEST,

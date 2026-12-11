@@ -189,6 +189,7 @@ def test_a_postnatal_visit_records_her_findings_babies_and_fp(client, clinic):
         ({"newborn_checks": [{"newborn": "BABY", "jaundice": "orange"}]}, "newborn_checks"),
         ({"newborn_checks": [{"newborn": "BABY", "danger_signs_found": ["fever"]}]}, "newborn_checks"),
         ({"newborn_checks": [{"newborn": "BABY", "danger_signs_found": ["newborn_convulsions"]}]}, "newborn_checks"),
+        ({"newborn_checks": [{"newborn": "BABY", "danger_signs_found": [{}]}]}, "newborn_checks"),  # was a 500
         ({"newborn_checks": [{"newborn": "BABY", "weight_g": 50}]}, "newborn_checks"),
     ],
 )

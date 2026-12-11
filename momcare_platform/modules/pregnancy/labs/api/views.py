@@ -25,13 +25,14 @@ from __future__ import annotations
 
 from django.db.models import Q
 from rest_framework import status
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.common.parsers import SafeJSONParser
 from momcare_platform.core.common.permissions import IsClinician, IsHospitalAdmin, IsHospitalStaff, IsPatient
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin, scope_to_assigned_staff
 from momcare_platform.core.media import links
@@ -180,7 +181,7 @@ class LabReviewListCreateView(LabView):
 
 
 class LabReviewDetailView(LabView):
-    parser_classes = [JSONParser]
+    parser_classes = [SafeJSONParser]
 
     def get_permissions(self):
         if self.request.method == "PATCH":
@@ -214,7 +215,7 @@ class LabReviewDetailView(LabView):
 
 
 class LabReviewVerifyView(LabView):
-    parser_classes = [JSONParser]
+    parser_classes = [SafeJSONParser]
 
     def get_permissions(self):
         return [p() for p in self.write_permissions]
@@ -264,7 +265,7 @@ class LabReviewVerifyView(LabView):
 
 
 class LabReviewRejectView(LabView):
-    parser_classes = [JSONParser]
+    parser_classes = [SafeJSONParser]
 
     def get_permissions(self):
         return [p() for p in self.write_permissions]

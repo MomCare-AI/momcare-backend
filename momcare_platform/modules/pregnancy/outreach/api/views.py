@@ -10,7 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import math
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -100,8 +100,8 @@ class CampBase(NgoOutreachView):
         code = (data.get("country_code") or camp.country_code or "PK").upper()
         if not is_country_code(code):
             return Response({"country_code": ["Unknown country code."]}, status=status.HTTP_400_BAD_REQUEST)
-        if "admin1" in data:
-            camp.admin1, camp.admin2 = resolve_area(code, data["admin1"], data.get("admin2"))
+        if "admin1" in data or "admin2" in data:  # a PATCH of the district alone was ignored
+            camp.admin1, camp.admin2 = resolve_area(code, data.get("admin1", camp.admin1_id), data.get("admin2"))
             camp.country_code = code
         if "programme" in data:
             if data["programme"] is None:
@@ -128,6 +128,8 @@ class CampBase(NgoOutreachView):
                 setattr(camp, field, value.strip() if isinstance(value, str) else value)
         if camp.ends_at <= camp.starts_at:
             return Response({"ends_at": ["The camp must end after it starts."]}, status=400)
+        if (camp.ends_at - camp.starts_at).days > 14:  # also for a PATCH of one end only
+            return Response({"ends_at": ["A camp runs for at most 14 days."]}, status=400)
         members = None
         if "coordinators" in data:
             ids = list(dict.fromkeys(data["coordinators"]))
@@ -496,6 +498,9 @@ def _period_params(params):
             value = None
         if raw and value is None:
             raise services.OutreachError("Use dates like 2026-11-30.", field=key)
+        if value is not None and not date(1900, 1, 1) <= value <= date(2100, 12, 31):
+            # 9999-12-31 overflowed the day after it (a 500); 0001-01-05 the 30 days before it.
+            raise services.OutreachError("Use a date between 1900 and 2100.", field=key)
         dates.append(value)
     return dates[0], dates[1]
 

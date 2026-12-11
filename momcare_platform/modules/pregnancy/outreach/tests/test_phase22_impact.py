@@ -223,6 +223,7 @@ def test_exports_and_access(client, field):
     assert lines[0] == "section,measure,value" and any(line.startswith("reach,women_reached,5") for line in lines)
     assert client.get(f"{URL}export/?format=xml", **headers).status_code == 400
     assert client.get(f"{URL}?from=2026-13-01", **headers).status_code == 400
+    assert client.get(f"{URL}?to=9999-12-31", **headers).status_code == 400  # overflowed: a 500
     for other in (field.worker_auth(), field.hospital_admin(), field.mother_auth()):
         assert client.get(URL, **other).status_code == 403
     # Another NGO's report knows nothing of these women.

@@ -273,6 +273,24 @@ class NoCacheAPIMiddleware:
         return response
 
 
+class RefuseNulQueryMiddleware:
+    """A NUL character in a query parameter (``?status=%00``) reached a
+    Postgres filter, which refuses it: a 500 on every list that filters on
+    text. No real value holds one, so the request is a 400 before any view."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        if request.path.startswith("/api/") and any(
+            "\x00" in key or any("\x00" in value for value in values) for key, values in request.GET.lists()
+        ):
+            from django.http import JsonResponse  # noqa: PLC0415
+
+            return JsonResponse({"detail": "A query parameter holds a NUL character."}, status=400)
+        return self.get_response(request)
+
+
 class RequestLoggingMiddleware:
     """One JSON access-log line per request — method, path, status, duration,
     resolved view, client IP. Fires via ``try/finally`` so a request that

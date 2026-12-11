@@ -8,6 +8,8 @@ boundaries inside Postgres under a NOBYPASSRLS role.
 
 from __future__ import annotations
 
+import json
+
 from django.utils import timezone
 
 from momcare_platform.core.ai.models import AISummary
@@ -532,3 +534,24 @@ def test_the_database_keeps_one_open_transfer_per_patient(world, requested):
             requested_by=world.sender.admin,
             requested_by_name="Admin",
         )
+
+
+def test_another_branchs_care_manager_cannot_see_or_cancel_an_outgoing_transfer(
+    client, world, requested, make_staff, auth
+):
+    """A care manager may request a transfer only for her branches' patients;
+    she could still read and cancel any branch's outgoing transfer."""
+    from django.conf import settings  # noqa: PLC0415
+
+    from momcare_platform.core.locations.models import Location  # noqa: PLC0415
+
+    elsewhere = Location.objects.create(organization=world.sender.org, name="Sender East Wing")
+    other_cm = make_staff(world.sender.org, settings.ROLE_CARE_MANAGER, "east-cm@sender.test")
+    other_cm.locations.add(elsewhere)
+    headers = auth(other_cm.email)
+    url = f"/api/patient-transfers/{requested['id']}/"
+
+    assert client.get(url, **headers).status_code == 404
+    assert post(client, f"{url}cancel/", headers, {"reason": "x"}).status_code == 404
+    assert requested["id"] not in json.dumps(client.get("/api/patient-transfers/", **headers).json())
+    assert client.get(url, **world.cm_auth).status_code == 200  # her own branch's care manager

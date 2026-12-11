@@ -322,3 +322,22 @@ def test_a_transfer_cancels_her_open_tasks_and_keeps_the_senders_records(client,
     # The receiver sees none of the sender's tasks.
     assert client.get(f"/api/tasks/{open_task.pk}/", **world.receiver_auth).status_code == 404
     assert ClinicalTask.objects.filter(organization=world.receiver.org).count() == 0
+
+
+def test_the_prefill_never_shows_a_task_the_caller_cannot_open(client, ward):
+    """A branch-A nurse saw the title of a branch-B task that /api/tasks/{id}/
+    answers 404 for, and submitting the prefill unchanged was then refused."""
+    hidden = ClinicalTask.objects.create(
+        organization=ward.a.org,
+        location=ward.east,
+        patient=ward.neighbour,
+        pregnancy=ward.neighbour.current_pregnancy,
+        patient_name="Neighbour",
+        title="East wing follow-up",
+        created_by=ward.east_nurse,
+    )
+    assert client.get(f"/api/tasks/{hidden.pk}/", **ward.nurse_auth).status_code == 404
+    response = client.get("/api/handovers/prefill/", {"location": str(ward.main.pk)}, **ward.nurse_auth)
+    assert response.status_code == 200, response.content
+    assert "East wing follow-up" not in str(response.json())
+    assert str(hidden.pk) not in str(response.json())

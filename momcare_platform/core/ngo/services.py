@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import transaction
 
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.time_zones import timezone_for_country
 from momcare_platform.core.ngo import emails
 from momcare_platform.core.ngo.models import Ngo, NgoDocument, NgoServiceArea
 from momcare_platform.core.users import sessions as auth_sessions
@@ -125,6 +126,9 @@ def invite_member(ngo: Ngo, *, email: str, first_name: str, last_name: str, phon
         phone=phone,
         role=Role.objects.get(code=role_code),
         ngo=ngo,
+        # The NGO's own zone (a one-zone country), as a hospital's at sign-up:
+        # in UTC every date a Lahore coordinator read was five hours off.
+        timezone=timezone_for_country(ngo.country_code) or "UTC",
         requires_password_reset=True,
     )
 

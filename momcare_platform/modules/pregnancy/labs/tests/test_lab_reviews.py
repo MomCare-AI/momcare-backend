@@ -561,3 +561,24 @@ def test_the_manual_reading_endpoint_is_still_the_only_way_to_a_manual_reading(c
     response = _verify(client, world, review, [{"analyte": "heart_rate", "value": "88"}], auth=world.mother_auth)
     assert response.status_code in (401, 403, 404)
     assert not VitalReading.objects.filter(source=VitalReading.SOURCE_LAB_REPORT).exists()
+
+
+# ── Review fixes (12 Dec 2026) ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("row", "field"),
+    [
+        ({"analyte": "hemoglobin", "value": "11", "unit": 5}, "unit"),  # was a 500
+        ({"analyte": "hemoglobin", "value": "11", "unit": ["g/dL"]}, "unit"),
+        ({"analyte": "hemoglobin", "value": "11", "reference_low": "1e9"}, "reference_low"),  # overflowed the column
+    ],
+    ids=["number-unit", "list-unit", "huge-reference"],
+)
+def test_verify_refuses_a_bad_unit_or_reference_with_400(client, world, report_text, row, field):
+    review = pending_review(client, world)
+    body = {"collected_on": str(timezone.now().date() - timedelta(days=3)), "results": [row]}
+    response = post(client, f"{REVIEWS}{review.pk}/verify/", body, world.provider_auth)
+    assert response.status_code == 400, response.content
+    assert field in json.dumps(response.json())
+    assert not LabResult.objects.filter(lab_review=review).exists()

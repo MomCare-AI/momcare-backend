@@ -108,6 +108,7 @@ def test_others_are_refused(client, hospital, who):
 
 def test_period_validation(client, hospital):
     assert get(client, URL, hospital.admin_auth, **{"from": "2026-13-01"}).status_code == 400
+    assert get(client, URL, hospital.admin_auth, **{"to": "9999-12-31"}).status_code == 400  # overflowed: a 500
     assert get(client, URL, hospital.admin_auth, **{"from": "2026-06-02", "to": "2026-06-01"}).status_code == 400
     assert get(client, URL, hospital.admin_auth, **{"from": "2025-01-01", "to": "2026-06-01"}).status_code == 400
     response = get(client, URL, hospital.admin_auth, **{"from": "2026-01-15", "to": "2026-03-10"})

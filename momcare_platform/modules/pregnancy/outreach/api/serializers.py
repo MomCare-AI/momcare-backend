@@ -126,7 +126,9 @@ class CampSerializer(ValidatedFieldsMixin, serializers.Serializer):
             "latitude" in attrs or "longitude" in attrs
         ):
             raise serializers.ValidationError({"longitude": "Send latitude and longitude together."})
-        attrs["services"] = [s.strip() for s in attrs.get("services", []) if s and s.strip()]
+        if "services" in attrs or not self.partial:
+            # Only when sent: a PATCH of the title alone emptied the camp's services.
+            attrs["services"] = [s.strip() for s in attrs.get("services", []) if s and s.strip()]
         return attrs
 
 

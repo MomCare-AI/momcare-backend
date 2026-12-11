@@ -210,8 +210,6 @@ def _has_new_evidence(assessment) -> bool:
     from momcare_platform.modules.pregnancy.alerts.models import Alert as _Alert  # noqa: PLC0415
 
     reasons = [r for r in (assessment.safety_net_reasons or []) if r.get("level") in ACTIONABLE_LEVELS]
-    if any(not r.get("carried_forward") for r in reasons):
-        return True
     model_actionable = assessment.model_level in ACTIONABLE_LEVELS
     last = (
         _Alert.objects.filter(
@@ -223,6 +221,11 @@ def _has_new_evidence(assessment) -> bool:
         .order_by("-resolved_at")
         .first()
     )
+    if any(not r.get("carried_forward") for r in reasons):
+        # Measured on this reading -- unless the reading itself was already
+        # there when the clinician resolved: a re-score on demand (POST
+        # .../risk/) of a reading they dealt with raised the alert again.
+        return last is None or _entered_after(assessment, last.resolved_at)
     if last is None:
         return model_actionable or bool(reasons)
     for reason in reasons:
@@ -236,16 +239,25 @@ def _has_new_evidence(assessment) -> bool:
     return False
 
 
+def _entered_after(assessment, moment) -> bool:
+    """Was the scored reading entered after ``moment`` (a resolution, the
+    watch's start)? Unknown either way counts as new: never drop an alert."""
+    reading = getattr(assessment, "reading", None)
+    if moment is None or reading is None or reading.created_at is None:
+        return True
+    return reading.created_at > moment
+
+
 def _watch_breach(assessment) -> bool:
     """During a 48-hour watch, any safety-net breach measured on this reading
     (or carried from a test after the resolution) is a High alert (MC-013)."""
     if assessment.safety_net_level not in ACTIONABLE_LEVELS or not _on_watch(assessment.pregnancy):
         return False
     reasons = [r for r in (assessment.safety_net_reasons or []) if r.get("level") in ACTIONABLE_LEVELS]
-    if any(not r.get("carried_forward") for r in reasons):
-        return True
     watch_until = _watch_until(assessment.pregnancy)
     started = watch_until - WATCH_DURATION
+    if any(not r.get("carried_forward") for r in reasons):
+        return _entered_after(assessment, started)  # not a re-score of the reading she resolved
     return any((measured := parse_datetime(r.get("measured_at") or "")) is None or measured > started for r in reasons)
 
 
@@ -567,6 +579,10 @@ def raise_source_alert(pregnancy, *, source: str, level: str, reason: str, actor
 # -- Responding ---------------------------------------------------------------
 
 
+def _locked_alert(alert: Alert) -> Alert:
+    return Alert.objects.select_for_update(of=("self",)).select_related("pregnancy").get(pk=alert.pk)
+
+
 @transaction.atomic
 def acknowledge_alert(alert: Alert, user) -> Alert:
     """Record that a named person has seen this, and stop the clock.
@@ -574,6 +590,9 @@ def acknowledge_alert(alert: Alert, user) -> Alert:
     Acknowledging does not close the alert. The patient is still outside range;
     what has changed is that somebody is now accountable for her.
     """
+    # Re-read under a lock: two clinicians acknowledging at once both saw
+    # "open", wrote two events and the later name replaced the first.
+    alert = _locked_alert(alert)
     if alert.status != Alert.STATUS_OPEN:
         return alert
 
@@ -597,7 +616,13 @@ def resolve_alert(alert: Alert, user, resolution: str = Alert.RESOLUTION_HANDLED
     watch (MC-013), during which any safety-net breach raises a High alert
     to tiers 1 and 2 together. The watch ends on its own when the clock passes
     ``Pregnancy.watch_until``."""
+    seen_level = alert.level
+    alert = _locked_alert(alert)
     if not alert.is_live:
+        return alert
+    if alert.level != seen_level:
+        # It was sharpened (e.g. to High) since the clinician looked: closing
+        # it now would close what they never saw. Left live, at its new level.
         return alert
     closed = _close(
         alert,

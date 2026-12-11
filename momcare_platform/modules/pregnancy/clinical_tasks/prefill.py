@@ -19,7 +19,7 @@ from momcare_platform.core.organization.features import is_enabled
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.alerts.models import Alert, _net_reason_text
 from momcare_platform.modules.pregnancy.clinical_tasks.models import ClinicalTask
-from momcare_platform.modules.pregnancy.clinical_tasks.services import MAX_HANDOVER_ITEMS
+from momcare_platform.modules.pregnancy.clinical_tasks.services import MAX_HANDOVER_ITEMS, visible_tasks
 from momcare_platform.modules.pregnancy.reminders.catalogue import FACTOR_LABELS
 from momcare_platform.modules.pregnancy.visits import schedule
 from momcare_platform.modules.pregnancy.visits import services as visit_services
@@ -57,7 +57,8 @@ def _situation(alerts, overdue_row) -> str:
 
 
 def _background(pregnancy, today: date) -> str:
-    age = calculate_gestational_age(pregnancy.edd, today) if pregnancy.edd else None
+    # Frozen at a recorded birth (Phase 18): not "42w gestation" a week after it.
+    age = calculate_gestational_age(pregnancy.edd, pregnancy.delivered_on or today) if pregnancy.edd else None
     parts = [f"{age} gestation." if age else "Gestational age unknown (no EDD)."]
     if pregnancy.gravida is not None:
         para = f" P{pregnancy.para}" if pregnancy.para is not None else ""
@@ -88,7 +89,14 @@ def _recommendation(tasks) -> str:
     return "Open tasks: " + "; ".join(parts) + "."
 
 
-def handover_prefill(location, *, today: date | None = None) -> dict:
+def _open_tasks(organization_id, user):
+    """Open tasks the caller may see: a nurse of branch A was shown the title of
+    a branch-B task that /api/tasks/{id}/ answers 404 for (Phase 17 reach)."""
+    tasks = ClinicalTask.objects.filter(organization_id=organization_id, status=ClinicalTask.STATUS_OPEN)
+    return visible_tasks(tasks, user) if user is not None else tasks
+
+
+def handover_prefill(location, *, user=None, today: date | None = None) -> dict:
     today = today or timezone.localdate()
     organization_id = location.organization_id
     base = Pregnancy.objects.filter(
@@ -98,9 +106,7 @@ def handover_prefill(location, *, today: date | None = None) -> dict:
         patient__is_active=True,
     )
     live = Alert.objects.filter(pregnancy=OuterRef("pk"), status__in=Alert.LIVE_STATUSES)
-    open_task = ClinicalTask.objects.filter(
-        patient=OuterRef("patient"), organization_id=organization_id, status=ClinicalTask.STATUS_OPEN
-    )
+    open_task = _open_tasks(organization_id, user).filter(patient=OuterRef("patient"))
     contacts_on = is_enabled("antenatal_visits", organization_id)
     candidate = Q(_live=True) | Q(_level=RiskAssessment.LEVEL_HIGH) | Q(_open_task=True)
     if contacts_on:
@@ -139,11 +145,11 @@ def handover_prefill(location, *, today: date | None = None) -> dict:
         for a in RiskAssessment.objects.filter(pk__in=[p._assessment_id for p in pregnancies if p._assessment_id])
     }
     tasks_by_patient: dict = {}
-    for task in ClinicalTask.objects.filter(
-        patient_id__in=[p.patient_id for p in pregnancies],
-        organization_id=organization_id,
-        status=ClinicalTask.STATUS_OPEN,
-    ).order_by("due_at", "created_at"):
+    for task in (
+        _open_tasks(organization_id, user)
+        .filter(patient_id__in=[p.patient_id for p in pregnancies])
+        .order_by("due_at", "created_at")
+    ):
         tasks_by_patient.setdefault(task.patient_id, []).append(task)
 
     items = []

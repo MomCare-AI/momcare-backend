@@ -1004,6 +1004,20 @@ class PregnancyDetailView(PatientScopedView):
             # Re-opening an ended episode is a correction: its discharge stamp goes.
             serializer.save(discharged_at=None, discharge_reason="", discharged_by=None, discharge_note="")
             return Response(PregnancySerializer(serializer.instance).data)
+        if not pregnancy.is_active:
+            data = serializer.validated_data
+            if (new_status and new_status != pregnancy.status) or (
+                "outcome_date" in data and data["outcome_date"] != pregnancy.outcome_date
+            ):
+                # Ended -> ended skipped end_episode's checks (a live birth
+                # relabelled a miscarriage, an outcome date in 2030).
+                return Response(
+                    {
+                        "detail": "To change how this episode ended, reopen it (status active) and end it again.",
+                        "code": "episode_ended",
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
         serializer.save()
         return Response(PregnancySerializer(serializer.instance).data)
 
@@ -1031,7 +1045,11 @@ class PatientDeactivateView(PatientScopedView):
         if missing:
             return missing
 
-        deactivate_patient(patient, by=request.user, reason=request.data.get("reason", ""))
+        reason = request.data.get("reason") or ""
+        if not isinstance(reason, str) or len(reason) > 1000:
+            # null was a NOT NULL IntegrityError answered as a misleading 409.
+            return Response({"reason": ["Write the reason as text, at most 1000 characters."]}, status=400)
+        deactivate_patient(patient, by=request.user, reason=reason.strip())
         return Response(PatientDetailSerializer(patient).data)
 
 

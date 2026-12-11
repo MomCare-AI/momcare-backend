@@ -34,7 +34,7 @@ from momcare_platform.core.patients.models import (
 from momcare_platform.core.patients.profile import ADDRESS_FIELDS
 from momcare_platform.core.patients.risk_factors import risk_factor_count, risk_factors
 from momcare_platform.core.staff.api.serializers import SecondaryProviderBriefSerializer
-from momcare_platform.core.staff.models import Staff
+from momcare_platform.core.staff.models import SecondaryProvider, Staff
 from momcare_platform.core.users.models import User
 
 
@@ -265,6 +265,18 @@ class OrganizationStaffField(serializers.PrimaryKeyRelatedField):
         if organization_id is None:
             return Staff.objects.none()
         return Staff.objects.filter(user__organization_id=organization_id, is_active=True)
+
+
+class SameHospitalSecondaryProviderField(serializers.PrimaryKeyRelatedField):
+    """A secondary provider of the patient's own hospital. The default field
+    accepted any hospital's row; only RLS stopped it in production, and the
+    application must scope by itself (OrganizationStaffField, above)."""
+
+    def get_queryset(self):
+        organization_id = getattr(getattr(self.parent, "instance", None), "organization_id", None)
+        if organization_id is None:
+            return SecondaryProvider.objects.none()
+        return SecondaryProvider.objects.filter(organization_id=organization_id)
 
 
 class PregnancyWriteSerializer(PregnancySerializer):
@@ -619,6 +631,7 @@ class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seri
     current_pregnancy = PregnancySerializer(read_only=True)
     location_name = serializers.CharField(source="location.name", read_only=True)
     secondary_provider_detail = SecondaryProviderBriefSerializer(source="secondary_provider", read_only=True)
+    secondary_provider = SameHospitalSecondaryProviderField(required=False, allow_null=True)
     statuses = serializers.SerializerMethodField()
     # Phase 7: every active contact; the emergency_contact_* fields beside it
     # are the deprecated mirror of the primary one.
@@ -669,6 +682,10 @@ class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seri
             "current_pregnancy",
             "statuses",
             "emergency_contacts",
+            # Deactivating goes through POST .../deactivate/ (hospital admin or
+            # care manager, with its reason and stamps). A nurse's PATCH of
+            # is_active deactivated a patient past that rule.
+            "is_active",
             "created_at",
             "updated_at",
         ]
@@ -919,6 +936,14 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
             ]
         elif has_labs and not has_pregnancy:
             errors["first_visit_labs"] = ["First-visit labs are recorded on a pregnancy: add the pregnancy too."]
+        if has_labs and has_pregnancy:
+            # Her first Hb is carried forward until the next test: a mistyped
+            # year here became her standing value (visits refuse this too).
+            pregnancy, measured = attrs["pregnancy"], attrs["first_visit_labs"].get("measured_at")
+            lmp, edd = pregnancy.get("lmp"), pregnancy.get("edd")
+            start = lmp or (edd - timedelta(days=PREGNANCY_LENGTH_DAYS) if edd else None)
+            if measured is not None and start is not None and timezone.localdate(measured) < start:
+                errors["first_visit_labs"] = ["The labs cannot be from before this pregnancy began."]
 
         if errors:
             raise serializers.ValidationError(errors)

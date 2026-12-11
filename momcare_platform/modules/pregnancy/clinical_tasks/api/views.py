@@ -390,7 +390,7 @@ class HandoverPrefillView(HandoverBase):
         location = services.allowed_location(request.user, as_uuid(request.query_params.get("location")))
         if location is None:
             return Response({"detail": "Location not found."}, status=status.HTTP_404_NOT_FOUND)
-        return Response(prefill.handover_prefill(location))
+        return Response(prefill.handover_prefill(location, user=request.user))
 
 
 class HandoverListCreateView(HandoverBase):

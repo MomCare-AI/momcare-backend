@@ -128,9 +128,13 @@ def _day(value, field: str) -> date | None:
     if isinstance(value, date):
         return value
     try:
-        return date.fromisoformat(str(value))
+        day = date.fromisoformat(str(value))
     except ValueError:
         raise ScopeError("Enter a date as YYYY-MM-DD.", status=400, field=field) from None
+    if not date(1900, 1, 1) <= day <= date(2100, 12, 31):
+        # 9999-12-31 overflowed the day after it (a 500), and no report spans that.
+        raise ScopeError("Enter a date between 1900 and 2100.", status=400, field=field)
+    return day
 
 
 def resolve_period(start_value, end_value, *, tz: tzinfo | None = None) -> Period:

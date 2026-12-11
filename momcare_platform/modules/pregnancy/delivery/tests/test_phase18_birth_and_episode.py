@@ -365,3 +365,41 @@ def test_the_patient_list_costs_a_fixed_number_of_queries_with_births(client, cl
             recorded_by=clinic.provider,
         )
     assert selects() == before
+
+
+def test_a_birth_dated_before_an_antenatal_visit_is_refused(client, clinic):
+    """An antenatal visit at 10:00 and then a birth recorded at 08:00 the same
+    day put an antenatal visit after the birth."""
+    at_weeks(clinic.pregnancy, 39)
+    visit = post(
+        client, f"/api/pregnancies/{clinic.pregnancy.pk}/visits/", clinic.provider_auth, {"weight_kg": "62.0"}
+    )
+    assert visit.status_code == 201, visit.content
+    response = put(client, birth_url(clinic.pregnancy), clinic.provider_auth, birth_body(hours_ago=2))
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "after_antenatal_visit"
+    assert not BirthRecord.objects.exists()
+
+
+def test_an_ended_episode_cannot_be_relabelled_by_patch(client, clinic):
+    """Ended -> ended went past end_episode's checks: a live birth became a
+    miscarriage with an outcome date in 2030."""
+    record_birth(client, clinic)
+    assert post(client, discharge_url(clinic.pregnancy), clinic.provider_auth, {"reason": "other"}).status_code == 200
+    response = client.patch(
+        pregnancy_url(clinic.pregnancy),
+        data={"status": "miscarriage", "outcome_date": "2030-01-01"},
+        content_type="application/json",
+        **clinic.admin_auth,
+    )
+    assert response.status_code == 409 and response.json()["code"] == "episode_ended"
+    pregnancy = Pregnancy.objects.get(pk=clinic.pregnancy.pk)
+    assert pregnancy.status == "delivered" and str(pregnancy.outcome_date) != "2030-01-01"
+    # Sending the same values back (the portal's form does) is still fine.
+    same = client.patch(
+        pregnancy_url(clinic.pregnancy),
+        data={"status": "delivered", "notes": "Seen at discharge."},
+        content_type="application/json",
+        **clinic.admin_auth,
+    )
+    assert same.status_code == 200, same.content

@@ -99,6 +99,18 @@ def save_birth_record(pregnancy, data: dict, newborns: list[dict], *, by) -> tup
         raise EpisodeError(
             "The birth cannot be before this pregnancy began.", code="before_pregnancy", field="delivered_at"
         )
+    from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit  # noqa: PLC0415
+
+    if ClinicalVisit.objects.filter(
+        pregnancy=pregnancy, kind=ClinicalVisit.KIND_ANC, visited_at__gte=delivered_at
+    ).exists():
+        # An antenatal visit after the birth is refused when the visit is
+        # recorded; dating the birth before one already recorded did the same.
+        raise EpisodeError(
+            "An antenatal visit is already recorded at or after that time.",
+            code="after_antenatal_visit",
+            field="delivered_at",
+        )
     existing = BirthRecord.objects.select_for_update().filter(pregnancy=pregnancy).first()
     created = existing is None
     patient = pregnancy.patient
@@ -115,8 +127,6 @@ def save_birth_record(pregnancy, data: dict, newborns: list[dict], *, by) -> tup
         # Postnatal visits already placed against the birth time stay where
         # they are; moving the birth after one of them would put a postnatal
         # visit before the birth.
-        from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit  # noqa: PLC0415
-
         first_pnc = (
             ClinicalVisit.objects.filter(pregnancy=pregnancy, kind=ClinicalVisit.KIND_PNC)
             .order_by("visited_at")

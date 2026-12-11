@@ -461,3 +461,49 @@ def test_an_ngo_cannot_accept_after_declining_or_without_an_offer(world):
         with pytest.raises(services.EmergencyError) as raised:
             services.accept(case, ngo_id=made.ngo.pk, by=made.admin)
         assert raised.value.code == "not_offered"
+
+
+# ── Review fixes (12 Dec 2026) ───────────────────────────────────────────────
+
+
+def test_a_new_sos_after_the_handover_opens_a_new_case(client, world):
+    """A case handed to the hospital stayed "open", so her next SOS returned it:
+    no NGO was asked and nobody was dispatched."""
+    first = sos(client, world.unenrolled_auth()).json()["case"]["id"]
+    one = world.ngo_one()
+    _accept(client, world, first, one)
+    post(client, _ngo_url(first, "dispatch"), one, {"ambulance": str(world.ambulance.pk), "eta_minutes": 5})
+    for action in ("en-route", "arrive", "hand-over"):
+        assert post(client, _ngo_url(first, action), one).status_code == 200, action
+    second = sos(client, world.unenrolled_auth())
+    assert second.status_code in (200, 201), second.content
+    assert second.json()["case"]["id"] != first
+    assert second.json()["case"]["status"] == "requested"
+    assert EmergencyCase.objects.get(pk=first).status == EmergencyCase.STATUS_CLOSED
+
+
+def test_a_corrected_destination_moves_the_case_to_the_new_hospital(client, world):
+    case_id = sos(client, world.unenrolled_auth()).json()["case"]["id"]
+    _accept(client, world, case_id)
+    for org in (world.hospital.org, world.other_hospital.org):
+        response = post(client, _ngo_url(case_id, "destination"), world.ngo_one(), {"organization": str(org.pk)})
+        assert response.status_code == 200, response.content
+    assert EmergencyCase.objects.get(pk=case_id).organization_id == world.other_hospital.org.pk
+    assert client.get(f"/api/emergencies/{case_id}/", **world.other_hospital_admin()).status_code == 200
+    assert client.get(f"/api/emergencies/{case_id}/", **world.hospital_admin()).status_code == 404
+
+
+def test_an_accepted_case_is_never_escalated_as_unaccepted(client, world):
+    """The sweep (or a last decline) read the case before an NGO accepted it,
+    then told the hospital that nobody had."""
+    case_id = sos(client, world.unenrolled_auth()).json()["case"]["id"]
+    stale = EmergencyCase.objects.get(pk=case_id)
+    assert _accept(client, world, case_id).status_code == 200
+
+    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+
+    with bypass_rls():
+        assert services._escalate(stale, reason="late") is False
+    case = EmergencyCase.objects.get(pk=case_id)
+    assert case.transport_escalated_at is None
+    assert not EmergencyEvent.objects.filter(case_id=case_id, event_type=EmergencyEvent.TYPE_ESCALATED).exists()

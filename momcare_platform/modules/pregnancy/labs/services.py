@@ -166,7 +166,11 @@ def clean_results(results: list) -> tuple[list[dict], dict]:
         if raw is None:
             errors.setdefault(f"{prefix}.value", "A value is required.")
             continue
-        unit = (item.get("unit") or "").strip()
+        unit = item.get("unit") or ""
+        if not isinstance(unit, str):  # a number or a list as the unit was a 500
+            errors[f"{prefix}.unit"] = "Write the unit as text."
+            continue
+        unit = unit.strip()
         if unit and unit_key(unit) == unit_key(analyte.unit):
             unit = ""
         converted = convert(analyte, raw, unit or analyte.unit)
@@ -186,6 +190,11 @@ def clean_results(results: list) -> tuple[list[dict], dict]:
         refs = {}
         for key in ("reference_low", "reference_high"):
             number = _decimal(item.get(key), key.replace("_", " ").capitalize(), errors, f"{prefix}.{key}")
+            if number is not None and not (0 <= number <= GENERIC_MAX):
+                # The column holds 10 digits: 1e9 overflowed it, a 500 after the
+                # reading, its assessment and its alert had been written.
+                errors[f"{prefix}.{key}"] = f"A reference value is between 0 and {num_str(GENERIC_MAX)}."
+                continue
             if number is not None:
                 conv = convert(analyte, number, unit or analyte.unit)
                 refs[key] = conv[0] if conv else None
@@ -240,7 +249,6 @@ def _recorded_at(collected_on: date, organization) -> datetime:
     return min(moment, timezone.now())
 
 
-@transaction.atomic
 def _reading_value(reading_values: dict, field: str):
     row = reading_values.get(field)
     return row["value"] if row else None
@@ -258,6 +266,7 @@ def _blood_pressure_errors(clean: list[dict]) -> dict:
     return {}
 
 
+@transaction.atomic
 def verify(review: LabReview, *, results: list, collected_on, by) -> dict:
     review = (
         LabReview.objects.select_for_update(of=("self",))

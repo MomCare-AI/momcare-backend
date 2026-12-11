@@ -5,13 +5,16 @@ hospital, so a reading can never be filed against another tenant's patient.
 """
 
 from collections.abc import Callable
+from datetime import timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS
 from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsClinician, IsHospitalAdmin, IsHospitalStaff
@@ -119,6 +122,16 @@ class ReadingListCreateView(MonitoringView):
 
         serializer = VitalReadingCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        recorded_at = serializer.validated_data.get("recorded_at")
+        start = pregnancy.lmp or (pregnancy.edd - timedelta(days=PREGNANCY_LENGTH_DAYS) if pregnancy.edd else None)
+        if recorded_at is not None and start is not None and timezone.localdate(recorded_at) < start:
+            # A reading years back was scored and could raise an alert, and its
+            # Hb was carried forward as her standing value. Visits and lab
+            # reports already refuse this.
+            return Response(
+                {"recorded_at": ["A reading cannot be from before this pregnancy began."], "code": "before_pregnancy"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         # One path for every staff reading (Phase 16): the antenatal visit
         # records its vitals through the same function. Creating the reading
@@ -297,7 +310,7 @@ class _RiskReviewActionView(MonitoringView):
 
         confirmed = request.data.get("confirmed_risk_level")
         valid_levels = {choice[0] for choice in RiskAssessment.LEVEL_CHOICES}
-        if confirmed not in valid_levels:
+        if not isinstance(confirmed, str) or confirmed not in valid_levels:  # [] in a set was a 500
             return Response(
                 {"detail": f"confirmed_risk_level must be one of {sorted(valid_levels)}."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -367,7 +380,7 @@ class RiskBulkReviewView(MonitoringView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             confirmed = entry.get("confirmed_risk_level")
-            if confirmed not in valid_levels:
+            if not isinstance(confirmed, str) or confirmed not in valid_levels:
                 return Response(
                     {"detail": f"Item {index}: confirmed_risk_level must be one of {sorted(valid_levels)}."},
                     status=status.HTTP_400_BAD_REQUEST,

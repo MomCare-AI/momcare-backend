@@ -154,6 +154,7 @@ def test_the_requester_must_confirm_there_are_no_patient_details(client, desk):
     [
         ("Her CNIC is 35202-1234567-1, please fix", "national_id_number"),
         ("ID 3520212345671 shows twice", "national_id_number"),
+        ("Her CNIC 35202 1234567 1 again", "national_id_number"),  # spaces got through
         ("Patient MRN-55021 is duplicated", "patient_identifier"),
         ("mrn-55021 cannot be found", "patient_identifier"),
         ("Please call 0300 4445556 about her record", "patient_identifier"),
@@ -419,3 +420,14 @@ def test_bad_announcements_are_refused(client, desk, body, field):
 def test_announcements_are_for_the_console_to_write(client, desk):
     assert post(client, CONSOLE_ANNOUNCEMENTS, desk.admin_auth, {"title": "T", "body": "B"}).status_code == 403
     assert client.get(CONSOLE_ANNOUNCEMENTS, **desk.nurse_auth).status_code == 403
+
+
+def test_a_stored_identifier_matches_however_it_is_written(client, desk):
+    """Her record keeps "0300-4445556"; a ticket wrote it without the dash. Only
+    the exact text matched, so it was stored."""
+    from momcare_platform.core.patients.models import Patient  # noqa: PLC0415
+
+    Patient.objects.filter(mrn="MRN-55021").update(phone="0300-4445556")
+    response = post(client, TICKETS, desk.nurse_auth, {**GOOD, "body": "Please call 03004445556 about it"})
+    assert response.status_code == 400, response.content
+    assert "patient_identifier" in response.json()["found"]

@@ -34,6 +34,7 @@ import hashlib
 import io
 import logging
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -173,6 +174,10 @@ def parse(kind: str, text: str) -> list[tuple[int, dict[str, str]]]:
         raise ImportRefused("The file has no header row.", "no_header") from None
     except csv.Error:
         raise ImportRefused("The file is not a readable CSV.", "not_csv") from None
+    if len(header) > 4 * len(COLUMNS[kind]):
+        # A header of 100,000 copies of one column made the duplicate check
+        # below quadratic: minutes of CPU per upload.
+        raise ImportRefused("The header has far more columns than the template.", "unknown_columns")
     names = [cell.strip().lower() for cell in header]
     known = {column.name for column in COLUMNS[kind]}
     unknown = [name for name in names if name and name not in known]
@@ -181,7 +186,8 @@ def parse(kind: str, text: str) -> list[tuple[int, dict[str, str]]]:
             f"Unknown column(s): {', '.join(sorted(set(unknown)))[:300]}. Download the template for the columns.",
             "unknown_columns",
         )
-    duplicated = sorted({name for name in names if name and names.count(name) > 1})
+    counts = Counter(name for name in names if name)
+    duplicated = sorted(name for name, n in counts.items() if n > 1)
     if duplicated:
         raise ImportRefused(f"Column(s) given twice: {', '.join(duplicated)}.", "duplicate_columns")
     missing = [column.name for column in COLUMNS[kind] if column.required and column.name not in names]

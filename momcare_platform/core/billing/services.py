@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 CENT = Decimal("0.01")
 DEFAULT_DUE_DAYS = 14
+# Invoice.subtotal is numeric(14, 2).
+SUBTOTAL_LIMIT = Decimal(10) ** 12
 
 
 class BillingRefused(Exception):
@@ -212,6 +214,12 @@ def issue(invoice: Invoice, *, by, due_on=None, request=None) -> Invoice:
         raise BillingRefused("The due date cannot be in the past.", "invalid_due_date", status=400)
     usage = usage_module.usage_for([invoice.organization_id], month)[invoice.organization_id]
     lines, subtotal = price_lines(subscription.plan, usage)
+    if subtotal >= SUBTOTAL_LIMIT:
+        # The column holds 12 digits before the point: a plan priced per unit
+        # at its maximum overflowed it, a 500 after the number was taken.
+        raise BillingRefused(
+            "This invoice's total is too large to issue; check the plan's prices.", "too_large", status=400
+        )
     now = timezone.now()
     invoice.number = _next_number(now.year)
     invoice.plan_code = subscription.plan.code

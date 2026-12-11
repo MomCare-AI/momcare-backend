@@ -84,7 +84,13 @@ class TransferView(OrganizationScopedQuerysetMixin, APIView):
             return PatientTransfer.objects.none()
         # Both columns, explicitly: the mixin's single-lookup filter cannot say
         # "either side". RLS (the second layer) admits the same two.
-        return PatientTransfer.objects.filter(Q(from_organization_id=org_id) | Q(to_organization_id=org_id))
+        outgoing = Q(from_organization_id=org_id)
+        if not sees_all_locations_in_org(self.request.user):
+            # A care manager requests transfers only for her branches' patients
+            # (the POST below); seeing or cancelling another branch's outgoing
+            # transfer went past that reach.
+            outgoing &= Q(from_location_id__in=user_location_ids(self.request.user))
+        return PatientTransfer.objects.filter(outgoing | Q(to_organization_id=org_id))
 
     def found(self, transfer_id) -> PatientTransfer | None:
         pk = as_uuid(transfer_id)

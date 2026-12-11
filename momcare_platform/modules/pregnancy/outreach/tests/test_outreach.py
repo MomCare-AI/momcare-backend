@@ -372,3 +372,22 @@ def test_suppression_rule():
     assert services.people(0) == 0
     assert services.people(1) == "<5" and services.people(4) == "<5"
     assert services.people(5) == 5
+
+
+def test_a_camp_patch_keeps_what_it_does_not_name(client, world):
+    """A PATCH of the title emptied the services; one end alone skipped the
+    14-day limit; the district alone was ignored."""
+    one = world.ngo_one()
+    camp = _json(client, "post", "/api/ngo/camps/", one, _camp_body(world)).json()
+    url = f"/api/ngo/camps/{camp['id']}/"
+
+    renamed = _json(client, "patch", url, one, {"title": "Renamed camp"})
+    assert renamed.status_code == 200, renamed.content
+    assert renamed.json()["services"] == ["Antenatal check-up", "Iron supplements"]
+
+    too_long = (timezone.now() + timedelta(days=30)).isoformat()
+    assert _json(client, "patch", url, one, {"ends_at": too_long}).status_code == 400
+
+    moved = _json(client, "patch", url, one, {"admin2": None})
+    assert moved.status_code == 200, moved.content
+    assert moved.json()["area"]["district"] in (None, "")

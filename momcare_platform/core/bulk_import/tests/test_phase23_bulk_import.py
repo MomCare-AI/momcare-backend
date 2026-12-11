@@ -282,6 +282,14 @@ def test_unreadable_files_are_refused_before_anything_is_stored(client, hospital
     assert not ImportJob.objects.exists()
 
 
+def test_a_header_far_longer_than_the_template_is_refused(client, hospital):
+    """100,000 copies of one column made the duplicate check quadratic."""
+    content = b"email,role_code," + b"email," * 100_000 + b"\nx@y.test,nurse\n"
+    response = upload(client, hospital.headers, "staff", content)
+    assert response.status_code == 400 and response.json()["code"] == "unknown_columns"
+    assert not ImportJob.objects.exists()
+
+
 def test_size_and_row_limits(client, hospital):
     too_many = staff_file(*[f"n{i}@import.test,N,{i},,nurse,Main Branch" for i in range(201)])
     response = upload(client, hospital.headers, "staff", too_many)

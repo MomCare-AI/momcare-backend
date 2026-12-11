@@ -131,6 +131,7 @@ def test_full_lifecycle_creates_the_admin_and_sends_one_email_per_change(client,
     assert admin.role.code == settings.ROLE_NGO_ADMIN
     assert admin.ngo_id == application.pk and admin.organization_id is None
     assert admin.requires_password_reset and not admin.has_usable_password()
+    assert str(admin.timezone) == "Asia/Karachi"  # the NGO's country, not UTC
     assert act(client, platform, application, "suspend", "Complaints under investigation.").status_code == 200
     assert act(client, platform, application, "reactivate").status_code == 200
     subjects = [m.subject for m in mail.outbox]
