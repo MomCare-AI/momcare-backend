@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import DateField, Exists, ExpressionWrapper, F, OuterRef, Q, Subquery
 from django.db.models.functions import Least, TruncDate
 from django.utils import timezone
@@ -120,6 +120,17 @@ def _check_phase(pregnancy, kind: str, visited_at) -> None:
         )
 
 
+def _lock_episode(pregnancy) -> None:
+    """FOR KEY SHARE on her pregnancy (conflicts only with FOR UPDATE, like the
+    alert raisers' lock), then its status and birth record read fresh."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT status FROM patients_pregnancy WHERE id = %s FOR KEY SHARE", [pregnancy.pk])
+        row = cursor.fetchone()
+    if row is not None:
+        pregnancy.status = row[0]
+    pregnancy._state.fields_cache.pop("birth_record", None)  # the reverse one-to-one, read again
+
+
 def record_visit(pregnancy, data: dict, *, vitals: dict | None, by) -> tuple[ClinicalVisit, dict | None]:
     """Save a visit; its vitals (if any) become one staff reading through
     ``record_manual_reading`` in the same transaction, so that reading is
@@ -128,17 +139,22 @@ def record_visit(pregnancy, data: dict, *, vitals: dict | None, by) -> tuple[Cli
 
     Phase 18: ``kind`` is ``anc`` (before the birth) or ``pnc`` (after it);
     postnatal vitals are scored by the same, unchanged engine (design X3)."""
-    if not pregnancy.is_active:
-        raise VisitError("Visits can only be recorded against an active pregnancy.", code="pregnancy_not_active")
     kind = data.get("kind") or ClinicalVisit.KIND_ANC
     visited_at = data.get("visited_at") or timezone.now()
-    start = pregnancy.lmp or (pregnancy.edd - timedelta(days=PREGNANCY_LENGTH_DAYS) if pregnancy.edd else None)
-    if start is not None and visit_day(visited_at) < start:
-        raise VisitError("A visit cannot be before this pregnancy began.", code="before_pregnancy", field="visited_at")
-    _check_phase(pregnancy, kind, visited_at)
-
     patient = pregnancy.patient
     with transaction.atomic():
+        # The episode and its birth are re-read under a key-share lock: the
+        # birth record and the discharge lock the same row FOR UPDATE, so a
+        # visit never lands after a birth or on an ended episode saved meanwhile.
+        _lock_episode(pregnancy)
+        if not pregnancy.is_active:
+            raise VisitError("Visits can only be recorded against an active pregnancy.", code="pregnancy_not_active")
+        start = pregnancy.lmp or (pregnancy.edd - timedelta(days=PREGNANCY_LENGTH_DAYS) if pregnancy.edd else None)
+        if start is not None and visit_day(visited_at) < start:
+            raise VisitError(
+                "A visit cannot be before this pregnancy began.", code="before_pregnancy", field="visited_at"
+            )
+        _check_phase(pregnancy, kind, visited_at)
         _check_appointment(data.get("appointment"), pregnancy, by=by)
         reading, risk = None, None
         if vitals:

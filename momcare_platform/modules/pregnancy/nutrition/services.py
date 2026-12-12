@@ -183,7 +183,15 @@ def add_entry(
     return entry
 
 
+@transaction.atomic
 def update_entry(entry: MealEntry, data: dict) -> MealEntry:
+    # Locked and re-read: saved over a concurrent delete, the stale copy wrote
+    # is_deleted back and the entry she had just removed reappeared.
+    pregnancy = entry.pregnancy
+    entry = MealEntry.objects.select_for_update().get(pk=entry.pk)
+    if entry.is_deleted:
+        raise NutritionError("This entry was removed.", status=404, code="not_found")
+    entry.pregnancy = pregnancy
     _check_editable(entry.pregnancy, entry.log_date)
     if "meal_slot" in data:
         entry.meal_slot = data["meal_slot"]

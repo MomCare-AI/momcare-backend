@@ -283,6 +283,18 @@ def validate_recorded_at(value: datetime) -> None:
     allowance for a phone or band clock that runs slightly fast."""
     if value > timezone.now() + RECORDED_AT_SKEW:
         _fail("A reading cannot be recorded in the future.")
+    if value.year < 1900:
+        # Year 1 in a zone east of UTC is stored as a BC timestamp, which the
+        # database driver cannot read back: the save's re-read answered 500.
+        _fail("A date before 1900 cannot be right.")
+
+
+def validate_plausible_moment(value: datetime | None) -> datetime | None:
+    """A moment between 1900 and 2100 (a shift, a due time): outside it a zone
+    shift crosses year 1 or 9999 and the value cannot be stored or read back."""
+    if value is not None and not 1900 <= value.year <= 2100:
+        _fail("Enter a date between 1900 and 2100.")
+    return value
 
 
 def check_gravida_para(gravida: int | None, para: int | None) -> dict[str, str]:

@@ -9,6 +9,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from momcare_platform.core.common.people import related_or_none
+from momcare_platform.core.common.validators import validate_plausible_moment
 from momcare_platform.modules.pregnancy.clinical_tasks.models import ClinicalTask, ShiftHandover
 from momcare_platform.modules.pregnancy.clinical_tasks.services import MAX_HANDOVER_ITEMS, MAX_TASK_IDS_PER_ITEM
 
@@ -40,7 +41,9 @@ class TaskFieldsSerializer(StrictSerializer):
     title = serializers.CharField(max_length=200, required=False)
     detail = serializers.CharField(max_length=TEXT_MAX, required=False, allow_blank=True)
     priority = serializers.ChoiceField(choices=ClinicalTask.PRIORITY_CHOICES, required=False)
-    due_at = serializers.DateTimeField(required=False, allow_null=True, validators=[_future])
+    due_at = serializers.DateTimeField(
+        required=False, allow_null=True, validators=[_future, validate_plausible_moment]
+    )
     assigned_to = serializers.UUIDField(required=False, allow_null=True)
 
 
@@ -73,7 +76,9 @@ class ReminderTaskSerializer(StrictSerializer):
 
     detail = serializers.CharField(max_length=TEXT_MAX, required=False, allow_blank=True)
     priority = serializers.ChoiceField(choices=ClinicalTask.PRIORITY_CHOICES, required=False)
-    due_at = serializers.DateTimeField(required=False, allow_null=True, validators=[_future])
+    due_at = serializers.DateTimeField(
+        required=False, allow_null=True, validators=[_future, validate_plausible_moment]
+    )
     assigned_to = serializers.UUIDField(required=False, allow_null=True)
 
 
@@ -98,8 +103,8 @@ class HandoverItemSerializer(StrictSerializer):
 
 class HandoverFieldsSerializer(StrictSerializer):
     to_staff = serializers.UUIDField(required=False, allow_null=True)
-    shift_start = serializers.DateTimeField(required=False)
-    shift_end = serializers.DateTimeField(required=False)
+    shift_start = serializers.DateTimeField(required=False, validators=[validate_plausible_moment])
+    shift_end = serializers.DateTimeField(required=False, validators=[validate_plausible_moment])
     note = serializers.CharField(max_length=TEXT_MAX, required=False, allow_blank=True)
     items = HandoverItemSerializer(many=True, required=False, max_length=MAX_HANDOVER_ITEMS)
 
@@ -123,8 +128,8 @@ class HandoverFieldsSerializer(StrictSerializer):
 
 class HandoverCreateSerializer(HandoverFieldsSerializer):
     location = serializers.UUIDField()
-    shift_start = serializers.DateTimeField()
-    shift_end = serializers.DateTimeField()
+    shift_start = serializers.DateTimeField(validators=[validate_plausible_moment])
+    shift_end = serializers.DateTimeField(validators=[validate_plausible_moment])
 
 
 class HandoverUpdateSerializer(HandoverFieldsSerializer):

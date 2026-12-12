@@ -422,6 +422,10 @@ def save_plan(user, data: dict) -> tuple[BirthPlan, bool]:
     plan, pregnancy = current_plan(user)
     created = plan is None
     with bypass_rls():
+        if plan is not None:
+            # Re-read under a lock: the full save below wrote a stale copy back
+            # over a clinician's review saved meanwhile (or a draft's attach).
+            plan = BirthPlan.objects.select_for_update().get(pk=plan.pk)
         if plan is None:
             plan = BirthPlan(user=user)
             if pregnancy is not None:

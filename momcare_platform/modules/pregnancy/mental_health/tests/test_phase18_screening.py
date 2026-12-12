@@ -447,3 +447,20 @@ def test_her_list_costs_a_fixed_number_of_queries(client, clinic):
     for _ in range(3):
         post(client, url, clinic.mother_auth, {"instrument": "epds", "answers": epds()})
     assert selects() == before
+
+
+def test_a_screening_re_reads_the_episode_before_saving(clinic):
+    """A discharge committed after the view's check: raise_source_alert then
+    returned None and a self-harm answer was stored with no alert on an ended
+    episode. The status is read again under the alert lock: refused, nothing kept."""
+    from momcare_platform.core.patients.models import Pregnancy  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.mental_health import services  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.mental_health.models import MentalHealthScreening  # noqa: PLC0415
+
+    stale = Pregnancy.objects.get(pk=clinic.pregnancy.pk)
+    Pregnancy.objects.filter(pk=stale.pk).update(status="delivered", outcome_date=timezone.localdate())
+
+    with pytest.raises(services.ScreeningError):
+        services.record_screening(stale, instrument="epds", answers=epds(q10=2), mode="interview", by=clinic.provider)
+
+    assert not MentalHealthScreening.objects.filter(pregnancy_id=stale.pk).exists()

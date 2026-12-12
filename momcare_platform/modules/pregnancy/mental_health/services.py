@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
@@ -88,6 +88,17 @@ def record_screening(
 
     try:
         with transaction.atomic():
+            # Re-read under the alert raisers' key-share lock: a discharge saved
+            # meanwhile made raise_source_alert return None, so a self-harm
+            # answer was stored with no alert on an ended episode, while she
+            # was told her care team would contact her.
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT status FROM patients_pregnancy WHERE id = %s FOR KEY SHARE", [pregnancy.pk])
+                row = cursor.fetchone()
+            if row is not None and row[0] != "active":
+                raise ScreeningError(
+                    "Screenings are recorded during an open care episode.", code="pregnancy_not_active", status=409
+                )
             alert = None
             if self_harm > 0:
                 alert = raise_source_alert(

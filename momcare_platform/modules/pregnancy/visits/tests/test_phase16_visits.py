@@ -452,3 +452,32 @@ def test_an_author_from_another_hospital_is_never_named(client, clinic):
 
     listed = client.get(visits_url(clinic.pregnancy), **clinic.provider_auth).json()["results"]
     assert listed[0]["recorded_by"] is None
+
+
+def test_a_visit_dated_year_one_is_a_400_even_without_dating(client, clinic):
+    """Without an LMP or EDD nothing bounded it below: year 1 east of UTC was
+    stored as a BC timestamp and the re-read answered 500 (12 Dec 2026)."""
+    clinic.pregnancy.lmp = None
+    clinic.pregnancy.edd = None
+    clinic.pregnancy.save()
+    response = post(client, visits_url(clinic.pregnancy), clinic.provider_auth, {"visited_at": "0001-01-01T01:00:00"})
+    assert response.status_code == 400, response.content
+    assert "visited_at" in response.json()
+
+
+def test_a_visit_re_reads_the_episode_before_saving(clinic):
+    """The view's copy said active; a discharge had committed meanwhile. The
+    status is read again under a lock inside the save, so nothing lands on an
+    ended episode."""
+    from momcare_platform.core.patients.models import Pregnancy  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.visits import services  # noqa: PLC0415
+
+    stale = Pregnancy.objects.get(pk=clinic.pregnancy.pk)
+    Pregnancy.objects.filter(pk=stale.pk).update(status="delivered", outcome_date=timezone.localdate())
+
+    with pytest.raises(services.VisitError):
+        services.record_visit(stale, {"kind": "anc"}, vitals=None, by=clinic.provider)
+
+    from momcare_platform.modules.pregnancy.visits.models import ClinicalVisit  # noqa: PLC0415
+
+    assert not ClinicalVisit.objects.filter(pregnancy_id=stale.pk).exists()

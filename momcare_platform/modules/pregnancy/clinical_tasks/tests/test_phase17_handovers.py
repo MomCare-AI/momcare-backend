@@ -194,6 +194,8 @@ def test_an_open_handover_is_acknowledged_by_the_next_shift_not_its_author(clien
         {"to_staff": "{self}"},
         {"to_staff": "{other_staff}"},
         {"location": "{east}"},
+        # Year 1 east of UTC was stored as a BC timestamp the re-read could not load (a 500).
+        {"shift_start": "0001-01-01T01:00:00", "shift_end": "0001-01-01T02:00:00"},
     ],
 )
 def test_bad_handovers_are_refused(client, ward, change):

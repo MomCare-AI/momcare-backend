@@ -538,3 +538,19 @@ def test_a_second_confirm_from_a_stale_copy_of_the_photo_logs_nothing(client, cl
     assert MealEntry.objects.filter(photo_id=body["id"]).count() == 1
     with pytest.raises(services.NutritionError):
         services.discard_photo(MealPhoto.objects.get(pk=body["id"]), by=clinic.patient.user)
+
+
+def test_an_edit_racing_her_delete_never_brings_the_entry_back(client, clinic):
+    """PATCH read the entry, her DELETE committed, then the PATCH's full save
+    wrote is_deleted back: the entry she removed reappeared (12 Dec 2026)."""
+    from momcare_platform.modules.pregnancy.nutrition import services  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.nutrition.models import MealEntry  # noqa: PLC0415
+
+    entry_id = log_lentils(client, clinic).json()["id"]
+    stale = MealEntry.objects.get(pk=entry_id)
+    assert client.delete(f"{ENTRIES}{entry_id}/", **clinic.mother_auth).status_code == 204
+
+    with pytest.raises(services.NutritionError):
+        services.update_entry(stale, {"note": "Edited after she removed it"})
+
+    assert MealEntry.objects.get(pk=entry_id).is_deleted is True

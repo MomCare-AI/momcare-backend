@@ -339,7 +339,7 @@ class FatSecretProvider:
         return [f for f in out if f.food_id and f.name]
 
     def get(self, food_id: str) -> Food | None:
-        if not str(food_id).isdigit():
+        if not (str(food_id).isascii() and str(food_id).isdigit()):
             return None
         body = self._call({"method": "food.get.v4", "food_id": food_id})
         item = body.get("food")
