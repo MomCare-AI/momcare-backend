@@ -8,6 +8,10 @@ from momcare_platform.core.ai.models import AIProviderConfig
 
 
 class AIProviderConfigSerializer(serializers.ModelSerializer):
+    # 0 cut every summary to "" and refused every template; a huge value went
+    # straight to max_tokens.
+    max_words = serializers.IntegerField(min_value=20, max_value=1000, required=False)
+
     class Meta:
         model = AIProviderConfig
         fields = ["current_model", "max_words"]

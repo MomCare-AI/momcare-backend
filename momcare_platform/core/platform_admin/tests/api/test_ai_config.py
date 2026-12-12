@@ -93,3 +93,14 @@ def test_available_models_returns_the_live_catalog(client, platform_admin_auth):
 
     assert response.status_code == 200
     assert response.json() == _CATALOG
+
+
+@pytest.mark.parametrize("words", [0, 5, 100000])
+def test_an_unusable_word_limit_is_refused(client, platform_admin_auth, words):
+    """0 cut every summary to "" and refused every template (12 Dec 2026)."""
+    AIProviderConfig.objects.create(current_model="google/gemini-2.0-flash-001", max_words=150)
+    response = client.patch(
+        CONFIG_URL, data=json.dumps({"max_words": words}), content_type="application/json", **platform_admin_auth
+    )
+    assert response.status_code == 400, response.content
+    assert AIProviderConfig.objects.get().max_words == 150

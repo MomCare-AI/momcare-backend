@@ -129,7 +129,9 @@ def generate(prompt: str, *, model: str, max_tokens: int, timeout: float = 10.0)
         return None
     _record_outcome(ok=True, model=model, status_code=200)
     _note(model, ok=True, status_code=200, response=response, started=started)
-    return content
+    # A list of parts or null is no usable text (``.strip()`` on it 500'd the
+    # template console); generate_with_image already checks the same.
+    return content if isinstance(content, str) else None
 
 
 def generate_with_image(

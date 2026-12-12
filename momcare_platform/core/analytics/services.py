@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from django.db import transaction
 from django.db.models import F, Max, OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
@@ -53,13 +54,21 @@ def recompute_monitoring_analytics(patient: Patient, moments: list) -> None:
     tzinfo = patient.location.timezone
     periods = {_period_month(moment, tzinfo=tzinfo) for moment in moments if moment is not None}
     for period in periods:
-        start, end = month_bounds(year=period.year, month=period.month, tzinfo=tzinfo)
-        total = monitoring_period_totals(patient=patient, start=start, end=end)["total_seconds"]
-        PatientAnalytics.objects.update_or_create(
-            patient=patient,
-            period_month=period,
-            defaults={"monitoring_seconds": total},
-        )
+        with transaction.atomic():
+            # Two monitoring saves for her at once each summed the month without
+            # the other's row, and the last to commit won: one session's time was
+            # lost. Her row (FOR NO KEY UPDATE: never blocks the inserts' key-share
+            # locks) orders them, and the second sums after the first commits.
+            type(patient).objects.select_for_update(no_key=True).filter(pk=patient.pk).values_list(
+                "pk", flat=True
+            ).first()
+            start, end = month_bounds(year=period.year, month=period.month, tzinfo=tzinfo)
+            total = monitoring_period_totals(patient=patient, start=start, end=end)["total_seconds"]
+            PatientAnalytics.objects.update_or_create(
+                patient=patient,
+                period_month=period,
+                defaults={"monitoring_seconds": total},
+            )
 
     last_session = MonitoringSession.objects.filter(patient=patient).aggregate(last=Max("recorded_at"))["last"]
     last_note = MonitoringNote.objects.filter(patient=patient).aggregate(last=Max("recorded_at"))["last"]

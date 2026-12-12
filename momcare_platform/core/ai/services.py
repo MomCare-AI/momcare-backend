@@ -19,6 +19,7 @@ from momcare_platform.core.analytics.models import PatientAnalytics
 from momcare_platform.core.common.formatting import humanize_days_ago
 from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.common.ordering import NEWEST_FIRST
+from momcare_platform.core.common.people import related_or_none
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.tasks import background_jobs_enabled, enqueue
 from momcare_platform.core.monitoring.services import format_duration
@@ -130,7 +131,10 @@ def _build_data_snapshot(patient) -> dict:
     note = patient.monitoring_notes.order_by("-recorded_at").first()
     if note is not None:
         snapshot["recent_note"] = note.note
-        snapshot["recent_note_author"] = note.added_by.full_name if note.added_by else None
+        # Prefetch-safe: after a transfer the note's author belongs to the sending
+        # hospital, invisible under RLS (a lazy read raised DoesNotExist).
+        author = related_or_none(note, "added_by")
+        snapshot["recent_note_author"] = author.full_name if author else None
 
     month_start = timezone.now().date().replace(day=1)
     analytics_row = PatientAnalytics.objects.filter(patient=patient, period_month=month_start).first()

@@ -166,3 +166,11 @@ def test_a_rolled_back_request_writes_no_row(settings, db):
         except RuntimeError:
             pass
     assert rows() == []
+
+
+@pytest.mark.parametrize("content", [[{"type": "text", "text": "parts"}], None, 42])
+def test_an_answer_that_is_not_text_is_no_answer(settings, content):
+    """``.strip()`` on a list of parts 500'd the template console (12 Dec 2026)."""
+    settings.OPENROUTER_API_KEY = "test-key"
+    with patch("httpx.post", return_value=_response(200, ok_payload(content=content))):
+        assert openrouter_client.generate(PROMPT, model="m", max_tokens=50) is None
