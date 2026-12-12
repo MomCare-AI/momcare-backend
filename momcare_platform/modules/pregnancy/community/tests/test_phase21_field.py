@@ -896,3 +896,17 @@ def test_her_home_location_takes_the_field_phones_raw_gps_fix(client, field):
     assert result["status"] == "created", result
     member = CommunityMember.objects.get(pk=result["id"])
     assert str(member.home_latitude) == "31.418712"
+
+
+def test_the_register_and_visit_filters_refuse_odd_values_with_a_400(client, field):
+    """ "²" passed isdigit() and int() raised; 2026-02-30 made parse_date raise
+    (Django 6); both were 500s (12 Dec 2026)."""
+    headers = field.ngo_admin()
+    assert client.get("/api/ngo/community-members/", {"admin2": "\u00b2"}, **headers).status_code == 200
+    for params in (
+        {"from": "2026-02-30"},
+        {"to": "2026-13-01"},
+        {"from": "0001-01-01"},
+        {"from": "2026-12-10", "to": "2026-12-01"},
+    ):
+        assert client.get("/api/ngo/home-visits/", params, **headers).status_code == 400, params

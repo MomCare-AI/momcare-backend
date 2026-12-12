@@ -163,6 +163,13 @@ class SupplyMovementListView(SupplyView):
             start, end = parse_date(params.get("from") or ""), parse_date(params.get("to") or "")
         except ValueError:
             return Response({"from": ["Use dates like 2026-12-04."]}, status=status.HTTP_400_BAD_REQUEST)
+        # A junk date (parse_date -> None) dropped the filter and returned the
+        # whole ledger as if it were the period asked for.
+        for name, value in (("from", start), ("to", end)):
+            if params.get(name) and (value is None or not 1900 <= value.year <= 2100):
+                return Response({name: ["Use dates like 2026-12-04."]}, status=status.HTTP_400_BAD_REQUEST)
+        if start and end and start > end:
+            return Response({"to": ["Must be on or after from."]}, status=status.HTTP_400_BAD_REQUEST)
         if start:
             queryset = queryset.filter(occurred_at__date__gte=start)
         if end:

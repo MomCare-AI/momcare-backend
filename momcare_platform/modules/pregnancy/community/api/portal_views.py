@@ -95,7 +95,8 @@ class CommunityMemberListView(CommunityPortalView):
             queryset = queryset.filter(assigned_worker_id=_uuid(worker)) if _uuid(worker) else queryset.none()
         if params.get("status") in dict(CommunityMember.STATUS_CHOICES):
             queryset = queryset.filter(status=params["status"])
-        if (params.get("admin2") or "").isdigit():
+        # ASCII digits only: "²" passes isdigit() and int() raised (500).
+        if (params.get("admin2") or "").isascii() and (params.get("admin2") or "").isdigit():
             queryset = queryset.filter(admin2_id=int(params["admin2"]))
         return self.paginate(
             queryset.order_by("name", "created_at", "id"),
@@ -256,12 +257,20 @@ class HomeVisitListView(HomeVisitBase):
             queryset = (
                 queryset.filter(worker_id=_uuid(params["worker"])) if _uuid(params["worker"]) else queryset.none()
             )
+        days = {}
         for name, lookup in (("from", "visited_at__date__gte"), ("to", "visited_at__date__lte")):
             if params.get(name):
-                day = parse_date(params[name])
-                if day is None:
+                try:
+                    # Django 6 raises on a well-formed impossible date (2026-02-30): a 500.
+                    day = parse_date(params[name])
+                except ValueError:
+                    day = None
+                if day is None or not 1900 <= day.year <= 2100:
                     return Response({name: ["Enter a date as YYYY-MM-DD."]}, status=status.HTTP_400_BAD_REQUEST)
+                days[name] = day
                 queryset = queryset.filter(**{lookup: day})
+        if "from" in days and "to" in days and days["from"] > days["to"]:
+            return Response({"to": ["Must be on or after from."]}, status=status.HTTP_400_BAD_REQUEST)
         if params.get("danger_signs") == "true":
             queryset = queryset.exclude(danger_severity="none")
         if params.get("far_from_home") == "true":

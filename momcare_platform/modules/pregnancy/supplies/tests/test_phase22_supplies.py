@@ -296,3 +296,14 @@ def test_an_edit_racing_a_retirement_never_reactivates_the_item(client, field):
         services.update_item(stale, {"description": "Edited while it was retired"})
 
     assert SupplyItem.objects.get(pk=item["id"]).is_active is False
+
+
+def test_a_ledger_period_that_is_not_a_date_is_refused_not_ignored(client, field):
+    """A junk date dropped the filter and returned the whole ledger as the
+    period asked for (12 Dec 2026)."""
+    headers = field.ngo_admin()
+    item = _item(client, headers)
+    url = f"{SUPPLIES}{item['id']}/movements/"
+    for params in ({"from": "abc"}, {"to": "0001-01-01"}, {"from": "2026-12-10", "to": "2026-12-01"}):
+        assert client.get(url, params, **headers).status_code == 400, params
+    assert client.get(url, {"from": "2026-12-01", "to": "2026-12-10"}, **headers).status_code == 200
