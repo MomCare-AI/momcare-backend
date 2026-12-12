@@ -123,3 +123,20 @@ def test_a_staff_member_who_signed_in_is_never_deleted(client, make_hospital, ma
 
     assert response.status_code == 400, response.content
     assert User.objects.filter(pk=nurse.pk).exists()
+
+
+def test_refresh_refuses_a_staff_member_deactivated_without_their_sessions_ended(make_hospital, make_staff):
+    """Deactivated in the Django admin form (no end_all): refresh kept minting
+    tokens, so access never ended."""
+    from rest_framework.test import APIClient  # noqa: PLC0415
+
+    hospital = make_hospital("Refresh Deactivated Hospital")
+    nurse = make_staff(hospital.org, settings.ROLE_NURSE, "nurse@refreshdeactivated.test")
+    api = APIClient()
+    login = api.post("/api/auth/login/", {"email": nurse.email, "password": DEFAULT_PASSWORD}, format="json")
+    assert login.status_code == 200, login.content
+    Staff.objects.filter(user=nurse).update(is_active=False)
+
+    response = api.post("/api/auth/refresh/", {}, format="json")
+
+    assert response.status_code == 403, response.content

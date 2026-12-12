@@ -19,7 +19,12 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from momcare_platform.core.common.mail import send_application_received, send_email_otp
 from momcare_platform.core.common.permissions import user_role_code
 from momcare_platform.core.common.rls import bypass_rls
-from momcare_platform.core.common.throttling import AUTH_THROTTLES, REFRESH_THROTTLES, LoginFailureLimiter
+from momcare_platform.core.common.throttling import (
+    AUTH_THROTTLES,
+    LOGIN_THROTTLES,
+    REFRESH_THROTTLES,
+    LoginFailureLimiter,
+)
 from momcare_platform.core.media.validation import UploadRejected
 from momcare_platform.core.organization.services import store_license_document
 from momcare_platform.core.patients import profile as patient_profile
@@ -178,7 +183,7 @@ class LoginView(APIView):
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
-    throttle_classes = AUTH_THROTTLES
+    throttle_classes = LOGIN_THROTTLES
     throttle_scope = "auth_login"
 
     def post(self, request):
@@ -198,6 +203,7 @@ class LoginView(APIView):
         # Checked before authenticate() so a locked account costs no password
         # hash; the answer is the same for an address with no account, so it
         # says nothing about who is registered.
+        LoginFailureLimiter.serialize(email)
         if LoginFailureLimiter.is_locked(email):
             wait = LoginFailureLimiter.retry_after(email)
             auth_events.record(AuthEvent.KIND_LOGIN_LOCKED_OUT, request=request, user=_account_for(email), email=email)
@@ -349,8 +355,9 @@ def _signed_in_response(request, user, extra: dict, *, mfa_verified: bool = Fals
         # reached after two-factor and email verification).
         auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="role_not_supported")
         return Response(ROLE_NOT_SUPPORTED, status=status.HTTP_403_FORBIDDEN)
-    if staff_deactivated(user):
-        # Also after two-factor: the hospital deactivated this staff member.
+    if not user.is_active or staff_deactivated(user):
+        # Also after two-factor (and verify-email): the account is suspended or
+        # the hospital deactivated this staff member.
         auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="inactive")
         return Response({"detail": "Account is inactive."}, status=status.HTTP_403_FORBIDDEN)
     refused = ip_refusal(request, user)
@@ -454,6 +461,11 @@ class RefreshView(APIView):
         # so a suspension took up to the refresh token's 7-day life to bite.
         with bypass_rls():
             gate = _tenant_access_error(user)
+        if gate is None and staff_deactivated(user):
+            # Login refuses a deactivated Staff row; refresh did not, so one
+            # deactivated without its sessions ended (the Django admin form)
+            # kept minting tokens for ever.
+            gate = {"detail": "Account is inactive.", "code": "auth.staff_deactivated"}
         session_id = auth_sessions.session_id_from(old_refresh)
         if gate is not None:
             try:
@@ -742,6 +754,14 @@ class ResetPasswordView(APIView):
             serializer.is_valid(raise_exception=True)
 
             user = serializer.validated_data["user"]
+            # The link is bound to the password it was issued for: re-read under
+            # a lock, a second use racing the first validated against the same
+            # old password and set a second one.
+            if not User.objects.select_for_update().filter(pk=user.pk, password=user.password).exists():
+                return Response(
+                    {"detail": "This link has already been used. Ask for a new one."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             user.set_password(serializer.validated_data["new_password"])
             # Clears the not-yet-activated flag an invited staff account is
             # created with. This endpoint is where a staff invitation is
@@ -869,6 +889,7 @@ class VerifyPatientEmailView(APIView):
                 email__iexact=email,
                 is_email_verified=False,
                 role__code=settings.ROLE_PATIENT,
+                is_active=True,  # a suspended account gets no code and no tokens
             ).first()
             valid = user is not None and EmailVerificationCode.verify(user, code)
 
@@ -915,6 +936,7 @@ class ResendPatientVerificationView(APIView):
                 email__iexact=email,
                 is_email_verified=False,
                 role__code=settings.ROLE_PATIENT,
+                is_active=True,  # a suspended account gets no code and no tokens
             ).first()
             if user is not None:
                 _, code = EmailVerificationCode.issue(user)

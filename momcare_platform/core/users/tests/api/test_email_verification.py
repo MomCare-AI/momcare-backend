@@ -410,3 +410,19 @@ def test_a_password_that_is_not_text_is_a_400_not_a_500(client):
             LOGIN, data=json.dumps({"email": email, "password": 12345678}), content_type="application/json"
         )
         assert response.status_code == 400, response.content
+
+
+def test_a_suspended_unverified_account_gets_no_code_and_no_tokens(client):
+    """Suspended from the console before she verified: a correct code still
+    verified her, stamped a sign-in and returned tokens."""
+    code = register(client, email="suspended@example.test")
+    User.objects.filter(email="suspended@example.test").update(is_active=False)
+
+    verified = post(client, VERIFY, email="suspended@example.test", code=code)
+    sent_before = len(mail.outbox)
+    resent = post(client, RESEND, email="suspended@example.test")
+
+    assert verified.status_code == 400, verified.content
+    assert "access" not in verified.json()
+    assert User.objects.get(email="suspended@example.test").is_email_verified is False
+    assert resent.status_code in (200, 202) and len(mail.outbox) == sent_before

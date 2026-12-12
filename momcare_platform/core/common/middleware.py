@@ -134,10 +134,9 @@ def _is_resource_id(segment: str) -> bool:
 
 
 def _client_ip(request: HttpRequest) -> str | None:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR")
+    from momcare_platform.core.common.net import client_ip  # noqa: PLC0415
+
+    return client_ip(request)
 
 
 class AuditLogMiddleware:

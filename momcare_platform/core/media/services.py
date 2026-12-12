@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import math
 import time
 from datetime import timedelta
 
@@ -263,6 +264,17 @@ def start_extraction(asset: MediaAsset, *, purpose: str, requested_by) -> Docume
     return extraction
 
 
+def _render_scale(width_pt: float, height_pt: float) -> float:
+    """PDF_RENDER_DPI, but never more pixels than an accepted photo
+    (MAX_IMAGE_PIXELS): a one-page PDF whose page is 200 inches square rendered
+    to ~40,000 px a side (gigabytes) in the web worker."""
+    from momcare_platform.core.media.validation import MAX_IMAGE_PIXELS  # noqa: PLC0415
+
+    scale = PDF_RENDER_DPI / 72
+    area = max(float(width_pt), 1.0) * max(float(height_pt), 1.0)
+    return min(scale, math.sqrt(MAX_IMAGE_PIXELS / area))
+
+
 def render_pages(asset: MediaAsset) -> list:
     from PIL import Image  # noqa: PLC0415
 
@@ -275,7 +287,8 @@ def render_pages(asset: MediaAsset) -> list:
         try:
             pages = []
             for index in range(min(len(pdf), settings.MOMCARE_MEDIA_MAX_PDF_PAGES)):
-                bitmap = pdf[index].render(scale=PDF_RENDER_DPI / 72)
+                page = pdf[index]
+                bitmap = page.render(scale=_render_scale(*page.get_size()))
                 pages.append(bitmap.to_pil().convert("RGB"))
             return pages
         finally:
@@ -393,7 +406,16 @@ def cleanup(now=None) -> dict:
     expired = 0
     for asset in MediaAsset.objects.filter(attached_at__isnull=True, is_deleted=False, expires_at__lt=now):
         with transaction.atomic():
-            soft_delete(asset, reason=MediaAsset.DELETED_EXPIRED, remove_now=True)
+            # Re-read under a lock: a Save attaching it at the expiry moment
+            # would otherwise lose the document it just saved.
+            locked = (
+                MediaAsset.objects.select_for_update()
+                .filter(pk=asset.pk, attached_at__isnull=True, is_deleted=False)
+                .first()
+            )
+            if locked is None:
+                continue
+            soft_delete(locked, reason=MediaAsset.DELETED_EXPIRED, remove_now=True)
         expired += 1
     grace = now - timedelta(days=retention.effective("deleted_documents"))
     purged = 0

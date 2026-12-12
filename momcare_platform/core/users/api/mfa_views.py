@@ -33,7 +33,7 @@ from rest_framework.views import APIView
 
 from momcare_platform.core.common.permissions import CanEnrolMfa, user_role_code
 from momcare_platform.core.common.rls import bypass_rls
-from momcare_platform.core.common.throttling import AUTH_THROTTLES, LoginFailureLimiter
+from momcare_platform.core.common.throttling import AUTH_THROTTLES, LOGIN_THROTTLES, LoginFailureLimiter
 from momcare_platform.core.platform_admin import audit
 from momcare_platform.core.platform_admin.models import PlatformAuditLog
 from momcare_platform.core.users import auth_events, mfa
@@ -216,7 +216,7 @@ class MFAVerifyView(APIView):
 
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
-    throttle_classes = AUTH_THROTTLES
+    throttle_classes = LOGIN_THROTTLES
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
@@ -233,6 +233,7 @@ class MFAVerifyView(APIView):
         if user is None:
             return Response(INVALID_TOKEN, status=status.HTTP_401_UNAUTHORIZED)
 
+        LoginFailureLimiter.serialize(user.email)
         if LoginFailureLimiter.is_locked(user.email):
             wait = LoginFailureLimiter.retry_after(user.email)
             auth_events.record(AuthEvent.KIND_LOGIN_LOCKED_OUT, request=request, user=user, reason="mfa")

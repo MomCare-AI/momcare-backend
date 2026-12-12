@@ -6,25 +6,9 @@ contexts (console views, Django admin, the sign-in flow)."""
 
 from __future__ import annotations
 
-import ipaddress
-
-from rest_framework.throttling import BaseThrottle
-
+from momcare_platform.core.common.net import client_ip
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.platform_admin.models import PlatformAuditLog
-
-
-def client_ip(request) -> str | None:
-    """The caller's address the way the throttles and the IP allow-list read
-    it: X-Forwarded-For trusted only as far as ``NUM_PROXIES``. The first entry
-    of that header is whatever the client wrote (a forged address in the audit
-    trail, or ``junk`` that failed the insert with a 500)."""
-    if request is None:
-        return None
-    try:
-        return str(ipaddress.ip_address(str(BaseThrottle().get_ident(request)).strip()))
-    except ValueError, TypeError, AttributeError:
-        return None
 
 
 def record(

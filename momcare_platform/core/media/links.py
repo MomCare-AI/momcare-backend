@@ -32,10 +32,9 @@ AUDIT_RESOURCE = "media-asset"
 
 
 def _client_ip(request) -> str | None:
-    forwarded = request.headers.get("x-forwarded-for") if request is not None else None
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR") if request is not None else None
+    from momcare_platform.core.common.net import client_ip  # noqa: PLC0415
+
+    return client_ip(request)
 
 
 def audit(*, user, asset_id, request=None, endpoint: str = "") -> None:

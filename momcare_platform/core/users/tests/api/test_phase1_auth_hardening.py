@@ -309,3 +309,18 @@ def test_patient_lookup_does_not_change(onboarded_patient_headers):
     """Sanity: the fixture really produced an onboarded patient account."""
     hospital, _ = onboarded_patient_headers
     assert Patient.objects.filter(organization=hospital.org, user__isnull=False).exists()
+
+
+def test_login_is_not_held_to_the_anonymous_daily_allowance(make_hospital):
+    """A hospital signs in from one NAT address: the default anonymous allowance
+    (100 a day) locked it out until the next day, as it once did refresh."""
+    hospital = make_hospital("Login Anon Hospital")
+    api = APIClient()
+
+    with patch("rest_framework.throttling.AnonRateThrottle.THROTTLE_RATES", {"anon": "2/day"}):
+        statuses = [
+            post(api, LOGIN, {"email": hospital.admin.email, "password": hospital.password}).status_code
+            for _ in range(4)
+        ]
+
+    assert statuses == [200] * 4, statuses

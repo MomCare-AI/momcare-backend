@@ -268,7 +268,10 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
 - **Auth throttles apply** (Phase 1): views list `throttle_classes = AUTH_THROTTLES`
   (`core/common/throttling.py`) — `throttle_scope` alone does nothing. Login also has a per-email
   failed-attempt limit. Token refresh has its own `auth_refresh` scope (`REFRESH_THROTTLES`, 300/min per address), never the
-  default anonymous 100/day: every page load refreshes, and a hospital shares one address. Sign-in stamps `User.last_login`
+  default anonymous 100/day: every page load refreshes, and a hospital shares one address. Login and the MFA code use `LOGIN_THROTTLES` (their scope only, no 100/day either; 12 Dec 2026); the per-email
+  failure count is serialised per address (`LoginFailureLimiter.serialize`, an advisory lock) so parallel guesses all count.
+  Every stored caller address goes through `core/common/net.client_ip` (X-Forwarded-For trusted only to `NUM_PROXIES`, a real
+  address or NULL), never the raw header. Sign-in stamps `User.last_login`
   (`auth._record_last_login`, under the bypass; the console and NGO team list show it; it also changes Django's one-time
   link tokens, so a sign-in ends any reset link issued before it). Staff/secondary-provider routes are hospital-staff only (patient → 404).
   Staff invitations use their own 72 h token (`core/users/tokens.py`); `email_sent` in responses.

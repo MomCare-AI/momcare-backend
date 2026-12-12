@@ -434,3 +434,22 @@ def test_a_server_only_category_is_refused_for_a_patient_document(client, world,
     assert response.status_code == 400, response.content
     assert "category" in response.json()
     assert not MediaAsset.objects.filter(category=category).exists()
+
+
+def test_a_forged_forwarded_address_never_breaks_a_download(client, world):
+    """X-Forwarded-For: junk failed the access-audit insert: a 500 on download."""
+    asset_id = stored_document(client, world)
+    path = client.get(f"{DOCS}{asset_id}/file-link/", **world.provider_auth).json()["url"]
+    response = client.get(path.replace("http://testserver", ""), HTTP_X_FORWARDED_FOR="junk")
+    assert response.status_code == 200
+    b"".join(response.streaming_content)
+
+
+def test_a_huge_pdf_page_renders_no_larger_than_an_accepted_photo():
+    """A 200-inch square page rendered to ~40,000 px a side in the web worker."""
+    from momcare_platform.core.media.services import PDF_RENDER_DPI, _render_scale  # noqa: PLC0415
+    from momcare_platform.core.media.validation import MAX_IMAGE_PIXELS  # noqa: PLC0415
+
+    scale = _render_scale(14400, 14400)
+    assert (14400 * scale) * (14400 * scale) <= MAX_IMAGE_PIXELS * 1.0001
+    assert _render_scale(595, 842) == PDF_RENDER_DPI / 72  # an A4 page keeps the OCR resolution

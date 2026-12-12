@@ -177,3 +177,16 @@ def test_a_nested_bypass_keeps_its_parent_on():
                 pass
             assert _bypass_setting() == "on"
         assert _bypass_setting() in ("", None, "off")
+
+
+def test_a_forged_forwarded_address_never_loses_the_audit_row(client, make_hospital, auth):
+    """X-Forwarded-For: junk was written as the audit row's inet address: the
+    insert failed and the PHI read went unrecorded (12 Dec 2026)."""
+    hospital = make_hospital("Forged Address Hospital")
+    headers = auth(hospital.admin.email)
+    client.get("/api/care-plans/", HTTP_X_FORWARDED_FOR="junk", **headers)
+
+    with bypass_rls():
+        row = AuditLog.objects.filter(endpoint="/api/care-plans/").first()
+    assert row is not None and row.user_id == hospital.admin.id
+    assert row.ip_address != "junk"  # the forged header is not trusted past NUM_PROXIES

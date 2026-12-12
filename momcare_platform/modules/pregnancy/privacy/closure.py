@@ -79,10 +79,9 @@ def audit(*, user, closure_id, action: str, request=None, resource: str = AUDIT_
 
 
 def _client_ip(request) -> str | None:
-    if request is None:
-        return None
-    forwarded = request.headers.get("x-forwarded-for")
-    return forwarded.split(",")[0].strip() if forwarded else request.META.get("REMOTE_ADDR")
+    from momcare_platform.core.common.net import client_ip  # noqa: PLC0415
+
+    return client_ip(request)
 
 
 def request_closure(user, *, reason: str = "", request=None) -> AccountClosureRequest:

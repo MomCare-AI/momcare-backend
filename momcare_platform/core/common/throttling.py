@@ -26,6 +26,7 @@ import time
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import connection
 from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle, UserRateThrottle
 
 #: Throttle classes for every credential / account-creating endpoint.
@@ -36,6 +37,13 @@ AUTH_THROTTLES = [ScopedRateThrottle, AnonRateThrottle, UserRateThrottle]
 #: out -- the web app refreshes on every page load, so a hospital's staff
 #: sharing one address used it up in a morning and were locked out for hours.
 REFRESH_THROTTLES = [ScopedRateThrottle]
+
+#: Throttle classes for signing in (login, the MFA code): its own per-address
+#: scope, without the default anonymous allowance -- 100 sign-ins a day per
+#: address locked a hospital behind one NAT address out until the next day,
+#: the failure REFRESH_THROTTLES fixed for refresh. The per-email failure limit
+#: below is what stops guessing at one account.
+LOGIN_THROTTLES = [ScopedRateThrottle]
 
 
 class LoginFailureLimiter:
@@ -55,6 +63,21 @@ class LoginFailureLimiter:
         window = settings.LOGIN_FAILURE_WINDOW_SECONDS
         now = time.time()
         return [t for t in cache.get(cls._key(email), []) if now - t < window]
+
+    @classmethod
+    def serialize(cls, email: str) -> None:
+        """Sign-ins for one address wait for each other until the request
+        commits. ``record_failure`` is a cache read-then-write (and the
+        database cache's writes are only seen after commit): parallel wrong
+        guesses each read the same list and counted as one, so the limit of
+        LOGIN_FAILURE_LIMIT became that many waves of guesses."""
+        if not connection.in_atomic_block:
+            return
+        key = int.from_bytes(
+            hashlib.sha256(b"login-fail:" + email.strip().lower().encode()).digest()[:8], "big", signed=True
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
 
     @classmethod
     def is_locked(cls, email: str) -> bool:
