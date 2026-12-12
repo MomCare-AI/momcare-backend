@@ -179,6 +179,8 @@ class MonitoringSessionSerializer(serializers.ModelSerializer):
     def validate_recorded_at(self, value):
         if value > timezone.now():
             raise serializers.ValidationError("recorded_at cannot be in the future.")
+        if value.year < 1900:  # year 1 overflowed the analytics recompute in a zone behind UTC (500)
+            raise serializers.ValidationError("recorded_at must be after 1900.")
         return value
 
 
@@ -280,6 +282,8 @@ class CombinedMonitoringSerializer(serializers.Serializer):
     def validate_recorded_at(self, value):
         if value > timezone.now():
             raise serializers.ValidationError("recorded_at cannot be in the future.")
+        if value.year < 1900:  # year 1 overflowed the analytics recompute in a zone behind UTC (500)
+            raise serializers.ValidationError("recorded_at must be after 1900.")
         return value
 
     def validate(self, attrs):

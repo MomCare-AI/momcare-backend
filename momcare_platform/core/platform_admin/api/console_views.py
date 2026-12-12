@@ -419,12 +419,16 @@ def _parse_moment(value: str | None, *, end: bool = False) -> datetime | None:
         return None
     # Well formed but impossible (2026-02-30) raises: ignored like any unreadable value, never a 500.
     try:
-        moment = parse_datetime(value)
-        day = parse_date(value) if moment is None else None
+        # A bare date first: Django 6's parse_datetime reads "2026-12-11" as its
+        # midnight, so ``until=<a day>`` silently left that whole day out.
+        day = parse_date(value)
+        moment = parse_datetime(value) if day is None else None
     except ValueError:
         return None
     if moment is None:
         if day is None:
+            return None
+        if not 1900 <= day.year <= 2100:  # 9999-12-31 + 1 day overflowed (a 500 on the log and its export)
             return None
         moment = datetime.combine(day, datetime.min.time())
         if end:

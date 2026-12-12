@@ -464,7 +464,11 @@ def _open_follow_up_task(referral: CommunityReferral) -> None:
             status__in=NgoTask.OPEN_STATUSES,
         ).exists():
             return
-        member = CommunityMember.objects.only("name", "assigned_worker_id").get(pk=referral.member_id)
+        member = CommunityMember.objects.get(pk=referral.member_id)
+        if member.is_deidentified or not has_consent(member, PURPOSE_COMMUNITY_OUTREACH):
+            # She withdrew: outreach to her has ended (her open tasks were
+            # cancelled), so the hospital's "did not attend" opens none.
+            return
         NgoTask.objects.create(
             ngo_id=referral.ngo_id,
             task_type=NgoTask.TYPE_REFERRAL_FOLLOW_UP,

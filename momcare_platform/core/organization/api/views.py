@@ -14,7 +14,7 @@ from momcare_platform.core.organization.api.serializers import (
     OrganizationDeactivationRequestSerializer,
     OrganizationSerializer,
 )
-from momcare_platform.core.organization.models import AuditLog
+from momcare_platform.core.organization.models import AuditLog, Organization
 from momcare_platform.core.organization.services import (
     DeactivationRequestError,
     request_deactivation,
@@ -22,6 +22,16 @@ from momcare_platform.core.organization.services import (
 )
 
 NO_HOSPITAL = {"detail": "This account is not attached to a hospital."}
+
+
+def _locked_organization(org):
+    """The hospital row re-read under a lock before an admin's edit.
+
+    The serializer's save writes every column back: an edit that read the row
+    before a platform admin's suspension (or an approved deactivation)
+    committed wrote ``approved``/active over it, and the hospital kept access.
+    """
+    return Organization.objects.select_for_update().get(pk=org.pk)
 
 
 class MyOrganizationView(APIView):
@@ -60,6 +70,7 @@ class MyOrganizationView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        org = _locked_organization(org)
         serializer = OrganizationSerializer(org, data=request.data, partial=True, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -140,6 +151,7 @@ class OrganizationConfidenceThresholdView(APIView):
         if org is None:
             return Response(NO_HOSPITAL, status=status.HTTP_404_NOT_FOUND)
 
+        org = _locked_organization(org)
         serializer = OrganizationConfidenceThresholdSerializer(org, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()

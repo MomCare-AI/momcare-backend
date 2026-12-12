@@ -6,6 +6,7 @@ person, through ``core.notifications.channels.notify``).
 
 import logging
 
+from django.db import transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
@@ -46,4 +47,8 @@ def forget_cached_organization_access(sender, instance, **kwargs):
     after a suspension is the failure that matters."""
     from momcare_platform.core.organization.access import forget  # noqa: PLC0415
 
-    forget(instance.pk)
+    # Now and again after commit: a request between the clear and the commit
+    # cached the old row for ORG_STATUS_CACHE_SECONDS (a suspension late by 30 s).
+    pk = instance.pk
+    forget(pk)
+    transaction.on_commit(lambda: forget(pk))

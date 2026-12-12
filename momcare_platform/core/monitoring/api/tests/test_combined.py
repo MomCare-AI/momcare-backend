@@ -271,3 +271,18 @@ def test_the_combined_feed_rejects_an_invalid_month(client, make_hospital, patie
     response = client.get(f"{monitoring_url(patient.id)}?month=0", **auth(hospital.admin.email))
 
     assert response.status_code == 400
+
+
+def test_a_contact_dated_year_one_is_a_400(client, make_hospital, patient_for, auth):
+    """Year 1 overflowed the analytics recompute in a branch zone behind UTC."""
+    hospital = make_hospital("Year One Contact Hospital")
+    patient = patient_for(hospital)
+
+    response = post_json(
+        client,
+        monitoring_url(patient.id),
+        {"duration_seconds": 600, "recorded_at": "0001-01-01T00:00:00Z"},
+        **auth(hospital.admin.email),
+    )
+
+    assert response.status_code == 400, response.content

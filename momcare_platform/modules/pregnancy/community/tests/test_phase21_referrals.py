@@ -518,3 +518,28 @@ def test_a_referral_decided_while_the_form_was_saved_undoes_the_onboarding(clien
     assert response.status_code == 409, response.content
     assert Patient.objects.count() == before
     assert not CommunityReferralLink.objects.exists()
+
+
+def test_did_not_attend_after_she_withdrew_opens_no_ngo_task(client, field):
+    """She withdrew community_outreach after the hospital received the referral:
+    outreach to her has ended, so 'did not attend' must not set a worker on her."""
+    member_id, referral_id = _send(client, field)
+    headers = field.care_manager_auth()
+    assert post(client, f"/api/community-referrals/{referral_id}/acknowledge/", headers).status_code == 200
+    post(
+        client,
+        f"/api/ngo/community-members/{member_id}/consent/",
+        field.coordinator_auth(),
+        {"purpose": "community_outreach", "status": "withdrawn", "method": "verbal", "text_version": "2026-12-04"},
+    )
+    response = post(
+        client,
+        f"/api/community-referrals/{referral_id}/outcome/",
+        headers,
+        {"outcome": "did_not_attend", "reason": "did_not_come"},
+    )
+
+    assert response.status_code == 200, response.content
+    assert not NgoTask.objects.filter(
+        task_type=NgoTask.TYPE_REFERRAL_FOLLOW_UP, status__in=NgoTask.OPEN_STATUSES
+    ).exists()

@@ -142,6 +142,10 @@ class LocationDetailView(LocationScopedView):
                 {"detail": "Only a hospital administrator or this location's manager can update it."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        # Re-read under a lock: the save writes every field, and over a
+        # concurrent deactivation it brought the branch back (only a hospital
+        # admin may reactivate one).
+        location = Location.objects.select_for_update().get(pk=location.pk)
 
         serializer = LocationSerializer(
             location,

@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from timezone_field import TimeZoneField
 
@@ -413,7 +413,10 @@ class ModuleRegistry(UUIDPrimaryKeyModel):
         super().save(*args, **kwargs)
         from momcare_platform.core.organization.features import clear_cache  # noqa: PLC0415
 
-        clear_cache(self.organization_id)
+        # Now and again after commit: a request in between cached the old switch.
+        organization_id = self.organization_id
+        clear_cache(organization_id)
+        transaction.on_commit(lambda: clear_cache(organization_id))
 
     @classmethod
     def is_module_active(cls, module_key: str, organization_id) -> bool:

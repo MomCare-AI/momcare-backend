@@ -346,3 +346,22 @@ def test_both_tables_are_fail_closed(client, people, asked):
         assert count_as(cursor, role, exports, org=people.a.org.id) == 1
         assert count_as(cursor, role, exports, org=people.b.org.id) == 0
         assert count_as(cursor, role, exports) == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("decide", ["complete", "reject"])
+def test_the_console_cannot_decide_a_request_a_hospital_took_over_meanwhile(people, asked, decide):
+    """The console found it with no hospital; her enrolment then moved it to
+    one. Re-checked under the lock: the console closed an enrolled woman's account."""
+    from momcare_platform.modules.pregnancy.privacy import closure as closure_service  # noqa: PLC0415
+
+    root = User.objects.get(email="root@rights.test")
+    AccountClosureRequest.objects.filter(pk=asked.nobodys.pk).update(organization=people.a.org)
+    with pytest.raises(closure_service.ClosureError) as refused:
+        if decide == "complete":
+            closure_service.complete_closure(asked.nobodys.pk, by=root, expected_organization_id=None)
+        else:
+            closure_service.reject_closure(asked.nobodys.pk, by=root, reason="No.", expected_organization_id=None)
+
+    assert refused.value.status == 404
+    assert AccountClosureRequest.objects.get(pk=asked.nobodys.pk).status == AccountClosureRequest.STATUS_PENDING

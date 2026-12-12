@@ -375,7 +375,11 @@ class AccountClosureCompleteView(HospitalClosureBase):
         patients = self.patients_for([closure])
         try:
             closure = closure_service.complete_closure(
-                closure.pk, by=request.user, note=serializer.validated_data["note"], request=request
+                closure.pk,
+                by=request.user,
+                note=serializer.validated_data["note"],
+                request=request,
+                expected_organization_id=closure.organization_id,
             )
         except closure_service.ClosureError as exc:
             return _error(exc)
@@ -396,7 +400,11 @@ class AccountClosureRejectView(HospitalClosureBase):
         serializer.is_valid(raise_exception=True)
         try:
             closure = closure_service.reject_closure(
-                closure.pk, by=request.user, reason=serializer.validated_data["reason"], request=request
+                closure.pk,
+                by=request.user,
+                reason=serializer.validated_data["reason"],
+                request=request,
+                expected_organization_id=closure.organization_id,
             )
         except closure_service.ClosureError as exc:
             return _error(exc)
@@ -458,7 +466,9 @@ class ConsoleAccountClosureCompleteView(ConsoleClosureBase):
         serializer.is_valid(raise_exception=True)
         note = serializer.validated_data["note"]
         try:
-            closure = closure_service.complete_closure(closure.pk, by=request.user, note=note, request=request)
+            closure = closure_service.complete_closure(
+                closure.pk, by=request.user, note=note, request=request, expected_organization_id=None
+            )
         except closure_service.ClosureError as exc:
             return _error(exc)
         self.record(closure, "user.account_closure.complete", note=note)
@@ -479,7 +489,9 @@ class ConsoleAccountClosureRejectView(ConsoleClosureBase):
         serializer.is_valid(raise_exception=True)
         reason = serializer.validated_data["reason"]
         try:
-            closure = closure_service.reject_closure(closure.pk, by=request.user, reason=reason, request=request)
+            closure = closure_service.reject_closure(
+                closure.pk, by=request.user, reason=reason, request=request, expected_organization_id=None
+            )
         except closure_service.ClosureError as exc:
             return _error(exc)
         self.record(closure, "user.account_closure.reject", note=reason)

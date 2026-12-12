@@ -191,7 +191,9 @@ class CampDetailView(CampBase):
         return Response(self.body(camp))
 
     def patch(self, request, camp_id):
-        camp = self.get_camp(camp_id)
+        # Locked: the save writes every field, and over a concurrent complete or
+        # cancel it wrote "scheduled" back.
+        camp = _get(self.camps().select_for_update(of=("self",)), camp_id)
         if camp is None:
             return Response(CAMP_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         if camp.status != HealthCamp.STATUS_SCHEDULED:
@@ -365,7 +367,8 @@ class ProgrammeDetailView(ProgrammeBase):
         return Response(programme_payload(programme, progress=_progress(programme)))
 
     def patch(self, request, programme_id):
-        programme = _get(self.programmes(), programme_id)
+        # Locked: the full save over a concurrent close reopened the programme.
+        programme = _get(self.programmes().select_for_update(), programme_id)
         if programme is None:
             return Response(PROGRAMME_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         if programme.status != Programme.STATUS_ACTIVE:
@@ -454,14 +457,16 @@ class BeneficiaryDetailView(BeneficiaryBase):
         return Response(beneficiary_payload(beneficiary))
 
     def patch(self, request, beneficiary_id):
-        beneficiary = _get(self.beneficiaries(), beneficiary_id)
+        # Locked, and only her own fields saved: the full save over a concurrent
+        # exit wrote exited_at back to NULL.
+        beneficiary = _get(self.beneficiaries().select_for_update(of=("self",)), beneficiary_id)
         if beneficiary is None:
             return Response(BENEFICIARY_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         body = BeneficiaryUpdateSerializer(data=request.data, partial=True)
         body.is_valid(raise_exception=True)
         for field, value in body.validated_data.items():
             setattr(beneficiary, field, value.strip() if isinstance(value, str) else value)
-        beneficiary.save()
+        beneficiary.save(update_fields=[*body.validated_data, "updated_at"])
         return Response(beneficiary_payload(beneficiary))
 
 

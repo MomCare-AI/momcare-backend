@@ -136,11 +136,26 @@ def _minimise_account(user) -> dict:
     }
 
 
-def complete_closure(closure_id, *, by, note: str = "", request=None) -> AccountClosureRequest:
+_ANY = object()
+
+
+def _still_in_scope(closure: AccountClosureRequest, expected_organization_id) -> None:
+    """The caller found the request in its own scope (its hospital, or the
+    console's no-hospital list); an enrolment or a transfer may have moved it
+    since. Re-checked under the lock: the console once closed the account of a
+    woman a hospital had just enrolled."""
+    if expected_organization_id is not _ANY and closure.organization_id != expected_organization_id:
+        raise ClosureError("Request not found.", status=404, code="not_found")
+
+
+def complete_closure(
+    closure_id, *, by, note: str = "", request=None, expected_organization_id=_ANY
+) -> AccountClosureRequest:
     """Close the account. The caller has already found ``closure_id`` in its
     own scope (the hospital's, or the console's no-hospital list)."""
     with transaction.atomic(), bypass_rls():
         closure = AccountClosureRequest.objects.select_for_update().select_related("user").get(pk=closure_id)
+        _still_in_scope(closure, expected_organization_id)
         if closure.status != AccountClosureRequest.STATUS_PENDING:
             raise ClosureError("This request has already been decided.", status=409, code="already_decided")
         user = closure.user
@@ -176,12 +191,15 @@ def complete_closure(closure_id, *, by, note: str = "", request=None) -> Account
     return closure
 
 
-def reject_closure(closure_id, *, by, reason: str, request=None) -> AccountClosureRequest:
+def reject_closure(
+    closure_id, *, by, reason: str, request=None, expected_organization_id=_ANY
+) -> AccountClosureRequest:
     cleaned = (reason or "").strip()
     if not cleaned:
         raise ClosureError("Give a reason: she reads it in the app.", code="reason_required")
     with transaction.atomic(), bypass_rls():
         closure = AccountClosureRequest.objects.select_for_update().get(pk=closure_id)
+        _still_in_scope(closure, expected_organization_id)
         if closure.status != AccountClosureRequest.STATUS_PENDING:
             raise ClosureError("This request has already been decided.", status=409, code="already_decided")
         closure.status = AccountClosureRequest.STATUS_REJECTED

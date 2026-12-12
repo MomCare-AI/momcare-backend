@@ -289,6 +289,12 @@ def test_activity_lists_every_platform_decision_and_filters(client, root, make_h
     # Well formed but impossible: ignored like any unreadable value (it was a 500).
     assert client.get(f"{CONSOLE}/activity/?since=2026-02-30", **root).json()["count"] == 3
     assert client.get(f"{CONSOLE}/activity/?until=2026-12-11T25:00:00Z", **root).status_code == 200
+    # A bare "until" date includes that whole day (it was read as its midnight).
+    today = timezone.localdate().isoformat()
+    assert client.get(f"{CONSOLE}/activity/?until={today}", **root).json()["count"] == 3
+    # 9999-12-31 plus one day would overflow: ignored, never a 500.
+    assert client.get(f"{CONSOLE}/activity/?until=9999-12-31", **root).status_code == 200
+    assert client.get(f"{CONSOLE}/activity/export/?until=9999-12-31", **root).status_code != 500
 
 
 def test_directory_lists_live_and_suspended_with_counts(client, root, make_hospital, make_staff):
