@@ -353,3 +353,32 @@ def test_updating_another_hospitals_staff_404s(client, make_hospital, make_staff
     )
 
     assert response.status_code == 404
+
+
+def test_a_branch_manager_cannot_change_their_own_role(client, make_hospital, make_staff, auth):
+    """A nurse managing a branch she is assigned to "managed" herself and gave
+    herself the provider role (12 Dec 2026). Her own record is her profile."""
+    _, manager, _, location = make_manager_and_staff(
+        make_hospital, make_staff, "Self Promotion Hospital", "manager@selfpromo.test", "sub@selfpromo.test"
+    )
+    manager.locations.add(location)
+
+    response = patch(client, auth(manager.email), detail_url(manager.staff.id), role_code=settings.ROLE_PROVIDER)
+
+    manager.refresh_from_db()
+    assert manager.role_code == settings.ROLE_NURSE, response.content
+
+
+def test_a_branch_manager_keeps_the_branches_they_do_not_manage(client, make_hospital, make_staff, auth):
+    """The list replaced the whole set: a branch manager removed a nurse from
+    another manager's branch (12 Dec 2026)."""
+    hospital, manager, subordinate, location = make_manager_and_staff(
+        make_hospital, make_staff, "Other Branch Hospital", "manager@otherbranch.test", "sub@otherbranch.test"
+    )
+    theirs = Location.objects.create(organization=hospital.org, name="Admin's Branch", location_manager=hospital.admin)
+    subordinate.locations.add(theirs)
+
+    response = patch(client, auth(manager.email), detail_url(subordinate.staff.id), locations=[str(location.id)])
+
+    assert response.status_code == 200, response.content
+    assert set(subordinate.locations.values_list("id", flat=True)) == {location.id, theirs.id}

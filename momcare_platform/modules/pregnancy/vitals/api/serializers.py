@@ -328,6 +328,10 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            # A new band is in stock; its status changes only through the
+            # status endpoint (which writes the DeviceEvent and never offers
+            # "assigned"). Registering one as "assigned" left it unpairable.
+            "status",
             "status_display",
             "acquisition_display",
             "assigned_pregnancy",

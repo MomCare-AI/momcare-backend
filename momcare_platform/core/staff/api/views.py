@@ -212,6 +212,11 @@ class StaffProfileView(StaffScopedView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        # Your own record is your profile, unless you are the hospital admin: a
+        # nurse managing a branch she is assigned to "manages" herself, and
+        # gave herself the provider role or changed her own branches.
+        if is_self and request.user.role_code != settings.ROLE_HOSPITAL_ADMIN:
+            can_manage = False
         serializer_class = StaffUpdateSerializer if can_manage else StaffProfileUpdateSerializer
         serializer = serializer_class(member, data=request.data, partial=True, context={"request": request})
         serializer.is_valid(raise_exception=True)

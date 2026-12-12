@@ -377,3 +377,16 @@ def test_a_bands_history_shows_only_this_hospitals_rows(client, hospital, make_h
     events = client.get(f"/api/devices/{device.id}/", **hospital.headers).json()["recent_events"]
 
     assert len(events) == 1, events
+
+
+def test_a_band_is_registered_in_stock_whatever_status_is_sent(client, hospital):
+    """status was writable on create: "assigned" with no wearer left a band
+    nobody could pair, with no DeviceEvent (12 Dec 2026)."""
+    response = client.post(
+        "/api/devices/",
+        data=json.dumps({"serial_number": "ODD-0001", "status": "assigned"}),
+        content_type="application/json",
+        **hospital.headers,
+    )
+    assert response.status_code == 201, response.content
+    assert Device.objects.get(serial_number="ODD-0001").status == Device.STATUS_IN_STOCK

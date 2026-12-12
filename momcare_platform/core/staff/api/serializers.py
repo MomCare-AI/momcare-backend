@@ -289,6 +289,11 @@ class StaffUpdateSerializer(ValidatedFieldsMixin, serializers.Serializer):
                     raise serializers.ValidationError(
                         {"locations": "You can only assign locations you manage."},
                     )
+                # The list replaces the whole set: keep the branches another
+                # manager is responsible for (a branch manager removed a nurse
+                # from a branch they do not manage, and her patients with it).
+                kept = [loc for loc in self.instance.user.locations.all() if loc.location_manager_id != requester.id]
+                attrs["locations"] = list(dict.fromkeys([*locations, *kept]))
         return attrs
 
     def update(self, instance, validated_data):
