@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from momcare_platform.core.common.countries import country_name, is_country_code
+from momcare_platform.core.common.parsers import SafeJSONField
 from momcare_platform.core.common.validators import (
     ValidatedFieldsMixin,
     validate_national_id,
@@ -117,7 +118,7 @@ class NgoApplicationSerializer(ValidatedFieldsMixin, serializers.Serializer):
     rep_email = serializers.EmailField(max_length=254)
     rep_phone = serializers.CharField(max_length=20)
 
-    service_areas = serializers.JSONField()
+    service_areas = SafeJSONField()
     declaration_accepted = serializers.BooleanField()
 
     def validate_website(self, value: str) -> str:

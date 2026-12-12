@@ -403,3 +403,20 @@ def test_an_ended_episode_cannot_be_relabelled_by_patch(client, clinic):
         **clinic.admin_auth,
     )
     assert same.status_code == 200, same.content
+
+
+def test_a_birth_is_refused_on_an_episode_ended_while_the_request_ran(clinic):
+    """The view's copy said active; a discharge committed meanwhile. The
+    service re-reads the episode under a lock instead of trusting that copy."""
+    from momcare_platform.modules.pregnancy.delivery import services  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.delivery.services import EpisodeError  # noqa: PLC0415
+
+    at_weeks(clinic.pregnancy, 39)
+    stale = Pregnancy.objects.get(pk=clinic.pregnancy.pk)
+    Pregnancy.objects.filter(pk=stale.pk).update(status=Pregnancy.STATUS_MISCARRIAGE)
+    with pytest.raises(EpisodeError) as refused:
+        services.save_birth_record(
+            stale, {"delivered_at": timezone.now() - timedelta(hours=2)}, [], by=clinic.provider
+        )
+    assert refused.value.code == "pregnancy_not_active"
+    assert not BirthRecord.objects.exists()

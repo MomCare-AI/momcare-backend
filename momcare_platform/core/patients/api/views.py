@@ -456,8 +456,13 @@ class PatientListCreateView(PatientScopedView):
             request_uuid = uuid.UUID(str(raw_id))
         except ValueError:
             return None, None
+        # Locked: an enrolment, a rejection and her withdrawal racing each
+        # other all read "pending" and the last save won (12 Dec 2026).
         join_request = (
-            PatientJoinRequest.objects.select_related("location").filter(pk=request_uuid, organization=org).first()
+            PatientJoinRequest.objects.select_for_update(of=("self",))
+            .select_related("location")
+            .filter(pk=request_uuid, organization=org)
+            .first()
         )
         if join_request is None:
             return None, Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -1299,7 +1304,7 @@ class JoinRequestWithdrawView(PatientSelfView):
     def post(self, request, request_id):
         with bypass_rls():
             try:
-                join_request = self.my_requests(request).filter(pk=request_id).first()
+                join_request = self.my_requests(request).select_for_update(of=("self",)).filter(pk=request_id).first()
             except DjangoValidationError, ValueError:
                 join_request = None
 
@@ -1419,7 +1424,7 @@ class JoinRequestRejectView(JoinRequestBaseView):
         if error:
             return error
         try:
-            join_request = self.requests().get(pk=request_id)
+            join_request = self.requests().select_for_update(of=("self",)).get(pk=request_id)
         except PatientJoinRequest.DoesNotExist, DjangoValidationError, ValueError:
             return Response({"detail": "Request not found."}, status=status.HTTP_404_NOT_FOUND)
         if not join_request.is_pending:
@@ -1431,8 +1436,16 @@ class JoinRequestRejectView(JoinRequestBaseView):
                 status=status.HTTP_409_CONFLICT,
             )
 
+        note = request.data.get("note")
+        if note is not None and not isinstance(note, str):
+            return Response({"note": ["Write the note as text."]}, status=status.HTTP_400_BAD_REQUEST)
+        note = (note or "").strip()
+        if len(note) > WITHDRAW_NOTE_MAX:
+            return Response(
+                {"note": [f"Keep the note to {WITHDRAW_NOTE_MAX} characters."]}, status=status.HTTP_400_BAD_REQUEST
+            )
         join_request.status = PatientJoinRequest.STATUS_REJECTED
-        join_request.decision_note = request.data.get("note", "")
+        join_request.decision_note = note
         join_request.decided_at = timezone.now()
         join_request.decided_by = request.user
         join_request.save(update_fields=["status", "decision_note", "decided_at", "decided_by", "updated_at"])

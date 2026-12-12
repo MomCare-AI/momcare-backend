@@ -321,3 +321,20 @@ def test_her_water_log_is_in_her_data_export(client, clinic):
     water_log = dict(build_sections(clinic.patient.user))["water_log"]
     assert isinstance(water_log, list)
     assert [(row["amount_ml"], row["drink"]) for row in water_log] == [(250, "water")]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/my-nutrition/water/days/?from=0001-01-01&to=0001-01-01",
+        "/api/my-nutrition/scores/?from=0001-01-01&to=0001-01-01",
+        "/api/my-nutrition/scores/?to=0001-01-03",
+    ],
+)
+def test_dates_at_the_start_of_the_calendar_are_a_400_not_a_500(client, clinic, url):
+    assert client.get(url, **clinic.mother_auth).status_code == 400
+
+
+def test_staff_nutrition_log_dates_are_bounded(client, clinic):
+    url = f"/api/pregnancies/{clinic.pregnancy.id}/nutrition-log/?to=0001-01-01"
+    assert client.get(url, **clinic.provider_auth).status_code == 400

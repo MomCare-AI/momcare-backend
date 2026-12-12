@@ -23,7 +23,7 @@ from momcare_platform.core.patients import consents
 def parse_version(value: str) -> tuple[int, ...] | None:
     """``"1.4.2"`` -> ``(1, 4, 2)``; anything else (``"1.4-beta"``, empty) -> None."""
     parts = (value or "").strip().split(".")
-    if not parts or not all(part.isdigit() for part in parts):
+    if not parts or not all(part.isascii() and part.isdigit() for part in parts):
         return None
     return tuple(int(part) for part in parts)
 

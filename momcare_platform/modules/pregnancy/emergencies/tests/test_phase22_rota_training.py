@@ -286,3 +286,15 @@ def test_impossible_dates_are_a_400_not_a_500(client, world):
     assert client.get(f"{SHIFTS}?from=9999-12-31", **headers).status_code == 400  # overflowed: a 500
     assert client.get("/api/ngo/rota/?date=2026-02-30", **headers).status_code == 400
     assert client.get("/api/ngo/rota/?date=yesterday", **headers).status_code == 400
+
+
+def test_a_shift_dated_year_one_is_a_400(client, world, driver):
+    """Year 1 in Karachi is year 0 in UTC. Checked 12 Dec 2026: DRF already
+    refuses it (no BC timestamp is stored); this keeps it so."""
+    body = {
+        "crew_member": str(driver.pk),
+        "starts_at": "0001-01-01T03:00:00+05:00",
+        "ends_at": "0001-01-01T04:00:00+05:00",
+    }
+    response = post(client, SHIFTS, world.ngo_one(), body)
+    assert response.status_code == 400, response.content

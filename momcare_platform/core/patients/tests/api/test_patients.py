@@ -1115,3 +1115,13 @@ def test_consent_date_can_be_set_later_by_patch(client, make_hospital, auth):
 
     assert response.status_code == 200
     assert response.json()["consent_date"] == "2026-03-01"
+
+
+@pytest.mark.parametrize("edd", ["0001-01-01", "9999-12-31"])
+def test_an_impossible_due_date_is_a_400(client, make_hospital, auth, edd):
+    """0001-01-01 overflowed when the pregnancy's start was derived (500)."""
+    hospital = make_hospital("EDD Bounds Hospital")
+
+    response = post_patient(client, auth(hospital.admin.email), pregnancy={"edd": edd})
+
+    assert response.status_code == 400, response.content

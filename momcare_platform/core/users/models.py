@@ -4,7 +4,7 @@ from typing import ClassVar
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
-from django.db import models
+from django.db import models, transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -237,16 +237,24 @@ class EmailVerificationCode(UUIDPrimaryKeyModel, TimeStampedModel):
         code is exhausted regardless of correctness, and she must request a
         resend (a fresh code, a fresh attempt budget).
         """
-        row = cls.objects.filter(user=user, consumed_at__isnull=True).order_by("-created_at").first()
-        if row is None or row.expires_at < timezone.now() or row.attempts >= cls.MAX_ATTEMPTS:
-            return False
+        # Locked: parallel guesses each read the same count and the cap of
+        # MAX_ATTEMPTS was lost under concurrency.
+        with transaction.atomic():
+            row = (
+                cls.objects.select_for_update()
+                .filter(user=user, consumed_at__isnull=True)
+                .order_by("-created_at")
+                .first()
+            )
+            if row is None or row.expires_at < timezone.now() or row.attempts >= cls.MAX_ATTEMPTS:
+                return False
 
-        row.attempts += 1
-        correct = check_password(submitted_code, row.code_hash)
-        if correct or row.attempts >= cls.MAX_ATTEMPTS:
-            row.consumed_at = timezone.now()
-        row.save(update_fields=["attempts", "consumed_at"])
-        return correct
+            row.attempts += 1
+            correct = check_password(submitted_code, row.code_hash)
+            if correct or row.attempts >= cls.MAX_ATTEMPTS:
+                row.consumed_at = timezone.now()
+            row.save(update_fields=["attempts", "consumed_at"])
+            return correct
 
 
 class AuthSession(UUIDPrimaryKeyModel):

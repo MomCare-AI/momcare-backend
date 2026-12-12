@@ -247,3 +247,13 @@ def test_empty_year_and_month_params_mean_the_current_month(client, make_hospita
 
     assert response.status_code == 200
     assert response.json()["totals"]["total_seconds"] == 300
+
+
+@pytest.mark.parametrize("year", ["0", "10000"])
+def test_a_year_outside_1900_2100_is_a_400(client, make_hospital, patient_for, auth, year):
+    hospital = make_hospital("Year Bounds Hospital")
+    patient = patient_for(hospital)
+
+    response = client.get(f"{sessions_url(patient.id)}?year={year}&month=3", **auth(hospital.admin.email))
+
+    assert response.status_code == 400, response.content

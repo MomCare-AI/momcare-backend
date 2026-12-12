@@ -92,3 +92,16 @@ def test_another_hospital_never_reaches_the_request(client, asked):
     assert _send(client, "get", f"{REVIEW}{asked['id']}/", None, staff).status_code == 404
     assert _send(client, "post", f"{REVIEW}{asked['id']}/reject/", {}, staff).status_code == 404
     assert _enrol(client, asked, staff).status_code == 404
+
+
+@pytest.mark.parametrize("note", [None, 42])
+def test_a_decline_note_that_is_null_or_not_text(client, asked, note):
+    """null was the misleading 409 of a NOT NULL column; a number is not a note."""
+    response = _send(client, "post", f"{REVIEW}{asked['id']}/reject/", {"note": note}, asked["staff"])
+
+    if note is None:
+        assert response.status_code == 200, response.content[:300]
+        with bypass_rls():
+            assert PatientJoinRequest.objects.get(pk=asked["id"]).decision_note == ""
+    else:
+        assert response.status_code == 400, response.content[:300]

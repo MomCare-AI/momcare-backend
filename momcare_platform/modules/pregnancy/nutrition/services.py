@@ -438,9 +438,15 @@ def analyse_photo(photo: MealPhoto) -> MealPhoto:
 
 
 def rerun_analysis(photo: MealPhoto) -> MealPhoto:
-    """Try again after she gave consent, or after a failure."""
-    if photo.status != MealPhoto.STATUS_AWAITING:
-        raise NutritionError("This photo was already answered.", status=409, code="photo_already_decided")
+    """Try again after she gave consent, or after a failure. Locked like
+    confirm and discard: a retry racing her confirm re-opened the analysis of
+    a photo already answered."""
+    with transaction.atomic():
+        photo = _locked_awaiting(photo)
+        return _rerun_locked(photo)
+
+
+def _rerun_locked(photo: MealPhoto) -> MealPhoto:
     if photo.analysis_status not in (MealPhoto.ANALYSIS_CONSENT_REQUIRED, MealPhoto.ANALYSIS_FAILED):
         raise NutritionError("This photo's analysis cannot be run again.", status=409, code="analysis_not_rerunnable")
     if not _photo_usable(photo):

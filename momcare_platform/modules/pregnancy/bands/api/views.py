@@ -380,7 +380,8 @@ class NgoTaskDetailView(NgoTaskBase):
         return Response(task_payload(task))
 
     def patch(self, request, task_id):
-        task = self.get_task(task_id)
+        # Locked: a PATCH racing "complete" re-opened the finished task.
+        task = _get(self.tasks().select_for_update(of=("self",)), task_id)
         if task is None:
             return Response(TASK_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         if not services.can_work_task(request.user, task):

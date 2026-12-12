@@ -543,8 +543,8 @@ REST_FRAMEWORK = {
     # deep nesting and lone surrogates (core/common/parsers.py).
     "DEFAULT_PARSER_CLASSES": [
         "momcare_platform.core.common.parsers.SafeJSONParser",
-        "rest_framework.parsers.FormParser",
-        "rest_framework.parsers.MultiPartParser",
+        "momcare_platform.core.common.parsers.SafeFormParser",
+        "momcare_platform.core.common.parsers.SafeMultiPartParser",
     ],
     "DEFAULT_AUTHENTICATION_CLASSES": [
         # JWT bearer tokens are the primary API auth. Session auth is kept for the

@@ -157,8 +157,14 @@ def remove_contact(contact: EmergencyContact, *, by=None) -> None:
     always have somebody to call (MC-003)."""
     owner = _owner_of(contact)
     with bypass_rls():
-        others = EmergencyContact.objects.filter(**_owner_filter(owner), is_active=True).exclude(pk=contact.pk)
-        if not others.exists():
+        # Her active contacts locked before counting: two removals at once each
+        # saw "one other" and left her with nobody to call.
+        active = list(
+            EmergencyContact.objects.select_for_update()
+            .filter(**_owner_filter(owner), is_active=True)
+            .values_list("pk", flat=True)
+        )
+        if not any(pk != contact.pk for pk in active):
             raise EmergencyContactError(
                 "At least one emergency contact is required: add another before removing this one."
             )

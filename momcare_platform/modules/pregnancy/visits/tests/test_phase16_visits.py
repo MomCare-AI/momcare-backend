@@ -440,3 +440,15 @@ def test_the_chart_says_what_is_missing_and_twins_stay_unknown(client, clinic):
     assert twins["basis"] == "twins" and twins["recommendation"]["weekly_rate_kg"] is None
     assert twins["recommendation"]["total_gain_kg"] == {"min": "17", "max": "25"}
     assert twins["points"][0]["status"] == "unknown"
+
+
+def test_an_author_from_another_hospital_is_never_named(client, clinic):
+    """After a transfer the receiving hospital reads visits the sender's staff
+    wrote. The author prefetch is filtered to the reader's hospital in the
+    query, not left to the users table's RLS alone (local runs bypass it)."""
+    response = post(client, visits_url(clinic.pregnancy), clinic.provider_auth, {"weight_kg": "63"})
+    assert response.status_code == 201, response.content
+    ClinicalVisit.objects.filter(pk=response.json()["id"]).update(recorded_by=clinic.other_provider)
+
+    listed = client.get(visits_url(clinic.pregnancy), **clinic.provider_auth).json()["results"]
+    assert listed[0]["recorded_by"] is None

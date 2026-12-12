@@ -25,6 +25,7 @@ Nothing about her is sent to a routing server: only two coordinate pairs.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import asdict, dataclass
 
 import httpx
@@ -79,12 +80,16 @@ def osrm(from_lat, from_lng, to_lat, to_lng, *, base_url: str) -> RouteEstimate:
     response = httpx.get(url, params={"overview": "false"}, timeout=OSRM_TIMEOUT_SECONDS)
     response.raise_for_status()
     body = response.json()
-    if body.get("code") != "Ok" or not body.get("routes"):
-        raise ValueError(f"OSRM answered {body.get('code')!r}")
+    if not isinstance(body, dict) or body.get("code") != "Ok" or not body.get("routes"):
+        raise ValueError("OSRM answered without a route")
     route = body["routes"][0]
+    distance, duration = float(route["distance"]), float(route["duration"])
+    if not (math.isfinite(distance) and math.isfinite(duration)) or distance < 0 or duration < 0:
+        # "duration": Infinity made round() raise OverflowError (a 500 on the track).
+        raise ValueError("OSRM answered an impossible route")
     return RouteEstimate(
-        distance_km=round(float(route["distance"]) / 1000, 2),
-        duration_seconds=round(float(route["duration"])),
+        distance_km=round(distance / 1000, 2),
+        duration_seconds=round(duration),
         provider=PROVIDER_OSRM,
         estimate=False,
         basis="Road route from the configured OSRM server (no live traffic).",
@@ -98,7 +103,7 @@ def route(from_lat, from_lng, to_lat, to_lng) -> RouteEstimate:
         return straight_line(from_lat, from_lng, to_lat, to_lng)
     try:
         return osrm(from_lat, from_lng, to_lat, to_lng, base_url=base_url)
-    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError) as exc:
         # The failure's kind only: never a coordinate (they locate her).
         logger.warning("Routing provider osrm unavailable: %s", type(exc).__name__)
         return straight_line(from_lat, from_lng, to_lat, to_lng, fallback_reason="provider_unavailable")

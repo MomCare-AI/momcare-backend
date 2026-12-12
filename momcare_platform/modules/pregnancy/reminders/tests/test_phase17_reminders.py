@@ -502,6 +502,9 @@ def test_reminder_list_costs_a_fixed_number_of_queries(client, clinic):
 
 def test_a_reminder_becomes_one_open_task(client, clinic):
     at_weeks(clinic.pregnancy, 26)
+    # The task inbox's branch reach: a clinician files tasks for the branches
+    # they cover (every real clinician has at least one).
+    clinic.provider.locations.add(clinic.patient.location)
     url = f"/api/pregnancies/{clinic.pregnancy.pk}/reminders/gdm_screen/task/"
     response = post(client, url, clinic.provider_auth, {"assigned_to": str(clinic.nurse.staff.pk), "priority": "soon"})
     assert response.status_code == 201, response.content
@@ -530,3 +533,21 @@ def test_another_mother_at_the_same_hospital_is_unaffected(client, clinic):
     mother.refresh_from_db()
     post(client, action_url(clinic.pregnancy, "ifa_counselling"), clinic.provider_auth, {"action": "done"})
     assert states(client, mother.current_pregnancy, clinic.provider_auth)["ifa_counselling"] == "due"
+
+
+def test_a_reminder_task_keeps_the_task_inbox_branch_reach(client, clinic):
+    """POST /api/tasks/ refuses a branch the clinician does not cover; the
+    reminder's own task route filed into it anyway (12 Dec 2026)."""
+    from momcare_platform.core.locations.models import Location  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.clinical_tasks.models import ClinicalTask  # noqa: PLC0415
+
+    at_weeks(clinic.pregnancy, 26)
+    elsewhere = Location.objects.create(organization=clinic.a.org, name="Another Branch")
+    clinic.patient.location = elsewhere
+    clinic.patient.save(update_fields=["location", "updated_at"])
+
+    url = f"/api/pregnancies/{clinic.pregnancy.pk}/reminders/gdm_screen/task/"
+    response = post(client, url, clinic.provider_auth, {})
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "location_required"
+    assert not ClinicalTask.objects.filter(location=elsewhere).exists()

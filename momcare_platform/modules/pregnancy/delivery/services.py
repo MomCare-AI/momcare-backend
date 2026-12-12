@@ -89,6 +89,11 @@ def save_birth_record(pregnancy, data: dict, newborns: list[dict], *, by) -> tup
     ``newborns`` are matched by ``order``: an existing baby is corrected, a new
     order is added, and leaving one out is refused -- a newborn is never
     deleted. Returns (record, created)."""
+    # Locked and re-read: a discharge committing while this request ran left a
+    # birth record on an episode it had just ended as a miscarriage.
+    pregnancy.status = (
+        Pregnancy.objects.select_for_update(of=("self",)).values_list("status", flat=True).get(pk=pregnancy.pk)
+    )
     if not pregnancy.is_active:
         raise EpisodeError(
             "A birth can only be recorded on an active pregnancy episode.", code="pregnancy_not_active", status=409

@@ -882,7 +882,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   tests (`core/common/tests/test_phase2_query_counts.py`).
 - Request bodies (12 Dec 2026): `DEFAULT_PARSER_CLASSES` starts with `core/common/parsers.SafeJSONParser` -- a JSON body is an
   object (a list is 400), never holds a NUL or a lone surrogate, never nests past the recursion limit; a view that names its own
-  parsers uses it, never DRF's `JSONParser`. `RefuseNulQueryMiddleware` answers 400 to a NUL in an `/api/` query parameter.
+  parsers uses it, never DRF's `JSONParser`. Form and multipart bodies use `SafeFormParser`/`SafeMultiPartParser` (same
+  NUL rule, file names too) and a JSON value inside a form uses `SafeJSONField`, never DRF's `FormParser`/`MultiPartParser`/`JSONField`. `RefuseNulQueryMiddleware` answers 400 to a NUL in an `/api/` query parameter.
 - `test.py` never overrides `DATABASES` — tests run on Postgres like production. Mostly
   API-level integration tests, nothing mocked; `momcare_model`/`escalation.py`/`regions.py`
   are pure-function tests. `conftest.py` clears the throttle cache between tests.

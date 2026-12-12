@@ -468,3 +468,24 @@ def test_hospital_payloads_name_no_ngo_member(client, world, crew):
     # The hospital sees the responder and the ETA, never the crew's account.
     assert "crew" not in keys_in(body) and crew.account.email not in str(body)
     assert DEFAULT_PASSWORD  # (fixture import kept for parity with the hospital logins)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b'[{"code": "Ok"}]',
+        b'{"code": "Ok", "routes": [{"distance": 5300.0, "duration": Infinity}]}',
+        b'{"code": "Ok", "routes": [{"distance": -1, "duration": 600}]}',
+        b'{"code": "Ok", "routes": "none"}',
+    ],
+)
+def test_an_odd_osrm_answer_falls_back_to_the_straight_line(settings, monkeypatch, content):
+    """A JSON array, or a duration of Infinity, was a 500 on the track."""
+    settings.MOMCARE_ROUTING_OSRM_URL = "http://osrm.internal:5000"
+
+    def odd(url, params=None, timeout=None):
+        return httpx.Response(200, request=httpx.Request("GET", url), content=content)
+
+    monkeypatch.setattr(routing.httpx, "get", odd)
+    estimate = routing.route(31.5, 74.3, 31.6, 74.4)
+    assert estimate.provider == "straight_line" and estimate.fallback_reason == "provider_unavailable"

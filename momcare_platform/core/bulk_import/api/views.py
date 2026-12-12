@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from django.http import HttpResponse
 from rest_framework import status
-from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -26,6 +25,7 @@ from momcare_platform.core.bulk_import import services
 from momcare_platform.core.bulk_import.models import ImportJob
 from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.common.parsers import SafeFormParser, SafeMultiPartParser
 from momcare_platform.core.common.permissions import IsHospitalAdmin
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
 
@@ -108,7 +108,7 @@ class TemplateView(BulkImportView):
 
 
 class ImportListCreateView(BulkImportView):
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [SafeMultiPartParser, SafeFormParser]
 
     def get(self, request):
         paginator = DefaultPagination()

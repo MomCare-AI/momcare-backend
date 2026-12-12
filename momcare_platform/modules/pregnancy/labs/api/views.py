@@ -25,14 +25,13 @@ from __future__ import annotations
 
 from django.db.models import Q
 from rest_framework import status
-from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
-from momcare_platform.core.common.parsers import SafeJSONParser
+from momcare_platform.core.common.parsers import SafeFormParser, SafeJSONParser, SafeMultiPartParser
 from momcare_platform.core.common.permissions import IsClinician, IsHospitalAdmin, IsHospitalStaff, IsPatient
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin, scope_to_assigned_staff
 from momcare_platform.core.media import links
@@ -137,7 +136,7 @@ class LabView(FeatureGatedView, OrganizationScopedQuerysetMixin, APIView):
 
 
 class LabReviewListCreateView(LabView):
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [SafeMultiPartParser, SafeFormParser]
     throttle_classes = UPLOAD_THROTTLES
 
     def get(self, request):
@@ -377,7 +376,7 @@ def _my_document_body(asset) -> dict:
 
 
 class MyDocumentListCreateView(MyView):
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [SafeMultiPartParser, SafeFormParser]
     throttle_classes = UPLOAD_THROTTLES
 
     @her_rows

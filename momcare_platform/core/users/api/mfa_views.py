@@ -190,7 +190,7 @@ class MFADisableView(MFAManagementView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         password = request.data.get("password") if hasattr(request.data, "get") else None
-        if not password or not request.user.check_password(password):
+        if not isinstance(password, str) or not password or not request.user.check_password(password):
             return Response(
                 {"detail": "Your password is not correct.", "code": "invalid_password"},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -257,7 +257,9 @@ class MFAVerifyView(APIView):
             auth_events.record(AuthEvent.KIND_MFA_FAILED, request=request, user=user, reason="invalid_code")
             return Response(INVALID_CODE, status=status.HTTP_400_BAD_REQUEST)
         LoginFailureLimiter.reset(user.email)
-        mfa.spend_login_token(payload)
+        if not mfa.spend_login_token(payload):
+            # A parallel verify with the same token finished first.
+            return Response(INVALID_TOKEN, status=status.HTTP_401_UNAUTHORIZED)
 
         with bypass_rls():
             gate = _tenant_access_error(user)

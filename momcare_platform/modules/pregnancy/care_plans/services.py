@@ -335,6 +335,10 @@ def run_section_request(request: SectionRequest):
             return content, removed, request.model, False
         except InvalidPlan as exc:
             logger.warning("care plan %s output rejected (attempt %s): %s", request.section, attempt, exc)
+        except Exception as exc:  # noqa: BLE001 - a model's odd shape (official_pages: 7) must never 500 a request
+            logger.warning(
+                "care plan %s output unreadable (attempt %s): %s", request.section, attempt, type(exc).__name__
+            )
     return safe_fallback(request.section, request.risk, request.excluded), [], request.model, True
 
 

@@ -27,7 +27,6 @@ import uuid
 
 from django.apps import apps
 from rest_framework import status
-from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
@@ -35,6 +34,7 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.common.parsers import SafeFormParser, SafeMultiPartParser
 from momcare_platform.core.common.permissions import IsHospitalStaff, IsPatient
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
@@ -122,7 +122,7 @@ class StaffMediaView(OrganizationScopedQuerysetMixin, APIView):
 
 
 class DocumentListCreateView(StaffMediaView):
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [SafeMultiPartParser, SafeFormParser]
     throttle_classes = UPLOAD_THROTTLES
 
     def get(self, request):
@@ -205,7 +205,7 @@ class ExtractionCreateView(StaffMediaView):
     held unattached; the onboarding Save attaches it (with consent) or removes
     it, and an unsaved one expires after 24 hours."""
 
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [SafeMultiPartParser, SafeFormParser]
     throttle_classes = UPLOAD_THROTTLES
 
     def post(self, request):
@@ -264,7 +264,7 @@ class MyProfileExtractionCreateView(MySelfView):
     ``PATCH /api/my-profile/`` with ``id_document`` keeps it (she agreed to
     document storage) or removes it; unsaved, it expires after 24 hours."""
 
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [SafeMultiPartParser, SafeFormParser]
     throttle_classes = UPLOAD_THROTTLES
 
     @her_rows

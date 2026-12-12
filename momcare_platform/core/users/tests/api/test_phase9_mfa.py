@@ -364,3 +364,42 @@ def test_hospital_sessions_cannot_read_the_two_factor_tables(admin_user, enrolle
         assert "current_org_id" not in qual
     with bypass_rls():
         assert TOTPDevice.objects.filter(user=admin_user).exists()
+
+
+# ── Review fixes (12 Dec 2026) ───────────────────────────────────────────────
+
+
+def test_a_code_of_non_ascii_digits_is_refused_not_a_500(client, enrolled):
+    token = _login(client).json()["mfa_token"]
+    response = client.post(VERIFY, data={"mfa_token": token, "code": "²²²²²²"}, content_type="application/json")
+    assert response.status_code == 400, response.content
+    assert mfa.matching_step(RFC_SECRET, "١٢٣٤٥٦") is None
+
+
+def test_disable_with_a_non_text_password_is_a_400(client, enrolled, admin_user, settings):
+    """Production's first hasher is Argon2, which calls .encode() on the
+    password: a number there was a 500 (the test hasher hid it)."""
+    from django.contrib.auth.hashers import make_password  # noqa: PLC0415
+
+    settings.PASSWORD_HASHERS = [
+        "django.contrib.auth.hashers.Argon2PasswordHasher",
+        "django.contrib.auth.hashers.MD5PasswordHasher",
+    ]
+    User.objects.filter(pk=admin_user.pk).update(password=make_password(DEFAULT_PASSWORD, hasher="argon2"))
+    secret, _codes, headers = enrolled
+    response = client.post(
+        "/api/auth/mfa/disable/",
+        data={"password": 12345, "code": _code(secret)},
+        content_type="application/json",
+        **headers,
+    )
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "invalid_password"
+
+
+def test_a_login_token_is_spent_once(admin_user):
+    """cache.add: of two parallel verifies only one may finish the sign-in."""
+    payload = mfa.read_login_token(mfa.issue_login_token(admin_user, "web"))
+    assert payload is not None
+    assert mfa.spend_login_token(payload) is True
+    assert mfa.spend_login_token(payload) is False

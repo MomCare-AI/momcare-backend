@@ -49,9 +49,14 @@ def parse_day(value, *, field: str) -> tuple[date | None, Response | None]:
     if not value:
         return None, None
     try:
-        return date.fromisoformat(str(value)), None
+        day = date.fromisoformat(str(value))
     except ValueError:
         return None, Response({field: ["Enter a date as YYYY-MM-DD."]}, status=status.HTTP_400_BAD_REQUEST)
+    if not 1900 <= day.year <= 2100:
+        # 0001-01-01 or 9999-12-31 overflowed in the day loops and the UTC
+        # bounds built from it (500).
+        return None, Response({field: ["Use a date between 1900 and 2100."]}, status=status.HTTP_400_BAD_REQUEST)
+    return day, None
 
 
 def local_today(pregnancy: Pregnancy) -> date:

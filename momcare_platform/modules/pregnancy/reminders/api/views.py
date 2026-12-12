@@ -192,11 +192,18 @@ class ReminderTaskView(ReminderBase):
                 status=status.HTTP_409_CONFLICT,
             )
         patient = pregnancy.patient
+        location = task_services.allowed_location(request.user, patient.location_id)
+        if location is None:
+            # The task inbox's own reach rule (POST /api/tasks/ refuses this).
+            return Response(
+                {"detail": "Her branch is not one you cover.", "code": "location_required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
             with transaction.atomic():
                 task = task_services.create_task(
                     organization_id=request.user.organization_id,
-                    location=patient.location,
+                    location=location,
                     patient=patient,
                     pregnancy=pregnancy,
                     title=spec.label,

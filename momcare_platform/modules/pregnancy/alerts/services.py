@@ -172,6 +172,20 @@ def _on_watch(pregnancy) -> bool:
     return watch_until is not None and watch_until > timezone.now()
 
 
+def _queue_raisers(pregnancy) -> None:
+    """Two raisers for one pregnancy wait for each other here.
+
+    ``select_for_update()`` on the live alert locks nothing while there is no
+    live alert yet: two danger-sign reports at once both tried to create one,
+    the second hit ``one_live_alert_per_pregnancy_source`` and her report was
+    rolled back with a 409. FOR NO KEY UPDATE on the pregnancy row queues them
+    (the second then finds the first's alert and folds into it); it does not
+    conflict with ``_episode_open``'s FOR KEY SHARE, and orders against
+    ``end_episode``'s FOR UPDATE as before."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM patients_pregnancy WHERE id = %s FOR NO KEY UPDATE", [pregnancy.pk])
+
+
 def _episode_open(pregnancy) -> bool:
     """Is her episode still open, read under a key-share lock on the pregnancy
     row (Phase 18, gap 1 of the design's §1.2).
@@ -300,6 +314,7 @@ def sync_alert_for(assessment) -> Alert | None:
       recorded before the alert's newest trigger can never close it.
     """
     pregnancy = assessment.pregnancy
+    _queue_raisers(pregnancy)
     live = (
         Alert.objects.select_for_update()
         .filter(pregnancy=pregnancy, source=Alert.SOURCE_VITALS, status__in=Alert.LIVE_STATUSES)
@@ -520,6 +535,7 @@ def raise_source_alert(pregnancy, *, source: str, level: str, reason: str, actor
     if level not in ACTIONABLE_LEVELS:
         raise ValueError(f"Not an alert level: {level}")
     reason = reason.strip()[:255]
+    _queue_raisers(pregnancy)
     live = (
         Alert.objects.select_for_update()
         .filter(pregnancy=pregnancy, source=source, status__in=Alert.LIVE_STATUSES)

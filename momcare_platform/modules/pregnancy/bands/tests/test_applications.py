@@ -293,3 +293,40 @@ def test_ngo_application_endpoints_never_carry_clinical_keys(client, world, make
         assert leaked == set(), (url, leaked)
         text = response.content.decode()
         assert str(patient.pk) not in text and str(patient.current_pregnancy.pk) not in text, url
+
+
+def test_a_hospital_loan_hides_her_name_once_she_withdraws(client, world, make_hospital, auth):
+    """A patient with no app account: the hospital applies, the NGO allocates,
+    her name rides on the loan -- and goes once she withdraws (12 Dec 2026:
+    the band payload kept showing it, the application payload did not)."""
+    from momcare_platform.core.patients.services import onboard_patient  # noqa: PLC0415
+
+    hospital = make_hospital("No App Hospital")
+    patient = onboard_patient(
+        organization=hospital.org,
+        patient_data={"first_name": "Sana", "last_name": "Bibi", "admin1": punjab()},
+        pregnancy_data={"lmp": timezone.localdate() - timedelta(weeks=20)},
+    )
+    staff = auth(hospital.admin.email)
+    body = {"patient": str(patient.pk), "ngo": str(world.ngo.pk), "consent_confirmed": True}
+    response = client.post("/api/band-applications/", data=body, content_type="application/json", **staff)
+    assert response.status_code == 201, response.content
+    application_id = response.json()["id"]
+    services.add_bands(world.ngo, batch="A", by=world.admin, quantity=1)
+    url = f"{NGO_APPS}{application_id}/"
+    assert client.post(f"{url}approve/", **world.headers).status_code == 200
+    assert client.post(f"{url}allocate/", **world.headers).status_code == 200
+    loan = BandLoan.objects.get(application_id=application_id)
+    assert loan.borrower_kind == "hospital"
+    band_url = f"/api/ngo/bands/{loan.device_id}/"
+    assert client.get(band_url, **world.headers).json()["holder_name"] == "Sana Bibi"
+
+    record_consent(
+        purpose="ngo_band_programme",
+        status="withdrawn",
+        recorded_by=hospital.admin,
+        recorded_via="staff",
+        patient=patient,
+    )
+
+    assert client.get(band_url, **world.headers).json()["holder_name"] in (None, "")

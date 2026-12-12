@@ -105,7 +105,7 @@ class AdminAreaListView(MetaView):
         queryset = AdminArea.objects.filter(country_id=country, level=level)
         parent = params.get("parent", "").strip()
         if parent:
-            if not parent.isdigit():
+            if not (parent.isascii() and parent.isdigit()):  # "²".isdigit() is True; int() of it was a 500
                 return Response({"parent": ["Must be the id of a first-level area."]}, status=400)
             queryset = queryset.filter(parent_id=int(parent))
         search = params.get("search", "").strip()

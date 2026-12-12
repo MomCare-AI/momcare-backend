@@ -146,7 +146,17 @@ def create_survey(ngo, *, title: str, description: str, questions, audience: str
     )
 
 
+def _locked(survey: Survey) -> Survey:
+    """Re-read under a row lock: an edit racing "open" wrote the draft status
+    back over the open survey, unfreezing its questions."""
+    Survey.objects.select_for_update().filter(pk=survey.pk).values_list("pk", flat=True).get()
+    survey.refresh_from_db()  # the caller's own object: callers that ignore the return stay current
+    return survey
+
+
+@transaction.atomic
 def update_survey(survey: Survey, data: dict) -> Survey:
+    survey = _locked(survey)
     if survey.status != Survey.STATUS_DRAFT:
         raise SurveyError("Questions are frozen once a survey opens.", "not_draft", 409)
     if "questions" in data:
@@ -158,11 +168,13 @@ def update_survey(survey: Survey, data: dict) -> Survey:
         audience = data.get("audience", survey.audience)
         survey.programme = _check_audience(survey.ngo_id, audience, data.get("programme", survey.programme_id))
         survey.audience = audience
-    survey.save()
+    survey.save(update_fields=["questions", "title", "description", "audience", "programme", "updated_at"])
     return survey
 
 
+@transaction.atomic
 def open_survey(survey: Survey) -> Survey:
+    survey = _locked(survey)
     if survey.status != Survey.STATUS_DRAFT:
         raise SurveyError("Only a draft survey can be opened.", "not_draft", 409)
     survey.status, survey.opened_at = Survey.STATUS_OPEN, timezone.now()
@@ -170,7 +182,9 @@ def open_survey(survey: Survey) -> Survey:
     return survey
 
 
+@transaction.atomic
 def close_survey(survey: Survey) -> Survey:
+    survey = _locked(survey)
     if survey.status != Survey.STATUS_OPEN:
         raise SurveyError("Only an open survey can be closed.", "not_open", 409)
     survey.status, survey.closed_at = Survey.STATUS_CLOSED, timezone.now()

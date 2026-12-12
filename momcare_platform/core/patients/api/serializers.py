@@ -215,6 +215,19 @@ class PregnancySerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
                 raise serializers.ValidationError(exc.messages) from None
         return value
 
+    def validate_edd(self, value):
+        # 0001-01-01 overflowed when the pregnancy's start was derived from it
+        # (500, then on every read of the episode); a due date further ahead
+        # than any pregnancy is a typo. Only a new or changed date is held to it.
+        if value is not None and value != getattr(self.instance, "edd", None):
+            from momcare_platform.core.common.validators import LMP_MAX_WEEKS  # noqa: PLC0415
+
+            if not 1900 <= value.year <= 2100:
+                raise serializers.ValidationError("Enter a due date between 1900 and 2100.")
+            if (value - timezone.localdate()).days > LMP_MAX_WEEKS * 7:
+                raise serializers.ValidationError(f"The due date cannot be more than {LMP_MAX_WEEKS} weeks away.")
+        return value
+
     def validate(self, attrs):
         lmp = attrs.get("lmp", getattr(self.instance, "lmp", None))
         edd = attrs.get("edd", getattr(self.instance, "edd", None))

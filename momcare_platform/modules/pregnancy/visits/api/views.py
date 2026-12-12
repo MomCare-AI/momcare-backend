@@ -62,10 +62,11 @@ def _readings_by_id(visits, organization_id) -> dict:
     return {r.pk: r for r in VitalReading.objects.filter(pk__in=ids, organization_id=organization_id)}
 
 
-def _with_people(queryset):
+def _with_people(queryset, organization_id):
     # NOT NULL author: prefetched, never joined (Phase 11 rule -- after a
-    # transfer the reading hospital may not see the sender's staff).
-    people = User.objects.only("id", "first_name", "last_name", "email")
+    # transfer the reading hospital may not see the sender's staff). Filtered
+    # to this hospital in the query too, not left to the users table's RLS.
+    people = User.objects.filter(organization_id=organization_id).only("id", "first_name", "last_name", "email")
     # The visit's place too: after a transfer it is the sender's branch, which
     # the receiving hospital cannot read -- a join would drop the visit.
     # Phase 18: the birth record rides along (a postnatal visit's hours after
@@ -126,7 +127,9 @@ class PregnancyVisitListCreateView(KindGatedVisitView):
                 return Response({"kind": [f"Unknown kind {kind!r}."]}, status=status.HTTP_400_BAD_REQUEST)
             queryset = queryset.filter(kind=kind)
         paginator = DefaultPagination()
-        page = paginator.paginate_queryset(_with_people(queryset).order_by("-visited_at", "id"), request, view=self)
+        page = paginator.paginate_queryset(
+            _with_people(queryset, request.user.organization_id).order_by("-visited_at", "id"), request, view=self
+        )
         readings = _readings_by_id(page, request.user.organization_id)
         return paginator.get_paginated_response(
             [visit_payload(visit, reading=readings.get(visit.reading_id)) for visit in page]
@@ -166,7 +169,7 @@ class PregnancyVisitListCreateView(KindGatedVisitView):
             visit, risk = services.record_visit(pregnancy, data, vitals=vitals, by=request.user)
         except services.VisitError as exc:
             return _error(exc)
-        visit = _with_people(ClinicalVisit.objects.filter(pk=visit.pk)).get()
+        visit = _with_people(ClinicalVisit.objects.filter(pk=visit.pk), request.user.organization_id).get()
         reading = VitalReading.objects.filter(pk=visit.reading_id).first() if visit.reading_id else None
         return Response(visit_payload(visit, reading=reading, risk=risk), status=status.HTTP_201_CREATED)
 
@@ -184,7 +187,7 @@ class VisitDetailView(VisitStaffView):
         pk = as_uuid(visit_id)
         if pk is None:
             return None
-        visit = _with_people(self.visits().filter(pk=pk)).first()
+        visit = _with_people(self.visits().filter(pk=pk), self.request.user.organization_id).first()
         if visit is not None and visit.kind == ClinicalVisit.KIND_ANC:
             require_feature(FEATURE, self.request.user.organization_id)
         return visit

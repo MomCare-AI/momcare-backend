@@ -413,7 +413,10 @@ class PatientRegisterSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Ad
         if not value:
             return value
         with bypass_rls():
-            own_email = (self.initial_data.get("email") or "").strip()
+            # The raw body: this runs even when the email field itself failed
+            # (a number there was an AttributeError, a 500).
+            raw_email = self.initial_data.get("email")
+            own_email = raw_email.strip() if isinstance(raw_email, str) and "\x00" not in raw_email else ""
             taken = (
                 User.objects.filter(phone=value)
                 .exclude(email__iexact=own_email, role__code=settings.ROLE_PATIENT, is_email_verified=False)

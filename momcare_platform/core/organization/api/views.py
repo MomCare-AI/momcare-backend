@@ -1,10 +1,10 @@
 from rest_framework import status
-from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.pagination import DefaultPagination
+from momcare_platform.core.common.parsers import SafeFormParser, SafeMultiPartParser
 from momcare_platform.core.common.permissions import IsHospitalAdmin
 from momcare_platform.core.media.validation import UploadRejected
 from momcare_platform.core.organization.api.serializers import (
@@ -197,7 +197,7 @@ class OrganizationLicenseImageView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [SafeMultiPartParser, SafeFormParser]
 
     def get(self, request):
         org = request.user.organization

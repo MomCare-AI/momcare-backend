@@ -38,12 +38,12 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from rest_framework import status
-from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.gating import FeatureGatedView
+from momcare_platform.core.common.parsers import SafeFormParser, SafeMultiPartParser
 from momcare_platform.core.media import links
 from momcare_platform.core.media.api.views import UPLOAD_THROTTLES, rejected
 from momcare_platform.core.media.validation import UploadRejected
@@ -412,7 +412,7 @@ class MyScoreHistoryView(MyNutritionView):
 class MyPhotoUploadView(MyNutritionView):
     feature_key = "meal_photo_ai"
 
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [SafeMultiPartParser, SafeFormParser]
     throttle_classes = UPLOAD_THROTTLES
 
     def post(self, request):

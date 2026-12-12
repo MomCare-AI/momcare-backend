@@ -122,9 +122,17 @@ def consents(user_id) -> bool:
 
 def holder_visible(loan: BandLoan | None) -> bool:
     """Her name is shown only while she consents to the band programme."""
-    if loan is None or loan.borrower_kind != BandLoan.BORROWER_MOTHER:
-        return loan is not None
-    return consents(loan.borrower_user_id)
+    if loan is None:
+        return False
+    if loan.borrower_kind == BandLoan.BORROWER_MOTHER:
+        return consents(loan.borrower_user_id)
+    if loan.application is not None:
+        # A hospital's application for a patient with no app account: her name
+        # rides on the loan, and her consent (recorded on her record) governs
+        # it exactly as it does the application -- it was shown after she
+        # withdrew it (12 Dec 2026).
+        return applicant_visible(loan.application)
+    return True
 
 
 # ── Inventory ───────────────────────────────────────────────────────────────

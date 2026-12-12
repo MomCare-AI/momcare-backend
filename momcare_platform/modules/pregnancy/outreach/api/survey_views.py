@@ -112,7 +112,7 @@ class SurveyDetailView(SurveyView):
         serializer = SurveyInputSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         try:
-            surveys.update_survey(survey, dict(serializer.validated_data))
+            survey = surveys.update_survey(survey, dict(serializer.validated_data))
         except surveys.SurveyError as exc:
             return _error(exc)
         return Response(surveys.survey_payload(survey, response_count=0))
@@ -130,9 +130,9 @@ class SurveyActionView(SurveyView):
             return Response(NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         try:
             if self.survey_action == "open":
-                surveys.open_survey(survey)
+                survey = surveys.open_survey(survey)
             else:
-                surveys.close_survey(survey)
+                survey = surveys.close_survey(survey)
         except surveys.SurveyError as exc:
             return _error(exc)
         return Response(surveys.survey_payload(survey, response_count=survey.responses.count()))

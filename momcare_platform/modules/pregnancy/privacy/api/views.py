@@ -38,6 +38,7 @@ from momcare_platform.core.patients.models import Patient
 from momcare_platform.core.platform_admin import audit as platform_audit
 from momcare_platform.core.platform_admin.api.console_views import PlatformConsoleView
 from momcare_platform.core.platform_admin.models import PlatformAuditLog
+from momcare_platform.core.users.models import User
 from momcare_platform.modules.pregnancy.privacy import closure as closure_service
 from momcare_platform.modules.pregnancy.privacy import data_export
 from momcare_platform.modules.pregnancy.privacy.models import AccountClosureRequest, PatientDataExport
@@ -189,6 +190,9 @@ class MyDataExportView(HerBase):
 
     @extend_schema(tags=["my-data"], request=None, responses={202: DataExportDoc, 409: ErrorDoc})
     def post(self, request):
+        # Her user row locked first: a double tap passed the check twice and
+        # built (and stored) her data twice.
+        User.objects.select_for_update().filter(pk=request.user.pk).first()
         live = data_export.live_export_for(request.user)
         if live is not None:
             return Response(

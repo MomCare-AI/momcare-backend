@@ -89,7 +89,8 @@ def matching_step(secret: str, code: str, *, now: float | None = None) -> int | 
     """The time step ``code`` is valid for (now, or one step either side), else None.
     Compared in constant time."""
     code = (code or "").strip().replace(" ", "")
-    if len(code) != DIGITS or not code.isdigit():
+    if len(code) != DIGITS or not (code.isascii() and code.isdigit()):
+        # "²²²²²²" is digits to str.isdigit(); compare_digest then raised TypeError (500).
         return None
     now = time.time() if now is None else now
     totp = pyotp.TOTP(secret, digits=DIGITS, interval=PERIOD_SECONDS)
@@ -250,5 +251,7 @@ def read_login_token(token: str) -> dict | None:
     return payload
 
 
-def spend_login_token(payload: dict) -> None:
-    cache.set(_USED_TOKEN_KEY.format(payload["n"]), True, settings.MOMCARE_MFA_LOGIN_TOKEN_SECONDS + 60)
+def spend_login_token(payload: dict) -> bool:
+    """Spend the token once: ``cache.add`` is atomic, so of two parallel
+    verifies (TOTP and a recovery code) only one finishes the sign-in."""
+    return bool(cache.add(_USED_TOKEN_KEY.format(payload["n"]), True, settings.MOMCARE_MFA_LOGIN_TOKEN_SECONDS + 60))

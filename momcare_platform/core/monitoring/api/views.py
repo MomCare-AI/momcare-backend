@@ -117,6 +117,9 @@ class MonitoringView(OrganizationScopedQuerysetMixin, APIView):
         if not 1 <= month <= 12:
             error = Response({"detail": "month must be between 1 and 12."}, status=status.HTTP_400_BAD_REQUEST)
             return None, None, None, None, error
+        if not 1900 <= year <= 2100:  # year=0 or 10000 was a ValueError in month_bounds (500)
+            error = Response({"detail": "year must be between 1900 and 2100."}, status=status.HTTP_400_BAD_REQUEST)
+            return None, None, None, None, error
         start, end = month_bounds(year=year, month=month, tzinfo=patient.location.timezone)
         return start, end, year, month, None
 
