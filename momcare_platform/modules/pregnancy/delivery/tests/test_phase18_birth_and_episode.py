@@ -420,3 +420,25 @@ def test_a_birth_is_refused_on_an_episode_ended_while_the_request_ran(clinic):
         )
     assert refused.value.code == "pregnancy_not_active"
     assert not BirthRecord.objects.exists()
+
+
+def test_discharge_frees_her_ngo_band_from_the_ended_pregnancy_and_keeps_the_loan(client, clinic):
+    """An NGO band lent to her stays with her, but left on the ended pregnancy
+    she could never pair it again (12 Dec 2026)."""
+    from momcare_platform.core.ngo.tests.fixtures import make_ngo  # noqa: PLC0415
+
+    ngo = make_ngo(band_code="DQ")
+    device = Device.objects.create(
+        owner_ngo=ngo.ngo,
+        ngo_status=Device.NGO_DEPLOYED,
+        serial_number="P18-NGO-1",
+        assigned_pregnancy=clinic.pregnancy,
+        assigned_at=timezone.now(),
+        status=Device.STATUS_ASSIGNED,
+    )
+    record_birth(client, clinic)
+    body = post(client, discharge_url(clinic.pregnancy), clinic.provider_auth, {"reason": "other"}).json()
+    assert body["returned_devices"] == []
+    device.refresh_from_db()
+    assert device.assigned_pregnancy_id is None and device.status == Device.STATUS_IN_STOCK
+    assert device.ngo_status == Device.NGO_DEPLOYED  # still on her loan

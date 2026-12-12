@@ -450,6 +450,10 @@ class DeviceAssignView(MonitoringView):
         )
         if device is None:
             return Response({"detail": "Device not found."}, status=status.HTTP_404_NOT_FOUND)
+        # Locked before the "already assigned" check: two staff assigning one
+        # band at once both passed it and the second silently took it from the
+        # first woman (with her pairing).
+        device = Device.objects.select_for_update().get(pk=device.pk)
 
         try:
             assign_device(

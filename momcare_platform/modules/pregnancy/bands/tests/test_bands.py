@@ -210,3 +210,50 @@ def test_hospital_picker_lists_approved_hospitals_names_only(client, ngo, make_h
     rows = client.get("/api/ngo/hospitals/?search=picker", **ngo.headers).json()["results"]
     assert [r["name"] for r in rows] == ["Approved Picker"]
     assert set(rows[0]) == {"id", "name", "city"}
+
+
+def test_returning_a_band_ends_its_last_wearers_open_notices(client, ngo, make_hospital):
+    """Left open, check_device_offline skipped the band and its next wearer
+    never got a "no data" notice (12 Dec 2026)."""
+    from momcare_platform.core.ngo.tests.fixtures import enrol, make_app_mother  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.vitals.models import DeviceEvent  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.vitals.services import assign_device  # noqa: PLC0415
+
+    hospital = make_hospital("Notice Hospital")
+    band = services.add_bands(ngo.ngo, batch="NT", by=ngo.admin, quantity=1)[0]
+    services.lend_to_hospital(band, organization_id=hospital.org.pk, by=ngo.admin, subsidy_level="standard")
+    band.refresh_from_db()
+    patient = enrol(make_app_mother("wearer@notice.test"), hospital)
+    assign_device(device=band, pregnancy=patient.current_pregnancy)
+    notice = DeviceEvent.objects.create(
+        organization=hospital.org, device=band, event_type=DeviceEvent.TYPE_OFFLINE, message="No data"
+    )
+    act(client, ngo, band.pk, "recall", reason="Back to stock")
+    assert act(client, ngo, band.pk, "return").status_code == 200
+    notice.refresh_from_db()
+    assert notice.resolved_at is not None
+
+
+def test_a_borrowing_hospital_cannot_edit_the_ngos_band(client, ngo, make_hospital, auth):
+    """Its model decides whether readings are flagged unverified; the PATCH
+    took any band the hospital could see (12 Dec 2026)."""
+    hospital = make_hospital("Editing Borrower")
+    band = services.add_bands(ngo.ngo, batch="ED", by=ngo.admin, quantity=1)[0]
+    services.lend_to_hospital(band, organization_id=hospital.org.pk, by=ngo.admin, subsidy_level="standard")
+    response = client.patch(
+        f"/api/devices/{band.pk}/",
+        data={"notes": "ours now"},
+        content_type="application/json",
+        **auth(hospital.admin.email),
+    )
+    assert response.status_code == 403
+    band.refresh_from_db()
+    assert band.notes == ""
+
+
+def test_a_serial_differing_only_in_case_is_already_taken(client, ngo, make_hospital):
+    """Pairing matches serials case-insensitively; registration did not (12 Dec 2026)."""
+    hospital = make_hospital("Case Serial Hospital")
+    Device.objects.create(organization=hospital.org, serial_number="SN-CASE-1")
+    response = add(client, ngo, batch="HW", serials=["sn-case-1"])
+    assert response.status_code == 400 and response.json()["code"] == "serial_taken"

@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, Upper
 from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
@@ -164,8 +164,12 @@ def add_bands(ngo, *, batch: str, by, quantity: int | None = None, serials: list
         if not 1 <= len(cleaned) <= MAX_BATCH:
             raise BandError(f"Add 1 to {MAX_BATCH} bands at a time.", field="serials")
         with bypass_rls():
+            # Case-insensitive like pairing (``serial_number__iexact``): "ab12"
+            # beside "AB12" made a hospital's pair lookup ambiguous.
             taken = sorted(
-                Device.objects.filter(serial_number__in=cleaned).values_list("serial_number", flat=True),
+                Device.objects.annotate(serial_upper=Upper("serial_number"))
+                .filter(serial_upper__in=[s.upper() for s in cleaned])
+                .values_list("serial_number", flat=True),
             )
         if taken:
             raise BandError(
@@ -256,6 +260,13 @@ def mark_returned(device: Device, *, by, note: str = "") -> Device:
             "updated_at",
         ]
     )
+    # Her open notices (no data, low battery) end with her, as in
+    # ``unassign_device``: left open, the next wearer's own notices were never
+    # opened. They are her hospital's rows, which this NGO session cannot see.
+    with bypass_rls():
+        DeviceEvent.objects.filter(device=device, event_type__in=DeviceEvent.NOTICE_TYPES, resolved_at=None).update(
+            resolved_at=now
+        )
     holder = ""
     if loan is not None:
         loan.returned_at = now
@@ -320,6 +331,8 @@ def lend_to_hospital(
 ) -> BandLoan:
     device = _locked(device)
     _require(device, (Device.NGO_IN_STOCK,), "Only a band in stock can be lent.")
+    if not device.is_active:
+        raise BandError("This band is retired.", "band_not_in_stock")
     hospital = _approved_hospital(organization_id)
     if hospital is None:
         raise BandError("Hospital not found.", "hospital_not_found", status=404, field="organization")
@@ -426,7 +439,9 @@ def allocate(
         if band is None:
             raise BandError("That band is not in stock.", "band_not_in_stock", field="band")
     else:
-        band = stock.order_by("serial_number").first()
+        # skip_locked: a second allocation at the same moment waited on the
+        # same first band, then found no row and answered "no stock".
+        band = stock.order_by("serial_number").select_for_update(skip_locked=True).first()
         if band is None:
             raise BandError("No bands in stock to allocate.", "no_stock")
     now = timezone.now()

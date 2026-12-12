@@ -276,6 +276,14 @@ class DeviceDetailView(StaffDeviceBase):
         device = self.get_device(device_id)
         if device is None:
             return Response(DEVICE_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        if device.owner_ngo_id is not None:
+            # The NGO's band: its model (which decides whether readings are
+            # flagged unverified) and notes are the NGO's record, not the
+            # borrowing hospital's. Status changes are refused the same way.
+            return Response(
+                {"detail": "This band belongs to an NGO: only the NGO edits its record.", "code": "ngo_band"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         serializer = DeviceUpdateSerializer(device, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()

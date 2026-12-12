@@ -194,6 +194,12 @@ def _return_hospital_bands(pregnancy, *, by) -> list[dict]:
     returned = []
     for device in Device.objects.select_for_update().filter(assigned_pregnancy=pregnancy):
         if device.organization_id != hospital_id and device.loaned_organization_id != hospital_id:
+            # An NGO band lent to HER stays with her and the loan carries on,
+            # but it leaves the ended pregnancy: left on it, she could never
+            # pair it again in a later pregnancy (pairing and unpairing both
+            # need it free, or on an active one).
+            if device.owner_ngo_id is not None:
+                unassign_device(device=device, status=Device.STATUS_IN_STOCK)
             continue
         unassign_device(device=device, status=Device.STATUS_RETURNED)
         DeviceEvent.objects.create(
