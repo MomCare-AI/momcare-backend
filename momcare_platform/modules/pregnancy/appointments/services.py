@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from momcare_platform.core.common import email_templates
@@ -114,6 +114,12 @@ def _overlapping(staff, starts_at, ends_at, *, exclude_pk=None):
     return queryset.exists()
 
 
+# A slot this far ahead at most: a year-9999 slot overflowed the reminder and
+# join-window arithmetic (500 on booking and on her list).
+MAX_SLOT_AHEAD = timedelta(days=730)
+MAX_SLOT_AHEAD_MESSAGE = "A slot can be at most two years ahead."
+
+
 @transaction.atomic
 def create_slot(
     *, location, staff, starts_at, ends_at, appointment_type: str, notes: str, by, mode: str = "in_person"
@@ -143,6 +149,17 @@ def slot_is_held(slot: AvailabilitySlot) -> bool:
 
 @transaction.atomic
 def update_slot(slot: AvailabilitySlot, *, changes: dict) -> AvailabilitySlot:
+    # The staff rows first (the old and any new one, in id order), then the
+    # slot: create_slot's lock, so two PATCHes, or a PATCH and a POST, cannot
+    # both pass the overlap check and leave one clinician two slots at once.
+    staff_ids = {slot.staff_id, getattr(changes.get("staff"), "pk", slot.staff_id)}
+    staff_model = AvailabilitySlot._meta.get_field("staff").related_model
+    list(
+        staff_model._default_manager.select_for_update()
+        .filter(pk__in=staff_ids)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
     slot = AvailabilitySlot.objects.select_for_update().get(pk=slot.pk)
     moving = any(k in changes for k in ("starts_at", "ends_at", "staff", "location", "mode"))
     if changes.get("mode") == MODE_VIDEO:
@@ -175,7 +192,9 @@ def withdraw_slot(slot: AvailabilitySlot, *, by) -> None:
 
 def _locked_bookable(slot_pk, organization_id) -> AvailabilitySlot:
     slot = (
-        AvailabilitySlot.objects.select_for_update()
+        # of=("self",): the slot only; FOR UPDATE on the joined branch and
+        # clinician rows made every booking at a branch wait for each other.
+        AvailabilitySlot.objects.select_for_update(of=("self",))
         .filter(pk=slot_pk, organization_id=organization_id)
         .select_related("location", "staff__user")
         .first()
@@ -418,7 +437,9 @@ def send_appointment_reminders(*, now: datetime | None = None) -> int:
         try:
             with transaction.atomic():
                 appointment = (
-                    Appointment.objects.select_for_update(skip_locked=True)
+                    # of=("self",): an unrelated lock on her patient or hospital row
+                    # skipped her reminder.
+                    Appointment.objects.select_for_update(skip_locked=True, of=("self",))
                     .filter(pk=pk, reminder_sent_at__isnull=True, status=Appointment.STATUS_BOOKED)
                     .select_related("patient", "location__organization", "staff__user")
                     .first()
@@ -506,10 +527,11 @@ def patients_with_recent_no_show(queryset):
     """``?care_activity=appointment_no_show`` and the dashboard count: a no-show
     marked in the last 30 days, with no appointment booked or completed since."""
     since = timezone.now() - NO_SHOW_FOLLOW_UP_WINDOW
-    rebooked = Appointment.objects.filter(
-        patient=OuterRef("patient"),
-        status__in=(Appointment.STATUS_BOOKED, Appointment.STATUS_COMPLETED),
-        created_at__gt=OuterRef("no_show_marked_at"),
+    # Booked since the no-show, or attended since it: an appointment booked in
+    # advance and attended after the missed one also takes her off the list.
+    rebooked = Appointment.objects.filter(patient=OuterRef("patient")).filter(
+        Q(status=Appointment.STATUS_BOOKED, created_at__gt=OuterRef("no_show_marked_at"))
+        | Q(status=Appointment.STATUS_COMPLETED, completed_at__gt=OuterRef("no_show_marked_at"))
     )
     no_show = Appointment.objects.filter(
         patient=OuterRef("pk"), status=Appointment.STATUS_NO_SHOW, no_show_marked_at__gte=since

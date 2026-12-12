@@ -375,3 +375,75 @@ def test_a_slot_patch_keeps_the_12_hour_limit(client, clinic, slot, slot_times):
 def test_calendar_dates_at_the_edges_are_a_400_not_a_500(client, clinic, query):
     assert client.get(f"{APPTS}{query}", **clinic.admin_auth).status_code == 400
     assert client.get(f"{SLOTS}{query}", **clinic.admin_auth).status_code == 400
+
+
+def _past_booking(clinic, start):
+    past_slot = make_slot(clinic, start)
+    return Appointment.objects.create(
+        organization=clinic.a.org,
+        patient=clinic.patient,
+        pregnancy=clinic.pregnancy,
+        slot=past_slot,
+        location=clinic.location,
+        staff=clinic.provider.staff,
+        appointment_type="anc_visit",
+        starts_at=past_slot.starts_at,
+        ends_at=past_slot.ends_at,
+        booked_by=clinic.patient.user,
+    )
+
+
+def test_attending_an_earlier_booked_appointment_takes_her_off_the_no_show_list(client, clinic):
+    """12 Dec review: an appointment booked BEFORE the no-show and attended
+    after it left her on the list for 30 days."""
+    missed = _past_booking(clinic, timezone.now() - timedelta(days=2))
+    attended = _past_booking(clinic, timezone.now() - timedelta(hours=2))
+    assert post(client, f"{APPTS}{missed.pk}/no-show/", clinic.nurse_auth).status_code == 200
+    listed = client.get("/api/patients/?care_activity=appointment_no_show", **clinic.nurse_auth).json()
+    assert listed["count"] == 1
+    done = client.patch(
+        f"{APPTS}{attended.pk}/", data={"status": "completed"}, content_type="application/json", **clinic.provider_auth
+    )
+    assert done.status_code == 200, done.content
+    assert client.get("/api/patients/?care_activity=appointment_no_show", **clinic.nurse_auth).json()["count"] == 0
+
+
+def test_the_no_show_list_follows_the_appointments_switch(client, clinic):
+    from momcare_platform.modules.pregnancy.visits.tests.test_phase16_feature_gates import switch_off  # noqa: PLC0415
+
+    missed = _past_booking(clinic, timezone.now() - timedelta(days=2))
+    post(client, f"{APPTS}{missed.pk}/no-show/", clinic.nurse_auth)
+    switch_off(clinic.a.org, "appointments")
+    listed = client.get("/api/patients/?care_activity=appointment_no_show", **clinic.nurse_auth)
+    assert listed.status_code == 403 and listed.json()["code"] == "feature_disabled"
+    kpis = client.get("/api/patients/dashboard-kpis/", **clinic.nurse_auth).json()
+    assert kpis["care_activities"]["appointment_no_show"] is None
+
+
+def test_a_refused_completion_keeps_none_of_the_patch(client, clinic, slot):
+    booked = post(client, APPTS, clinic.nurse_auth, {"slot": slot["id"], "patient": str(clinic.patient.pk)})
+    assert booked.status_code == 201, booked.content
+    response = client.patch(
+        f"{APPTS}{booked.json()['id']}/",
+        data={"status": "completed", "staff_notes": "Seen and well."},
+        content_type="application/json",
+        **clinic.provider_auth,
+    )
+    assert response.status_code == 409
+    assert Appointment.objects.get(pk=booked.json()["id"]).staff_notes == ""
+
+
+def test_a_slot_is_at_most_two_years_ahead(client, clinic):
+    start = timezone.now().replace(year=9999, month=12, day=31, hour=22, minute=0, second=0, microsecond=0)
+    response = post(
+        client,
+        SLOTS,
+        clinic.admin_auth,
+        {
+            "location": str(clinic.location.pk),
+            "staff": str(clinic.provider.staff.pk),
+            "starts_at": iso(start),
+            "ends_at": iso(start + timedelta(minutes=30)),
+        },
+    )
+    assert response.status_code == 400 and "starts_at" in response.json()

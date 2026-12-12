@@ -270,6 +270,15 @@ def _statuses_prefetch():
 # filter answers 403 ``feature_disabled``; its dashboard count is ``None``
 # (absent, never zero).
 SWITCHABLE_CARE_ACTIVITIES = {
+    # Phase 8: a no-show in the last 30 days, not yet rebooked (MC-045). With
+    # appointments switched off nobody can rebook her (every appointment view
+    # is 403): the list is 403 and the count null, like the Phase 17 ones.
+    "appointment_no_show": (
+        "appointments",
+        "momcare_platform.modules.pregnancy.appointments.services",
+        "patients_with_recent_no_show",
+        None,
+    ),
     "anc_contact_overdue": (
         "antenatal_visits",
         "momcare_platform.modules.pregnancy.visits.services",
@@ -399,11 +408,6 @@ class PatientListCreateView(PatientScopedView):
             queryset = importlib.import_module(
                 "momcare_platform.modules.pregnancy.adherence.services"
             ).patients_with_missed_medication(queryset)
-        elif care_activity == "appointment_no_show":
-            # Phase 8: a no-show in the last 30 days, not yet rebooked (MC-045).
-            queryset = importlib.import_module(
-                "momcare_platform.modules.pregnancy.appointments.services"
-            ).patients_with_recent_no_show(queryset)
         elif care_activity in SWITCHABLE_CARE_ACTIVITIES:
             # Phase 17: an overdue WHO contact; a due GDM screen, aspirin
             # review, tetanus dose or IFA counselling.
@@ -689,11 +693,6 @@ class PatientDashboardKpisView(PatientScopedView):
                         "momcare_platform.modules.pregnancy.adherence.services"
                     )
                     .patients_with_missed_medication(roster)
-                    .count(),
-                    "appointment_no_show": importlib.import_module(
-                        "momcare_platform.modules.pregnancy.appointments.services"
-                    )
-                    .patients_with_recent_no_show(roster)
                     .count(),
                     # Phase 17: None (not 0) when the feature is switched off.
                     **{

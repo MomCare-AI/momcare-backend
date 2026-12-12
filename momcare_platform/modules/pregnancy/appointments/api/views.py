@@ -32,6 +32,7 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from rest_framework import status
@@ -39,6 +40,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from momcare_platform.core.common.gating import FeatureGatedView, feature_enabled
+from momcare_platform.core.common.net import client_ip
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalStaff, user_role_code
 from momcare_platform.core.common.scoping import scope_to_assigned_staff
@@ -108,7 +110,7 @@ def _join_response(request, appointment, side: str) -> Response:
             action=AuditLog.ACTION_READ,
             resource="appointment-video-link",
             resource_id=str(appointment.pk),
-            ip_address=request.META.get("REMOTE_ADDR"),
+            ip_address=client_ip(request),
             endpoint=request.path[:255],
         )
     opens, closes = services.join_window(appointment)
@@ -248,6 +250,8 @@ class AvailabilitySlotListCreateView(SlotStaffView):
             return Response({"ends_at": ["Must be after the start."]}, status=400)
         if data["starts_at"] <= timezone.now():
             return Response({"starts_at": ["Must be in the future."]}, status=400)
+        if data["starts_at"] > timezone.now() + services.MAX_SLOT_AHEAD:
+            return Response({"starts_at": [services.MAX_SLOT_AHEAD_MESSAGE]}, status=400)
         if data["ends_at"] - data["starts_at"] > timedelta(hours=12):
             return Response({"ends_at": ["A slot is at most 12 hours long."]}, status=400)
         try:
@@ -300,6 +304,8 @@ class AvailabilitySlotDetailView(SlotStaffView):
             changes["staff"] = staff
         if "starts_at" in changes and changes["starts_at"] <= timezone.now():
             return Response({"starts_at": ["Must be in the future."]}, status=400)
+        if "starts_at" in changes and changes["starts_at"] > timezone.now() + services.MAX_SLOT_AHEAD:
+            return Response({"starts_at": [services.MAX_SLOT_AHEAD_MESSAGE]}, status=400)
         try:
             services.update_slot(slot, changes=changes)
         except services.AppointmentError as exc:
@@ -428,6 +434,9 @@ class AppointmentDetailView(AppointmentStaffView):
             try:
                 services.complete(appointment, by=request.user)
             except services.AppointmentError as exc:
+                # The notes above were written in this request: a refused
+                # completion keeps none of it.
+                transaction.set_rollback(True)
                 return _conflict(exc)
         return Response(AppointmentSerializer(self.get_appointment(appointment.pk)).data)
 
