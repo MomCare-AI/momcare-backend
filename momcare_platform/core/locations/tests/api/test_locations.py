@@ -313,3 +313,16 @@ def test_another_hospitals_location_detail_404s_not_403s(client, make_hospital, 
 
 def test_an_anonymous_caller_is_refused(client):
     assert client.get(LIST_URL).status_code in (401, 403)
+
+
+def test_a_deactivated_staff_member_cannot_be_made_a_branch_manager(client, make_hospital, make_staff, auth):
+    """The picker checked the hospital and role only (12 Dec 2026)."""
+    from momcare_platform.core.staff.models import Staff  # noqa: PLC0415
+
+    hospital = make_hospital("Departed Manager Hospital")
+    nurse = make_staff(hospital.org, settings.ROLE_NURSE, "nurse@departedmanager.test")
+    Staff.objects.filter(user=nurse).update(is_active=False)
+
+    response = post(client, auth(hospital.admin.email), name="Ghost Wing", location_manager=str(nurse.id))
+
+    assert response.status_code == 400 and "location_manager" in response.json()

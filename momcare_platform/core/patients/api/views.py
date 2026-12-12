@@ -874,6 +874,10 @@ class PatientDetailView(PatientScopedView):
         patient, missing = self.get_patient_or_404(patient_id)
         if missing:
             return missing
+        # Re-read under a lock: the full save below wrote a stale copy over a
+        # deactivation (by someone allowed to) or a reading's recency stamps
+        # committed meanwhile.
+        patient = Patient.objects.select_for_update(of=("self",)).select_related("location", "user").get(pk=patient.pk)
 
         serializer = PatientDetailSerializer(patient, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -973,6 +977,9 @@ class PregnancyDetailView(PatientScopedView):
         pregnancy, gone = self._get(patient, pregnancy_id)
         if gone:
             return gone
+        # Re-read under a lock: the full save below wrote a stale copy over a
+        # discharge (status back to active) or a 48-hour watch committed meanwhile.
+        pregnancy = Pregnancy.objects.select_for_update(of=("self",)).get(pk=pregnancy.pk)
 
         serializer = PregnancyWriteSerializer(
             pregnancy,

@@ -34,7 +34,10 @@ class LocationManagerField(serializers.PrimaryKeyRelatedField):
         organization_id = getattr(user, "organization_id", None)
         if organization_id is None:
             return User.objects.none()
-        return User.objects.filter(organization_id=organization_id, role__code__in=_MANAGER_ROLE_CODES)
+        # Active accounts only, and never a deactivated staff member.
+        return User.objects.filter(
+            organization_id=organization_id, role__code__in=_MANAGER_ROLE_CODES, is_active=True
+        ).exclude(staff__is_active=False)
 
 
 class LocationSerializer(ValidatedFieldsMixin, StructuredAddressMixin, serializers.ModelSerializer):

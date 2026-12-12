@@ -267,3 +267,20 @@ def test_enrolment_moves_her_contacts_onto_her_record(client, auth, hospitals, r
     # And her app now edits the same rows.
     assert [c["name"] for c in client.get(MINE, **headers).json()["results"]] == ["Bilal Ahmed", "Amna Bibi"]
     assert json.dumps(client.get(MINE, **headers).json()).count("Bilal") == 1
+
+
+def test_a_blank_legacy_phone_never_empties_the_primary_contact(client, auth, hospitals):
+    """DRF returned "" before the phone rule ran, and the primary contact was
+    left with no number (MC-003: always somebody to call; 12 Dec 2026)."""
+    hospital, _ = hospitals
+    patient = walk_in(hospital)
+    headers = auth(hospital.admin.email)
+    post_json(client, contacts_url(patient), BILAL, headers)
+
+    response = patch_json(
+        client, f"{PATIENTS}{patient.id}/", {"emergency_contact_phone": "", "emergency_contact_relation": ""}, headers
+    )
+
+    assert response.status_code == 200, response.content
+    [primary] = response.json()["emergency_contacts"]
+    assert primary["phone"] == BILAL["phone"] and primary["relation"] == BILAL["relation"]

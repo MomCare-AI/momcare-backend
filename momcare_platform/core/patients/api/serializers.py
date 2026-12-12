@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from momcare_platform.core.common.formatting import humanize_days_ago
-from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS, body_mass_index
+from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS, body_mass_index, edd_from_lmp
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.validators import (
     BODY_MEASURE_LIMITS,
@@ -277,7 +277,9 @@ class OrganizationStaffField(serializers.PrimaryKeyRelatedField):
         organization_id = getattr(user, "organization_id", None)
         if organization_id is None:
             return Staff.objects.none()
-        return Staff.objects.filter(user__organization_id=organization_id, is_active=True)
+        # Also the account itself: one the platform suspended (User.is_active)
+        # would otherwise still receive her alerts.
+        return Staff.objects.filter(user__organization_id=organization_id, is_active=True, user__is_active=True)
 
 
 class SameHospitalSecondaryProviderField(serializers.PrimaryKeyRelatedField):
@@ -357,6 +359,23 @@ class PregnancyWriteSerializer(PregnancySerializer):
 
         if errors:
             raise serializers.ValidationError(errors)
+
+        # A corrected LMP moves an EDD that was derived from the old one (the
+        # model derives it only when there is none): gestational age, the risk
+        # engine's weeks, the ANC schedule and reminders all read the EDD. An
+        # EDD that is not the old LMP's date came from a scan and stays.
+        instance = self.instance
+        new_lmp = attrs.get("lmp")
+        if (
+            instance is not None
+            and "edd" not in attrs
+            and new_lmp is not None
+            and new_lmp != instance.lmp
+            and instance.lmp is not None
+            and instance.edd == edd_from_lmp(instance.lmp)
+        ):
+            attrs["edd"] = edd_from_lmp(new_lmp)
+            attrs["edd_source"] = Pregnancy.EDD_FROM_LMP
         return attrs
 
 
@@ -645,6 +664,9 @@ class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seri
     location_name = serializers.CharField(source="location.name", read_only=True)
     secondary_provider_detail = SecondaryProviderBriefSerializer(source="secondary_provider", read_only=True)
     secondary_provider = SameHospitalSecondaryProviderField(required=False, allow_null=True)
+    # The onboarding form's own rule: the model's JSONField took [1, 2] (her care
+    # plan then failed on every reading at ``a.strip()``) or 50,000 strings.
+    food_allergies = serializers.ListField(child=serializers.CharField(max_length=60), required=False, max_length=30)
     statuses = serializers.SerializerMethodField()
     # Phase 7: every active contact; the emergency_contact_* fields beside it
     # are the deprecated mirror of the primary one.
@@ -810,7 +832,7 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
     date_of_birth = serializers.DateField(required=False, allow_null=True)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     national_id = serializers.CharField(max_length=20, required=False, allow_blank=True, allow_null=True, default="")
-    blood_group = serializers.CharField(max_length=3, required=False, allow_blank=True, default="")
+    blood_group = serializers.ChoiceField(choices=BLOOD_GROUP_CHOICES, required=False, allow_blank=True, default="")
     food_allergies = serializers.ListField(
         child=serializers.CharField(max_length=60), required=False, default=list, max_length=30
     )

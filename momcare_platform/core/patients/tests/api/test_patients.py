@@ -1125,3 +1125,48 @@ def test_an_impossible_due_date_is_a_400(client, make_hospital, auth, edd):
     response = post_patient(client, auth(hospital.admin.email), pregnancy={"edd": edd})
 
     assert response.status_code == 400, response.content
+
+
+def _patch(client, headers, url, body):
+    return client.patch(url, data=json.dumps(body), content_type="application/json", **headers)
+
+
+def test_a_corrected_lmp_moves_an_edd_derived_from_it_but_never_a_scan_edd(client, make_hospital, auth):
+    """The model derives the EDD only when there is none: a corrected LMP kept
+    the old date, and gestational age with it (12 Dec 2026)."""
+    hospital = make_hospital("LMP Correction Hospital")
+    headers = auth(hospital.admin.email)
+    patient_id = post_patient(client, headers, pregnancy={"lmp": RECENT_LMP.isoformat()}).json()["id"]
+    pregnancy = Patient.objects.get(id=patient_id).current_pregnancy
+    url = f"{PATIENTS}{patient_id}/pregnancies/{pregnancy.pk}/"
+    corrected = RECENT_LMP - timedelta(days=7)
+
+    assert _patch(client, headers, url, {"lmp": corrected.isoformat()}).status_code == 200
+    pregnancy.refresh_from_db()
+    assert pregnancy.edd == corrected + timedelta(days=280)
+
+    scan_edd = corrected + timedelta(days=284)
+    assert _patch(client, headers, url, {"edd": scan_edd.isoformat(), "edd_source": "ultrasound"}).status_code == 200
+    assert _patch(client, headers, url, {"lmp": RECENT_LMP.isoformat()}).status_code == 200
+    pregnancy.refresh_from_db()
+    assert pregnancy.edd == scan_edd
+
+
+def test_food_allergies_on_a_patient_edit_are_a_short_list_of_words(client, make_hospital, auth):
+    """The model's JSONField took [1, 2]: her care plan then failed on every
+    reading at ``a.strip()`` (12 Dec 2026)."""
+    hospital = make_hospital("Allergy Edit Hospital")
+    headers = auth(hospital.admin.email)
+    patient_id = post_patient(client, headers).json()["id"]
+    for bad in (["x"] * 31, "peanuts", [{"a": 1}], ["x" * 61]):
+        response = _patch(client, headers, f"{PATIENTS}{patient_id}/", {"food_allergies": bad})
+        assert response.status_code == 400, (bad, response.content)
+    numbers = _patch(client, headers, f"{PATIENTS}{patient_id}/", {"food_allergies": [1, 2]})
+    assert numbers.status_code == 200 and numbers.json()["food_allergies"] == ["1", "2"]  # text, never ints
+    assert Patient.objects.get(pk=patient_id).food_allergies == ["1", "2"]
+
+
+def test_onboarding_refuses_an_unknown_blood_group(client, make_hospital, auth):
+    hospital = make_hospital("Blood Group Hospital")
+    response = post_patient(client, auth(hospital.admin.email), blood_group="ZZZ")
+    assert response.status_code == 400 and "blood_group" in response.json()

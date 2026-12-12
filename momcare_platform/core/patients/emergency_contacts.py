@@ -209,7 +209,9 @@ def apply_legacy_fields(owner, data: dict) -> None:
         return
     primary = primary_contact(owner)
     if primary is not None:
-        update_contact(primary, {k: v for k, v in values.items() if k != "name" or v})
+        # A blank name, phone or relation never empties the primary contact:
+        # there is always somebody to call (MC-003).
+        update_contact(primary, {k: v for k, v in values.items() if k not in ("name", "phone", "relation") or v})
     elif values.get("name") and values.get("phone"):
         create_contact(owner, {**values, "is_primary": True})
     else:
