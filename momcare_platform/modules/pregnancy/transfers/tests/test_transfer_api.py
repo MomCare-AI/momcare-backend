@@ -555,3 +555,25 @@ def test_another_branchs_care_manager_cannot_see_or_cancel_an_outgoing_transfer(
     assert post(client, f"{url}cancel/", headers, {"reason": "x"}).status_code == 404
     assert requested["id"] not in json.dumps(client.get("/api/patient-transfers/", **headers).json())
     assert client.get(url, **world.cm_auth).status_code == 200  # her own branch's care manager
+
+
+def test_the_senders_copy_never_keeps_a_mental_health_alert(world, client, requested):
+    """A High mental-health alert says she answered the self-harm question;
+    screenings stay out of the sender's copy (design 4.2) and so does it now
+    (12 Dec 2026)."""
+    from momcare_platform.modules.pregnancy.alerts.models import Alert  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.alerts.services import raise_source_alert  # noqa: PLC0415
+
+    raise_source_alert(world.pregnancy, source=Alert.SOURCE_MENTAL_HEALTH, level="high", reason="Screening answer.")
+    accepted = client.post(
+        f"/api/patient-transfers/{requested['id']}/accept/",
+        data=json.dumps({"location": str(world.r_branch.id), "mrn": "RCV-0043"}),
+        content_type="application/json",
+        **world.receiver_auth,
+    )
+    assert accepted.status_code == 200, accepted.content
+
+    row = client.get("/api/transferred-patients/", **world.sender_auth).json()["results"][0]
+    detail = client.get(f"/api/transferred-patients/{row['id']}/", **world.sender_auth).json()
+    assert detail["record"]["alerts"], "the vitals alert is still copied"
+    assert all(a["source"] != "mental_health" for a in detail["record"]["alerts"])

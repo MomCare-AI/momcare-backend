@@ -27,6 +27,7 @@ from django.db.models import (
 )
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -38,7 +39,13 @@ from momcare_platform.core.analytics.services import (
 )
 from momcare_platform.core.common.gating import FeatureDisabled, feature_enabled, require_feature
 from momcare_platform.core.common.pagination import DefaultPagination
-from momcare_platform.core.common.permissions import IsCareManager, IsHospitalAdmin, IsHospitalStaff, IsPatient
+from momcare_platform.core.common.permissions import (
+    IsCareManager,
+    IsClinician,
+    IsHospitalAdmin,
+    IsHospitalStaff,
+    IsPatient,
+)
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.scoping import (
     OrganizationScopedQuerysetMixin,
@@ -317,6 +324,12 @@ SWITCHABLE_CARE_ACTIVITIES = {
 }
 
 
+# Care activities that name women by a screening answer: clinicians only, like
+# the screenings themselves (a hospital_admin reads counts, "<5" for 1-4, in the
+# executive report). The list and the KPI count both answered a hospital_admin.
+CLINICIAN_ONLY_CARE_ACTIVITIES = frozenset({"mental_health_follow_up"})
+
+
 def switchable_care_activity(queryset, name: str, organization_id):
     """``queryset`` filtered by one switchable care activity, or None when its
     feature is off for this hospital."""
@@ -394,6 +407,8 @@ class PatientListCreateView(PatientScopedView):
         elif care_activity in SWITCHABLE_CARE_ACTIVITIES:
             # Phase 17: an overdue WHO contact; a due GDM screen, aspirin
             # review, tetanus dose or IFA counselling.
+            if care_activity in CLINICIAN_ONLY_CARE_ACTIVITIES and not IsClinician().has_permission(request, self):
+                raise PermissionDenied({"detail": "Only a clinician can see this list.", "code": "clinicians_only"})
             filtered = switchable_care_activity(queryset, care_activity, request.user.organization_id)
             if filtered is None:
                 raise FeatureDisabled(SWITCHABLE_CARE_ACTIVITIES[care_activity][0])
@@ -618,6 +633,7 @@ class PatientDashboardKpisView(PatientScopedView):
 
         roster = self.apply_roster_filters(self.patients(), request)
         roster = scope_to_assigned_staff(roster, request, path_prefix="pregnancies__")
+        is_clinician = IsClinician().has_permission(request, self)
         counts = roster.aggregate(
             active_patients=Count("pk", filter=Q(is_active=True)),
             inactive_patients=Count("pk", filter=Q(is_active=False)),
@@ -682,7 +698,8 @@ class PatientDashboardKpisView(PatientScopedView):
                     # Phase 17: None (not 0) when the feature is switched off.
                     **{
                         name: None
-                        if (filtered := switchable_care_activity(roster, name, org.pk)) is None
+                        if (name in CLINICIAN_ONLY_CARE_ACTIVITIES and not is_clinician)
+                        or (filtered := switchable_care_activity(roster, name, org.pk)) is None
                         else filtered.count()
                         for name in SWITCHABLE_CARE_ACTIVITIES
                     },

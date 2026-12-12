@@ -31,7 +31,7 @@ from momcare_platform.core.common import sync
 from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.people import related_or_none
-from momcare_platform.core.common.permissions import IsClinician
+from momcare_platform.core.common.permissions import IsClinician, IsHospitalStaff
 from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.content.public import helplines_for
 from momcare_platform.core.users.models import User
@@ -312,7 +312,15 @@ class InstrumentDetailView(APIView):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response(instruments.payload(definition))
+        # Her app draws the questionnaire from here: she never sees a score,
+        # the cut-off or a label (design C4), so option scores and the
+        # threshold go to hospital staff only.
+        if IsHospitalStaff().has_permission(request, self):
+            return Response(instruments.payload(definition))
+        body = instruments.payload(definition, with_scores=False)
+        for key in ("max_score", "threshold", "threshold_note"):
+            body.pop(key, None)
+        return Response(body)
 
 
 class MyScreeningListCreateView(FeatureGatedView, HerView):

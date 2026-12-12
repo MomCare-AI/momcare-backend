@@ -235,7 +235,10 @@ def build_snapshot(transfer: PatientTransfer, patient, *, at) -> TransferredPati
             "resolution": a.resolution,
             "reasons": a.reasons,
         }
+        # Never a mental-health alert: it says how she answered the self-harm
+        # question, and screenings stay out of the sender's copy (design 4.2).
         for a in Alert.objects.filter(pregnancy_id__in=pregnancy_ids)
+        .exclude(source=Alert.SOURCE_MENTAL_HEALTH)
         .select_related("assessment", "acknowledged_by")
         .order_by("raised_at")
     ]

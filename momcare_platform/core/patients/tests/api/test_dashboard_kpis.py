@@ -89,7 +89,7 @@ def test_shape_with_an_empty_roster(client, make_hospital, auth):
             # Phase 18: the depression screen, positive screens to follow up,
             # postnatal contacts due.
             "epds_screen_due": 0,
-            "mental_health_follow_up": 0,
+            "mental_health_follow_up": None,  # clinicians only (a screening answer names her)
             "postnatal_contact_due": 0,
         },
     }

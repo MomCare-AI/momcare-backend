@@ -464,3 +464,30 @@ def test_a_screening_re_reads_the_episode_before_saving(clinic):
         services.record_screening(stale, instrument="epds", answers=epds(q10=2), mode="interview", by=clinic.provider)
 
     assert not MentalHealthScreening.objects.filter(pregnancy_id=stale.pk).exists()
+
+
+def test_a_hospital_admin_never_reads_who_screened_positive(client, clinic):
+    """The care-activity list named the women with a positive screen, and the
+    KPI gave the exact count, to a hospital_admin (12 Dec 2026): clinicians only,
+    like the screenings."""
+    post(
+        client,
+        screenings_url(clinic.pregnancy),
+        clinic.provider_auth,
+        {"instrument": "phq9", "answers": [2] * 5 + [0] * 4},
+    )
+    params = {"care_activity": "mental_health_follow_up"}
+    assert client.get("/api/patients/", params, **clinic.admin_auth).status_code == 403
+    kpis = client.get("/api/patients/dashboard-kpis/", **clinic.admin_auth).json()
+    assert kpis["care_activities"]["mental_health_follow_up"] is None
+    assert client.get("/api/patients/", params, **clinic.provider_auth).json()["count"] == 1
+
+
+def test_her_app_reads_the_questions_without_scores_or_the_cut_off(client, clinic):
+    """Design C4: she never sees a score, threshold or label; the questionnaire
+    endpoint gave her every option's score and the threshold (12 Dec 2026)."""
+    hers = client.get("/api/meta/screening-instruments/epds/", **clinic.mother_auth).json()
+    assert {"threshold", "threshold_note", "max_score"}.isdisjoint(hers)
+    assert all("score" not in option for item in hers["items"] for option in item["options"])
+    staff = client.get("/api/meta/screening-instruments/epds/", **clinic.provider_auth).json()
+    assert staff["threshold"] == 13 and "score" in staff["items"][0]["options"][0]
