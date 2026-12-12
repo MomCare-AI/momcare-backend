@@ -856,3 +856,31 @@ def test_the_next_since_reaches_back_past_rows_still_committing(client, field):
 
     server_time = parse_datetime(body["server_time"])
     assert server_time is not None and server_time <= before - timedelta(minutes=1)
+
+
+def test_an_expected_month_with_a_huge_or_non_ascii_year_is_a_rejected_item(client, field):
+    """A 12-digit year overflowed date(): the whole batch answered 500 and the
+    worker's offline queue stuck behind it (12 Dec 2026)."""
+    rows = [member_item(expected_delivery_month="99999999999-01"), member_item(expected_delivery_month="２٠٢٧-01")]
+    response = sync(client, field.worker_auth(), rows)
+    assert response.status_code == 200, response.content
+    results = response.json()["results"]
+    assert [r["status"] for r in results] == ["rejected", "rejected"]
+    assert all("expected_delivery_month" in r["errors"] for r in results)
+
+
+def test_a_code_shown_before_she_withdrew_never_links_her_app(client, field):
+    """The code was spent after her withdrawal de-identified the record (a
+    race: the withdrawal clears the code too): it is spent and links nothing."""
+    from django.utils import timezone  # noqa: PLC0415
+
+    headers = field.worker_auth()
+    member_id = register(client, headers)
+    code = post(client, f"{FIELD}/members/{member_id}/link-code/", headers).json()["code"]
+    CommunityMember.objects.filter(pk=member_id).update(deidentified_at=timezone.now())
+
+    response = post(client, "/api/my-community/link/", field.mother_auth(), {"code": code})
+
+    assert response.status_code == 400, response.content
+    member = CommunityMember.objects.get(pk=member_id)
+    assert member.user_id is None and member.link_code_hash == ""

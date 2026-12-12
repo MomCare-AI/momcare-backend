@@ -298,3 +298,15 @@ def test_a_shift_dated_year_one_is_a_400(client, world, driver):
     }
     response = post(client, SHIFTS, world.ngo_one(), body)
     assert response.status_code == 400, response.content
+
+
+def test_a_shift_in_year_9999_is_a_400(client, world, driver):
+    """A second overlapping shift built its refusal from the first one's local
+    time: 9999-12-31 overflowed it, a 500 instead of a 409."""
+    body = {
+        "crew_member": str(driver.pk),
+        "starts_at": "9999-12-31T00:00:00Z",
+        "ends_at": "9999-12-31T23:30:00Z",
+    }
+    response = post(client, SHIFTS, world.ngo_one(), body)
+    assert response.status_code == 400, response.content

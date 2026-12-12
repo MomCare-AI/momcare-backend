@@ -47,7 +47,6 @@ from momcare_platform.modules.pregnancy.community.api.serializers import (
     client_time,
 )
 from momcare_platform.modules.pregnancy.community.models import (
-    PURPOSE_COMMUNITY_OUTREACH,
     VIA_FIELD_APP,
     CommunityConsentEvent,
     CommunityMember,
@@ -136,7 +135,7 @@ class FieldSync:
         return member
 
     def _needs_consent(self, member: CommunityMember) -> None:
-        if member.is_deidentified or not services.has_consent(member, PURPOSE_COMMUNITY_OUTREACH):
+        if not services.outreach_consent_held(member):
             raise ValidationError(
                 {"member": ["Her consent to the NGO keeping her details is withdrawn."], "code": "consent_withdrawn"}
             )

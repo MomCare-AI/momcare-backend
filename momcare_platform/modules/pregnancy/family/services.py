@@ -132,6 +132,10 @@ def invite(her, data: dict):
     _ensure_consent(
         her, given=bool(data.get("family_access_consent")), text_version=data.get("consent_text_version", "")
     )
+    # Her row locked: two invitations at once both counted one below the cap.
+    # Under the bypass: before enrolment her own User row is outside every tenant.
+    with bypass_rls():
+        type(her).objects.select_for_update().filter(pk=her.pk).values_list("pk", flat=True).get()
     if live_grants(her).count() >= settings.MOMCARE_FAMILY_MAX_GRANTS:
         raise FamilyError(
             f"You can share with at most {settings.MOMCARE_FAMILY_MAX_GRANTS} family members at a time. "

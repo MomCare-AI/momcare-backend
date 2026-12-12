@@ -56,6 +56,9 @@ class RotaError(Exception):
 
 
 def _check_times(starts_at: datetime, ends_at: datetime) -> None:
+    if not (1900 <= starts_at.year and ends_at.year <= 2100):
+        # 9999-12-31 overflowed the clash message's local time (a 500).
+        raise RotaError("Enter a shift between 1900 and 2100.", "invalid_times", field="starts_at")
     if ends_at <= starts_at:
         raise RotaError("A shift ends after it starts.", "invalid_times", field="ends_at")
     if ends_at - starts_at > MAX_SHIFT:

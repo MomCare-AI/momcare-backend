@@ -279,3 +279,20 @@ def test_a_distribution_cannot_name_another_workers_visit(client, field):
 
     assert result["status"] == "rejected" and "visit" in result["errors"]
     assert not StockMovement.objects.exists()
+
+
+def test_an_edit_racing_a_retirement_never_reactivates_the_item(client, field):
+    """PATCH read the item, a retirement committed, then the PATCH's full save
+    wrote is_active back: a retired item active again (12 Dec 2026)."""
+    from momcare_platform.modules.pregnancy.supplies import services  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.supplies.models import SupplyItem  # noqa: PLC0415
+
+    headers = field.ngo_admin()
+    item = _item(client, headers)
+    stale = SupplyItem.objects.get(pk=item["id"])
+    assert post(client, f"{SUPPLIES}{item['id']}/retire/", headers, {"reason": "Tender ended"}).status_code == 200
+
+    with pytest.raises(services.SupplyError):
+        services.update_item(stale, {"description": "Edited while it was retired"})
+
+    assert SupplyItem.objects.get(pk=item["id"]).is_active is False

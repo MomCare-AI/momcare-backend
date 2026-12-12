@@ -57,6 +57,7 @@ from momcare_platform.modules.pregnancy.community.services import (
     _num,
     check_text_version,
     has_consent,
+    outreach_consent_held,
 )
 from momcare_platform.modules.pregnancy.symptoms import catalogue
 
@@ -278,7 +279,7 @@ def send(
         if stored is not None:
             return stored, False
     ack = check_acknowledgement(consent)
-    if member.is_deidentified or not has_consent(member, PURPOSE_COMMUNITY_OUTREACH):
+    if not outreach_consent_held(member):
         raise CommunityError(
             "Her consent to the NGO keeping her details is not granted; no referral can be sent.",
             "consent_withdrawn",

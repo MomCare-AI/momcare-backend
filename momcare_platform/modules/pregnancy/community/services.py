@@ -104,6 +104,20 @@ def has_consent(member: CommunityMember, purpose: str) -> bool:
     return CommunityConsent.objects.filter(member=member, purpose=purpose, status=GRANTED).exists()
 
 
+def outreach_consent_held(member: CommunityMember) -> bool:
+    """Her ``community_outreach`` consent, checked under a lock on her row.
+
+    A withdrawal locks the same row before it de-identifies her, so a visit,
+    screening, referral or distribution being written for her either finishes
+    first (and is swept) or sees the withdrawal: unlocked, a row committed just
+    after the sweep kept her notes, check-in or a referral naming her."""
+    rows = CommunityMember.objects.select_for_update().filter(pk=member.pk).values_list("deidentified_at", flat=True)
+    found = list(rows)  # one locking query: [] = no such row, [None] = not de-identified
+    if found != [None]:
+        return False
+    return has_consent(member, PURPOSE_COMMUNITY_OUTREACH)
+
+
 def consent_states(member: CommunityMember) -> dict[str, dict]:
     rows = {row.purpose: row for row in CommunityConsent.objects.filter(member=member)}
     states = {}
@@ -145,6 +159,14 @@ def record_consent(
         ).first()
         if stored is not None:
             return stored, False
+    # Her row is locked first: writers for her check consent under the same
+    # lock (outreach_consent_held), so none commits behind the de-identification.
+    member.deidentified_at = (
+        CommunityMember.objects.select_for_update()
+        .filter(pk=member.pk)
+        .values_list("deidentified_at", flat=True)
+        .get()
+    )
     if member.is_deidentified and status == GRANTED:
         raise CommunityError(
             "Her details were removed when she withdrew consent. Register her again if she agrees.",
@@ -487,6 +509,7 @@ def issue_link_code(member: CommunityMember) -> tuple[str, datetime]:
     """A fresh single-use code for her to enter in her app. Only its HMAC is
     stored. Unique among live codes of every NGO (checked under the bypass,
     which returns only a yes/no)."""
+    member = CommunityMember.objects.select_for_update().get(pk=member.pk)  # vs a concurrent withdrawal
     if member.is_deidentified:
         raise CommunityError("Her details were removed; she cannot be linked.", "member_deidentified", 409)
     if member.user_id is not None:
@@ -517,7 +540,7 @@ def link_by_code(user, code: str) -> CommunityMember:
     if not (len(code) == 6 and code.isdigit()):
         raise CommunityError("Enter the six-digit code your health worker showed you.", "invalid_code", field="code")
     now = timezone.now()
-    conflict = False
+    conflict = withdrawn = False
     with transaction.atomic(), bypass_rls():
         member = (
             CommunityMember.objects.select_for_update()
@@ -530,12 +553,19 @@ def link_by_code(user, code: str) -> CommunityMember:
                 "This code is not valid or has expired. Ask your health worker for a new one.", "invalid_code", 400
             )
         member.link_code_hash, member.link_code_expires_at = "", None
-        if CommunityMember.objects.filter(ngo_id=member.ngo_id, user=user).exclude(pk=member.pk).exists():
+        if member.is_deidentified:  # withdrawn since the code was shown: spent, never linked
+            member.save(update_fields=["link_code_hash", "link_code_expires_at", "updated_at"])
+            withdrawn = True
+        elif CommunityMember.objects.filter(ngo_id=member.ngo_id, user=user).exclude(pk=member.pk).exists():
             member.save(update_fields=["link_code_hash", "link_code_expires_at", "updated_at"])
             conflict = True
         else:
             member.user, member.linked_at = user, now
             member.save(update_fields=["user", "linked_at", "link_code_hash", "link_code_expires_at", "updated_at"])
+    if withdrawn:
+        raise CommunityError(
+            "This code is not valid or has expired. Ask your health worker for a new one.", "invalid_code", 400
+        )
     if conflict:
         raise CommunityError(
             "Your app is already linked to another record of this NGO. Ask your health worker.",

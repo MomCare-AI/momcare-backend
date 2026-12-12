@@ -34,7 +34,6 @@ from django.db.models import Count, Q
 from momcare_model import safety_net
 from momcare_platform.modules.pregnancy.community import services
 from momcare_platform.modules.pregnancy.community.models import (
-    PURPOSE_COMMUNITY_OUTREACH,
     CommunityMember,
     CommunityReferral,
     ScreeningResult,
@@ -83,7 +82,7 @@ def screen(
     if stored is not None:
         return stored, False
     check_camp(camp, measured_at)
-    if member is not None and (member.is_deidentified or not services.has_consent(member, PURPOSE_COMMUNITY_OUTREACH)):
+    if member is not None and not services.outreach_consent_held(member):
         raise CommunityError(
             "Her consent to the NGO keeping her details is not granted: record her as a walk-in (no identity).",
             "consent_withdrawn",

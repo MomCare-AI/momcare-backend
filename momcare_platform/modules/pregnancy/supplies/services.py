@@ -98,7 +98,11 @@ def create_item(ngo, *, data: dict, by) -> SupplyItem:
     )
 
 
+@transaction.atomic
 def update_item(item: SupplyItem, data: dict) -> SupplyItem:
+    # Locked and re-read: saved over a concurrent retirement, the stale copy
+    # wrote is_active back (a retired item active again, its task cancelled).
+    item = SupplyItem.objects.select_for_update().get(pk=item.pk)
     if not item.is_active:
         raise SupplyError("This item is retired; it can no longer be edited.", "retired", 409)
     if "name" in data:
@@ -110,7 +114,12 @@ def update_item(item: SupplyItem, data: dict) -> SupplyItem:
         if field in data:
             value = data[field]
             setattr(item, field, value.strip() if isinstance(value, str) else value)
-    item.save()
+    item.save(
+        update_fields=[
+            *(f for f in ("name", "category", "unit", "reorder_level", "description") if f in data),
+            "updated_at",
+        ]
+    )
     return item
 
 
@@ -157,7 +166,6 @@ def record_movement(
     world and are kept rather than lost; the negative balance then shows on
     the item and in low stock for a coordinator to reconcile."""
     from momcare_platform.modules.pregnancy.community import services as community  # noqa: PLC0415
-    from momcare_platform.modules.pregnancy.community.models import PURPOSE_COMMUNITY_OUTREACH  # noqa: PLC0415
 
     if client_id is not None:
         stored = StockMovement.objects.filter(ngo_id=item.ngo_id, recorded_by=by, client_id=client_id).first()
@@ -176,7 +184,7 @@ def record_movement(
     if member is not None:
         if kind != StockMovement.KIND_DISTRIBUTE:
             raise SupplyError("Only a distribution names a woman.", "member_not_allowed", field="member")
-        if member.is_deidentified or not community.has_consent(member, PURPOSE_COMMUNITY_OUTREACH):
+        if not community.outreach_consent_held(member):
             raise SupplyError(
                 "Her consent to the NGO keeping her details is not granted; record it without naming her.",
                 "consent_withdrawn",
@@ -224,11 +232,13 @@ def record_movement(
 
 
 @transaction.atomic
+@transaction.atomic
 def retire_item(item: SupplyItem, *, by, reason: str) -> SupplyItem:
     """Out of the catalogue (kept, with its whole ledger). Its open low-stock
     task is cancelled."""
     from momcare_platform.modules.pregnancy.bands.models import NgoTask  # noqa: PLC0415
 
+    item = SupplyItem.objects.select_for_update().get(pk=item.pk)  # two retires at once: one answer
     if not item.is_active:
         raise SupplyError("This item is already retired.", "already_retired", 409)
     cleaned = (reason or "").strip()

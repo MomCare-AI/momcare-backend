@@ -7,6 +7,7 @@ field can never leak into an NGO or hospital response by default.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 
 from django.utils import timezone
@@ -55,6 +56,8 @@ def _month_index(day: date) -> int:
 def parse_month(value) -> date:
     text = str(value or "").strip()
     try:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{1,2}", text):  # ASCII digits; a 12-digit year overflowed date()
+            raise ValueError(text)
         year, month = (int(part) for part in text.split("-"))
         parsed = date(year, month, 1)
     except ValueError, TypeError:
