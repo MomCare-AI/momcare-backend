@@ -173,3 +173,17 @@ def test_a_clinician_cannot_reach_another_hospital_alert(client, make_hospital, 
     assert response.status_code == 404, response.content
     alert.refresh_from_db()
     assert alert.status == Alert.STATUS_OPEN
+
+
+def test_a_clinician_cannot_close_an_alert_as_pregnancy_ended(client, make_hospital, make_staff, auth, live_alert):
+    """An episode ends only through end_episode, which refuses while an alert is
+    live; the resolve body took the choice anyway (12 Dec 2026)."""
+    hospital = make_hospital("Ended By Hand Hospital")
+    member = make_staff(hospital.org, settings.ROLE_PROVIDER, email="provider@endedbyhand.test")
+    alert = live_alert(hospital)
+
+    response = resolve(client, alert, auth(member.email), resolution="pregnancy_ended")
+
+    assert response.status_code == 400
+    alert.refresh_from_db()
+    assert alert.is_live

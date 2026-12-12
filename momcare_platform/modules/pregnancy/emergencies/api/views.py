@@ -336,6 +336,9 @@ class AmbulanceDeactivateView(NgoFleetBase):
         ambulance = _get(self.ambulances(), ambulance_id)
         if ambulance is None:
             return Response(AMBULANCE_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        # Locked like a dispatch locks it: a deactivation racing a dispatch
+        # left a deactivated ambulance on a live case (its positions refused).
+        ambulance = type(ambulance).objects.select_for_update().get(pk=ambulance.pk)
         if ambulance.pk in services.busy_ambulance_ids(request.user.ngo_id):
             return Response(
                 {"detail": "This ambulance is on an open case.", "code": "ambulance_busy"},

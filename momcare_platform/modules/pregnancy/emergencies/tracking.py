@@ -32,6 +32,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import IntegrityError
 from django.db.models import F, OuterRef, Q, Subquery
 from django.utils import timezone
 
@@ -107,23 +108,33 @@ def record_fix(case: EmergencyCase, ambulance: Ambulance, data: dict, *, by, sou
         raise ValidationError(
             {"recorded_at": ["Recorded before the ambulance was dispatched on this case."], "code": "before_dispatch"}
         )
-    row, created = sync.find_or_create(
-        AmbulancePosition,
-        lookup={"ambulance": ambulance, "recorded_at": recorded_at},
-        create=lambda: AmbulancePosition.objects.create(
-            ngo_id=ambulance.ngo_id,
-            ambulance=ambulance,
-            case=case,
-            latitude=data["latitude"],
-            longitude=data["longitude"],
-            accuracy_m=data.get("accuracy_m"),
-            speed_kmh=data.get("speed_kmh"),
-            heading_deg=data.get("heading_deg"),
-            recorded_at=recorded_at,
-            recorded_by=by,
-            source=source,
-        ),
-    )
+    try:
+        row, created = sync.find_or_create(
+            AmbulancePosition,
+            lookup={"ambulance": ambulance, "recorded_at": recorded_at},
+            create=lambda: AmbulancePosition.objects.create(
+                ngo_id=ambulance.ngo_id,
+                ambulance=ambulance,
+                case=case,
+                latitude=data["latitude"],
+                longitude=data["longitude"],
+                accuracy_m=data.get("accuracy_m"),
+                speed_kmh=data.get("speed_kmh"),
+                heading_deg=data.get("heading_deg"),
+                recorded_at=recorded_at,
+                recorded_by=by,
+                source=source,
+            ),
+        )
+    except IntegrityError:
+        # The ambulance already has a fix at this moment on an earlier case
+        # that this NGO can no longer see (its grant ended): the winner lookup
+        # finds nothing and the whole batch answered 500, retried forever.
+        row, created = None, False
+    if row is None or row.case_id != case.pk:
+        raise ValidationError(
+            {"recorded_at": ["This ambulance already has a fix at this moment on another case."], "code": "time_taken"}
+        )
     return sync.ItemResult(client_id, sync.CREATED if created else sync.DUPLICATE, id=str(row.pk))
 
 

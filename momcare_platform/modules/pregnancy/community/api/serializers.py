@@ -15,6 +15,7 @@ from rest_framework import serializers
 
 from momcare_platform.core.common import sync
 from momcare_platform.core.common.countries import is_country_code
+from momcare_platform.core.common.serializer_fields import latitude_field, longitude_field
 from momcare_platform.core.common.validators import (
     VITAL_LIMITS,
     ValidatedFieldsMixin,
@@ -123,12 +124,9 @@ class MemberFieldsSerializer(ValidatedFieldsMixin, serializers.Serializer):
     )
     date_of_birth = serializers.DateField(required=False, allow_null=True, validators=[validate_date_of_birth])
     expected_delivery_month = MonthField(required=False, allow_null=True)
-    home_latitude = serializers.DecimalField(
-        max_digits=9, decimal_places=6, min_value=-90, max_value=90, required=False, allow_null=True
-    )
-    home_longitude = serializers.DecimalField(
-        max_digits=9, decimal_places=6, min_value=-180, max_value=180, required=False, allow_null=True
-    )
+    # The field worker's phone fix (7+ decimals), rounded to the column's 6.
+    home_latitude = latitude_field(required=False, allow_null=True)
+    home_longitude = longitude_field(required=False, allow_null=True)
 
     def validate(self, attrs):
         default_country = self.context.get("default_country") or "PK"

@@ -192,7 +192,10 @@ class MyAlertSerializer(serializers.ModelSerializer):
 
 
 class ResolveSerializer(serializers.Serializer):
+    # A clinician closes as handled or recovered only: ``pregnancy_ended`` is
+    # never chosen by hand (an episode ends through ``end_episode``, which
+    # refuses while an alert is live).
     resolution = serializers.ChoiceField(
-        choices=Alert.RESOLUTION_CHOICES,
+        choices=[c for c in Alert.RESOLUTION_CHOICES if c[0] != Alert.RESOLUTION_PREGNANCY_ENDED],
         default=Alert.RESOLUTION_HANDLED,
     )

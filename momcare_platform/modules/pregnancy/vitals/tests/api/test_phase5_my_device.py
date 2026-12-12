@@ -594,3 +594,16 @@ def test_a_band_silent_again_after_data_returned_gets_a_new_notice(client, setup
 
     Device.objects.filter(pk=setup.device.pk).update(last_data_at=timezone.now() - timedelta(hours=5))
     assert check_device_offline() == 1
+
+
+def test_a_window_overlapping_a_stored_one_is_refused_not_scored_again(client, setup):
+    """A window shifted by seconds was a new idempotency key: every shift became
+    another stored, scored reading of the same minutes (12 Dec 2026)."""
+    pair(client, setup)
+    [start] = starts(1)
+    upload(client, setup.mine, [window(start)])
+
+    body = upload(client, setup.mine, [window(start + timedelta(seconds=1))]).json()
+
+    assert body["results"][0]["status"] == "rejected", body
+    assert VitalReading.objects.filter(device=setup.device).count() == 1

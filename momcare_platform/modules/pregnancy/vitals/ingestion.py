@@ -391,6 +391,15 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
         if device.assigned_at and window.window_end <= device.assigned_at:
             results.append(_result(window, "rejected", reason="This window was recorded before your pairing."))
             continue
+        # A window shifted by a few seconds (a retrying or buggy phone) is a
+        # new window_start, so the idempotency key let each one become another
+        # stored, scored reading of the same minutes (and counted toward the
+        # alert's recovery). The band's minutes are recorded once.
+        if VitalReading.objects.filter(
+            device=device, window_start__lt=window.window_end, window_end__gt=window.window_start
+        ).exists():
+            results.append(_result(window, "rejected", reason="This window overlaps one already stored."))
+            continue
 
         summary = summarise_window(window)
         try:

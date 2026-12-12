@@ -633,6 +633,11 @@ def resolve_alert(alert: Alert, user, resolution: str = Alert.RESOLUTION_HANDLED
     to tiers 1 and 2 together. The watch ends on its own when the clock passes
     ``Pregnancy.watch_until``."""
     seen_level = alert.level
+    # Pregnancy first, then the alert: the order every raiser takes
+    # (``_queue_raisers`` then the live alert). Alert-then-pregnancy (the watch
+    # stamp below) deadlocked against a reading or danger sign being scored for
+    # her at the same moment, and one of the two requests answered 500.
+    _queue_raisers(alert.pregnancy)
     alert = _locked_alert(alert)
     if not alert.is_live:
         return alert

@@ -507,3 +507,11 @@ def test_an_accepted_case_is_never_escalated_as_unaccepted(client, world):
     case = EmergencyCase.objects.get(pk=case_id)
     assert case.transport_escalated_at is None
     assert not EmergencyEvent.objects.filter(case_id=case_id, event_type=EmergencyEvent.TYPE_ESCALATED).exists()
+
+
+def test_sos_takes_her_phones_raw_gps_fix(client, world):
+    """A phone sends 7+ decimals; the 6-place DecimalField refused her SOS with
+    a 400 on its first real use (12 Dec 2026). Rounded to the column's 6."""
+    response = sos(client, world.unenrolled_auth(), latitude=31.520412345, longitude=74.358749612)
+    assert response.status_code == 201, response.content
+    assert response.json()["case"]["location_shared"]["latitude"] == 31.520412

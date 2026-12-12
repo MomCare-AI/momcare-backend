@@ -20,6 +20,7 @@ from typing import Any
 from django.utils import timezone
 from rest_framework import serializers
 
+from momcare_platform.core.common.serializer_fields import CoordinateField, latitude_field, longitude_field
 from momcare_platform.core.common.validators import ValidatedFieldsMixin
 from momcare_platform.modules.pregnancy.emergencies import services, tracking
 from momcare_platform.modules.pregnancy.emergencies.models import (
@@ -365,17 +366,9 @@ class CrewSerializer(ValidatedFieldsMixin, serializers.Serializer):
 
 
 class LocationInputMixin(serializers.Serializer):
-    latitude = serializers.DecimalField(
-        max_digits=9, decimal_places=6, min_value=Decimal(-90), max_value=Decimal(90), required=False, allow_null=True
-    )
-    longitude = serializers.DecimalField(
-        max_digits=9,
-        decimal_places=6,
-        min_value=Decimal(-180),
-        max_value=Decimal(180),
-        required=False,
-        allow_null=True,
-    )
+    # Her phone's fix as it sends it (7+ decimals), rounded to the column's 6.
+    latitude = latitude_field(required=False, allow_null=True)
+    longitude = longitude_field(required=False, allow_null=True)
     accuracy_m = serializers.IntegerField(min_value=0, max_value=100000, required=False, allow_null=True)
     address = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
 
@@ -472,15 +465,6 @@ def _client_time(value):
     if problem:
         raise serializers.ValidationError(problem)
     return value
-
-
-class CoordinateField(serializers.FloatField):
-    """A GPS coordinate as phones send it (often 7+ decimals), rounded to the
-    6 the column keeps (about 11 cm)."""
-
-    def to_internal_value(self, data):
-        value = super().to_internal_value(data)
-        return Decimal(str(round(value, 6)))
 
 
 class PositionSerializer(serializers.Serializer):

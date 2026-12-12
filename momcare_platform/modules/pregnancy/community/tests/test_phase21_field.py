@@ -884,3 +884,15 @@ def test_a_code_shown_before_she_withdrew_never_links_her_app(client, field):
     assert response.status_code == 400, response.content
     member = CommunityMember.objects.get(pk=member_id)
     assert member.user_id is None and member.link_code_hash == ""
+
+
+def test_her_home_location_takes_the_field_phones_raw_gps_fix(client, field):
+    """The field app sends the phone's fix with 7+ decimals; the 6-place
+    DecimalField refused the whole member item (12 Dec 2026)."""
+    item = member_item(
+        home_latitude=31.418712345, home_longitude=73.079198765, consent={**CONSENT, "home_location": True}
+    )
+    result = sync(client, field.worker_auth(), [item]).json()["results"][0]
+    assert result["status"] == "created", result
+    member = CommunityMember.objects.get(pk=result["id"])
+    assert str(member.home_latitude) == "31.418712"
