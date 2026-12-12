@@ -22,6 +22,10 @@ class DeviceModelAdmin(admin.ModelAdmin):
     # changes these; a checkbox here would bypass the evidence.
     readonly_fields = ["clinically_validated", "validated_firmware"]
 
+    def has_delete_permission(self, request, obj=None):
+        # Retired (is_active), never erased.
+        return False
+
 
 class _ReadOnlyAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
@@ -97,6 +101,26 @@ class DeviceAdmin(admin.ModelAdmin):
         "updated_at",
     ]
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            # Assignment, status and ownership change only through their services
+            # (assign/pair checks the hospital and writes the DeviceEvent; the
+            # NGO band programme has its own state machine).
+            fields += [
+                "assigned_pregnancy",
+                "status",
+                "organization",
+                "owner_ngo",
+                "ngo_status",
+                "loaned_organization",
+            ]
+        return fields
+
+    def has_delete_permission(self, request, obj=None):
+        # Bands are deactivated, never erased.
+        return False
+
     @admin.display(description="Worn by")
     def wearer(self, obj: Device):
         return obj.assigned_pregnancy.patient.full_name if obj.assigned_pregnancy else "—"
@@ -128,6 +152,10 @@ class RiskAssessmentAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         # Assessments are produced by the scoring engine, never typed in.
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        # Not editable: a correction is a new reading (its own assessment).
         return False
 
     def has_delete_permission(self, request, obj=None):

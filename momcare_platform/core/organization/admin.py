@@ -209,6 +209,10 @@ class OrganizationDeactivationRequestAdmin(admin.ModelAdmin):
         "updated_at",
         "reviewed_by",
         "reviewed_at",
+        # Decided only through the two actions (decide_deactivation_request
+        # deactivates the hospital and writes the audit row).
+        "status",
+        "review_note",
     ]
     actions = ["approve_requests", "dismiss_requests"]
 

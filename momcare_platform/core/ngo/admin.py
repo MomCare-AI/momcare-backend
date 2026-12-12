@@ -56,3 +56,8 @@ class NgoAdmin(_NoDelete):
 class NgoInfoRequestAdmin(_NoDelete):
     list_display = ("ngo", "created_at", "email_status")
     readonly_fields = ("ngo", "message", "requested_by", "email_status", "created_at")
+
+    def has_add_permission(self, request):
+        # Sent from the console (which emails the NGO); an empty add form here
+        # inserted a NULL ngo (500).
+        return False

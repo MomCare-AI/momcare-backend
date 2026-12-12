@@ -15,7 +15,26 @@ class LocationAdmin(admin.ModelAdmin):
     search_fields = ["name", "organization__name", "city"]
     list_filter = ["is_active", "organization"]
     raw_id_fields = ["organization", "location_manager", "deactivated_by"]
-    readonly_fields = ["active_patient_count", "deactivated_at", "created_at", "updated_at"]
+    # Deactivation only through the actions below (deactivate_location refuses
+    # a site with active patients).
+    readonly_fields = [
+        "active_patient_count",
+        "is_active",
+        "deactivated_at",
+        "deactivated_by",
+        "deactivation_reason",
+        "created_at",
+        "updated_at",
+    ]
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            # Moving a branch to another hospital moved its patients' readings
+            # and alerts there (the database's cascade) and nothing else.
+            fields.append("organization")
+        return fields
+
     actions = ["deactivate_locations", "reactivate_locations"]
 
     fieldsets = (
