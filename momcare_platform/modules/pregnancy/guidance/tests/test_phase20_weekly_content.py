@@ -295,3 +295,19 @@ def test_bad_tips_are_refused(client, root):
         assert response.status_code in (400, 404), (key, response.content)
         if field:
             assert field in response.json(), response.content
+
+
+def test_a_recording_refused_after_it_was_stored_leaves_no_file(client, root, monkeypatch):
+    """The draft was submitted meanwhile (or the payload refused): the stored
+    recording never expires, so it stayed forever with nothing pointing at it."""
+    from momcare_platform.core.content import services as content_services  # noqa: PLC0415
+
+    def refuse(*args, **kwargs):
+        raise content_services.ContentRefused("not_draft", "Only a draft can be edited.")
+
+    monkeypatch.setattr(content_services, "create_version", refuse)
+    response = client.post(
+        f"{CONSOLE}/weekly_content/pregnancy-20/audio/", data={"file": SimpleUploadedFile("w.mp3", MP3)}, **root
+    )
+    assert response.status_code == 409, response.content
+    assert not MediaAsset.objects.filter(category="content_audio", is_deleted=False).exists()

@@ -132,6 +132,11 @@ def _decimal(value, label: str, errors: dict, key: str) -> Decimal | None:
     if not number.is_finite():
         errors[key] = f"{label} must be a number."
         return None
+    if abs(number) >= Decimal("1e9"):
+        # quantize() of a 30-digit value raised InvalidOperation (a 500 on
+        # Verify); no laboratory value is near this, the range check follows.
+        errors[key] = f"{label} is out of range."
+        return None
     return number
 
 
@@ -386,7 +391,14 @@ def reject(review: LabReview, *, reason: str, by) -> LabReview:
     return review
 
 
+@transaction.atomic
 def save_fields(review: LabReview, *, fields: dict, by) -> LabReview:
+    # Re-read under a lock: a PATCH racing Verify wrote its draft fields over
+    # the verified ones (the review stayed verified, its fields no longer
+    # matched the LabResult rows).
+    review.status = (
+        LabReview.objects.select_for_update(of=("self",)).values_list("status", flat=True).get(pk=review.pk)
+    )
     if review.status != LabReview.STATUS_PENDING:
         raise LabReviewError(f"This review is already {review.status}.")
     review.fields = fields

@@ -319,7 +319,8 @@ class ConsoleAnnouncementDetailView(_AnnouncementView):
     def patch(self, request, announcement_id):
         """Edit a draft (409 ``not_draft`` once published: withdraw it and
         publish a new one)."""
-        announcement = self.announcement_or_none(announcement_id)
+        # Locked: an edit racing "publish" wrote the draft status back over it.
+        announcement = _announcements().select_for_update(of=("self",)).filter(pk=announcement_id).first()
         if announcement is None:
             return Response(ANNOUNCEMENT_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         if announcement.status != Announcement.STATUS_DRAFT:
@@ -330,7 +331,7 @@ class ConsoleAnnouncementDetailView(_AnnouncementView):
         serializer.is_valid(raise_exception=True)
         for name, value in serializer.validated_data.items():
             setattr(announcement, name, value)
-        announcement.save()
+        announcement.save(update_fields=[*serializer.validated_data, "updated_at"])
         services.audit_announcement(announcement, verb="update", by=request.user, request=request)
         return Response(console_announcement(self.announcement_or_none(announcement.pk)))
 

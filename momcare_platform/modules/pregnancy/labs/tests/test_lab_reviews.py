@@ -582,3 +582,28 @@ def test_verify_refuses_a_bad_unit_or_reference_with_400(client, world, report_t
     assert response.status_code == 400, response.content
     assert field in json.dumps(response.json())
     assert not LabResult.objects.filter(lab_review=review).exists()
+
+
+@pytest.mark.parametrize("value", ["1e30", "123456789012345678901234567890"])
+def test_verify_with_a_huge_value_is_a_400(client, world, report_text, value):
+    """quantize() of a 30-digit value raised InvalidOperation: a 500 on Verify."""
+    review = pending_review(client, world)
+    response = _verify(client, world, review, [{"analyte": "hemoglobin", "value": value}])
+    assert response.status_code == 400 and "results[0].value" in response.json(), response.content
+    assert not LabResult.objects.exists()
+
+
+def test_an_edit_on_a_stale_copy_never_overwrites_a_verified_review(client, world, report_text):
+    """A PATCH racing Verify: its copy still read 'pending', and its draft
+    fields replaced the verified ones."""
+    from momcare_platform.modules.pregnancy.labs import services as lab_services  # noqa: PLC0415
+
+    review = pending_review(client, world)
+    stale = LabReview.objects.get(pk=review.pk)
+    assert _verify(client, world, review, [{"analyte": "hemoglobin", "value": "11.2"}]).status_code == 200
+    verified_fields = LabReview.objects.get(pk=review.pk).fields
+
+    with pytest.raises(lab_services.LabReviewError):
+        lab_services.save_fields(stale, fields={"draft": "overwrite"}, by=world.provider)
+
+    assert LabReview.objects.get(pk=review.pk).fields == verified_fields

@@ -328,7 +328,7 @@ def invoice_file(invoice: Invoice, *, by):
     from momcare_platform.core.media.models import MediaAsset  # noqa: PLC0415
     from momcare_platform.core.media.services import store_generated  # noqa: PLC0415
 
-    if invoice.status == Invoice.STATUS_DRAFT:
+    if invoice.status == Invoice.STATUS_DRAFT or not invoice.number:
         raise BillingRefused("A draft has no file; issue it first.", "draft_has_no_file")
     asset = invoice.file
     if (

@@ -283,6 +283,9 @@ def redact(ticket: SupportTicket, *, by, reason: str, message: SupportMessage | 
     one change the database lets a message take, once."""
     now = timezone.now()
     if message is not None:
+        # Locked and re-read: a second redaction at the same moment hit the
+        # message trigger (a 500), not this 409.
+        message = SupportMessage.objects.select_for_update().get(pk=message.pk)
         if message.redacted_at is not None:
             raise SupportRefused("already_redacted", "This message was already redacted.")
         message.body = SupportMessage.BODY_REDACTED

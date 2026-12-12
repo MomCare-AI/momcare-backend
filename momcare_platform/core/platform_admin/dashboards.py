@@ -81,6 +81,8 @@ def resolve_window(raw_from: str | None, raw_to: str | None, *, today: date | No
             day = None
         if day is None:
             raise DashboardError(field, "Use a date as YYYY-MM-DD.")
+        if not 1900 <= day.year <= 2100:  # to=0001-01-10 overflowed the default window (500)
+            raise DashboardError(field, "Use a date between 1900 and 2100.")
         return day
 
     end = parse(raw_to, "to") or today

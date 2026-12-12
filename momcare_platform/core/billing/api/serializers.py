@@ -9,6 +9,7 @@ from rest_framework import serializers
 
 from momcare_platform.core.billing import usage as usage_module
 from momcare_platform.core.billing.models import Invoice, Plan, Subscription
+from momcare_platform.core.common.parsers import SafeJSONField
 from momcare_platform.core.organization import features
 
 CURRENCIES = ("PKR", "USD")
@@ -59,8 +60,8 @@ class PlanInputSerializer(StrictSerializer):
     description = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
     monthly_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal(0))
     currency = serializers.ChoiceField(choices=CURRENCIES, default="PKR")
-    included = serializers.JSONField(required=False, default=dict)
-    unit_prices = serializers.JSONField(required=False, default=dict)
+    included = SafeJSONField(required=False, default=dict)
+    unit_prices = SafeJSONField(required=False, default=dict)
     feature_keys = serializers.ListField(child=serializers.CharField(max_length=60), required=False, default=list)
     trial_days = serializers.IntegerField(min_value=0, max_value=365, default=30)
     is_active = serializers.BooleanField(default=True)

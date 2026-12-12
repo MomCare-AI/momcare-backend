@@ -397,3 +397,10 @@ def test_retention_changes_only_operational_periods_inside_their_bounds(client, 
         .order_by("created_at")
         .values_list("action", flat=True)
     ) == ["retention.changed", "retention.reset"]
+
+
+@pytest.mark.parametrize("path", ["/ai-usage/", "/security/auth-events/"])
+def test_a_dashboard_window_ending_in_year_one_is_a_400(client, root, path):
+    """to=0001-01-10 overflowed the default 30-day window (500)."""
+    response = client.get(f"{CONSOLE}{path}?to=0001-01-10", **root)
+    assert response.status_code == 400, response.content

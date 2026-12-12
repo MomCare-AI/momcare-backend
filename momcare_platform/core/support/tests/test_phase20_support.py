@@ -431,3 +431,20 @@ def test_a_stored_identifier_matches_however_it_is_written(client, desk):
     response = post(client, TICKETS, desk.nurse_auth, {**GOOD, "body": "Please call 03004445556 about it"})
     assert response.status_code == 400, response.content
     assert "patient_identifier" in response.json()["found"]
+
+
+def test_a_redaction_on_a_stale_copy_is_a_409_not_the_triggers_500(client, desk):
+    """Two redactions at once: the second's copy still read 'not redacted',
+    and its UPDATE hit the message trigger (InternalError, a 500)."""
+    from momcare_platform.core.support import services as support_services  # noqa: PLC0415
+
+    ticket = open_ticket(client, desk.nurse_auth, body="Her name is Ayesha Siddiqui and she cannot log in.")
+    message = SupportMessage.objects.get(ticket_id=ticket["id"])
+    stale = SupportMessage.objects.get(pk=message.pk)
+    first = post(
+        client, f"{CONSOLE}{ticket['id']}/redact/", desk.root_auth, {"message_id": str(message.pk), "reason": "Name."}
+    )
+    assert first.status_code == 200
+
+    with pytest.raises(support_services.SupportRefused):
+        support_services.redact(stale.ticket, by=desk.root, reason="Name.", message=stale)

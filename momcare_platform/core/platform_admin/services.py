@@ -328,7 +328,10 @@ def save_ip_rule(rule, *, data: dict, by, confirm_lockout: bool, request=None):
             },
             request=request,
         )
+    # Now and again after the request's commit: cleared only before it, a
+    # sign-in in between cached the old rules again for up to 30 seconds.
     ip_rules.clear_cache()
+    transaction.on_commit(ip_rules.clear_cache)
     return rule
 
 

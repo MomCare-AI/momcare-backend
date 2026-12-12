@@ -421,3 +421,18 @@ def test_a_total_too_large_for_the_column_is_refused(client, root, plan, make_ho
     assert response.status_code == 400, response.content
     assert response.json()["code"] == "too_large"
     assert client.get(f"{CONSOLE}/invoices/{draft['id']}/", **root).json()["number"] is None
+
+
+def test_a_voided_draft_is_never_the_hospitals_to_read(client, root, plan, make_hospital, auth):
+    """Never issued (no number, no lines): it was listed to the hospital and its
+    PDF said "Invoice None"."""
+    hospital = make_hospital("Voided Draft Maternity")
+    subscribe(client, root, hospital.org)
+    invoice = _last_month_invoice(client, root, hospital.org)
+    assert post(client, f"{CONSOLE}/invoices/{invoice['id']}/void/", root, {"reason": "Wrong plan"}).status_code == 200
+    headers = auth(hospital.admin.email)
+
+    assert client.get("/api/organization/me/invoices/", **headers).json()["count"] == 0
+    assert client.get(f"/api/organization/me/invoices/{invoice['id']}/file-link/", **headers).status_code == 404
+    console_link = client.get(f"{CONSOLE}/invoices/{invoice['id']}/file-link/", **root)
+    assert console_link.status_code == 409 and console_link.json()["code"] == "draft_has_no_file"

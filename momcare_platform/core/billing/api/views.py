@@ -39,8 +39,12 @@ class HospitalBillingView(OrganizationScopedQuerysetMixin, APIView):
         # here -- the console is where invoices are read across hospitals.
         if self.request.user.organization_id is None:
             return Invoice.objects.none()
-        return self.scope_to_organization(Invoice.objects.select_related("organization")).exclude(
-            status=Invoice.STATUS_DRAFT
+        # A voided draft was never issued (no number, no lines): not hers to
+        # read either -- its PDF said "Invoice None".
+        return (
+            self.scope_to_organization(Invoice.objects.select_related("organization"))
+            .exclude(status=Invoice.STATUS_DRAFT)
+            .exclude(number__isnull=True)
         )
 
 

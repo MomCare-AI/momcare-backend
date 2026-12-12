@@ -393,6 +393,10 @@ class ContentAudioUploadView(_KindView):
                     request=request,
                 )
         except (ContentInvalid, KeyRefused, services.ContentRefused) as exc:
+            # The recording was stored first and never expires: refused now
+            # (the draft was submitted meanwhile...), its bytes go at once
+            # rather than staying forever with nothing pointing at them.
+            media_services.soft_delete(asset, by=request.user, remove_now=True)
             return _refusal(exc)
         return Response(version_payload(_versions().get(pk=version.pk)), status=status.HTTP_201_CREATED)
 
