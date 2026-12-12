@@ -468,7 +468,11 @@ def generate_patient_summary(patient, *, deactivated: bool = False, use_rls_bypa
             # Locks this patient's row only for the upsert itself, so a cron
             # sweep and a risk-level-change signal landing at the same moment
             # cannot both write at once and race each other's results.
-            Patient.objects.select_for_update().get(pk=patient.pk)
+            locked = Patient.objects.select_for_update().get(pk=patient.pk)
+            if not deactivated and not locked.is_active:
+                # Deactivated during the AI call: the deactivation job froze her
+                # summary, and a forward-looking one must not replace it.
+                return False
             AISummary.objects.update_or_create(
                 patient=patient,
                 defaults={

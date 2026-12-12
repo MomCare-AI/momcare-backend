@@ -11,6 +11,7 @@ clause), and the NGO sees only its battery and last sync.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 
 from django.db import transaction
@@ -24,6 +25,8 @@ from momcare_platform.core.notifications.models import Notification
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.vitals.models import Device, DeviceEvent, VitalReading
 from momcare_platform.modules.pregnancy.vitals.services import MonitoringError, assign_device, unassign_device
+
+logger = logging.getLogger(__name__)
 
 # Product thresholds from the roadmap (MC-007), not clinical lines.
 LOW_BATTERY_PCT = 20
@@ -405,35 +408,44 @@ def check_device_offline(*, now: datetime | None = None) -> int:
     )
     opened = 0
     for device in silent:
-        with transaction.atomic():
-            pregnancy = device.assigned_pregnancy
-            assert pregnancy is not None  # filtered on assigned_pregnancy__status above
-            assert device.paired_at is not None
-            patient = pregnancy.patient
-            _event(
-                device,
-                DeviceEvent.TYPE_OFFLINE,
-                pregnancy=pregnancy,
-                message=OFFLINE_MESSAGE,
-                detail={"last_data_at": (device.last_data_at or device.paired_at).isoformat()},
-            )
-            # Phase 7: per person -- her, and her care team (else the admins).
-            notify(
-                recipients.patient_user(patient),
-                notification_type=Notification.TYPE_DEVICE_OFFLINE,
-                text=OFFLINE_MESSAGE,
-                target_kind=Notification.TARGET_DEVICE,
-                target_id=device.pk,
-            )
-            notify(
-                recipients.care_team(pregnancy),
-                notification_type=Notification.TYPE_DEVICE_OFFLINE,
-                text=f"No band data from {patient.full_name} for over 4 hours (band {device.serial_number}).",
-                target_kind=Notification.TARGET_PATIENT,
-                target_id=patient.pk,
-            )
+        try:
+            _open_offline_notice(device)
+        except Exception:
+            # One band's failure must not roll back every other notice of the run.
+            logger.exception("Offline notice for band %s failed; the sweep goes on", device.pk)
+            continue
         opened += 1
     return opened
+
+
+def _open_offline_notice(device) -> None:
+    with transaction.atomic():
+        pregnancy = device.assigned_pregnancy
+        assert pregnancy is not None  # filtered on assigned_pregnancy__status above
+        assert device.paired_at is not None
+        patient = pregnancy.patient
+        _event(
+            device,
+            DeviceEvent.TYPE_OFFLINE,
+            pregnancy=pregnancy,
+            message=OFFLINE_MESSAGE,
+            detail={"last_data_at": (device.last_data_at or device.paired_at).isoformat()},
+        )
+        # Phase 7: per person -- her, and her care team (else the admins).
+        notify(
+            recipients.patient_user(patient),
+            notification_type=Notification.TYPE_DEVICE_OFFLINE,
+            text=OFFLINE_MESSAGE,
+            target_kind=Notification.TARGET_DEVICE,
+            target_id=device.pk,
+        )
+        notify(
+            recipients.care_team(pregnancy),
+            notification_type=Notification.TYPE_DEVICE_OFFLINE,
+            text=f"No band data from {patient.full_name} for over 4 hours (band {device.serial_number}).",
+            target_kind=Notification.TARGET_PATIENT,
+            target_id=patient.pk,
+        )
 
 
 def coverage_by_month(device: Device, *, months: int, tzinfo, organization_id=None) -> list[dict]:

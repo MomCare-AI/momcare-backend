@@ -133,8 +133,10 @@ def test_the_log_starts_at_24_weeks_and_ends_at_the_birth(client, clinic):
         {"pattern": "fewer"},
         {"pattern": None},
         {"kicks": 10},
-        {"started_at": (timezone.now() + timedelta(hours=1)).isoformat()},
-        {"started_at": (timezone.now() - timedelta(days=31)).isoformat()},
+        # Callables, read when the test runs: a value computed at collection was
+        # no longer in the future when a slow suite reached it.
+        {"started_at": lambda: (timezone.now() + timedelta(hours=1)).isoformat()},
+        {"started_at": lambda: (timezone.now() - timedelta(days=31)).isoformat()},
         {"movements_counted": 1001},
         {"duration_minutes": 0},
         {"client_id": "not-a-uuid"},
@@ -143,7 +145,7 @@ def test_the_log_starts_at_24_weeks_and_ends_at_the_birth(client, clinic):
 )
 def test_bad_movement_logs_are_refused(client, clinic, change):
     at_weeks(clinic.pregnancy, 30)
-    body = {**movement(), **change}
+    body = {**movement(), **{k: v() if callable(v) else v for k, v in change.items()}}
     body = {k: v for k, v in body.items() if v is not None}
     response = post(client, MOVEMENTS, clinic.mother_auth, body)
     assert response.status_code == 400, response.content

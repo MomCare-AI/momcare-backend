@@ -84,3 +84,29 @@ def test_a_risk_level_change_does_not_unfreeze_a_deactivated_patients_summary(ma
 
     assert not mock_generate.called
     assert AISummary.objects.get(patient=patient).content == "Active until today. Now deactivated."
+
+
+def test_a_summary_finishing_after_deactivation_keeps_the_frozen_one(make_hospital):
+    """12 Dec review: is_active was checked only before the AI call. A job
+    still waiting on the AI service when staff deactivated her replaced the
+    frozen deactivation summary with a forward-looking one."""
+    from momcare_platform.core.ai.services import generate_patient_summary  # noqa: PLC0415
+    from momcare_platform.core.patients.models import Patient  # noqa: PLC0415
+
+    hospital = make_hospital("Late Summary Hospital")
+    with patch("momcare_platform.core.ai.openrouter_client.generate", return_value="Enrollment summary."):
+        patient = onboard_patient(
+            organization=hospital.org,
+            patient_data={"first_name": "Nida", "last_name": "Akram"},
+        )
+
+    def deactivated_meanwhile(*args, **kwargs):
+        Patient.objects.filter(pk=patient.pk).update(is_active=False)
+        AISummary.objects.filter(patient=patient).update(content="Frozen at deactivation.")
+        return "She is doing well; next visit in two weeks."
+
+    with patch("momcare_platform.core.ai.openrouter_client.generate", side_effect=deactivated_meanwhile):
+        written = generate_patient_summary(patient)
+
+    assert written is False
+    assert AISummary.objects.get(patient=patient).content == "Frozen at deactivation."

@@ -37,7 +37,12 @@ from momcare_platform.core.media import links
 from momcare_platform.modules.pregnancy.reports import alert_response, anc, executive, exports
 from momcare_platform.modules.pregnancy.reports.insight import generate_insight
 from momcare_platform.modules.pregnancy.reports.models import PopulationInsight, ReportExport
-from momcare_platform.modules.pregnancy.reports.scope import ScopeError, resolve_period, resolve_scope
+from momcare_platform.modules.pregnancy.reports.scope import (
+    ScopeError,
+    managed_location_ids,
+    resolve_period,
+    resolve_scope,
+)
 from momcare_platform.modules.pregnancy.shared import as_uuid
 
 NOT_FOUND = {"detail": "Export not found."}
@@ -138,6 +143,15 @@ def export_payload(export: ReportExport, request) -> dict:
     available = export.status == ReportExport.STATUS_READY and asset is not None and asset.has_file
     expired = export.status == ReportExport.STATUS_READY and not available
     file = asset if available else None
+    if file is not None:
+        # The role and branches are checked again now: a requester demoted or
+        # moved off the branches since asking gets no link (once per request).
+        managed = getattr(request, "_report_managed_locations", None)
+        if managed is None and user_role_code(request.user) != settings.ROLE_HOSPITAL_ADMIN:
+            managed = managed_location_ids(request.user)
+            request._report_managed_locations = managed
+        if not exports.requester_may_read(export, request.user, managed=managed):
+            file = None
     return {
         "id": str(export.pk),
         "report": export.report,

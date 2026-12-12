@@ -696,3 +696,31 @@ def test_reading_alerts_is_audited(client, make_hospital, pregnancy_for, auth):
     entry = AuditLog.objects.filter(resource="alerts", action="READ").first()
     assert entry is not None, "alert access was not written to the audit log"
     assert entry.user == hospital.admin
+
+
+def test_one_failing_alert_does_not_stop_the_sweep(make_hospital, pregnancy_for, make_staff, monkeypatch):
+    """12 Dec review: one alert's notification error rolled back every climb of
+    the run, and failed again every minute: escalation stopped everywhere."""
+    hospital = make_hospital("Sweep Hospital")
+    doctor = make_staff(hospital.org, settings.ROLE_PROVIDER, "doc@sweep.test")
+    broken = pregnancy_for(hospital, clinician=doctor)
+    fine = pregnancy_for(hospital, first_name="Hina", clinician=doctor)
+    go_critical(broken)
+    go_critical(fine)
+    broken_alert = Alert.objects.get(pregnancy=broken)
+    fine_alert = Alert.objects.get(pregnancy=fine)
+    real_notify = alert_services.notify
+
+    def notify(alert, *args, **kwargs):
+        if alert.pk == broken_alert.pk:
+            raise RuntimeError("mail server down")
+        return real_notify(alert, *args, **kwargs)
+
+    monkeypatch.setattr(alert_services, "notify", notify)
+    moved = escalate_due_alerts(now=timezone.now() + timedelta(minutes=6))
+
+    broken_alert.refresh_from_db()
+    fine_alert.refresh_from_db()
+    assert moved == 1
+    assert fine_alert.tier == escalation.TIER_WARD
+    assert broken_alert.tier == escalation.TIER_CLINICIAN  # its own savepoint rolled back

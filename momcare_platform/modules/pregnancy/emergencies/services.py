@@ -29,6 +29,7 @@ through an active grant; the payload builders check the same grant in Python.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -58,6 +59,7 @@ from momcare_platform.modules.pregnancy.emergencies.models import (
 )
 
 S = EmergencyCase  # short alias for the status constants
+logger = logging.getLogger(__name__)
 
 # The NGO's own transitions after it accepted. Strictly in order: the
 # frontend's lifecycle, and each step is a timestamp in the response times.
@@ -976,7 +978,15 @@ def escalate_unaccepted(*, now: datetime | None = None) -> int:
     count = 0
     for case in due:
         minutes = settings.MOMCARE_EMERGENCY_ACCEPT_MINUTES
-        if _escalate(case, reason=f"Nobody accepted within {minutes} minutes."):
+        try:
+            # Its own savepoint: one case's failure must not roll back the
+            # hand-off of every other case in this run.
+            with transaction.atomic():
+                escalated = _escalate(case, reason=f"Nobody accepted within {minutes} minutes.")
+        except Exception:
+            logger.exception("Escalating emergency case %s failed; the sweep goes on", case.pk)
+            continue
+        if escalated:
             count += 1
     return count
 

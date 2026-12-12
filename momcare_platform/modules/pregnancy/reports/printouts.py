@@ -302,6 +302,14 @@ def request_printout(*, pregnancy, kind: str, by) -> PatientPrintout:
 def run_printout(printout: PatientPrintout) -> PatientPrintout:
     if printout.status != PatientPrintout.STATUS_QUEUED:
         return printout  # a redelivered job changes nothing
+    if printout.patient.organization_id != printout.organization_id:
+        # Transferred after the request: her record (MRN, contacts, visits) is
+        # the receiving hospital's now and must not go into this one's PDF.
+        printout.status = PatientPrintout.STATUS_FAILED
+        printout.error = "She has moved to another hospital; this printout was not built."
+        printout.finished_at = timezone.now()
+        printout.save()
+        return printout
     try:
         # A savepoint: inline, this runs inside the request's transaction, and a
         # database error must fail the printout, not the request.

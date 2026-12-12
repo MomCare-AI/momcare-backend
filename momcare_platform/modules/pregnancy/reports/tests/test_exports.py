@@ -160,3 +160,41 @@ def test_worker_task_builds_a_queued_export(client, hospital):
     assert export.status == ReportExport.STATUS_READY
     body = get(client, f"{URL}{export.pk}/", hospital.manager_auth).json()
     assert "Pregnancies at this hospital" in download(client, body).decode("utf-8-sig")
+
+
+def test_a_demoted_requester_gets_no_link_to_the_patient_list(client, hospital):
+    """12 Dec review: the admin-only and branch checks ran only at the request;
+    a demoted admin kept minting links to the whole hospital's patient list."""
+    from django.conf import settings  # noqa: PLC0415
+
+    from momcare_platform.core.locations.models import Location  # noqa: PLC0415
+    from momcare_platform.core.users.models import Role, User  # noqa: PLC0415
+
+    body = post(client, URL, hospital.admin_auth, {"report": "patient_list", "format": "csv"}).json()
+    assert body["download"]
+    branch = post(client, URL, hospital.manager_auth, {"report": "executive", "format": "csv"}).json()
+    assert branch["download"]
+
+    User.objects.filter(pk=hospital.a.admin.pk).update(role=Role.objects.get(code=settings.ROLE_PROVIDER))
+    Location.objects.filter(pk=hospital.north.pk).update(location_manager=None)
+
+    again = get(client, f"{URL}{body['id']}/", hospital.admin_auth).json()
+    assert again["download"] is None
+    assert get(client, f"{URL}{branch['id']}/", hospital.manager_auth).json()["download"] is None
+
+
+def test_the_worker_does_not_build_for_a_requester_who_lost_the_role(hospital):
+    from momcare_platform.modules.pregnancy.reports.exports import run_export  # noqa: PLC0415
+
+    export = ReportExport.objects.create(
+        organization_id=hospital.a.org.pk,
+        requested_by=hospital.provider,
+        report="patient_list",
+        format="csv",
+        filters={},
+        location_ids=None,
+        timezone="UTC",
+    )
+    run_export(export)
+    export.refresh_from_db()
+    assert export.status == ReportExport.STATUS_FAILED and export.asset is None

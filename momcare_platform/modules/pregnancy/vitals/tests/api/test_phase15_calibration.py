@@ -98,11 +98,13 @@ def test_no_wearer_no_check(client, cal):
         ({"reference_device": ""}, "reference_device"),
         ({"reference_device": "!!!"}, "reference_device"),
         ({"reference_method": "finger"}, "reference_method"),
-        ({"measured_at": (timezone.now() + timedelta(hours=1)).isoformat()}, "measured_at"),
+        # A callable, read when the test runs (a slow suite reached a value
+        # computed at collection after it had stopped being in the future).
+        ({"measured_at": lambda: (timezone.now() + timedelta(hours=1)).isoformat()}, "measured_at"),
     ],
 )
 def test_a_check_is_validated_before_anything_is_stored(client, cal, overrides, field):
-    response = _record(client, cal, **overrides)
+    response = _record(client, cal, **{k: v() if callable(v) else v for k, v in overrides.items()})
     assert response.status_code == 400 and field in response.json(), response.content
     assert not DeviceCalibrationCheck.objects.exists()
 

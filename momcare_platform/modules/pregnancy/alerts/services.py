@@ -740,42 +740,51 @@ def escalate_due_alerts(now: datetime | None = None) -> int:
     )
 
     for pk in candidates:
-        with transaction.atomic():
-            # Locked, and skipped if another sweep already holds it. Two runs
-            # overlapping — a slow database, a late cron firing on top of the
-            # previous one, or a second instance — would otherwise both read the
-            # same alert at the same tier, both escalate it, and both notify:
-            # duplicate emails and a history that records the climb twice.
-            alert = (
-                # of=("self",) locks the alert row only. Without it Postgres
-                # refuses: select_related spans a nullable foreign key, which is
-                # an outer join, and FOR UPDATE cannot apply to its nullable side.
-                Alert.objects.select_for_update(skip_locked=True, of=("self",))
-                .select_related(
-                    "pregnancy__patient__location__organization",
-                    "pregnancy__provider__user",
-                    "assessment",
-                )
-                .filter(pk=pk, status=Alert.STATUS_OPEN)
-                .first()
-            )
-            if alert is None:
-                continue
-
-            target = escalation.due_tier(alert.level, alert.escalation_clock_start, now)
-            if target <= alert.tier:
-                continue
-
-            alert.tier = target
-            alert.last_escalated_at = now
-            alert.save(update_fields=["tier", "last_escalated_at", "updated_at"])
-            AlertEvent.objects.create(
-                alert=alert,
-                kind=AlertEvent.KIND_ESCALATED,
-                tier=target,
-                detail=f"No response - escalated to {escalation.tier_label(target).lower()}.",
-            )
-            notify(alert, target, cause="escalated")
-        moved += 1
-
+        try:
+            moved += _escalate_one(pk, now)
+        except Exception:
+            # One alert's failure (a notification error) must not roll back every
+            # other climb of this run and stop escalation for every hospital.
+            logger.exception("Escalating alert %s failed; the sweep goes on", pk)
     return moved
+
+
+def _escalate_one(pk, now) -> int:
+    """One alert's climb in its own savepoint; 1 if it moved."""
+    with transaction.atomic():
+        # Locked, and skipped if another sweep already holds it. Two runs
+        # overlapping — a slow database, a late cron firing on top of the
+        # previous one, or a second instance — would otherwise both read the
+        # same alert at the same tier, both escalate it, and both notify:
+        # duplicate emails and a history that records the climb twice.
+        alert = (
+            # of=("self",) locks the alert row only. Without it Postgres
+            # refuses: select_related spans a nullable foreign key, which is
+            # an outer join, and FOR UPDATE cannot apply to its nullable side.
+            Alert.objects.select_for_update(skip_locked=True, of=("self",))
+            .select_related(
+                "pregnancy__patient__location__organization",
+                "pregnancy__provider__user",
+                "assessment",
+            )
+            .filter(pk=pk, status=Alert.STATUS_OPEN)
+            .first()
+        )
+        if alert is None:
+            return 0
+
+        target = escalation.due_tier(alert.level, alert.escalation_clock_start, now)
+        if target <= alert.tier:
+            return 0
+
+        alert.tier = target
+        alert.last_escalated_at = now
+        alert.save(update_fields=["tier", "last_escalated_at", "updated_at"])
+        AlertEvent.objects.create(
+            alert=alert,
+            kind=AlertEvent.KIND_ESCALATED,
+            tier=target,
+            detail=f"No response - escalated to {escalation.tier_label(target).lower()}.",
+        )
+        notify(alert, target, cause="escalated")
+    return 1

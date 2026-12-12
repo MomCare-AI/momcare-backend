@@ -17,18 +17,20 @@ import logging
 import zoneinfo
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
 from momcare_platform.core.common import retention
 from momcare_platform.core.common.csvsafe import safe_cell  # Phase 23: moved to core, one rule
 from momcare_platform.core.common.pdf import render_pdf  # Phase 16: moved to core (Unicode font)
+from momcare_platform.core.common.permissions import user_role_code
 from momcare_platform.core.common.tasks import enqueue
 from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.media.services import store_generated
 from momcare_platform.modules.pregnancy.reports import alert_response, anc, compliance, executive, patient_list
 from momcare_platform.modules.pregnancy.reports.models import ReportExport
-from momcare_platform.modules.pregnancy.reports.scope import ReportScope, resolve_period
+from momcare_platform.modules.pregnancy.reports.scope import ReportScope, managed_location_ids, resolve_period
 
 logger = logging.getLogger(__name__)
 
@@ -204,9 +206,36 @@ def request_export(*, user, scope: ReportScope, report: str, fmt: str, filters: 
     return export
 
 
+# Reports that name patients or staff: a hospital administrator's only.
+ADMIN_ONLY = frozenset(
+    {ReportExport.REPORT_PATIENT_LIST, ReportExport.REPORT_AUDIT_LOG, ReportExport.REPORT_CONSENT_REPORT}
+)
+
+
+def requester_may_read(export: ReportExport, user, *, managed=None) -> bool:
+    """Whether ``user`` may still read what ``export`` covers. The role and
+    branch checks ran when it was requested; a requester demoted, moved off
+    the branches or deactivated since then must not build or download it."""
+    if user is None or not user.is_active or user.organization_id != export.organization_id:
+        return False
+    if user_role_code(user) == settings.ROLE_HOSPITAL_ADMIN:
+        return True
+    if export.report in ADMIN_ONLY or export.location_ids is None:
+        return False
+    if managed is None:
+        managed = managed_location_ids(user)
+    return {str(pk) for pk in export.location_ids} <= {str(pk) for pk in managed}
+
+
 def run_export(export: ReportExport) -> ReportExport:
     if export.is_finished:
         return export  # a redelivered job changes nothing
+    if not requester_may_read(export, export.requested_by):
+        export.status = ReportExport.STATUS_FAILED
+        export.error = "You no longer have access to this report."
+        export.finished_at = timezone.now()
+        export.save()
+        return export
     export.status = ReportExport.STATUS_RUNNING
     export.started_at = timezone.now()
     export.save(update_fields=["status", "started_at", "updated_at"])

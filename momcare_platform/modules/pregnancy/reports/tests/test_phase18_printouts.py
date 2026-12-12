@@ -137,3 +137,22 @@ def test_the_executive_report_counts_births_contacts_and_screenings(client, clin
     assert births["pnc_48_72h"]["births"] == 1 and births["by_outcome"]["live_birth"] == 1
     # One screening: shown as "<5" to the administrator (not her clinician).
     assert report["mental_health_screening"]["screenings"] == "<5"
+
+
+def test_a_printout_finishing_after_her_transfer_is_not_built(clinic):
+    """12 Dec review: a queued printout built after the transfer printed the
+    receiving hospital's MRN and contacts in the sending hospital's PDF."""
+    from momcare_platform.core.patients.models import Patient  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.reports.printouts import run_printout  # noqa: PLC0415
+
+    printout = PatientPrintout.objects.create(
+        organization_id=clinic.a.org.pk,
+        patient_id=clinic.patient.pk,
+        pregnancy=clinic.pregnancy,
+        kind=PatientPrintout.KIND_ANTENATAL_CARD,
+        requested_by=clinic.nurse,
+    )
+    Patient.objects.filter(pk=clinic.patient.pk).update(organization=clinic.b.org)
+    run_printout(printout)
+    printout.refresh_from_db()
+    assert printout.status == PatientPrintout.STATUS_FAILED and printout.asset is None
