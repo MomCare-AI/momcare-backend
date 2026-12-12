@@ -363,3 +363,17 @@ def test_simulate_band_streams_a_scenario_through_ingestion(hospital, settings):
     # Re-running the same scenario stores nothing twice.
     call_command("simulate_band", email="sim2@devicestaff.test", scenario="gradual_hypertension", windows=24)
     assert VitalReading.objects.filter(device=device).count() <= 25
+
+
+def test_a_bands_history_shows_only_this_hospitals_rows(client, hospital, make_hospital):
+    """An NGO band lent on to this hospital still carries the previous
+    hospital's events (the pairing names her). The view filtered nothing and
+    relied on RLS alone (12 Dec 2026)."""
+    device, _ = worn_device(hospital)
+    elsewhere = make_hospital("Previous Lender Hospital")
+    DeviceEvent.objects.create(organization=elsewhere.org, device=device, event_type=DeviceEvent.TYPE_STATUS_CHANGED)
+    DeviceEvent.objects.create(organization=hospital.org, device=device, event_type=DeviceEvent.TYPE_STATUS_CHANGED)
+
+    events = client.get(f"/api/devices/{device.id}/", **hospital.headers).json()["recent_events"]
+
+    assert len(events) == 1, events

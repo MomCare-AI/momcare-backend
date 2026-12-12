@@ -156,3 +156,31 @@ def test_license_image_is_read_only_here(client, make_hospital, auth):
     assert response.status_code == 200, response.content
     hospital.org.refresh_from_db()
     assert not hospital.org.license_image
+
+
+def test_an_enrolled_patient_cannot_read_her_hospitals_staff_records(client, make_hospital, django_user_model, auth):
+    """She carries User.organization from enrolment: /organization/me/ gave her
+    the licence number, counts and settings, and minted a link to the licence
+    scan (12 Dec 2026). The same 404 as a caller with no hospital."""
+    from django.conf import settings  # noqa: PLC0415
+
+    from momcare_platform.conftest import DEFAULT_PASSWORD  # noqa: PLC0415
+    from momcare_platform.core.users.models import Role  # noqa: PLC0415
+
+    hospital = make_hospital("Her Hospital Records")
+    her = django_user_model.objects.create_user(
+        email="her@hospitalrecords.test",
+        password=DEFAULT_PASSWORD,
+        first_name="Amina",
+        last_name="Bibi",
+        role=Role.objects.get(code=settings.ROLE_PATIENT),
+    )
+    her.organization = hospital.org
+    her.is_email_verified = True
+    her.save(update_fields=["organization", "is_email_verified", "updated_at"])
+    headers = auth(her.email)
+
+    for url in ("/api/organization/me/", "/api/organization/me/license-image/"):
+        response = client.get(url, **headers)
+        assert response.status_code == 404, (url, response.content)
+    assert client.get("/api/organization/me/", **auth(hospital.admin.email)).status_code == 200

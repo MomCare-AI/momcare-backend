@@ -261,7 +261,13 @@ class DeviceDetailView(StaffDeviceBase):
             return Response(DEVICE_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         body = DeviceSerializer(device).data
         body["recent_events"] = DeviceEventSerializer(
-            device.events.select_related("actor").order_by("-created_at")[:20],
+            # This hospital's rows only: an NGO band lent here after another
+            # hospital's patient wore it carries that hospital's history (her
+            # name as the pairing's actor). RLS refuses them too; this does not
+            # rely on it.
+            device.events.filter(organization_id=request.user.organization_id)
+            .select_related("actor")
+            .order_by("-created_at")[:20],
             many=True,
         ).data
         return Response(body)
@@ -313,7 +319,9 @@ class DeviceCoverageView(StaffDeviceBase):
             {
                 "device_id": str(device.pk),
                 "timezone": str(tz),
-                "months": device_services.coverage_by_month(device, months=int(raw), tzinfo=tz),
+                "months": device_services.coverage_by_month(
+                    device, months=int(raw), tzinfo=tz, organization_id=request.user.organization_id
+                ),
             },
         )
 

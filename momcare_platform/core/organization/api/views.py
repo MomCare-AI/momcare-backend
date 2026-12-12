@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.parsers import SafeFormParser, SafeMultiPartParser
-from momcare_platform.core.common.permissions import IsHospitalAdmin
+from momcare_platform.core.common.permissions import IsHospitalAdmin, IsHospitalStaff
 from momcare_platform.core.media.validation import UploadRejected
 from momcare_platform.core.organization.api.serializers import (
     AuditLogSerializer,
@@ -56,7 +56,9 @@ class MyOrganizationView(APIView):
 
     def get(self, request):
         org = request.user.organization
-        if org is None:
+        # Staff only: an enrolled patient carries her hospital too, and read its
+        # licence number, counts and settings (and minted a link to the scan).
+        if org is None or not IsHospitalStaff().has_permission(request, self):
             return Response(NO_HOSPITAL, status=status.HTTP_404_NOT_FOUND)
         return Response(OrganizationSerializer(org, context={"request": request}).data)
 
@@ -213,7 +215,9 @@ class OrganizationLicenseImageView(APIView):
 
     def get(self, request):
         org = request.user.organization
-        if org is None:
+        # Staff only: an enrolled patient carries her hospital too, and read its
+        # licence number, counts and settings (and minted a link to the scan).
+        if org is None or not IsHospitalStaff().has_permission(request, self):
             return Response(NO_HOSPITAL, status=status.HTTP_404_NOT_FOUND)
         return Response(license_image_payload(org, request))
 

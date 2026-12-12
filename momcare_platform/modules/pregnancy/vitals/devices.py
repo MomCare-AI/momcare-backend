@@ -436,16 +436,18 @@ def check_device_offline(*, now: datetime | None = None) -> int:
     return opened
 
 
-def coverage_by_month(device: Device, *, months: int, tzinfo) -> list[dict]:
+def coverage_by_month(device: Device, *, months: int, tzinfo, organization_id=None) -> list[dict]:
     """Days per month on which this band delivered at least one measured
     window, newest month first, for the last ``months`` calendar months."""
     now_local = timezone.localtime(timezone.now(), timezone=tzinfo)
     first = now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     for _ in range(months - 1):
         first = (first - timedelta(days=1)).replace(day=1)
+    readings = VitalReading.objects.filter(device=device, source=VitalReading.SOURCE_DEVICE, recorded_at__gte=first)
+    if organization_id is not None:
+        readings = readings.filter(organization_id=organization_id)  # this hospital's wearers only
     rows = (
-        VitalReading.objects.filter(device=device, source=VitalReading.SOURCE_DEVICE, recorded_at__gte=first)
-        .exclude(window_quality=VitalReading.QUALITY_EMPTY)
+        readings.exclude(window_quality=VitalReading.QUALITY_EMPTY)
         .annotate(month=TruncMonth("recorded_at", tzinfo=tzinfo), day=TruncDate("recorded_at", tzinfo=tzinfo))
         .values("month")
         .annotate(reading_days=Count("day", distinct=True), windows=Count("id"))
