@@ -31,6 +31,7 @@ from typing import ClassVar
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.gating import FeatureGatedView, require_feature
@@ -90,15 +91,26 @@ class _HerFamilyView(FeatureGatedView, APIView):
         return self.mine().filter(pk=pk).first() if pk else None
 
 
+class FamilyInvitationDailyThrottle(UserRateThrottle):
+    """Invitations and re-sends together, per woman per day. The cap on live
+    grants did not bound the mail: inviting and revoking in a loop at the
+    10-a-minute auth limit sent about 14,000 invitation emails a day to any
+    addresses (each also making a family account)."""
+
+    scope = "family_invitation_daily"
+    rate = "20/day"
+
+
 class _SendsInvitationMail(APIView):
     """Each POST emails an address she typed: throttled like the other auth
     mail (``auth_sensitive``), so a loop cannot mail-bomb a stranger from our
-    sender or spend the shared quota. Her list (GET) is not throttled."""
+    sender or spend the shared quota, and at most 20 a day. Her list (GET) is
+    not throttled."""
 
     def get_throttles(self):
         if self.request.method == "POST":
             self.throttle_scope = "auth_sensitive"
-            return [throttle() for throttle in AUTH_THROTTLES]
+            return [*(throttle() for throttle in AUTH_THROTTLES), FamilyInvitationDailyThrottle()]
         return super().get_throttles()
 
 

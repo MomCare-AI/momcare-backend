@@ -739,3 +739,26 @@ def test_invitation_mail_is_throttled(client, clinic):
 
     assert 429 in answers
     assert client.get(MINE, **clinic.mother_auth).status_code == 200  # her list is not throttled
+
+
+def test_invitations_and_resends_are_capped_per_day(client, clinic, monkeypatch):
+    """12 Dec review: revoking freed the live-grant slot, so inviting and
+    revoking in a loop mailed thousands of addresses a day. (A small rate here,
+    under the 10-a-minute auth limit, so only the daily cap can refuse.)"""
+    from momcare_platform.modules.pregnancy.family.api.views import FamilyInvitationDailyThrottle  # noqa: PLC0415
+
+    assert FamilyInvitationDailyThrottle.rate == "20/day"
+    monkeypatch.setattr(FamilyInvitationDailyThrottle, "rate", "3/day")
+    limit = 3
+    sent = 0
+    for n in range(limit):
+        response = invite(client, clinic.mother_auth, email=f"relative{n}@family.test")
+        if response.status_code == 429:
+            break
+        assert response.status_code == 201, response.content
+        sent += 1
+        post(client, f"{MINE}{response.json()['id']}/revoke/", clinic.mother_auth)
+    assert sent == limit
+    assert invite(client, clinic.mother_auth, email="one-more@family.test").status_code == 429
+    grant = FamilyAccessGrant.objects.filter(patient_user=clinic.patient.user).first()
+    assert post(client, f"{MINE}{grant.pk}/resend/", clinic.mother_auth).status_code == 429
