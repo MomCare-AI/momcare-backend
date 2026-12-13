@@ -41,6 +41,17 @@ USER_AGENT = "MomCare/1.0 (+https://momcare.solutions)"
 TIMEOUT = 10
 
 
+def masked(addresses) -> list[str]:
+    """Recipients as the logs may show them: first letter and domain only
+    ("z***@gmail.com"). The domain is what a delivery problem is diagnosed by;
+    the full address is personal data and stays out of the logs."""
+    shown = []
+    for address in addresses:
+        local, _, domain = str(address).rpartition("@")
+        shown.append(f"{local[:1]}***@{domain}" if local else "***")
+    return shown
+
+
 class ResendHTTPEmailBackend(BaseEmailBackend):
     """Delivers each message as one POST to Resend.
 
@@ -109,18 +120,18 @@ class ResendHTTPEmailBackend(BaseEmailBackend):
 
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310
-                logger.info("Resend accepted %r for %s (%s)", message.subject, recipients, response.status)
+                logger.info("Resend accepted %r for %s (%s)", message.subject, masked(recipients), response.status)
         except urllib.error.HTTPError as exc:
             # Resend explains refusals in the body - an unverified sending
             # domain, a malformed address - and that explanation is the whole
             # value of the log line.
             detail = exc.read().decode(errors="replace")[:400]
-            logger.error("Resend refused %r for %s: %s %s", message.subject, recipients, exc.code, detail)
+            logger.error("Resend refused %r for %s: %s %s", message.subject, masked(recipients), exc.code, detail)
             if not self.fail_silently:
                 raise
             return False
         except Exception:
-            logger.exception("Could not reach Resend to send %r to %s", message.subject, recipients)
+            logger.exception("Could not reach Resend to send %r to %s", message.subject, masked(recipients))
             if not self.fail_silently:
                 raise
             return False

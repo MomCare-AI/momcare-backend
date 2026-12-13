@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from celery import shared_task
+from celery import Task, shared_task
 from django.conf import settings
 from django.core.management import call_command
 from django.db import transaction
@@ -116,7 +116,41 @@ def enqueue(
     return QUEUED
 
 
+REDACTED = "(redacted)"
+
+
+class RedactedArgsTask(Task):
+    """A task whose arguments never reach a log line or a monitoring event.
+
+    Celery copies ``argsrepr``/``kwargsrepr`` (by default the arguments
+    themselves) into the worker's "Task received" record, its failure record
+    and every task event, and the JSON log formatter prints that record's data
+    in full. For ``email.send`` the arguments are the whole message: a sign-up
+    code, a password-reset or invitation link (valid for days), the address.
+    They were in the Railway logs until 13 Dec 2026. Overriding ``apply_async``
+    covers every way the task is sent -- :func:`enqueue`, a direct call and
+    Celery's own retries, which re-send through it. The worker still receives
+    the real arguments; only their printed form is replaced."""
+
+    def apply_async(
+        self, args=None, kwargs=None, task_id=None, producer=None, link=None, link_error=None, shadow=None, **options
+    ):
+        options["argsrepr"] = REDACTED
+        options["kwargsrepr"] = REDACTED
+        return super().apply_async(
+            args,
+            kwargs,
+            task_id=task_id,
+            producer=producer,
+            link=link,
+            link_error=link_error,
+            shadow=shadow,
+            **options,
+        )
+
+
 @shared_task(
+    base=RedactedArgsTask,
     name="email.send",
     autoretry_for=(Exception,),
     retry_backoff=30,
