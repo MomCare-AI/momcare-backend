@@ -2,6 +2,7 @@
 must only change through a service is a form field, and nothing is erased."""
 
 import pytest
+from django.apps import apps
 from django.contrib import admin
 from django.test import RequestFactory
 
@@ -11,7 +12,11 @@ from momcare_platform.core.organization.models import OrganizationDeactivationRe
 from momcare_platform.core.patients.models import Patient, Pregnancy
 from momcare_platform.core.staff.models import Staff
 from momcare_platform.core.users.models import Role, User
-from momcare_platform.modules.pregnancy.vitals.models import Device, DeviceModel, RiskAssessment
+
+# core never imports modules (import-linter): the band models by their app label.
+Device = apps.get_model("monitoring", "Device")
+DeviceModel = apps.get_model("monitoring", "DeviceModel")
+RiskAssessment = apps.get_model("monitoring", "RiskAssessment")
 
 pytestmark = pytest.mark.django_db
 

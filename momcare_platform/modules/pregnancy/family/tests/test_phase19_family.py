@@ -761,4 +761,5 @@ def test_invitations_and_resends_are_capped_per_day(client, clinic, monkeypatch)
     assert sent == limit
     assert invite(client, clinic.mother_auth, email="one-more@family.test").status_code == 429
     grant = FamilyAccessGrant.objects.filter(patient_user=clinic.patient.user).first()
+    assert grant is not None
     assert post(client, f"{MINE}{grant.pk}/resend/", clinic.mother_auth).status_code == 429

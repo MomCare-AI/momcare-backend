@@ -382,7 +382,8 @@ class AdminRLSBypassMiddleware:
     organization was ever set for that path and nothing else grants access.
 
     Scoped tightly on purpose: only requests under ``settings.ADMIN_URL``, from
-    a user who is already authenticated. It never touches ``/api/``, so a
+    a signed-in active staff account, plus the admin login form itself (which
+    must find the account to check its password). It never touches ``/api/``, so a
     hospital's own requests can never pick up bypass by sharing this
     middleware.
     """
@@ -396,9 +397,27 @@ class AdminRLSBypassMiddleware:
         admin_url = dj_settings.ADMIN_URL
         admin_prefix = admin_url if admin_url.startswith("/") else f"/{admin_url}"
 
-        if request.path.startswith(admin_prefix) and getattr(request, "user", None) and request.user.is_authenticated:
-            from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+        if not request.path.startswith(admin_prefix) or getattr(request, "user", None) is None:
+            return self.get_response(request)
 
+        from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+
+        # The signed-in account is looked up under the bypass. A platform
+        # administrator belongs to no hospital and no NGO, so the users table's
+        # policy hides the row from an ordinary lookup: the session's user came
+        # back anonymous and every admin page sent them to the login form (13 Dec
+        # 2026). Reading request.user here caches the account for the request.
+        with bypass_rls():
+            user = request.user
+            signed_in_staff = user.is_authenticated and user.is_active and user.is_staff
+
+        # The login form checks an email and password against the same table,
+        # so it runs under the bypass too -- it found no administrator and
+        # refused every correct password. Nothing else is reachable before
+        # sign-in: every other admin view sends an anonymous caller to it.
+        is_login = request.path == f"{admin_prefix}login/"
+
+        if signed_in_staff or is_login:
             # bypass_rls() opens its own transaction, so nothing else here does.
             with bypass_rls():
                 return self.get_response(request)
