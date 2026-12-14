@@ -25,6 +25,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS
+from momcare_platform.core.common.people import written_elsewhere
 from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.alerts.models import Alert
@@ -131,6 +132,14 @@ def save_birth_record(pregnancy, data: dict, newborns: list[dict], *, by) -> tup
         raise EpisodeError(
             "A birth record can be corrected for 72 hours after it was saved; this one is now read-only.",
             code="birth_record_locked",
+            status=409,
+        )
+    if not created and written_elsewhere(record.recorded_by_id, record.organization_id):
+        # Recorded at the hospital she was transferred from (the 72 h window
+        # can span a transfer): not this hospital's entry to rewrite.
+        raise EpisodeError(
+            "This birth was recorded at another hospital before her transfer; it cannot be corrected here.",
+            code="recorded_elsewhere",
             status=409,
         )
     elif not created:

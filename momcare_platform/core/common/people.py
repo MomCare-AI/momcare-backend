@@ -19,3 +19,18 @@ def related_or_none(obj, field: str):
         return getattr(obj, field)
     except ObjectDoesNotExist:
         return None
+
+
+def written_elsewhere(author_id, organization_id) -> bool:
+    """Was this entry written by an account of another hospital (one she was
+    transferred from)? Read under the bypass -- the reading hospital cannot
+    see that account -- and only its hospital id leaves. An unknown author
+    (None) counts as written here."""
+    if author_id is None:
+        return False
+    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+    from momcare_platform.core.users.models import User  # noqa: PLC0415
+
+    with bypass_rls():
+        author_org = User.objects.filter(pk=author_id).values_list("organization_id", flat=True).first()
+    return author_org != organization_id

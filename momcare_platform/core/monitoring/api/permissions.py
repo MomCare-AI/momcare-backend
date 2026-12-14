@@ -9,6 +9,7 @@ from __future__ import annotations
 from django.conf import settings
 from rest_framework.permissions import BasePermission
 
+from momcare_platform.core.common.people import written_elsewhere
 from momcare_platform.core.common.permissions import user_role_code
 
 
@@ -25,14 +26,4 @@ class IsOwnerOrHospitalAdmin(BasePermission):
         # Only over her own hospital's staff's entries. After a transfer her
         # record carries notes written at the sending hospital; the receiving
         # admin could edit or delete them (and a delete is physical).
-        return _author_organization_id(obj.added_by_id) == user.organization_id
-
-
-def _author_organization_id(user_id):
-    """The author's hospital, read under the bypass: the reading hospital's
-    session cannot see another hospital's accounts."""
-    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
-    from momcare_platform.core.users.models import User  # noqa: PLC0415
-
-    with bypass_rls():
-        return User.objects.filter(pk=user_id).values_list("organization_id", flat=True).first()
+        return not written_elsewhere(obj.added_by_id, user.organization_id)

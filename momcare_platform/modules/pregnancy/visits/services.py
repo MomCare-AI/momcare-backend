@@ -11,6 +11,7 @@ from django.db.models.functions import Least, TruncDate
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS, calculate_gestational_age
+from momcare_platform.core.common.people import written_elsewhere
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.appointments import services as appointment_services
 from momcare_platform.modules.pregnancy.appointments.models import Appointment
@@ -189,6 +190,14 @@ def update_visit(visit: ClinicalVisit, changes: dict, *, by) -> ClinicalVisit:
         raise VisitError(
             "A visit can be corrected for 24 hours after it was recorded; this one is now read-only.",
             code="visit_locked",
+            status=409,
+        )
+    if written_elsewhere(visit.recorded_by_id, visit.organization_id):
+        # Recorded at the hospital she was transferred from: that hospital's
+        # record, not this one's to rewrite (the 24 h window can span a transfer).
+        raise VisitError(
+            "This visit was recorded at another hospital before her transfer; it cannot be corrected here.",
+            code="recorded_elsewhere",
             status=409,
         )
     with transaction.atomic():
