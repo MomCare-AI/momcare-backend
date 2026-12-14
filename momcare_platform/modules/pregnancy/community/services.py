@@ -60,6 +60,9 @@ FAR_FROM_HOME_METRES = 500
 MAX_CHECKLIST_ITEMS = 40
 MAX_CHOICES = 12
 MAX_ANSWER_TEXT = 200
+# Every follow-up task about a woman is titled "Follow up <name>: <what>"
+# (here and in referrals.py); de-identification rewrites the name's place.
+FOLLOW_UP_PREFIX = "Follow up "
 # The vitals a home screening may carry (the field kit: BP cuff, thermometer,
 # point-of-care Hb and glucose meters) and the safety-net input each feeds.
 SCREENING_FIELDS = ("systolic_bp", "diastolic_bp", "heart_rate", "body_temp_f", "hemoglobin", "blood_glucose")
@@ -246,6 +249,13 @@ def deidentify(member: CommunityMember, *, by) -> None:
         NgoTask.objects.filter(community_member=member).update(
             title=Replace(F("title"), Value(member.name), Value("a member")), updated_at=now
         )
+    # A title written before her name was edited quotes the EARLIER name, which
+    # the replace above cannot find (review batch 33): the follow-up titles are
+    # "Follow up <name>: <what>", so whatever stands in the name's place goes.
+    for task in NgoTask.objects.filter(community_member=member, title__startswith=FOLLOW_UP_PREFIX):
+        _, sep, rest = task.title[len(FOLLOW_UP_PREFIX) :].partition(": ")
+        if sep:
+            NgoTask.objects.filter(pk=task.pk).update(title=f"{FOLLOW_UP_PREFIX}a member: {rest}", updated_at=now)
     member.name = ""
     member.phone = ""
     member.village = ""
