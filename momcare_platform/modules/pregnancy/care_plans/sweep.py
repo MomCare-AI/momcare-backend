@@ -24,7 +24,9 @@ import logging
 
 from django.db.models import OuterRef, Q, Subquery
 
+from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.organization.models import ModuleRegistry
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.care_plans.models import CarePlan, CarePlanSectionVersion, CareWeek
 from momcare_platform.modules.pregnancy.care_plans.services import (
@@ -79,6 +81,10 @@ def _retry_fallback_weeks() -> int:
         )
 
     with bypass_rls():
+        # A hospital with AI care plans switched off writes every week as the
+        # generic fallback, on purpose: retrying those calls nothing, yet they
+        # took the run's 50 slots and other hospitals' weeks were never retried.
+        ai_off = ModuleRegistry.objects.filter(module_key="ai_care_plans", is_active=False).values("organization_id")
         # "Today" differs by time zone; a week still on the fallback is retried whichever
         # day it covers per location, so list candidates by their own dates.
         candidates = list(
@@ -87,6 +93,7 @@ def _retry_fallback_weeks() -> int:
                 care_plan__pregnancy__patient__is_active=True,
                 care_plan__pregnancy__birth_record__isnull=True,
             )
+            .exclude(care_plan__pregnancy__patient__organization_id__in=ai_off)
             .annotate(
                 nutrition_fallback=newest_is_fallback("nutrition"),
                 exercise_fallback=newest_is_fallback("exercise"),
@@ -102,6 +109,8 @@ def _retry_fallback_weeks() -> int:
         pregnancy = week.care_plan.pregnancy
         if not (week.week_start <= local_today(pregnancy) <= week.week_end):
             continue  # only the week she is in is worth retrying
+        if not feature_enabled("ai_care_plans", pregnancy.patient.organization_id):
+            continue
         try:
             with bypass_rls():
                 replan_current_week(CarePlan.objects.get(pk=week.care_plan_id), reason="", retry=True)

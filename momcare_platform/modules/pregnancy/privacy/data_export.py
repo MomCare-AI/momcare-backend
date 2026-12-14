@@ -487,7 +487,22 @@ def render(sections) -> tuple[bytes, dict[str, int]]:
 # ── Lifecycle ────────────────────────────────────────────────────────────────
 
 
+# A queued or running export older than this was lost (a worker redeploy, the
+# task's 10-minute hard limit): without an end, every later request answered
+# 409 ``export_in_progress`` for good. Queue wait plus the hard limit, with room.
+STALE_EXPORT_MINUTES = 30
+
+
 def live_export_for(user) -> PatientDataExport | None:
+    stale_before = timezone.now() - timedelta(minutes=STALE_EXPORT_MINUTES)
+    PatientDataExport.objects.filter(
+        user=user, status__in=PatientDataExport.LIVE_STATUSES, created_at__lt=stale_before
+    ).update(
+        status=PatientDataExport.STATUS_FAILED,
+        error="Gathering your data took too long. Please ask again.",
+        finished_at=timezone.now(),
+        updated_at=timezone.now(),
+    )
     return PatientDataExport.objects.filter(user=user, status__in=PatientDataExport.LIVE_STATUSES).first()
 
 

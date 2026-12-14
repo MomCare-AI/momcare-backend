@@ -114,7 +114,20 @@ def create_report(pregnancy, *, signs: list[str], note: str, by, client_id=None)
             pregnancy, source=Alert.SOURCE_SYMPTOM, level=ALERT_LEVEL[severity], reason=alert_reason(codes), actor=by
         )
         report.save(update_fields=["alert"])
-    else:
+    if severity in ALERT_LEVEL and report.alert is None:
+        # No alert was raised: the episode ended while she was reporting (a
+        # discharge committed between her request and the alert's lock). Her
+        # advice still says her care team was told, so they are -- in the
+        # portal, as for a sign without an alert, worded as the danger it is.
+        what = ", ".join(catalogue.labels(codes))
+        notify(
+            recipients.care_team(pregnancy),
+            notification_type=Notification.TYPE_SYMPTOM_REPORTED,
+            text=f"Danger sign reported by {patient.full_name} after her episode ended: {what}. Contact her now.",
+            target_kind=Notification.TARGET_SYMPTOM_REPORT,
+            target_id=report.pk,
+        )
+    elif severity not in ALERT_LEVEL:
         what = ", ".join(catalogue.labels(codes)) or "a note"
         notify(
             recipients.care_team(pregnancy),

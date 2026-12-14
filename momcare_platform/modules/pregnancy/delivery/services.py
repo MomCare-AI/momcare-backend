@@ -25,10 +25,12 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS
+from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.alerts.models import Alert
 from momcare_platform.modules.pregnancy.delivery import catalogue, pnc_schedule
 from momcare_platform.modules.pregnancy.delivery.models import BirthRecord, Newborn
+from momcare_platform.modules.pregnancy.shared import local_today
 
 NEWBORN_FIELDS = (
     "outcome",
@@ -100,7 +102,10 @@ def save_birth_record(pregnancy, data: dict, newborns: list[dict], *, by) -> tup
         )
     delivered_at = data["delivered_at"]
     start = _pregnancy_start(pregnancy)
-    if start is not None and timezone.localtime(delivered_at).date() < start:
+    if (
+        start is not None
+        and timezone.localtime(delivered_at, resolve_location_tz(pregnancy.patient.location)).date() < start
+    ):
         raise EpisodeError(
             "The birth cannot be before this pregnancy began.", code="before_pregnancy", field="delivered_at"
         )
@@ -247,7 +252,7 @@ def end_episode(pregnancy, *, status: str, reason: str, by, outcome_date=None, n
             status=409,
             extra={"alert_ids": live},
         )
-    today = timezone.localdate()
+    today = local_today(locked)
     birth = birth_of(locked)
     if birth is not None:
         if status not in BIRTH_STATUSES:

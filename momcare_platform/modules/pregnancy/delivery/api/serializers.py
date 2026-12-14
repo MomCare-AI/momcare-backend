@@ -6,7 +6,6 @@ silently into a clinical record).
 
 from __future__ import annotations
 
-from django.utils import timezone
 from rest_framework import serializers
 
 from momcare_platform.core.common.obstetrics import (
@@ -25,6 +24,7 @@ from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.delivery import catalogue, pnc_schedule
 from momcare_platform.modules.pregnancy.delivery.models import BirthRecord, Newborn
 from momcare_platform.modules.pregnancy.delivery.services import birth_flags
+from momcare_platform.modules.pregnancy.shared import local_today
 from momcare_platform.modules.pregnancy.visits.api.serializers import StrictSerializer
 
 NOTES_MAX = 2000
@@ -172,7 +172,7 @@ def birth_record_payload(record: BirthRecord, pregnancy, newborns) -> dict:
         "gestational_age_at_birth": (
             {"weeks": age.weeks, "days": age.days, "display": str(age)} if age else {"weeks": None, "days": None}
         ),
-        "postnatal_day": postnatal_day(record.delivered_on, timezone.localdate()),
+        "postnatal_day": postnatal_day(record.delivered_on, local_today(pregnancy)),
         "place": record.place,
         "facility_name": record.facility_name,
         "mode": record.mode,
@@ -215,7 +215,7 @@ def my_birth_payload(record: BirthRecord, pregnancy, newborns, rows) -> dict:
     postnatal check-ups. No clinician's notes, scores or complications."""
     return {
         "delivered_at": record.delivered_at,
-        "postnatal_day": postnatal_day(record.delivered_on, timezone.localdate()),
+        "postnatal_day": postnatal_day(record.delivered_on, local_today(pregnancy)),
         "mode": record.mode,
         "mode_display": record.get_mode_display(),
         "babies": [

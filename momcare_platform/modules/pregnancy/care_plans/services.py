@@ -1240,11 +1240,34 @@ def set_guidance(pref: HospitalPreference, guidance: str, *, save: bool = True) 
 # ── dashboard workflows (resolved by core.patients via importlib) ─────────
 
 
+def _covers_her_today() -> Q:
+    """A week covering today in each patient's own zone (her location's, else
+    her hospital's, else UTC: ``resolve_location_tz``), as one condition per
+    distinct zone. The server's UTC date disagreed with her screen for hours
+    at every week boundary (a new medium/high week missing from the review
+    queue until 05:00 in Pakistan)."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from momcare_platform.core.common.timezones import resolve_location_tz  # noqa: PLC0415
+    from momcare_platform.core.locations.models import Location  # noqa: PLC0415
+
+    now = timezone.now()
+    condition = Q(pk__in=[])  # no branch at all: no week covers today
+    location = "care_plan__pregnancy__patient__location__"
+    for location_tz, organization_tz in Location.objects.values_list("timezone", "organization__timezone").distinct():
+        zone = resolve_location_tz(
+            SimpleNamespace(timezone=location_tz, organization=SimpleNamespace(timezone=organization_tz))
+        )
+        today = timezone.localtime(now, zone).date()
+        same_zone = Q(**{f"{location}timezone": location_tz})
+        if not location_tz:
+            same_zone &= Q(**{f"{location}organization__timezone": organization_tz})
+        condition |= same_zone & Q(week_start__lte=today, week_end__gte=today)
+    return condition
+
+
 def _current_week_exists(**extra):
-    today = timezone.localdate()
-    return CareWeek.objects.filter(
-        care_plan__pregnancy=OuterRef("pk"), week_start__lte=today, week_end__gte=today, **extra
-    )
+    return CareWeek.objects.filter(_covers_her_today(), care_plan__pregnancy=OuterRef("pk"), **extra)
 
 
 def patients_needing_care_plan_review(queryset):

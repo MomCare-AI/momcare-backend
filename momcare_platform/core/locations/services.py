@@ -58,6 +58,7 @@ def ensure_default_location(organization) -> Location:
     return location
 
 
+@transaction.atomic
 def deactivate_location(location, *, by=None, reason: str = ""):
     """Deactivate a location — never delete. Blocked unless it has zero
     active patients; move them to another active location first (see
@@ -68,6 +69,10 @@ def deactivate_location(location, *, by=None, reason: str = ""):
     another active location within the same hospital for its patients to go
     to — whereas Organization sits at the top, with nowhere to send anyone.
     """
+    # Counted under the branch's row lock, which a move into it also takes:
+    # a move committing between the count and the deactivation left active
+    # patients in an inactive branch.
+    location = Location.objects.select_for_update().get(pk=location.pk)
     active = location.active_patient_count
     if active:
         msg = (
@@ -127,6 +132,9 @@ def move_patients_to_location(source, target, *, move_all: bool, patient_ids=Non
 
     if target.pk == source.pk:
         raise LocationError("Target must be a different location.")
+    # Re-read under its row lock (a deactivation takes the same one): the copy
+    # the view loaded may already be stale.
+    target = Location.objects.select_for_update().get(pk=target.pk)
     if not target.is_active:
         raise LocationError("Target location is not active.")
 

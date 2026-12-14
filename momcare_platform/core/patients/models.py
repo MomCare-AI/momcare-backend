@@ -515,7 +515,10 @@ class Pregnancy(UUIDPrimaryKeyModel, TimeStampedModel):
 
     @property
     def postnatal_day(self) -> int | None:
-        return postnatal_day(self.delivered_on, timezone.localdate())
+        from momcare_platform.core.common.timezones import resolve_location_tz  # noqa: PLC0415
+
+        today = timezone.localtime(timezone.now(), resolve_location_tz(self.patient.location)).date()
+        return postnatal_day(self.delivered_on, today)
 
     @property
     def gestational_age(self):

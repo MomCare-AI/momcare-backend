@@ -18,6 +18,7 @@ operational one.
 """
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Count, Q
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -86,7 +87,14 @@ class LocationListCreateView(LocationScopedView):
         if error:
             return error
 
-        queryset = self.locations().select_related("location_manager").order_by("name")
+        # One query for the page: the active-patient count and the
+        # organization's date format were read per row (2 queries a branch).
+        queryset = (
+            self.locations()
+            .select_related("location_manager", "organization")
+            .annotate(active_patients_annotated=Count("patients", filter=Q(patients__is_active=True)))
+            .order_by("name")
+        )
 
         is_active = request.query_params.get("is_active")
         if is_active is not None:
@@ -229,7 +237,9 @@ class LocationDeactivateView(LocationScopedView):
             )
 
         try:
-            deactivate_location(location, by=request.user, reason=str(request.data.get("reason") or "")[:1000])
+            location = deactivate_location(
+                location, by=request.user, reason=str(request.data.get("reason") or "")[:1000]
+            )
         except LocationError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

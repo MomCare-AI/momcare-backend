@@ -64,6 +64,10 @@ class Location(UUIDPrimaryKeyModel, AddressMixin, Deactivatable, TimeStampedMode
 
     @property
     def active_patient_count(self) -> int:
+        # A list annotates it (``active_patients_annotated``); one row counts.
+        annotated = self.__dict__.get("active_patients_annotated")
+        if annotated is not None:
+            return annotated
         return self.patients.filter(is_active=True).count()
 
     @property

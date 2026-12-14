@@ -29,6 +29,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.media import services as media_services
+from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.organization.models import AuditLog
 from momcare_platform.core.patients.models import EmergencyContact, PatientJoinRequest, PatientProfile
 from momcare_platform.core.users import sessions as auth_sessions
@@ -127,11 +129,30 @@ def _minimise_account(user) -> dict:
     contacts = EmergencyContact.objects.filter(user=user, patient__isnull=True, is_active=True).update(
         is_active=False, updated_at=timezone.now()
     )
+    # Her own uploads that no hospital holds (her ID card for her profile, her
+    # data export): the scan carries her national ID and its OCR text her name
+    # and number, so they go with the account -- bytes and extracted text.
+    # Documents on a hospital record stay with that record.
+    own_files = list(
+        MediaAsset.objects.filter(owner=user, organization__isnull=True, patient__isnull=True, is_deleted=False)
+    )
+    for asset in own_files:
+        media_services.soft_delete(asset, remove_now=True)
+    # The identity snapshot she sent to hospitals that never enrolled her. An
+    # approved request is the enrolling hospital's record and stays.
+    drafts_cleared = (
+        PatientJoinRequest.objects.filter(user=user)
+        .exclude(status=PatientJoinRequest.STATUS_APPROVED)
+        .exclude(draft={})
+        .update(draft={}, updated_at=timezone.now())
+    )
     return {
         "account_fields_cleared": [*CLEARED_USER_FIELDS, "country", "email_replaced"],
         "profile_cleared": bool(profile_cleared),
         "join_requests_withdrawn": withdrawn,
         "account_contacts_deactivated": contacts,
+        "own_files_removed": len(own_files),
+        "join_request_snapshots_cleared": drafts_cleared,
     }
 
 

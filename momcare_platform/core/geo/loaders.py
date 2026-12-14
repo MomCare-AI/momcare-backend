@@ -82,6 +82,22 @@ def _rows(text: str) -> Iterable[list[str]]:
         yield line.split("\t")
 
 
+def _matching_district(AdminArea, parent, name: str, ascii_name: str):  # noqa: N803
+    """An unlinked level-2 row of ``parent`` with this name (case-insensitive,
+    the name or its ASCII form, with or without a trailing "District")."""
+    candidates = {name.strip(), ascii_name.strip()}
+    for text in list(candidates):
+        if text.lower().endswith(" district"):
+            candidates.add(text[: -len(" district")].strip())
+    rows = AdminArea.objects.filter(parent=parent, level=2, geonames_code="")
+    for text in candidates:
+        if text:
+            match = rows.filter(name__iexact=text).first()
+            if match is not None:
+                return match
+    return None
+
+
 def load_geonames(Country, AdminArea, *, admin1_text: str, admin2_text: str = "") -> tuple[int, int]:  # noqa: N803
     """GeoNames ``admin1CodesASCII.txt`` and ``admin2Codes.txt``.
 
@@ -129,11 +145,22 @@ def load_geonames(Country, AdminArea, *, admin1_text: str, admin2_text: str = ""
         if len(cols) < 3:
             continue
         gcode, name = cols[0], cols[1]
+        ascii_name = cols[2] if len(cols) > 2 else name
         parts = gcode.split(".")
         if len(parts) != 3 or parts[0] not in known or gcode in by_geonames:
             continue
         parent = by_geonames.get(f"{parts[0]}.{parts[1]}")
         if parent is None:
+            continue
+        # A district already there under the same province (the seeded
+        # Pakistan districts, an ISO 3166-2 second level) is linked, as the
+        # provinces are -- before this the picker showed it twice and saved
+        # addresses pointed at the copy GeoNames never knew.
+        match = _matching_district(AdminArea, parent, name, ascii_name)
+        if match is not None:
+            match.geonames_code = gcode
+            match.save(update_fields=["geonames_code"])
+            by_geonames[gcode] = match
             continue
         by_geonames[gcode] = AdminArea.objects.create(
             country_id=parts[0],

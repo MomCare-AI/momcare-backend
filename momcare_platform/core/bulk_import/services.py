@@ -181,6 +181,14 @@ def parse(kind: str, text: str) -> list[tuple[int, dict[str, str]]]:
     names = [cell.strip().lower() for cell in header]
     known = {column.name for column in COLUMNS[kind]}
     unknown = [name for name in names if name and name not in known]
+    if unknown and not any(name in known for name in names):
+        # No template column at all: the first row is data (a file saved
+        # without its header). Its cells are a woman's name, phone, ID --
+        # never repeated back.
+        raise ImportRefused(
+            "The first row must be the template's header row. Download the template for the columns.",
+            "unknown_columns",
+        )
     if unknown:
         raise ImportRefused(
             f"Unknown column(s): {', '.join(sorted(set(unknown)))[:300]}. Download the template for the columns.",
@@ -195,8 +203,10 @@ def parse(kind: str, text: str) -> list[tuple[int, dict[str, str]]]:
         raise ImportRefused(f"Missing required column(s): {', '.join(missing)}.", "missing_columns")
     rows = []
     try:
-        for cells in reader:
-            line = reader.line_num
+        # The spreadsheet's row number: the header is row 1, each record one
+        # row after it. ``reader.line_num`` counts physical lines, so a line
+        # break inside a cell pushed every later row's number down.
+        for line, cells in enumerate(reader, start=2):
             if not any(cell.strip() for cell in cells):
                 continue
             if len(cells) > len(names):

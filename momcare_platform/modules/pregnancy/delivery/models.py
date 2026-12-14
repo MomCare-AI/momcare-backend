@@ -65,7 +65,14 @@ class BirthRecord(UUIDPrimaryKeyModel, TimeStampedModel):
 
     @property
     def delivered_on(self):
-        return timezone.localtime(self.delivered_at).date()
+        """The birth's calendar day where she was cared for (her branch's zone,
+        else her hospital's, else UTC). The server's zone is UTC: a birth at
+        02:00 in Pakistan was filed the day before -- its postnatal day, its
+        gestational age at birth and the episode's outcome date all one off."""
+        from momcare_platform.core.common.timezones import resolve_location_tz  # noqa: PLC0415
+
+        zone = resolve_location_tz(self.pregnancy.patient.location)
+        return timezone.localtime(self.delivered_at, zone).date()
 
     @property
     def editable_until(self):
