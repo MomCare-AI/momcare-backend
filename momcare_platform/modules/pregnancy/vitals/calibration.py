@@ -102,7 +102,10 @@ def _apply_match(check: DeviceCalibrationCheck, reading: VitalReading) -> None:
     check.window_start = reading.window_start
     check.pregnancy_id = reading.pregnancy_id
     check.patient_id = reading.pregnancy.patient_id
-    check.firmware = reading.device_firmware or check.device.firmware
+    # The firmware that made THIS window; blank means it was not reported.
+    # Never the band's current firmware: an old window must not count as
+    # evidence for firmware it was not made by.
+    check.firmware = reading.device_firmware
     check.device_model_id = check.device.model_id
     check.band_systolic = reading.systolic_bp
     check.band_diastolic = reading.diastolic_bp
@@ -127,6 +130,27 @@ def _apply_match(check: DeviceCalibrationCheck, reading: VitalReading) -> None:
     check.matched_at = timezone.now()
 
 
+# Every field ``_apply_match`` writes (``rematch`` saves only these).
+MATCH_FIELDS = [
+    "match_status",
+    "band_reading",
+    "window_start",
+    "pregnancy",
+    "patient",
+    "firmware",
+    "device_model",
+    "band_systolic",
+    "band_diastolic",
+    "band_heart_rate",
+    "band_bp_measured_at",
+    "bp_gap_seconds",
+    "diff_systolic",
+    "diff_diastolic",
+    "diff_heart_rate",
+    "matched_at",
+]
+
+
 @transaction.atomic
 def record_check(*, organization_id, device: Device, data: dict, readings, recorded_by) -> DeviceCalibrationCheck:
     """Store a cuff measurement and match it to the band window covering it.
@@ -137,9 +161,22 @@ def record_check(*, organization_id, device: Device, data: dict, readings, recor
     (``rematch``); it then needs the band to be on one of this hospital's
     pregnancies now, so the check still names whose wrist it was.
     """
+    # One check per band and moment: a double-submitted form must not count
+    # twice. The band's row lock serialises two submits of the same check.
+    Device.objects.select_for_update().filter(pk=device.pk).first()
+    if DeviceCalibrationCheck.objects.filter(
+        device=device, measured_at=data["measured_at"], voided_at__isnull=True
+    ).exists():
+        raise CalibrationError(
+            "A check of this band at this moment is already recorded.", status=409, code="duplicate_check"
+        )
     reading = find_window(device, data["measured_at"], readings)
     pregnancy = reading.pregnancy if reading is not None else None
-    if pregnancy is None and device.is_assigned:
+    # Without a window, the current wearer is named only for a moment after
+    # the band was put on her: before that it was on someone else (or nobody),
+    # and no window from before her assignment can ever be matched.
+    wearing_then = device.assigned_at is None or data["measured_at"] >= device.assigned_at
+    if pregnancy is None and device.is_assigned and wearing_then:
         pregnancy = device.assigned_pregnancy
         if pregnancy is not None and pregnancy.patient.location.organization_id != organization_id:
             pregnancy = None
@@ -173,7 +210,11 @@ def record_check(*, organization_id, device: Device, data: dict, readings, recor
 @transaction.atomic
 def rematch(check: DeviceCalibrationCheck, readings) -> DeviceCalibrationCheck:
     """Try again to find the window (the band's upload may have been late).
-    Only the same woman's windows count: the check named her when it was taken."""
+    Only the same woman's windows count: the check named her when it was taken.
+
+    Re-read under a lock and saved field by field: a void committed while
+    this ran must not be written back to empty."""
+    check = DeviceCalibrationCheck.objects.select_for_update(of=("self",)).get(pk=check.pk)
     if check.voided_at is not None:
         raise CalibrationError("This check was voided.", status=409, code="voided")
     if check.match_status == DeviceCalibrationCheck.MATCH_MATCHED:
@@ -185,12 +226,13 @@ def rematch(check: DeviceCalibrationCheck, readings) -> DeviceCalibrationCheck:
     reading = find_window(device, check.measured_at, readings.filter(pregnancy_id=check.pregnancy_id))
     if reading is not None:
         _apply_match(check, reading)
-        check.save()
+        check.save(update_fields=MATCH_FIELDS)
     return check
 
 
 @transaction.atomic
 def void_check(check: DeviceCalibrationCheck, *, by, reason: str) -> DeviceCalibrationCheck:
+    check = DeviceCalibrationCheck.objects.select_for_update(of=("self",)).get(pk=check.pk)
     if check.voided_at is not None:
         raise CalibrationError("This check is already voided.", status=409, code="already_voided")
     check.voided_at = timezone.now()
@@ -230,11 +272,32 @@ def report(checks, *, include_hospitals: bool = False) -> dict:
     filtered by the caller). Voided checks never count; unmatched ones are
     counted but have nothing to compare."""
     active = checks.filter(voided_at__isnull=True)
-    rows = list(
-        active.filter(match_status=DeviceCalibrationCheck.MATCH_MATCHED).values_list(
-            "patient_id", "organization_id", "diff_systolic", "diff_diastolic", "diff_heart_rate", "bp_gap_seconds"
+    matched = list(
+        active.filter(match_status=DeviceCalibrationCheck.MATCH_MATCHED)
+        .order_by("created_at", "id")
+        .values_list(
+            "patient_id",
+            "organization_id",
+            "diff_systolic",
+            "diff_diastolic",
+            "diff_heart_rate",
+            "bp_gap_seconds",
+            "band_reading_id",
+            "id",
         )
     )
+    # One pair per band window. A window holds one band value, so three cuff
+    # readings taken during it are one band measurement, not three: counted
+    # as three, 85 band values could pass the 255-pair gate. The cuff reading
+    # closest in time to the band's own measurement is kept.
+    best: dict = {}
+    for row in matched:
+        key = row[6] or row[7]
+        gap = abs(row[5]) if row[5] is not None else float("inf")
+        if key not in best or gap < best[key][0]:
+            best[key] = (gap, row)
+    rows = [kept for _, kept in best.values()]
+    same_window = len(matched) - len(rows)
     bp_rows = [row for row in rows if row[2] is not None and row[3] is not None]
     bp_subjects = len({row[0] for row in bp_rows})
     systolic = agreement(float(row[2]) for row in bp_rows)
@@ -255,7 +318,8 @@ def report(checks, *, include_hospitals: bool = False) -> dict:
     gaps = [abs(row[5]) for row in bp_rows if row[5] is not None]
     counts = {
         "checks": active.count(),
-        "matched": len(rows),
+        "matched": len(matched),
+        "same_window": same_window,
         "unmatched": active.exclude(match_status=DeviceCalibrationCheck.MATCH_MATCHED).count(),
         "voided": checks.filter(voided_at__isnull=False).count(),
         "bp_pairs": len(bp_rows),

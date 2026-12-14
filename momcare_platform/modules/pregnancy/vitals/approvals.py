@@ -146,6 +146,10 @@ def grant(
 
 @transaction.atomic
 def revoke(validation: DeviceModelValidation, *, reason: str, by, request=None) -> DeviceModelValidation:
+    # The model row first, as grant takes it: refresh_model must read the
+    # active validations under that lock, or a grant committing meanwhile is
+    # written out of the catalogue.
+    DeviceModel.objects.select_for_update().filter(pk=validation.device_model_id).first()
     validation = DeviceModelValidation.objects.select_for_update().get(pk=validation.pk)
     if validation.revoked_at is not None:
         raise ApprovalRefused("This validation is already revoked.", status=409, code="already_revoked")

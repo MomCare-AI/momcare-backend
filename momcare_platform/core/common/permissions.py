@@ -52,6 +52,20 @@ class CanEnrolMfa(HasRole):
 
     allowed_roles = frozenset({settings.ROLE_PLATFORM_ADMIN, settings.ROLE_HOSPITAL_ADMIN, settings.ROLE_NGO_ADMIN})
 
+    def has_permission(self, request, view) -> bool:
+        if not super().has_permission(request, view):
+            return False
+        # A platform account's second factor is managed only from the allowed
+        # networks: a platform-admin token taken elsewhere could otherwise enrol
+        # its own authenticator here and sign every other session out.
+        from momcare_platform.core.platform_admin import ip_rules  # noqa: PLC0415
+
+        if ip_rules.is_platform_account(request.user) and not ip_rules.allows(request):
+            ip_rules.defer_refusal(request, request.user, where="mfa")
+            self.message = ip_rules.IP_NOT_ALLOWED
+            return False
+        return True
+
 
 def session_passed_mfa(request) -> bool:
     """Did this request's sign-in session pass a second factor? Read from the

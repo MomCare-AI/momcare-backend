@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from django.db.models import Count
+from django.db.models import Count, ForeignObjectRel
 from rest_framework import status
 from rest_framework.response import Response
 
@@ -373,11 +373,16 @@ class ContentAudioUploadView(_KindView):
                 {"detail": "Write this week's text first; a recording belongs to it.", "code": "no_content"},
                 status=status.HTTP_409_CONFLICT,
             )
+        # Read before anything is stored: a note sent as a file part answered
+        # 500 after the recording was already saved.
+        note = request.data.get("note") or "Urdu recording uploaded."
+        if not isinstance(note, str):
+            return Response({"note": ["Send the note as text."]}, status=status.HTTP_400_BAD_REQUEST)
+        replaced = _uuid((draft.payload or {}).get(kind.audio_field)) if draft is not None else None
         try:
             asset = media_services.store_content_audio(request.FILES.get("file"), uploaded_by=request.user)
         except UploadRejected as exc:
             return Response({"file": [str(exc)], "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
-        note = request.data.get("note") or "Urdu recording uploaded."
         try:
             if draft is not None:
                 version = services.update_draft(
@@ -398,7 +403,36 @@ class ContentAudioUploadView(_KindView):
             # rather than staying forever with nothing pointing at them.
             media_services.soft_delete(asset, by=request.user, remove_now=True)
             return _refusal(exc)
+        if replaced is not None:
+            _drop_replaced_recording(replaced, kind=kind, keep_version=version, by=request.user)
         return Response(version_payload(_versions().get(pk=version.pk)), status=status.HTTP_201_CREATED)
+
+
+def _drop_replaced_recording(asset_id, *, kind, keep_version, by) -> None:
+    """The draft's previous recording, once a new one replaced it: it never
+    expires, so left alone it stayed stored forever with nothing pointing at
+    it. Kept while any other version (a published week the draft was copied
+    from, an earlier submission) still names it."""
+    from momcare_platform.core.media import services as media_services  # noqa: PLC0415
+    from momcare_platform.core.media.models import MediaAsset  # noqa: PLC0415
+
+    still_named = (
+        ContentVersion.objects.filter(kind=kind.code, **{f"payload__{kind.audio_field}": str(asset_id)})
+        .exclude(pk=keep_version.pk)
+        .exists()
+    )
+    if still_named:
+        return
+    # Any row still pointing at the file (a seeded week's recording through
+    # its foreign key) keeps it too: every reverse relation, hidden ones included.
+    for rel in MediaAsset._meta.get_fields(include_hidden=True):
+        if not isinstance(rel, ForeignObjectRel) or rel.many_to_many or rel.related_model is None:
+            continue
+        if rel.related_model._base_manager.filter(**{rel.field.name: asset_id}).exists():
+            return
+    old = MediaAsset.objects.filter(pk=asset_id, is_deleted=False).first()
+    if old is not None:
+        media_services.soft_delete(old, by=by, remove_now=True)
 
 
 def _uuid(value):

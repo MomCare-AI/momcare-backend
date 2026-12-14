@@ -88,7 +88,7 @@ def store_upload(
         sha256=clean.sha256,
         original_filename=clean.filename,
         attached_at=now if attached else None,
-        expires_at=None if attached else now + timedelta(hours=settings.MOMCARE_MEDIA_UNATTACHED_HOURS),
+        expires_at=None if attached else now + timedelta(hours=retention.effective("unattached_uploads")),
     )
     asset.file.save(f"upload.{clean.extension}", ContentFile(clean.data), save=False)
     asset.save()

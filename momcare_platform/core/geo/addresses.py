@@ -119,6 +119,17 @@ class StructuredAddressMixin:
             if "admin2" not in value and admin2 is not None and admin2.country_id != code:
                 value["admin2"] = admin2 = None
 
+        # A province changed (or cleared) without a district: a district of the
+        # old province goes with it, as on a country change. Kept, it was a
+        # district with no province, or a 400 on a field the client never sent.
+        if (
+            "admin1" in value
+            and "admin2" not in value
+            and admin2 is not None
+            and (admin1 is None or admin2.parent_id != admin1.pk)
+        ):
+            value["admin2"] = admin2 = None
+
         if admin2 is not None and admin1 is None and "admin2" in value:
             value["admin1"] = admin1 = admin2.parent
 

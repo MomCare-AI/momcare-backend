@@ -218,15 +218,18 @@ class DeviceModelSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
     def to_internal_value(self, data):
         # A read-only field is silently ignored by DRF; for this one silence
         # would let a client believe it had approved a band. Say so instead.
-        if isinstance(data, dict) and "clinically_validated" in data:
-            raise serializers.ValidationError(
-                {
-                    "clinically_validated": (
-                        "Set through POST /api/platform-admin/device-models/{id}/validations/ "
-                        "with linked evidence, not directly."
-                    ),
-                },
-            )
+        if isinstance(data, dict):
+            refused = [key for key in ("clinically_validated", "validated_firmware") if key in data]
+            if refused:
+                raise serializers.ValidationError(
+                    {
+                        key: (
+                            "Set through POST /api/platform-admin/device-models/{id}/validations/ "
+                            "with linked evidence, not directly."
+                        )
+                        for key in refused
+                    },
+                )
         return super().to_internal_value(data)
 
     def get_device_count(self, obj) -> int | None:

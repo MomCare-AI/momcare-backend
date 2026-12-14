@@ -116,12 +116,23 @@ class MedicationScheduleView(StaffScopedView):
         pregnancy = medication.care_plan.pregnancy
         today = local_today(pregnancy)
         existing = MedicationSchedule.objects.filter(medication=medication).first()
-        start = data.get("start_date") or (existing.start_date if existing else today)
+        # A stopped or ended schedule put back is a fresh start: kept, its old
+        # start date would fill the stopped days with doses she was never
+        # asked to take, read as missed, and flag her within the hour.
+        running_from = (
+            existing.start_date
+            if existing is not None
+            and existing.is_active
+            and (existing.end_date is None or existing.end_date >= today)
+            else None
+        )
+        running_until = existing.end_date if existing is not None and running_from is not None else None
+        start = data.get("start_date") or running_from or today
         # A schedule cannot start in the past: days nobody was asked about
         # would show as missed doses she never had the chance to confirm.
-        if start < today and (existing is None or start != existing.start_date):
+        if start < today and start != running_from:
             return Response({"start_date": ["Cannot start in the past."]}, status=status.HTTP_400_BAD_REQUEST)
-        end = data.get("end_date") if "end_date" in data else (existing.end_date if existing else None)
+        end = data.get("end_date") if "end_date" in data else running_until
         if end is not None and end < start:
             return Response({"end_date": ["Must be on or after the start date."]}, status=status.HTTP_400_BAD_REQUEST)
         schedule = services.save_schedule(

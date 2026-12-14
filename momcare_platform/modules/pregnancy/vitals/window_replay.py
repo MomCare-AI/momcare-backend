@@ -71,6 +71,15 @@ class RecordingError(ValueError):
     """The file cannot be read as a recording."""
 
 
+# The band's clock, as ingestion accepts it: 2000-01-01 .. 2100-01-01 UTC.
+# Outside it the value is almost always milliseconds read as seconds.
+EARLIEST_SECOND = 946_684_800
+LATEST_SECOND = 4_102_444_800
+# One recording spans at most this long: past it the replay would build
+# millions of windows (seconds and milliseconds mixed in one file).
+MAX_SPAN_SECONDS = 31 * 24 * 3600
+
+
 @dataclass
 class Recording:
     # epoch second -> {column: value or None}
@@ -84,7 +93,10 @@ class Recording:
 
 def _timestamp(raw) -> int:
     if isinstance(raw, int | float) and not isinstance(raw, bool):
-        value = float(raw)
+        try:
+            value = float(raw)
+        except OverflowError as exc:
+            raise RecordingError("a timestamp is too large to be a time") from exc
     else:
         text = str(raw or "").strip()
         if not text:
@@ -101,6 +113,10 @@ def _timestamp(raw) -> int:
             value = moment.timestamp()
     if not math.isfinite(value):
         raise RecordingError("a timestamp is not a finite number")
+    if not EARLIEST_SECOND <= value < LATEST_SECOND:
+        raise RecordingError(
+            f"timestamp {raw!r} is outside 2000-2100; epoch values must be in seconds, not milliseconds"
+        )
     return math.floor(value)
 
 
@@ -111,7 +127,11 @@ def _value(raw, recording: Recording) -> float | None:
         recording.unparseable_values += 1
         return None
     if isinstance(raw, int | float):
-        value = float(raw)
+        try:
+            value = float(raw)
+        except OverflowError:
+            recording.unparseable_values += 1
+            return None
     else:
         text = str(raw).strip()
         if text.lower() in MISSING:
@@ -134,7 +154,9 @@ def _build(rows: Iterable[dict]) -> Recording:
         if not isinstance(row, dict):
             raise RecordingError("every row must be an object with named columns")
         recording.rows += 1
-        ignored |= set(row) - known
+        # csv.DictReader files cells past the header under the key None
+        # (a trailing comma): not a column name.
+        ignored |= {key for key in row if key is not None} - known
         second = _timestamp(row.get("timestamp"))
         if second in recording.seconds:
             # Two samples in one second: the first is kept, as a band SDK
@@ -151,6 +173,8 @@ def _build(rows: Iterable[dict]) -> Recording:
         recording.seconds[second] = values
     if not recording.seconds:
         raise RecordingError("the recording has no rows")
+    if max(recording.seconds) - min(recording.seconds) > MAX_SPAN_SECONDS:
+        raise RecordingError("the recording spans more than 31 days; replay one wear period at a time")
     recording.ignored_columns = sorted(ignored)
     return recording
 

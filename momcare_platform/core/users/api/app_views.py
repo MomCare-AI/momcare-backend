@@ -14,16 +14,24 @@ from django.conf import settings
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from momcare_platform.core.common.languages import SUPPORTED_LANGUAGES
 from momcare_platform.core.patients import consents
 
+MAX_VERSION_LENGTH = 64
+
 
 def parse_version(value: str) -> tuple[int, ...] | None:
     """``"1.4.2"`` -> ``(1, 4, 2)``; anything else (``"1.4-beta"``, empty) -> None."""
-    parts = (value or "").strip().split(".")
-    if not parts or not all(part.isascii() and part.isdigit() for part in parts):
+    text = (value or "").strip()
+    # A version is short: an X-App-Version of 4,301 digits reached int() and
+    # answered 500 (Python refuses to convert that many digits).
+    if len(text) > MAX_VERSION_LENGTH:
+        return None
+    parts = text.split(".")
+    if not parts or not all(part.isascii() and part.isdigit() and len(part) <= 9 for part in parts):
         return None
     return tuple(int(part) for part in parts)
 
@@ -37,6 +45,10 @@ def _compare(a: tuple[int, ...], b: tuple[int, ...]) -> int:
 class AppConfigView(APIView):
     authentication_classes: ClassVar[list[type[BaseAuthentication]]] = []
     permission_classes = [AllowAny]
+    # The meta scope (per address, per minute), never the default anonymous
+    # 100/day: every app launch asks, and a hospital's phones share an address.
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "meta"
 
     def get(self, request):
         minimum = settings.MOMCARE_APP_MIN_SUPPORTED_VERSION

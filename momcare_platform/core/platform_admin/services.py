@@ -13,7 +13,7 @@ not change, clear or set the password.
 from __future__ import annotations
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 
 from momcare_platform.core.organization import review
 from momcare_platform.core.organization.models import OrganizationDeactivationRequest, OrganizationDecision
@@ -282,6 +282,10 @@ def _networks_after(*, change=None, new=None) -> list:
     return networks
 
 
+# Advisory lock key serialising every change to the admin IP allow-list.
+IP_RULES_LOCK_KEY = 230_100
+
+
 def save_ip_rule(rule, *, data: dict, by, confirm_lockout: bool, request=None):
     """Create (``rule`` None) or change an admin IP rule. A change that would
     leave the caller's own address outside the active rules is refused unless
@@ -290,7 +294,15 @@ def save_ip_rule(rule, *, data: dict, by, confirm_lockout: bool, request=None):
     from momcare_platform.core.platform_admin.models import PlatformAdminIpRule  # noqa: PLC0415
 
     with transaction.atomic():
+        # One change at a time, read fresh under the lock: two admins each
+        # switching off the other's rule both passed the lock-out check (each
+        # still saw the other's rule active) and shut everyone out; a stale
+        # copy of the rule wrote another admin's new cidr back.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [IP_RULES_LOCK_KEY])
         created = rule is None
+        if not created:
+            rule = PlatformAdminIpRule.objects.select_for_update().get(pk=rule.pk)
         if created and PlatformAdminIpRule.objects.count() >= ip_rules.MAX_RULES:
             raise IpRuleRefused(f"At most {ip_rules.MAX_RULES} rules.", "too_many_rules")
         network = data.get("network") or (ip_rules.parse_cidr(rule.cidr) if rule else None)

@@ -14,6 +14,7 @@ from datetime import date, timedelta
 from django.db import transaction
 from django.utils import timezone
 
+from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import notify
 from momcare_platform.core.notifications.models import Notification
@@ -104,7 +105,10 @@ def _days(start: date, end: date):
 
 
 def ensure_doses(pregnancy, start: date, end: date) -> None:
-    """Create the dose rows for every active schedule on every day in range."""
+    """Create the dose rows for every active schedule on every day in range,
+    never past her today: a future day has nothing to confirm yet, and a
+    timeline asked for years ahead must not store years of placeholders."""
+    end = min(end, local_today(pregnancy))
     rows = []
     schedules = MedicationSchedule.objects.filter(pregnancy=pregnancy, is_active=True, start_date__lte=end)
     for schedule in schedules:
@@ -243,6 +247,20 @@ def evaluate_missed(pregnancy, *, today: date | None = None) -> MedicationMissed
         return None
     if MedicationMissedFlag.objects.filter(pregnancy=pregnancy, cleared_at__isnull=True).exists():
         return None
+    # A taken dose cleared the last flag: those missed days are that streak's,
+    # never a new one. A new streak starts after the day it was cleared --
+    # without this the next hourly sweep reopened it over the same three days
+    # and told everyone again.
+    last_cleared = (
+        MedicationMissedFlag.objects.filter(pregnancy=pregnancy, cleared_at__isnull=False)
+        .order_by("-cleared_at")
+        .values_list("cleared_at", flat=True)
+        .first()
+    )
+    if last_cleared is not None:
+        cleared_day = timezone.localtime(last_cleared, resolve_location_tz(pregnancy.patient.location)).date()
+        if start <= cleared_day:
+            return None
     flag = MedicationMissedFlag.objects.create(
         organization_id=pregnancy.patient.organization_id, pregnancy=pregnancy, first_missed_day=start
     )
