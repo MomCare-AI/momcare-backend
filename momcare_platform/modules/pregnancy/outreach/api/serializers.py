@@ -189,10 +189,21 @@ class ProgrammeSerializer(ValidatedFieldsMixin, serializers.Serializer):
 # ── Beneficiaries ───────────────────────────────────────────────────────────
 
 
-def beneficiary_payload(beneficiary: Beneficiary) -> dict:
+def beneficiary_page(beneficiaries) -> tuple:
+    """What every row of one list page needs, read once: her consent answers
+    (the band programme's snapshot) and the bands held."""
+    from momcare_platform.modules.pregnancy.bands.services import consent_snapshot  # noqa: PLC0415
+
+    beneficiaries = list(beneficiaries)
+    snapshot = consent_snapshot(applications=[b.band_application for b in beneficiaries])
+    return snapshot, services.bands_held(b.band_application_id for b in beneficiaries)
+
+
+def beneficiary_payload(beneficiary: Beneficiary, page: tuple | None = None) -> dict:
     from momcare_platform.modules.pregnancy.bands.services import applicant_visible  # noqa: PLC0415
 
-    visible = applicant_visible(beneficiary.band_application)
+    snapshot, held = page if page is not None else (None, None)
+    visible = applicant_visible(beneficiary.band_application, snapshot)
     return {
         "id": str(beneficiary.pk),
         "programme": {"id": str(beneficiary.programme_id), "name": beneficiary.programme.name},
@@ -204,7 +215,7 @@ def beneficiary_payload(beneficiary: Beneficiary) -> dict:
         "eligibility": beneficiary.eligibility,
         "eligibility_label": beneficiary.get_eligibility_display(),
         "eligibility_notes": beneficiary.eligibility_notes,
-        "band_serial": services.band_held(beneficiary) if visible else None,
+        "band_serial": services.band_held(beneficiary, held) if visible else None,
         "enrolled_at": beneficiary.enrolled_at,
         "is_active": beneficiary.is_active,
         "exited_at": beneficiary.exited_at,

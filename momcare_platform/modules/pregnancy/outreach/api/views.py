@@ -38,6 +38,7 @@ from momcare_platform.modules.pregnancy.outreach.api.serializers import (
     EnrolSerializer,
     ProgrammeSerializer,
     ReasonSerializer,
+    beneficiary_page,
     beneficiary_payload,
     camp_payload,
     programme_payload,
@@ -420,7 +421,12 @@ class BeneficiaryListView(BeneficiaryBase):
             queryset = queryset.filter(exited_at__isnull=params["is_active"] == "true")
         if params.get("eligibility") in dict(Beneficiary.ELIGIBILITY_CHOICES):
             queryset = queryset.filter(eligibility=params["eligibility"])
-        return self.paginate(queryset, beneficiary_payload)
+        # Her consent and the band she holds, read once for the page (each row
+        # read both on its own, batch 30).
+        paginator = DefaultPagination()
+        rows = paginator.paginate_queryset(queryset, request, view=self) or []
+        page = beneficiary_page(rows)
+        return paginator.get_paginated_response([beneficiary_payload(row, page) for row in rows])
 
     def post(self, request):
         from momcare_platform.modules.pregnancy.bands.models import BandApplication  # noqa: PLC0415

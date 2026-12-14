@@ -131,11 +131,30 @@ def exit_beneficiary(beneficiary: Beneficiary, *, reason: str) -> Beneficiary:
     return beneficiary
 
 
-def band_held(beneficiary: Beneficiary) -> str | None:
-    """The serial of the band she holds now (an open loan from her
-    application), else None. Serial only: no reading, no battery history."""
+def bands_held(application_ids) -> dict:
+    """``band_held`` for a whole list page in one query: application id ->
+    serial of the newest open loan (the order ``band_held`` reads first)."""
     from momcare_platform.modules.pregnancy.bands.models import BandLoan  # noqa: PLC0415
 
+    held: dict = {}
+    rows = (
+        BandLoan.objects.filter(application_id__in=set(application_ids), returned_at__isnull=True)
+        .order_by("-loaned_at")
+        .values_list("application_id", "device__serial_number")
+    )
+    for application_id, serial in rows:
+        held.setdefault(application_id, serial)
+    return held
+
+
+def band_held(beneficiary: Beneficiary, held: dict | None = None) -> str | None:
+    """The serial of the band she holds now (an open loan from her
+    application), else None. Serial only: no reading, no battery history.
+    ``held`` is a page's ``bands_held`` answer, when the caller read it."""
+    from momcare_platform.modules.pregnancy.bands.models import BandLoan  # noqa: PLC0415
+
+    if held is not None:
+        return held.get(beneficiary.band_application_id)
     loan = (
         BandLoan.objects.filter(application_id=beneficiary.band_application_id, returned_at__isnull=True)
         .select_related("device")
