@@ -116,22 +116,51 @@ def account(user_id):
     return User(pk=user_id)
 
 
-def consents(user_id) -> bool:
-    return user_id is not None and has_consent(account(user_id), CONSENT_NGO_BAND_PROGRAMME)
+class ConsentSnapshot:
+    """The band-programme answers of everyone on one list page, read in two
+    queries instead of two per row (``consent_snapshot``). The per-row checks
+    below take it when given and read the same rows themselves otherwise."""
+
+    def __init__(self, users: set, records: dict):
+        self.users = users
+        self.records = records
 
 
-def holder_visible(loan: BandLoan | None) -> bool:
+def consent_snapshot(*, loans=(), applications=()) -> ConsentSnapshot:
+    from momcare_platform.core.patients.consents import granted_users  # noqa: PLC0415
+    from momcare_platform.core.patients.models import PatientConsent  # noqa: PLC0415
+
+    applications = [*applications, *(loan.application for loan in loans if loan.application_id)]
+    user_ids = {loan.borrower_user_id for loan in loans if loan.borrower_kind == BandLoan.BORROWER_MOTHER}
+    user_ids |= {a.applicant_user_id for a in applications if a.applicant_user_id}
+    record_ids = {a.consent_record_id for a in applications if not a.applicant_user_id and a.consent_record_id}
+    records: dict = {}
+    if record_ids:
+        with bypass_rls():
+            records = dict(PatientConsent.objects.filter(pk__in=record_ids).values_list("id", "status"))
+    return ConsentSnapshot(granted_users(user_ids, CONSENT_NGO_BAND_PROGRAMME), records)
+
+
+def consents(user_id, snapshot: ConsentSnapshot | None = None) -> bool:
+    if user_id is None:
+        return False
+    if snapshot is not None:
+        return user_id in snapshot.users
+    return has_consent(account(user_id), CONSENT_NGO_BAND_PROGRAMME)
+
+
+def holder_visible(loan: BandLoan | None, snapshot: ConsentSnapshot | None = None) -> bool:
     """Her name is shown only while she consents to the band programme."""
     if loan is None:
         return False
     if loan.borrower_kind == BandLoan.BORROWER_MOTHER:
-        return consents(loan.borrower_user_id)
+        return consents(loan.borrower_user_id, snapshot)
     if loan.application is not None:
         # A hospital's application for a patient with no app account: her name
         # rides on the loan, and her consent (recorded on her record) governs
         # it exactly as it does the application -- it was shown after she
         # withdrew it (12 Dec 2026).
-        return applicant_visible(loan.application)
+        return applicant_visible(loan.application, snapshot)
     return True
 
 
@@ -642,15 +671,17 @@ def submit_hospital_application(
     return application
 
 
-def applicant_visible(application: BandApplication) -> bool:
+def applicant_visible(application: BandApplication, snapshot: ConsentSnapshot | None = None) -> bool:
     """Name and area go to the NGO only while she consents (D22): her
     account's current answer, or -- for a patient with no app account -- the
     consent row the hospital recorded on her record, read as it is *now* (a
     withdrawal updates that same row)."""
     if application.applicant_user_id:
-        return consents(application.applicant_user_id)
+        return consents(application.applicant_user_id, snapshot)
     if application.consent_record_id is None:
         return False
+    if snapshot is not None:
+        return snapshot.records.get(application.consent_record_id) == CONSENT_GRANTED
     from momcare_platform.core.patients.models import PatientConsent  # noqa: PLC0415
 
     with bypass_rls():

@@ -89,7 +89,11 @@ def _events_prefetch():
 
 
 def _loans_prefetch():
-    return Prefetch("band_loans", queryset=BandLoan.objects.filter(returned_at__isnull=True), to_attr="open_loans")
+    return Prefetch(
+        "band_loans",
+        queryset=BandLoan.objects.filter(returned_at__isnull=True).select_related("application"),
+        to_attr="open_loans",
+    )
 
 
 class NgoBandBase(NgoView):
@@ -120,9 +124,19 @@ class NgoBandListView(NgoBandBase):
         if search:
             queryset = queryset.filter(serial_number__icontains=search)
         now = timezone.now()
+        devices = list(queryset)
+        # Every band's display status is derived, so the whole inventory is
+        # built before the status filter; her consent is read once for all.
+        snapshot = services.consent_snapshot(loans=[loan for d in devices for loan in d.open_loans])
         rows = [
-            band_payload(d, loan=(d.open_loans[0] if d.open_loans else None), events=d.ordered_events, now=now)
-            for d in queryset
+            band_payload(
+                d,
+                loan=(d.open_loans[0] if d.open_loans else None),
+                events=d.ordered_events,
+                now=now,
+                snapshot=snapshot,
+            )
+            for d in devices
         ]
         wanted = [s for s in (request.query_params.get("status") or "").split(",") if s]
         if wanted:
@@ -252,7 +266,10 @@ class NgoApplicationListView(NgoApplicationBase):
             queryset = queryset.filter(source=params["source"])
         if params.get("allocated") in ("true", "false"):
             queryset = queryset.filter(allocated_device__isnull=params["allocated"] == "false")
-        return self.paginate(queryset, application_payload)
+        paginator = DefaultPagination()
+        page = list(paginator.paginate_queryset(queryset, request, view=self))
+        snapshot = services.consent_snapshot(applications=page)
+        return paginator.get_paginated_response([application_payload(a, snapshot) for a in page])
 
 
 class NgoApplicationDetailView(NgoApplicationBase):

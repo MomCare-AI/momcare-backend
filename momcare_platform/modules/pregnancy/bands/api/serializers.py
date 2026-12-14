@@ -46,9 +46,9 @@ def event_payload(event: BandEvent) -> dict:
     }
 
 
-def band_payload(device: Device, *, loan: BandLoan | None = None, events=None, now=None) -> dict:
+def band_payload(device: Device, *, loan: BandLoan | None = None, events=None, now=None, snapshot=None) -> dict:
     loan = loan if loan is not None else services.open_loan(device)
-    visible = services.holder_visible(loan)
+    visible = services.holder_visible(loan, snapshot)
     model = device.model
     body: dict[str, Any] = {
         "id": str(device.pk),
@@ -85,8 +85,8 @@ def band_payload(device: Device, *, loan: BandLoan | None = None, events=None, n
     return body
 
 
-def application_payload(application: BandApplication) -> dict:
-    visible = services.applicant_visible(application)
+def application_payload(application: BandApplication, snapshot=None) -> dict:
+    visible = services.applicant_visible(application, snapshot)
     device = application.allocated_device
     return {
         "id": str(application.pk),

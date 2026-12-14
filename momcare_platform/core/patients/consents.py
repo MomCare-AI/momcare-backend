@@ -121,6 +121,29 @@ def has_consent(subject, purpose: str) -> bool:
     return row is not None and row.status == CONSENT_GRANTED
 
 
+def granted_users(user_ids, purpose: str) -> set:
+    """The accounts among ``user_ids`` whose latest answer for ``purpose`` is
+    "granted" -- ``has_consent(account, purpose)`` for many women in one query
+    (a list page). Same rows and same rule: her account's rows and her linked
+    record's, newest change wins; read under ``bypass_rls`` like ``consents_for``."""
+    if purpose not in PURPOSES:
+        raise ValueError(f"Unknown consent purpose: {purpose!r}")
+    wanted = {uid for uid in user_ids if uid is not None}
+    if not wanted:
+        return set()
+    latest: dict = {}
+    with bypass_rls():
+        rows = (
+            PatientConsent.objects.filter(Q(user_id__in=wanted) | Q(patient__user_id__in=wanted), purpose=purpose)
+            .order_by("-changed_at")
+            .values_list("user_id", "patient__user_id", "status")
+        )
+        for user_id, patient_user_id, status in rows:  # newest first
+            for owner in {user_id, patient_user_id} & wanted:
+                latest.setdefault(owner, status)
+    return {owner for owner, status in latest.items() if status == CONSENT_GRANTED}
+
+
 @transaction.atomic
 def record_consent(
     *,
