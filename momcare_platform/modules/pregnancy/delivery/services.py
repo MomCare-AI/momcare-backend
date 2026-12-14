@@ -238,6 +238,24 @@ def live_alert_ids(pregnancy) -> list[str]:
     ]
 
 
+def _cancel_future_appointments(pregnancy) -> int:
+    """Her visits booked on this episode that have not happened yet: each is
+    cancelled through the service (the slot is freed, she is told), as a
+    transfer does. They stayed booked before (review batch 31), and the
+    reminder sweep emailed her about an antenatal visit after a loss."""
+    from momcare_platform.modules.pregnancy.appointments import services as appointment_services  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.appointments.models import Appointment  # noqa: PLC0415
+
+    upcoming = Appointment.objects.filter(
+        pregnancy=pregnancy, status=Appointment.STATUS_BOOKED, starts_at__gt=timezone.now()
+    )
+    count = 0
+    for appointment in upcoming:
+        appointment_services.cancel(appointment, by=None, reason="Cancelled: her care episode has ended.")
+        count += 1
+    return count
+
+
 @transaction.atomic
 def end_episode(pregnancy, *, status: str, reason: str, by, outcome_date=None, note: str = "") -> dict:
     """End her episode (discharge), or refuse with an ``EpisodeError``.
@@ -298,6 +316,7 @@ def end_episode(pregnancy, *, status: str, reason: str, by, outcome_date=None, n
         ]
     )
     returned = _return_hospital_bands(locked, by=by)
+    _cancel_future_appointments(locked)
     # The caller's object follows the row it describes.
     for field in ("status", "outcome_date", "discharged_at", "discharge_reason", "discharged_by", "discharge_note"):
         setattr(pregnancy, field, getattr(locked, field))

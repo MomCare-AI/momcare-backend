@@ -17,6 +17,7 @@ from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import EMAIL, IN_APP, EmailContent, notify
 from momcare_platform.core.notifications.models import EmailOutbox, Notification
+from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.appointments import video
 from momcare_platform.modules.pregnancy.appointments.models import (
     MODE_VIDEO,
@@ -427,7 +428,11 @@ def send_appointment_reminders(*, now: datetime | None = None) -> int:
     claimed under a row lock); the caller holds ``bypass_rls()``."""
     now = now or timezone.now()
     sent = 0
+    # A booking left on an ended episode is never reminded (review batch 31:
+    # she was emailed about an antenatal visit after a loss). Ending the
+    # episode now cancels them; this covers any booked before that fix.
     due = Appointment.objects.filter(
+        Q(pregnancy__isnull=True) | Q(pregnancy__status=Pregnancy.STATUS_ACTIVE),
         status=Appointment.STATUS_BOOKED,
         reminder_sent_at__isnull=True,
         starts_at__gt=now,
