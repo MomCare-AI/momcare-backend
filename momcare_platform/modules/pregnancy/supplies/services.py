@@ -293,7 +293,8 @@ def movement_payload(movement: StockMovement) -> dict:
         "camp": {"id": str(camp.pk), "title": camp.title} if camp is not None else None,
         "member": ({"id": str(member.pk), "name": member.name or "(de-identified)"} if member is not None else None),
         "home_visit_id": str(movement.home_visit_id) if movement.home_visit_id else None,
-        "note": movement.note,
+        # A hand-out note about a woman who withdrew goes with her name (review batch 32).
+        "note": "" if member is not None and member.is_deidentified else movement.note,
         "recorded_by": {"id": str(who.pk), "name": who.full_name or who.email},
         "recorded_via": movement.recorded_via,
         "occurred_at": movement.occurred_at,

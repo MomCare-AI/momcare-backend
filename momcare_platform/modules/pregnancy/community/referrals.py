@@ -598,7 +598,10 @@ def ngo_payload(referral: CommunityReferral, *, member: CommunityMember | None =
         body.update(
             {
                 "summary": summary,
-                "note": referral.note,
+                # The worker's free text about her goes with her identity
+                # (review batch 32: a received referral kept it after she
+                # withdrew); the hospital's copy keeps it.
+                "note": "" if member.is_deidentified else referral.note,
                 "consent": {
                     "acknowledged_at": referral.consent_acknowledged_at,
                     "text_version": referral.consent_text_version,
