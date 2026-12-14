@@ -24,7 +24,7 @@ from datetime import date, datetime, timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.db.models.functions import Coalesce, Upper
 from django.utils import timezone
 
@@ -504,6 +504,13 @@ def verified_ngo(ngo_id):
             return None
 
 
+def _waiting() -> Q:
+    """An application still in hand: pending, or approved with no band yet."""
+    return Q(status=BandApplication.STATUS_PENDING) | Q(
+        status=BandApplication.STATUS_APPROVED, allocated_device__isnull=True
+    )
+
+
 def submit_mother_application(
     user, *, ngo, admin1, admin2, country_code: str, note: str, consent: bool
 ) -> BandApplication:
@@ -519,13 +526,10 @@ def submit_mother_application(
         raise BandError("Add your name to your profile before applying.", "profile_incomplete")
     with bypass_rls():
         _check_area_covered(ngo, admin1, admin2)
-        waiting = BandApplication.objects.filter(
-            ngo=ngo,
-            applicant_user=user,
-        ).filter(
-            Q(status=BandApplication.STATUS_PENDING)
-            | Q(status=BandApplication.STATUS_APPROVED, allocated_device__isnull=True)
-        )
+        # Her account row locked first: a double tap passed the check twice
+        # and stored two applications (two bands could then be allocated).
+        type(user).objects.select_for_update().filter(pk=user.pk).first()
+        waiting = BandApplication.objects.filter(ngo=ngo, applicant_user=user).filter(_waiting())
         if waiting.exists():
             raise BandError("You already have an application waiting with this NGO.", "already_applied", status=409)
         consent_row, _changed = record_consent(
@@ -607,7 +611,11 @@ def submit_hospital_application(
         )
     with bypass_rls():
         _check_area_covered(ngo, admin1, admin2)
-        waiting = BandApplication.objects.filter(ngo=ngo, status=BandApplication.STATUS_PENDING)
+        # Her record locked (two staff applying at once both passed the check),
+        # and an approved application still waiting for its band counts: it
+        # used to let a second one through, and she could be given two bands.
+        type(patient).objects.select_for_update().filter(pk=patient.pk).first()
+        waiting = BandApplication.objects.filter(ngo=ngo).filter(_waiting())
         waiting = (
             waiting.filter(applicant_user=patient.user)
             if patient.user_id
@@ -665,6 +673,20 @@ def generate_tasks(*, now: datetime | None = None) -> dict:
     def has_open(device_id, kind) -> bool:
         return NgoTask.objects.filter(device_id=device_id, task_type=kind, status__in=NgoTask.OPEN_STATUSES).exists()
 
+    # A band that synced again since its task opened is no longer offline: the
+    # task closes (left open, the coordinator chased a band that was fine, and
+    # when it really went quiet later no new task opened -- one open per kind).
+    NgoTask.objects.filter(
+        task_type=NgoTask.TYPE_BAND_OFFLINE,
+        status__in=NgoTask.OPEN_STATUSES,
+        device__last_seen_at__gt=F("created_at"),
+        device__last_seen_at__gte=now - OFFLINE_AFTER,
+    ).update(
+        status=NgoTask.STATUS_DONE,
+        completed_at=now,
+        resolution_note="The band synced again",
+        updated_at=now,
+    )
     quiet = (
         BandLoan.objects.filter(
             returned_at__isnull=True, device__ngo_status=Device.NGO_DEPLOYED, device__is_active=True

@@ -29,6 +29,7 @@ from momcare_platform.core.common.obstetrics import gestational_age_at_birth
 from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.common.pdf import render_pdf
 from momcare_platform.core.common.tasks import enqueue
+from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.media.models import MediaAsset
 from momcare_platform.core.media.services import store_generated
 from momcare_platform.core.patients.emergency_contacts import contacts_for
@@ -313,10 +314,14 @@ def run_printout(printout: PatientPrintout) -> PatientPrintout:
     try:
         # A savepoint: inline, this runs inside the request's transaction, and a
         # database error must fail the printout, not the request.
-        with transaction.atomic():
+        # Every time on the card in her hospital's zone (her branch's, else the
+        # hospital's): the server's zone is UTC, so a reading at 09:00 in
+        # Karachi printed as 04:00 and a birth after midnight on the day before.
+        with transaction.atomic(), timezone.override(resolve_location_tz(printout.patient.location)):
             lines, tables = BUILDERS[printout.kind](printout)
             title = f"{TITLES[printout.kind]} -- {printout.patient.full_name}"
-            data = render_pdf(title, [f"Printed {timezone.now():%Y-%m-%d %H:%M} UTC", *lines], tables)
+            printed = f"Printed {timezone.localtime():%Y-%m-%d %H:%M %Z}"
+            data = render_pdf(title, [printed, *lines], tables)
             stamp = timezone.now().strftime("%Y%m%d-%H%M")
             printout.asset = store_generated(
                 data,

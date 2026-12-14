@@ -15,6 +15,7 @@ from django.db.models import Exists, F, OuterRef, Prefetch, Q, Subquery
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import calculate_gestational_age
+from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.organization.features import is_enabled
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.alerts.models import Alert, _net_reason_text
@@ -97,6 +98,13 @@ def _open_tasks(organization_id, user):
 
 
 def handover_prefill(location, *, user=None, today: date | None = None) -> dict:
+    """In the branch's zone: its "today" and every time it quotes (an alert
+    "since 04:00" was 09:00 on the ward's clock)."""
+    with timezone.override(resolve_location_tz(location)):
+        return _handover_prefill(location, user=user, today=today)
+
+
+def _handover_prefill(location, *, user=None, today: date | None = None) -> dict:
     today = today or timezone.localdate()
     organization_id = location.organization_id
     base = Pregnancy.objects.filter(

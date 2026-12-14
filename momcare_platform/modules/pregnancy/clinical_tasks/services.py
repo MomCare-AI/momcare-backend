@@ -14,6 +14,8 @@ alert (no ladder). The assignee and the handover's recipient are told in-app.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -24,6 +26,7 @@ from momcare_platform.core.common.scoping import (
     sees_all_locations_in_org,
     user_location_ids,
 )
+from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.locations.models import Location
 from momcare_platform.core.notifications.channels import notify
 from momcare_platform.core.notifications.models import Notification
@@ -108,7 +111,9 @@ def _assignee_users(staff) -> list:
 def _tell_assignee(task: ClinicalTask, *, by) -> None:
     if task.assigned_to is None or task.assigned_to.user_id == by.pk:
         return
-    due = f", due {timezone.localtime(task.due_at):%d %b %H:%M}" if task.due_at else ""
+    # Her ward's clock, not the server's UTC: "due 04:00" was 09:00 in Karachi.
+    where = task.location or SimpleNamespace(timezone=None, organization=task.organization)
+    due = f", due {timezone.localtime(task.due_at, resolve_location_tz(where)):%d %b %H:%M}" if task.due_at else ""
     notify(
         _assignee_users(task.assigned_to),
         notification_type=Notification.TYPE_TASK_ASSIGNED,
