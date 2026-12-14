@@ -36,6 +36,82 @@ from momcare_platform.modules.pregnancy.emergencies.models import (
 
 # ── Shared pieces ───────────────────────────────────────────────────────────
 
+_UNSET = object()
+
+
+def prime_page(cases: list[EmergencyCase], *, ngo_id=None) -> None:
+    """Read, once for a whole list page, what each payload otherwise reads per
+    case (her contact row, the NGO's name, the vehicle, the offer count, the
+    latest fix and, for an NGO, its live grant), and leave it on the rows.
+    Each read runs exactly as the per-case one does (the caller's RLS, or the
+    same narrow bypass), so a page shows what its rows' detail views show.
+    Before this a page of 20 cases ran over 200 queries."""
+    from django.db.models import Count  # noqa: PLC0415
+
+    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+    from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.emergencies.models import (  # noqa: PLC0415
+        AmbulancePosition,
+        EmergencyAccessGrant,
+        EmergencyOffer,
+    )
+
+    if not cases:
+        return
+    ids = [case.pk for case in cases]
+    if ngo_id is None:
+        contact_ids = ids
+        with bypass_rls():
+            names = dict(
+                Ngo.objects.filter(pk__in={c.owner_ngo_id for c in cases if c.owner_ngo_id}).values_list("id", "name")
+            )
+            vehicles = {
+                a.pk: a for a in Ambulance.objects.filter(pk__in={c.ambulance_id for c in cases if c.ambulance_id})
+            }
+            offers = dict(
+                EmergencyOffer.objects.filter(case_id__in=ids)
+                .values("case_id")
+                .annotate(n=Count("id"))
+                .values_list("case_id", "n")
+            )
+        for case in cases:
+            _stash(
+                case,
+                ngo_name=names.get(case.owner_ngo_id, "") if case.owner_ngo_id else "",
+                ambulance=vehicles.get(case.ambulance_id) if case.ambulance_id else None,
+                offer_count=offers.get(case.pk, 0),
+            )
+    else:
+        owned = [c.pk for c in cases if c.owner_ngo_id == ngo_id]
+        grants: dict = {}
+        for grant in EmergencyAccessGrant.objects.filter(
+            case_id__in=owned, ngo_id=ngo_id, revoked_at__isnull=True, expires_at__gt=timezone.now()
+        ).order_by("case_id", "-granted_at"):
+            grants.setdefault(grant.case_id, grant)
+        for case in cases:
+            _stash(case, grant=grants.get(case.pk))
+        contact_ids = list(grants)
+    contacts = {c.case_id: c for c in EmergencyContact.objects.filter(case_id__in=contact_ids)}
+    moving = [c.pk for c in cases if c.status in c.VEHICLE_STATUSES]
+    positions = {
+        p.case_id: p
+        for p in AmbulancePosition.objects.filter(case_id__in=moving)
+        .order_by("case_id", "-recorded_at")
+        .distinct("case_id")
+    }
+    for case in cases:
+        _stash(case, contact=contacts.get(case.pk))
+        _stash(case, position=positions.get(case.pk))
+
+
+def _stash(case: EmergencyCase, **values) -> None:
+    vars(case).setdefault("_page", {}).update(values)
+
+
+def _primed(case: EmergencyCase, name: str, read):
+    value = vars(case).get("_page", {}).get(name, _UNSET)
+    return read() if value is _UNSET else value
+
 
 def area_payload(case_or_row) -> dict:
     admin1, admin2 = case_or_row.admin1, case_or_row.admin2
@@ -153,8 +229,12 @@ def ngo_case_payload(case: EmergencyCase, ngo_id, *, events: bool = False) -> di
     active grant -- checked here *and* by the contact table's RLS policy."""
     body = _base(case)
     is_owner = case.owner_ngo_id == ngo_id
-    grant = services.active_grant(case, ngo_id) if is_owner else None
-    contact = EmergencyContact.objects.filter(case=case).first() if grant is not None else None
+    grant = _primed(case, "grant", lambda: services.active_grant(case, ngo_id)) if is_owner else None
+    contact = (
+        _primed(case, "contact", lambda: EmergencyContact.objects.filter(case=case).first())
+        if grant is not None
+        else None
+    )
     body.update(
         {
             "is_owner": is_owner,
@@ -168,7 +248,9 @@ def ngo_case_payload(case: EmergencyCase, ngo_id, *, events: bool = False) -> di
             # Phase 22: the live ETA (owner only; the fixes are read through the
             # same grant as her location) and the referral it was opened from.
             "eta": (
-                tracking.eta_for(case, position=tracking.latest_position(case), pickup=contact)
+                tracking.eta_for(
+                    case, position=_primed(case, "position", lambda: tracking.latest_position(case)), pickup=contact
+                )
                 if grant is not None and case.status in case.VEHICLE_STATUSES
                 else None
             ),
@@ -194,18 +276,21 @@ def ngo_case_payload(case: EmergencyCase, ngo_id, *, events: bool = False) -> di
 
 def hospital_case_payload(case: EmergencyCase, *, events: bool = False) -> dict:
     body = _base(case)
-    contact = EmergencyContact.objects.filter(case=case).first()
+    contact = _primed(case, "contact", lambda: EmergencyContact.objects.filter(case=case).first())
     patient = case.patient
     body.update(
         {
             "patient": {"id": str(patient.pk), "name": patient.full_name} if patient is not None else None,
             "alert_id": str(case.alert_id) if case.alert_id else None,
             "responder": (
-                {"ngo_id": str(case.owner_ngo_id), "name": services.ngo_name(case.owner_ngo_id)}
+                {
+                    "ngo_id": str(case.owner_ngo_id),
+                    "name": _primed(case, "ngo_name", lambda: services.ngo_name(case.owner_ngo_id)),
+                }
                 if case.owner_ngo_id
                 else None
             ),
-            "ambulance": ambulance_brief(_ambulance(case)),
+            "ambulance": ambulance_brief(_primed(case, "ambulance", lambda: _ambulance(case))),
             "location": location_payload(contact),
             "callback_phone": (contact.callback_phone or None) if contact is not None else None,
             "location_consent": {
@@ -213,14 +298,18 @@ def hospital_case_payload(case: EmergencyCase, *, events: bool = False) -> dict:
                 "label": case.get_location_consent_basis_display(),
                 "at": case.location_consent_at,
             },
-            "offered_to_ngos": _offer_count(case),
+            "offered_to_ngos": _primed(case, "offer_count", lambda: _offer_count(case)),
             "community_referral_id": str(case.community_referral_id) if case.community_referral_id else None,
         }
     )
     # Phase 22: the ETA and the latest fix while the vehicle is committed (the
     # position table's policy admits the case's hospital only then); never the
     # history of fixes.
-    position = tracking.latest_position(case) if case.status in case.VEHICLE_STATUSES else None
+    position = (
+        _primed(case, "position", lambda: tracking.latest_position(case))
+        if case.status in case.VEHICLE_STATUSES
+        else None
+    )
     eta = tracking.eta_for(case, position=position, pickup=contact)
     if eta is not None:
         eta["ambulance_position"] = (

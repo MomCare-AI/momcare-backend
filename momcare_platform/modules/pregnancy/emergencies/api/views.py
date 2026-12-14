@@ -62,6 +62,7 @@ from momcare_platform.modules.pregnancy.emergencies.api.serializers import (
     my_case_payload,
     ngo_case_payload,
     note_payload,
+    prime_page,
 )
 from momcare_platform.modules.pregnancy.emergencies.models import Ambulance, CrewMember, EmergencyCase
 
@@ -87,6 +88,14 @@ def _get(queryset, pk):
 def _paginate(view, request, rows, build):
     paginator = DefaultPagination()
     page = paginator.paginate_queryset(rows, request, view=view)
+    return paginator.get_paginated_response([build(row) for row in page])
+
+
+def _paginate_cases(view, request, rows, build, *, ngo_id=None):
+    """A page of cases, with each payload's lookups read once for the page."""
+    paginator = DefaultPagination()
+    page = list(paginator.paginate_queryset(rows, request, view=view))
+    prime_page(page, ngo_id=ngo_id)
     return paginator.get_paginated_response([build(row) for row in page])
 
 
@@ -143,7 +152,7 @@ class NgoEmergencyListView(NgoEmergencyBase):
                 if open_
                 else queryset.exclude(status__in=EmergencyCase.OPEN_STATUSES)
             )
-        return _paginate(self, request, queryset, lambda c: ngo_case_payload(c, ngo_id))
+        return _paginate_cases(self, request, queryset, lambda c: ngo_case_payload(c, ngo_id), ngo_id=ngo_id)
 
 
 class NgoEmergencyDetailView(NgoEmergencyBase):
@@ -506,7 +515,7 @@ class HospitalEmergencyListView(HospitalEmergencyBase):
                 list(queryset[:1])
             except DjangoValidationError, ValueError:
                 queryset = queryset.none()
-        return _paginate(self, request, queryset, hospital_case_payload)
+        return _paginate_cases(self, request, queryset, hospital_case_payload)
 
     def post(self, request):
         body = CaseRequestSerializer(data=request.data)
