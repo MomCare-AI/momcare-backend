@@ -19,7 +19,6 @@ Mobile (hers): ``GET /api/my-visits/`` -- when, where, weight, BP; no notes;
 from __future__ import annotations
 
 from django.db.models import Prefetch
-from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -275,7 +274,7 @@ class AncScheduleView(VisitStaffView):
         pregnancy = self.scoped_pregnancy(pregnancy_id)
         if pregnancy is None:
             return Response(PREGNANCY_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
-        today = timezone.localdate()
+        today = local_today(pregnancy)  # the same day her app's schedule uses
         visits = services.anc_visits(pregnancy)
         readings = _readings_by_id(visits, request.user.organization_id)
         rows = services.contact_rows(pregnancy, visits, today=today, readings_by_id=readings)

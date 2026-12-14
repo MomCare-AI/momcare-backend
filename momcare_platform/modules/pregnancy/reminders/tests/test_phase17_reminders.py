@@ -178,8 +178,15 @@ class travel:
     def __enter__(self):
         from unittest.mock import patch  # noqa: PLC0415
 
-        later = timezone.localdate() + timedelta(days=self.days)
-        self._patch = patch("django.utils.timezone.localdate", return_value=later)
+        from momcare_platform.modules.pregnancy import shared  # noqa: PLC0415
+
+        days = self.days
+        real = shared.local_today
+        # The views take her hospital's date (review batch 23/25), not the server's.
+        self._patch = patch(
+            "momcare_platform.modules.pregnancy.reminders.api.views.local_today",
+            side_effect=lambda pregnancy: real(pregnancy) + timedelta(days=days),
+        )
         self._patch.start()
 
     def __exit__(self, *exc):

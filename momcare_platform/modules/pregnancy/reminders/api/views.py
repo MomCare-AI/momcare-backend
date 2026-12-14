@@ -15,7 +15,6 @@ pregnancy is a 404. Nothing here creates a medicine, an order or an alert.
 from __future__ import annotations
 
 from django.db import IntegrityError, transaction
-from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -28,7 +27,7 @@ from momcare_platform.modules.pregnancy.clinical_tasks.api.views import hospital
 from momcare_platform.modules.pregnancy.clinical_tasks.models import ClinicalTask
 from momcare_platform.modules.pregnancy.labs.models import LabResult
 from momcare_platform.modules.pregnancy.reminders import catalogue, services
-from momcare_platform.modules.pregnancy.shared import PREGNANCY_NOT_FOUND, StaffScopedView
+from momcare_platform.modules.pregnancy.shared import PREGNANCY_NOT_FOUND, StaffScopedView, local_today
 
 FEATURE = "clinical_reminders"
 NOTE_MAX = 1000
@@ -104,7 +103,9 @@ class PregnancyReminderListView(ReminderBase):
         if pregnancy is None:
             return Response(PREGNANCY_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         return Response(
-            services.reminders_for(pregnancy, today=timezone.localdate(), organization_id=request.user.organization_id)
+            services.reminders_for(
+                pregnancy, today=local_today(pregnancy), organization_id=request.user.organization_id
+            )
         )
 
 
@@ -118,7 +119,9 @@ class ReminderActionView(ReminderBase):
         spec = self.spec_or_none(code)
         if spec is None:
             return Response(UNKNOWN_REMINDER, status=status.HTTP_404_NOT_FOUND)
-        today = timezone.localdate()
+        # Her hospital's date: on the server's UTC date a dose given at 01:00 in
+        # Karachi was refused as "in the future" until 05:00.
+        today = local_today(pregnancy)
         serializer = ReminderActionSerializer(data=request.data, context={"spec": spec, "today": today})
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
