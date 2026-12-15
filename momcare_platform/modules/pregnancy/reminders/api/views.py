@@ -19,7 +19,7 @@ from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from momcare_platform.core.common.gating import FeatureGatedView, require_feature
+from momcare_platform.core.common.gating import FeatureGatedView, feature_enabled, require_feature
 from momcare_platform.core.common.permissions import IsClinician
 from momcare_platform.modules.pregnancy.clinical_tasks import services as task_services
 from momcare_platform.modules.pregnancy.clinical_tasks.api.serializers import ReminderTaskSerializer, task_payload
@@ -104,7 +104,11 @@ class PregnancyReminderListView(ReminderBase):
             return Response(PREGNANCY_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         return Response(
             services.reminders_for(
-                pregnancy, today=local_today(pregnancy), organization_id=request.user.organization_id
+                pregnancy,
+                today=local_today(pregnancy),
+                organization_id=request.user.organization_id,
+                screening_details=IsClinician().has_permission(request, self)
+                and feature_enabled("mental_health_screening", request.user.organization_id),
             )
         )
 

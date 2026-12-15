@@ -365,7 +365,14 @@ def _screening_context(pregnancy, delivered_at) -> dict:
     }
 
 
-def reminder_payload(spec, pregnancy, rows, *, today, organization_id, open_task=None) -> dict:
+def reminder_payload(
+    spec, pregnancy, rows, *, today, organization_id, open_task=None, screening_details: bool = True
+) -> dict:
+    """``screening_details=False`` (a non-clinician, or the screening feature
+    off) keeps the depression screen's state but not its record: which
+    screenings she had and when, and the clinicians' actions and notes. The
+    screenings themselves are clinicians only (review batch 34: a hospital
+    admin refused them there read them here)."""
     birth = pregnancy.birth
     delivered_at = birth.delivered_at if birth is not None else None
     context = (
@@ -385,6 +392,10 @@ def reminder_payload(spec, pregnancy, rows, *, today, organization_id, open_task
         delivered_on=birth.delivered_on if birth is not None else None,
         screened=bool(context.get("screened_this_phase")),
     )
+    history = [action_payload(r) for r in rows]
+    if spec.code == catalogue.EPDS_SCREEN and not screening_details:
+        context = {key: value for key, value in context.items() if key != "screenings"}
+        latest, history = None, []
     return {
         "code": spec.code,
         "label": spec.label,
@@ -395,7 +406,7 @@ def reminder_payload(spec, pregnancy, rows, *, today, organization_id, open_task
         "care_activity": spec.care_activity,
         "context": context,
         "current_action": action_payload(latest) if latest else None,
-        "history": [action_payload(r) for r in rows],
+        "history": history,
         "open_task": open_task,
         "never_does": spec.never_does,
         "sources": list(spec.sources),
@@ -451,7 +462,7 @@ def pnc_contact_payload(pregnancy, *, now) -> dict:
     }
 
 
-def reminders_for(pregnancy, *, today: date, organization_id) -> dict:
+def reminders_for(pregnancy, *, today: date, organization_id, screening_details: bool = True) -> dict:
     grouped = actions_by_code(pregnancy, organization_id)
     tasks = open_tasks_by_code(pregnancy)
     age = calculate_gestational_age(pregnancy.edd, today) if pregnancy.edd else None
@@ -469,6 +480,7 @@ def reminders_for(pregnancy, *, today: date, organization_id) -> dict:
                     today=today,
                     organization_id=organization_id,
                     open_task=tasks.get(spec.code),
+                    screening_details=screening_details,
                 )
                 for spec in catalogue.REMINDERS
             ),
