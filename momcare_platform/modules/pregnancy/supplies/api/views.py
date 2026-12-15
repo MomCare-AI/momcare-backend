@@ -11,6 +11,7 @@ here.
 from __future__ import annotations
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import F
 from django.utils.dateparse import parse_date
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -76,7 +77,9 @@ class SupplyListView(SupplyView):
         if params.get("category") in dict(CATEGORY_CHOICES):
             queryset = queryset.filter(category=params["category"])
         if params.get("low_stock") == "true":
-            queryset = services.low_stock(self.scope_to_ngo(SupplyItem.objects.all())).order_by("name", "id")
+            # On the list already narrowed (review batch 38: a fresh queryset here
+            # dropped ?category=, so every category's low items came back).
+            queryset = queryset.filter(is_active=True, on_hand__lte=F("reorder_level"))
         return self.paginate(queryset, services.item_payload)
 
     def post(self, request):
