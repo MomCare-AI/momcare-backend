@@ -111,6 +111,9 @@ class Invoice(UUIDPrimaryKeyModel, TimeStampedModel):
     period_start = models.DateField()
     period_end = models.DateField()
     # Frozen at issue (a draft computes them on read).
+    # The hospital's name as it was when the invoice was issued (review batch 39:
+    # a rebuilt PDF printed a later name on an invoice issued under the old one).
+    billed_to_name = models.CharField(max_length=255, blank=True)
     plan_code = models.CharField(max_length=40, blank=True)
     plan_name = models.CharField(max_length=100, blank=True)
     currency = models.CharField(max_length=3, default="PKR")

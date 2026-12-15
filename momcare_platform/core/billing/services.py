@@ -222,6 +222,7 @@ def issue(invoice: Invoice, *, by, due_on=None, request=None) -> Invoice:
         )
     now = timezone.now()
     invoice.number = _next_number(now.year)
+    invoice.billed_to_name = invoice.organization.name
     invoice.plan_code = subscription.plan.code
     invoice.plan_name = subscription.plan.name
     invoice.currency = subscription.plan.currency
@@ -366,7 +367,7 @@ def render_invoice_pdf(invoice: Invoice) -> bytes:
     }.get(invoice.status, "")
     lines = [
         f"Invoice {invoice.number}",
-        f"Billed to: {org.name}",
+        f"Billed to: {invoice.billed_to_name or org.name}",
         f"Period: {invoice.period_start:%d %b %Y} to {invoice.period_end:%d %b %Y} (UTC calendar month)",
         f"Plan: {invoice.plan_name} ({invoice.plan_code})",
         status_line,
