@@ -112,6 +112,70 @@ def empty_usage() -> dict:
     }
 
 
+def _active_in(month: Month) -> Q:
+    return Q(status="active") | Q(discharged_at__gte=month.since) | Q(outcome_date__gte=month.first_day)
+
+
+def _credit_transferred_months(result: dict, ids: list, month: Month) -> None:
+    """Review batch 40: a transfer moves her pregnancy (``patient``) and her
+    readings (``organization_id``, rewritten by the database) to the receiver,
+    so every month not yet invoiced was billed to a hospital that never had
+    her, and the sender lost the weeks it cared for her. Each reading belongs
+    to the hospital that held her when it was taken, and her pregnancy counts
+    at each hospital that held her during the month. Fixed query count: the
+    transfers decided since the month began, then her pregnancies and readings."""
+    transfer = apps.get_model("transfers", "PatientTransfer")
+    touching = transfer.objects.filter(
+        Q(from_organization_id__in=ids) | Q(to_organization_id__in=ids),
+        status="completed",
+        decided_at__gte=month.since,
+    ).values("patient_id")
+    moves: dict = {}
+    for patient_id, decided_at, sender in (
+        transfer.objects.filter(patient_id__in=touching, status="completed", decided_at__gte=month.since)
+        .order_by("decided_at")
+        .values_list("patient_id", "decided_at", "from_organization_id")
+    ):
+        moves.setdefault(patient_id, []).append((decided_at, sender))
+    if not moves:
+        return
+
+    def held_at(patient_id, moment, now_at):
+        """The hospital holding her at ``moment``: the sender of the first
+        transfer decided after it, else where she is now."""
+        return next((sender for decided_at, sender in moves[patient_id] if decided_at > moment), now_at)
+
+    reading = apps.get_model("monitoring", "VitalReading")
+    for patient_id, created_at, source, tagged in reading.objects.filter(
+        pregnancy__patient_id__in=list(moves), created_at__gte=month.since, created_at__lt=month.until
+    ).values_list("pregnancy__patient_id", "created_at", "source", "organization_id"):
+        owner = held_at(patient_id, created_at, tagged)
+        if owner == tagged:
+            continue
+        for org, step in ((tagged, -1), (owner, 1)):
+            if org in result:
+                usage = result[org]
+                usage["readings"] += step
+                usage["readings_by_source"][source] = usage["readings_by_source"].get(source, 0) + step
+
+    pregnancy = apps.get_model("patients", "Pregnancy")
+    for patient_id, now_at in (
+        pregnancy.objects.filter(patient_id__in=list(moves), created_at__lt=month.until)
+        .filter(_active_in(month))
+        .values_list("patient_id", "patient__organization_id")
+    ):
+        # The base count put her at her hospital now; she counts instead at
+        # every hospital that held her at some point in the month.
+        holders = {sender for decided_at, sender in moves[patient_id] if decided_at >= month.since}
+        if moves[patient_id][-1][0] < month.until:
+            holders.add(now_at)
+        if now_at in result:
+            result[now_at]["active_pregnancies"] -= 1
+        for org in holders:
+            if org in result:
+                result[org]["active_pregnancies"] += 1
+
+
 def usage_for(organization_ids, month: Month) -> dict[uuid.UUID, dict]:
     """{organization id: usage} for every hospital given (zeros when none)."""
     ids = list(organization_ids)
@@ -122,9 +186,7 @@ def usage_for(organization_ids, month: Month) -> dict[uuid.UUID, dict]:
     pregnancy = apps.get_model("patients", "Pregnancy")
     for prow in (
         pregnancy.objects.filter(patient__organization_id__in=ids, created_at__lt=month.until)
-        .filter(
-            Q(status="active") | Q(discharged_at__gte=month.since) | Q(outcome_date__gte=month.first_day),
-        )
+        .filter(_active_in(month))
         .values("patient__organization_id")
         .annotate(n=Count("pk"))
         .order_by()
@@ -141,6 +203,8 @@ def usage_for(organization_ids, month: Month) -> dict[uuid.UUID, dict]:
         usage = result[rrow["organization_id"]]
         usage["readings"] += rrow["n"]
         usage["readings_by_source"][rrow["source"]] = usage["readings_by_source"].get(rrow["source"], 0) + rrow["n"]
+
+    _credit_transferred_months(result, ids, month)
 
     event = apps.get_model("ai", "AIUsageEvent")
     for erow in (
