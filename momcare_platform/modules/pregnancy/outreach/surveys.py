@@ -283,6 +283,26 @@ def public_payload(survey: Survey, *, ngo_name: str, answered_already: bool) -> 
     }
 
 
+WITHHELD = "withheld"
+
+
+def protected_counts(counts: dict) -> dict:
+    """Each answer's count with small cells hidden so that none can be read
+    back. "<5" alone failed (review batch 36): beside an exact total and the
+    other exact cells, 6 answers shown as yes 5, no "<5" meant no = 1. So a
+    hidden cell never stands alone: the smallest shown counts are withheld with
+    it until at least two are hidden and they hold 5 or more people between
+    them. A withheld count of 5 or more reads "withheld" (never a false "<5")."""
+    hidden = {key for key, n in counts.items() if 0 < n < SUPPRESS_BELOW}
+    if hidden:
+        shown = sorted((n, key) for key, n in counts.items() if n > 0 and key not in hidden)
+        while shown and (len(hidden) < 2 or sum(counts[key] for key in hidden) < SUPPRESS_BELOW):
+            hidden.add(shown.pop(0)[1])
+    return {
+        key: (n if key not in hidden else SUPPRESSED if n < SUPPRESS_BELOW else WITHHELD) for key, n in counts.items()
+    }
+
+
 def results(survey: Survey, *, include_text: bool) -> dict:
     """Counts per answer, 1-4 shown as "<5"; a rating's mean only over 5 or
     more answers; free text only for the NGO admin (``include_text``)."""
@@ -294,12 +314,14 @@ def results(survey: Survey, *, include_text: bool) -> dict:
         given = [r[code] for r in rows if code in r]
         item: dict = {"code": code, "text": question["text"], "type": kind, "answered": people(len(given))}
         if kind == Q_RATING:
-            item["counts"] = {str(v): people(sum(1 for g in given if g == v)) for v in RATING_SCALE}
-            item["mean"] = round(sum(given) / len(given), 1) if len(given) >= SUPPRESS_BELOW else None
+            item["counts"] = protected_counts({str(v): sum(1 for g in given if g == v) for v in RATING_SCALE})
+            # A mean beside hidden cells (and the exact total) can solve for them.
+            hides = any(not isinstance(n, int) for n in item["counts"].values())
+            item["mean"] = round(sum(given) / len(given), 1) if len(given) >= SUPPRESS_BELOW and not hides else None
         elif kind == Q_YES_NO:
-            item["counts"] = {"yes": people(sum(1 for g in given if g is True)), "no": people(given.count(False))}
+            item["counts"] = protected_counts({"yes": sum(1 for g in given if g is True), "no": given.count(False)})
         elif kind == Q_CHOICE:
-            item["counts"] = {c: people(given.count(c)) for c in question["choices"]}
+            item["counts"] = protected_counts({c: given.count(c) for c in question["choices"]})
         elif include_text:
             item["texts"] = sorted(given, key=lambda t: (len(t), t))
         else:
@@ -309,8 +331,9 @@ def results(survey: Survey, *, include_text: bool) -> dict:
         "survey": survey_payload(survey),
         "responses": people(total),
         "questions": out,
-        "suppression": f"Counts of 1 to {SUPPRESS_BELOW - 1} people are shown as '{SUPPRESSED}'; a rating's mean "
-        f"needs {SUPPRESS_BELOW} or more answers.",
+        "suppression": f"Counts of 1 to {SUPPRESS_BELOW - 1} people are shown as '{SUPPRESSED}'; so that none can be "
+        f"worked out from the total, the next smallest count is '{WITHHELD}' with it; a rating's mean needs "
+        f"{SUPPRESS_BELOW} or more answers and no hidden count.",
         "free_text": "Shown to the NGO admin only; never in a donor report." if include_text else "Admin only.",
         "anonymous": True,
     }
