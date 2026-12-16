@@ -554,3 +554,15 @@ def test_an_edit_racing_her_delete_never_brings_the_entry_back(client, clinic):
         services.update_entry(stale, {"note": "Edited after she removed it"})
 
     assert MealEntry.objects.get(pk=entry_id).is_deleted is True
+
+
+def test_review_batch41_staff_never_see_a_meal_photo_she_has_not_confirmed(client, clinic):
+    """Before she confirms, the photo carries her patient but is unattached:
+    staff could list it, open it and delete it."""
+    asset = MealPhoto.objects.get(pk=send_photo(client, clinic).json()["id"]).asset
+    listed = client.get(f"/api/documents/?patient={clinic.patient.pk}", **clinic.provider_auth).json()
+    assert str(asset.pk) not in {d["id"] for d in listed["results"]}
+    assert client.get(f"/api/documents/{asset.pk}/file-link/", **clinic.provider_auth).status_code == 404
+    assert client.delete(f"/api/documents/{asset.pk}/", **clinic.provider_auth).status_code == 404
+    asset.refresh_from_db()
+    assert not asset.is_deleted

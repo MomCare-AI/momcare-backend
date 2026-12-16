@@ -612,8 +612,19 @@ def latest_readings(pregnancy) -> VitalReading | None:
 
     A reading event carries every vital known at that moment together (wide
     format), so there is exactly one "latest" — not one per type.
+
+    Review batch 41: an empty band window (the band off her wrist: nothing
+    usable in five minutes) is stored but never scored, so it is not her latest
+    reading either -- before, her home and ``my-readings/latest`` showed an
+    all-blank reading over her real one, a danger-sign snapshot froze nothing,
+    and a staff re-score scored a moment nobody measured.
     """
-    return VitalReading.objects.filter(pregnancy=pregnancy).order_by(*NEWEST_FIRST).first()
+    return (
+        VitalReading.objects.filter(pregnancy=pregnancy)
+        .exclude(window_quality=VitalReading.QUALITY_EMPTY)
+        .order_by(*NEWEST_FIRST)
+        .first()
+    )
 
 
 # ── Reading statistics & vitals summary ─────────────────────────────────────

@@ -287,3 +287,19 @@ def test_a_clinicians_rejection_still_reads_as_hers(client, world, settings):
 )
 def test_names_share_a_word(hers, printed, expected):
     assert checks.names_share_a_word(hers, printed) is expected
+
+
+def test_review_batch41_another_womans_report_filed_by_staff_is_not_hers_to_open(client, world, settings):
+    """A nurse files Sana's report under Ayesha: the check sends it back, and
+    Ayesha's documents never list it (before, she could open Sana's report)."""
+    ocr_reads(settings, REPORT.format(name="Sana Malik"))
+    assert staff_upload(client, world).status_code == 202
+    review = LabReview.objects.get()
+    assert review.auto_check == "name_mismatch"
+
+    assert client.get(MY_DOCS, **world.mother_auth).json()["count"] == 0
+    asset = MediaAsset.objects.get(pk=review.document_id)
+    assert asset.is_deleted and asset.blob_removed_at is not None
+    assert not asset.extractions.exclude(lines=[]).exists()
+    link = client.get(f"{MY_DOCS}{asset.pk}/file-link/", **world.mother_auth)
+    assert link.status_code == 404

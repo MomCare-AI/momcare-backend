@@ -100,13 +100,24 @@ class StaffMediaView(OrganizationScopedQuerysetMixin, APIView):
             "uploaded_by", "patient"
         )
 
+    def record_documents(self):
+        """Documents on a record. An unattached pre-fill upload is reached
+        through its extraction, not listed as a patient document. Review batch
+        41: a meal photo she has not confirmed carries her patient while still
+        unattached, so ``patient`` alone listed it -- staff could open and
+        delete a photo she may never keep (and that may never be stored at all
+        without her document consent)."""
+        return (
+            self.assets()
+            .filter(patient__isnull=False)
+            .exclude(purpose=MediaAsset.PURPOSE_PREFILL, attached_at__isnull=True)
+        )
+
     def get_asset(self, asset_id):
         pk = as_uuid(asset_id)
         if pk is None:
             return None
-        # Only documents on a record: an unattached pre-fill upload is reached
-        # through its extraction, not listed as a patient document.
-        return self.assets().filter(pk=pk, patient__isnull=False).first()
+        return self.record_documents().filter(pk=pk).first()
 
     def get_patient(self, patient_id):
         pk = as_uuid(patient_id)
@@ -126,7 +137,7 @@ class DocumentListCreateView(StaffMediaView):
     throttle_classes = UPLOAD_THROTTLES
 
     def get(self, request):
-        queryset = self.assets().filter(patient__isnull=False)
+        queryset = self.record_documents()
         patient = request.query_params.get("patient")
         if patient:
             pk = as_uuid(patient)

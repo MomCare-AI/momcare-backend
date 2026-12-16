@@ -765,3 +765,26 @@ def test_a_letter_is_read_as_a_slash_only_into_a_unit_of_that_test(row, analyte)
     assert [r["analyte"] for r in rows] in ([], [analyte])
     for r in rows:
         assert "/" not in r["original_unit"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "Hemoglobin (HbA1c) | 6.2 | %",
+        "Hemoglobin, A1c | 6.2 | %",
+        "Haemoglobin, glycated | 6.2 | %",
+        "Hemoglobin glycosylated | 6.2 | %",
+    ],
+)
+def test_review_batch41_more_a1c_labels_are_never_a_haemoglobin_count(row):
+    codes = set(results(parse_lab_report(lines_from_text(row))))
+    assert "hemoglobin" not in codes
+    assert "hba1c" in codes
+
+
+def test_review_batch41_a_results_table_header_is_not_her_name():
+    text = "City Lab\nPatient: Ayesha Khan\nTest Name | Result | Unit | Reference Range\nHaemoglobin | 9.4 | g/dL | 11.5 - 15.5"
+    fields = parse_lab_report(lines_from_text(text))
+    assert "patient_name" not in fields
+    doctor = "Doctor Name: Dr Imran\nPatient Name: Ayesha Khan\nHaemoglobin | 9.4 | g/dL"
+    assert parse_lab_report(lines_from_text(doctor))["patient_name"]["value"] == "Ayesha Khan"

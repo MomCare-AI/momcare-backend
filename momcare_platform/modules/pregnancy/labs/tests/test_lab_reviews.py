@@ -607,3 +607,20 @@ def test_an_edit_on_a_stale_copy_never_overwrites_a_verified_review(client, worl
         lab_services.save_fields(stale, fields={"draft": "overwrite"}, by=world.provider)
 
     assert LabReview.objects.get(pk=review.pk).fields == verified_fields
+
+
+def test_review_batch41_a_newer_reading_that_never_measured_hb_does_not_silence_it(client, world, report_text):
+    """A BP-only reading today says nothing about her haemoglobin: an older
+    report's severe Hb still raises its alert."""
+    newer = post(
+        client,
+        f"/api/pregnancies/{world.pregnancy.pk}/readings/",
+        {"systolic_bp": 118, "diastolic_bp": 76, "heart_rate": 82, "source": "manual"},
+        world.nurse_auth,
+    )
+    assert newer.status_code == 201, newer.content
+    review = pending_review(client, world)
+    response = _verify(client, world, review, [{"analyte": "hemoglobin", "value": "6.5"}], days_ago=2)
+    assert response.status_code == 200, response.content
+    assert "raises no alert" not in (response.json().get("reading_note") or "")
+    assert Alert.objects.filter(pregnancy=world.pregnancy, status__in=Alert.LIVE_STATUSES).exists()

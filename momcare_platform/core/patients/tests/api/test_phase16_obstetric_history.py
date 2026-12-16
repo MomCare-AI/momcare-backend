@@ -180,3 +180,16 @@ def test_history_never_changes_the_risk_score(client, make_hospital, make_staff,
         b["final_source"],
         b["safety_net_level"],
     )
+
+
+def test_review_batch41_a_miscarriage_is_never_suggested_as_her_last_birth(client, staff):
+    _h, headers, _o = staff
+    created = onboard(client, headers).json()
+    pregnancy = Pregnancy.objects.get(pk=created["current_pregnancy"]["id"])
+    assert pregnancy.edd is not None
+    pregnancy.status = Pregnancy.STATUS_MISCARRIAGE
+    pregnancy.outcome_date = pregnancy.edd - timedelta(weeks=28)
+    pregnancy.save()
+
+    body = client.get(f"/api/patients/{created['id']}/pregnancies/prefill/", **headers).json()
+    assert "previous_birth_date" not in body["suggestions"]

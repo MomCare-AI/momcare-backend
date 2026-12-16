@@ -46,6 +46,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from momcare_platform.core.media import services as media_services
 from momcare_platform.core.media.models import DocumentExtraction
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import notify
@@ -217,6 +218,13 @@ def apply_checks(review: LabReview) -> LabReview:
                 "updated_at",
             ]
         )
+        if code == LabReview.CHECK_NAME_MISMATCH and review.source != LabReview.SOURCE_PATIENT_APP:
+            # Review batch 41: staff filed another woman's report under her. It
+            # stayed attached to her record, so it showed in HER documents and
+            # her data export and she could open it (and the staff wording
+            # names the other woman). The file and what OCR read from it go
+            # now; the closed review keeps the reason for the uploader.
+            media_services.soft_delete(review.document, remove_now=True)
         _ask_for_new_upload(review)
         return review
 

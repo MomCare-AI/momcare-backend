@@ -534,6 +534,11 @@ def accept_transfer(transfer_id, *, by, location_id=None, mrn: str | None = None
         sender_id = transfer.from_organization_id
         if patient.organization_id != sender_id:
             raise TransferError("She is no longer at the sending hospital.", 409, "stale")
+        if not patient.is_active:
+            # Review batch 41: requesting refuses a deactivated patient, but she
+            # could be deactivated after the request (a death, care ended) and
+            # the receiver's accept then moved a closed record and her account.
+            raise TransferError("She was deactivated at the sending hospital.", 409, "inactive")
         if _open_emergency(patient):
             raise TransferError(
                 "She has an open emergency case; it must be closed before she can be transferred.",

@@ -844,7 +844,12 @@ def convert(analyte: Analyte, value: Decimal, unit: str | None) -> tuple[Decimal
 # blood-sugar test, not the haemoglobin count: a row that opens with a haemoglobin
 # word and goes on to say A1c is HbA1c. Left alone, "Hemoglobin A1c 6.2 %" came out as
 # haemoglobin 6.2 g/dL, a severe-anaemia reading that was never measured.
-_A1C_AFTER_HB = re.compile(r"^[\s\-\u2013:(]*a\s?[1lI]\s?c(?![A-Za-z0-9])", re.IGNORECASE)
+# Review batch 41: also "Hemoglobin (HbA1c)", "Hemoglobin, A1c" and "Haemoglobin,
+# glycated/glycosylated" -- each came out as a haemoglobin count before.
+_A1C_AFTER_HB = re.compile(
+    r"^[\s\-\u2013:(,]*(?:(?:hb|hgb)\s?)?(?:a\s?[1lI]\s?c(?![A-Za-z0-9])|glyc(?:at|osylat)ed\b)\s*\)?",
+    re.IGNORECASE,
+)
 
 
 def _resolve_a1c(analyte: Analyte, rest: str) -> tuple[Analyte, str]:
@@ -1304,8 +1309,34 @@ def parse_lab_report(lines: list[OCRLine]) -> dict:
     if collected:
         fields["collected_on"] = collected
 
+    # Review batch 41: "Test Name | Result | Unit" (the results table's header),
+    # "Doctor Name" or "Lab Name" is not her name. Read as hers, "Result Unit
+    # Reference Range" shared no word with her name and the check sent a good
+    # report back as someone else's.
     name = find_labelled(
-        rows, ["patient name", "patient's name", "name"], stop_labels=["age", "sex", "gender", "mr no", "mrn", "dob"]
+        rows,
+        ["patient name", "patient's name", "name"],
+        stop_labels=["age", "sex", "gender", "mr no", "mrn", "dob", "result"],
+        exclude_before=[
+            "test",
+            "investigation",
+            "doctor",
+            "doctor's",
+            "dr",
+            "dr.",
+            "consultant",
+            "referring",
+            "referred by",
+            "lab",
+            "laboratory",
+            "hospital",
+            "father",
+            "father's",
+            "husband",
+            "husband's",
+            "sample",
+            "specimen",
+        ],
     )
     if name and _clean_name(name.value):
         # Shown beside her record so the clinician can see the report is hers.

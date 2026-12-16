@@ -1,6 +1,12 @@
 from django.contrib import admin
 
+from momcare_platform.core.users.admin_login import AdminLoginForm
 from momcare_platform.core.users.models import AuthSession, Role, User
+
+# Review batch 41: the admin sign-in keeps the API sign-in's limits and asks an
+# enrolled account for its authenticator code.
+admin.site.login_form = AdminLoginForm
+admin.site.login_template = "users/admin_login.html"
 
 
 @admin.register(Role)
