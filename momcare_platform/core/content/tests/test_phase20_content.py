@@ -307,6 +307,26 @@ def test_a_second_approver_is_required_when_configured(client, root, second_root
     assert other.status_code == 200 and other.json()["approved_by"]["email"] == "second@content.test"
 
 
+def test_an_admin_who_edited_the_draft_is_not_a_second_approver(client, root, second_root, settings):
+    """Review batch 43: the second admin rewrote the draft, the first submitted
+    it, and the second approved their own wording."""
+    settings.MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED = True
+    vid = post(
+        client, versions_url("email_template", "password_reset"), root, {"payload": {"subject": "Reset it"}}
+    ).json()["id"]
+    _other, other_headers = second_root
+    edited = client.patch(
+        f"{versions_url('email_template', 'password_reset')}{vid}/",
+        data={"payload": {"subject": "Wording the approver chose"}},
+        content_type="application/json",
+        **other_headers,
+    )
+    assert edited.status_code == 200, edited.content
+    step(client, root, "email_template", "password_reset", vid, "submit")
+    approved = step(client, other_headers, "email_template", "password_reset", vid, "approve")
+    assert approved.status_code == 403 and approved.json()["code"] == "second_approver_required"
+
+
 # ── Consent texts: new versions only ─────────────────────────────────────────
 
 CONSENT = {

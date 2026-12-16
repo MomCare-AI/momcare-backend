@@ -9,10 +9,6 @@ from momcare_platform.core.organization.models import (
     OrganizationDeactivationRequest,
     OrganizationDecision,
 )
-from momcare_platform.core.organization.services import (
-    deactivate_organization,
-    reactivate_organization,
-)
 
 
 def _platform_services():
@@ -74,7 +70,17 @@ class OrganizationAdmin(admin.ModelAdmin):
     list_filter = ["status", "is_active", "country"]
     search_fields = ["name", "email", "phone", "license_number"]
     ordering = ["status", "-created_at"]
-    readonly_fields = ["created_at", "updated_at", "reviewed_at", "reviewed_by"]
+    # Access is changed only through the audited actions below (review batch 43:
+    # ticking is_active here saved with no audit row and no deactivated_* stamp).
+    readonly_fields = [
+        "created_at",
+        "updated_at",
+        "reviewed_at",
+        "reviewed_by",
+        "is_active",
+        "deactivated_at",
+        "deactivation_reason",
+    ]
     form = OrganizationAdminForm
     # Reject and suspend need a written reason, which a bulk action cannot
     # ask for: they are made on the hospital's own page (status + review
@@ -179,7 +185,9 @@ class OrganizationAdmin(admin.ModelAdmin):
     def deactivate_hospitals(self, request, queryset):
         count = 0
         for org in queryset:
-            deactivate_organization(org, by=request.user, reason="Deactivated via admin.")
+            _platform_services().set_hospital_access(
+                org, active=False, by=request.user, reason="Deactivated via admin.", request=request
+            )
             count += 1
         self.message_user(request, f"{count} hospital(s) deactivated.", messages.SUCCESS)
 
@@ -187,7 +195,7 @@ class OrganizationAdmin(admin.ModelAdmin):
     def reactivate_hospitals(self, request, queryset):
         count = 0
         for org in queryset:
-            reactivate_organization(org)
+            _platform_services().set_hospital_access(org, active=True, by=request.user, request=request)
             count += 1
         self.message_user(request, f"{count} hospital(s) reactivated.", messages.SUCCESS)
 

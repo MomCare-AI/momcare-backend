@@ -624,3 +624,20 @@ def test_review_batch41_a_newer_reading_that_never_measured_hb_does_not_silence_
     assert response.status_code == 200, response.content
     assert "raises no alert" not in (response.json().get("reading_note") or "")
     assert Alert.objects.filter(pregnancy=world.pregnancy, status__in=Alert.LIVE_STATUSES).exists()
+
+
+def test_her_document_list_never_names_the_staff_uploader(client, world, report_text):
+    """Review batch 43: a staff upload carried the clinician's user id (and
+    e-mail when unnamed) in her app's document list."""
+    from momcare_platform.core.media.models import MediaAsset
+
+    review = pending_review(client, world)
+    mine = client.get(f"{MY_DOCS}{review.document_id}/", **world.mother_auth).json()
+    assert mine["uploaded_by"]["name"] == "You"
+
+    MediaAsset.objects.filter(pk=review.document_id).update(uploaded_by=world.provider)
+    body = client.get(f"{MY_DOCS}{review.document_id}/", **world.mother_auth).json()
+    assert body["uploaded_by"] == {"id": None, "name": "Your care team"}
+    listed = client.get(MY_DOCS, **world.mother_auth).json()
+    text = str(listed)
+    assert str(world.provider.pk) not in text and world.provider.email not in text

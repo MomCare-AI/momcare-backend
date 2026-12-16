@@ -61,12 +61,31 @@ class NutritionError(Exception):
         return self.detail
 
 
+def episode_open(pregnancy: Pregnancy) -> bool:
+    """Her log is written only while she is enrolled (D18): an active episode on
+    an active record. Review batch 43: edits, drinks and photo confirms reached
+    a discharged episode through the row's own id."""
+    return pregnancy.status == Pregnancy.STATUS_ACTIVE and pregnancy.patient.is_active
+
+
+def _check_episode_open(pregnancy: Pregnancy) -> None:
+    if not episode_open(pregnancy):
+        raise NutritionError(
+            "This pregnancy's care has ended; the log can no longer be changed.",
+            status=403,
+            code="enrolment_required",
+        )
+
+
 def editable(pregnancy: Pregnancy, day: date) -> bool:
+    if not episode_open(pregnancy):
+        return False
     today = local_today(pregnancy)
     return today - timedelta(days=1) <= day <= today
 
 
 def _check_editable(pregnancy: Pregnancy, day: date) -> None:
+    _check_episode_open(pregnancy)
     if not editable(pregnancy, day):
         raise NutritionError("Only today or yesterday can be changed.", field="date", code="day_not_editable")
 
@@ -451,6 +470,7 @@ def rerun_analysis(photo: MealPhoto) -> MealPhoto:
     a photo already answered."""
     with transaction.atomic():
         photo = _locked_awaiting(photo)
+        _check_episode_open(photo.pregnancy)  # no AI call for an ended episode
         return _rerun_locked(photo)
 
 
@@ -509,6 +529,7 @@ def confirm_photo(photo: MealPhoto, *, by, items: list[dict], meal_slot: str, da
         # Row lock, then the status check: two confirms at once (a double tap,
         # an offline retry) both passed an unlocked check and logged the meal twice.
         photo = _locked_awaiting(photo)
+        _check_episode_open(photo.pregnancy)
         if not _photo_usable(photo):
             raise NutritionError("This photo has expired. Take it again.", status=409, code="photo_expired")
         day = day or photo.log_date
