@@ -300,6 +300,12 @@ def deidentify(member: CommunityMember, *, by) -> None:
             reason_category="consent_withdrawn",
             actor_name=_actor_name(by),
         )
+    # A finished task's note is a coordinator's free text about her ("called
+    # Ayesha on 0300..., moved to her mother's") -- review batch 42: it stayed,
+    # in the portal and the field app's changes feed.
+    NgoTask.objects.filter(community_member=member).exclude(status__in=NgoTask.OPEN_STATUSES).exclude(
+        resolution_note=""
+    ).update(resolution_note="", updated_at=now)
     NgoTask.objects.filter(community_member=member, status__in=NgoTask.OPEN_STATUSES).update(
         status=NgoTask.STATUS_CANCELLED, resolution_note="Consent withdrawn", updated_at=now
     )

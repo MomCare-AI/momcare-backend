@@ -103,7 +103,10 @@ def _build_data_snapshot(patient) -> dict:
     }
 
     if pregnancy is not None:
-        latest_assessment = RiskAssessment.objects.filter(pregnancy=pregnancy).order_by("-assessed_at").first()
+        # Review batch 42: her standing risk is the latest reading's in clinical
+        # time (``current_risk``), not the newest score -- a verified report
+        # collected weeks ago is the newest score and read as her risk today.
+        latest_assessment = vitals_services.current_risk(pregnancy)
         if latest_assessment is not None:
             snapshot["current_risk_level"] = latest_assessment.final_risk_level
 
@@ -111,7 +114,14 @@ def _build_data_snapshot(patient) -> dict:
         snapshot["thirty_day_average"] = vitals_summary["last_30_days_average"]
         snapshot["risk_this_month"] = vitals_summary["risk_this_month"]
 
-        latest_reading = VitalReading.objects.filter(pregnancy=pregnancy).order_by(*NEWEST_FIRST).first()
+        # An empty band window (band off) is stored but holds no values; it is
+        # never her latest reading (review batch 42, as latest_readings).
+        latest_reading = (
+            VitalReading.objects.filter(pregnancy=pregnancy)
+            .exclude(window_quality=VitalReading.QUALITY_EMPTY)
+            .order_by(*NEWEST_FIRST)
+            .first()
+        )
         if latest_reading is not None:
             snapshot["latest_readings"] = {
                 "systolic_bp": latest_reading.systolic_bp,
