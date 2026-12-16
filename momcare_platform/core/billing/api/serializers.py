@@ -181,7 +181,8 @@ def invoice_payload(invoice: Invoice, *, console: bool, preview: dict | None = N
     body = {
         "id": str(invoice.pk),
         "organization_id": str(invoice.organization_id),
-        "organization_name": invoice.organization.name,
+        # Issued: the name it was issued to (review batch 39); a draft: today's.
+        "organization_name": (invoice.billed_to_name if frozen else "") or invoice.organization.name,
         "number": invoice.number,
         "period": invoice.period_start.strftime("%Y-%m"),
         "period_start": invoice.period_start,

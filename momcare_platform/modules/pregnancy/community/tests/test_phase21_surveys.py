@@ -134,8 +134,10 @@ def test_results_suppress_small_counts_and_free_text_is_for_the_admin_only(clien
     admin = client.get(f"/api/ngo/surveys/{survey_id}/results/", **field.ngo_admin()).json()
     assert admin["responses"] == 6
     satisfied = next(q for q in admin["questions"] if q["code"] == "satisfied")
-    assert satisfied["counts"] == {"1": 0, "2": "<5", "3": 0, "4": 0, "5": 5}
-    assert satisfied["mean"] == 4.5
+    # Review batch 36: 5 and "<5" beside 6 answers gave the hidden one away (and
+    # so did the mean): the 5 is withheld with it.
+    assert satisfied["counts"] == {"1": 0, "2": "<5", "3": 0, "4": 0, "5": "withheld"}
+    assert satisfied["mean"] is None
     again = next(q for q in admin["questions"] if q["code"] == "again")
     assert again["counts"] == {"yes": "<5", "no": "<5"}
     comment = next(q for q in admin["questions"] if q["code"] == "comment")

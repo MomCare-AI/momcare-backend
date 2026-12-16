@@ -226,6 +226,10 @@ def record_consent(
         elif purpose == PURPOSE_HOME_LOCATION and member.home_latitude is not None:
             member.home_latitude = member.home_longitude = None
             member.save(update_fields=["home_latitude", "home_longitude", "updated_at"])
+    # Her consents ride on her row in the field app's changes feed, which picks
+    # rows by updated_at: a grant, or a withdrawal that cleared nothing, never
+    # reached the worker's phone (review batch 35).
+    CommunityMember.objects.filter(pk=member.pk).update(updated_at=timezone.now())
     return event, True
 
 

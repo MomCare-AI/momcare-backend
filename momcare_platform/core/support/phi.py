@@ -40,7 +40,10 @@ class _Digits(Func):
 
 
 # Dashes, spaces or dots between the 5-7-1 groups: "35202 1234567 1" got through.
-NATIONAL_ID = re.compile(r"(?<!\d)\d{5}[-\s.]?\d{7}[-\s.]?\d(?!\d)")
+# Review batch 37: so did the en/em dash a phone or Word puts in when text
+# is pasted, a slash and an underscore ("35202\u20131234567\u20131").
+_ID_SEP = r"[-\s./_\u2010-\u2015\u2212]?"
+NATIONAL_ID = re.compile(rf"(?<!\d)\d{{5}}{_ID_SEP}\d{{7}}{_ID_SEP}\d(?!\d)")
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_-]{3,40}")
 _NUMBER = re.compile(r"\+?\d[\d\s()-]{5,22}\d")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
