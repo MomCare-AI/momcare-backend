@@ -456,9 +456,23 @@ def test_low_battery_opens_one_notice_and_charging_resolves_it(client, setup):
     assert ping(101).status_code == 400
 
 
+def test_a_fresh_pairing_is_not_read_as_silence_from_an_older_sync(client, setup):
+    """Review batch 44: the band kept its last sync from before it was
+    returned, and Coalesce preferred it over the new pairing time, so the
+    next sweep told her (and her care team) the band had been silent."""
+    Device.objects.filter(pk=setup.device.pk).update(last_data_at=timezone.now() - timedelta(days=3))
+    pair(client, setup)
+    assert check_device_offline() == 0
+    assert not DeviceEvent.objects.filter(device=setup.device, event_type="offline").exists()
+
+
 def test_no_data_for_4_hours_tells_her_and_the_care_team_once(client, setup):
     pair(client, setup)
-    Device.objects.filter(pk=setup.device.pk).update(last_data_at=timezone.now() - timedelta(hours=5))
+    # Paired 6 h ago, last data 5 h ago: a real silence (batch 44: the newer
+    # of the two counts, so the pairing must be older than the cutoff too).
+    Device.objects.filter(pk=setup.device.pk).update(
+        paired_at=timezone.now() - timedelta(hours=6), last_data_at=timezone.now() - timedelta(hours=5)
+    )
 
     assert check_device_offline() == 1
     assert check_device_offline() == 0
@@ -558,12 +572,17 @@ def test_an_impossible_window_start_or_huge_number_is_a_400_not_a_500(client, se
 
 def test_taking_the_band_back_ends_its_notices_so_the_next_wearer_gets_her_own(client, setup, make_hospital):
     pair(client, setup)
-    Device.objects.filter(pk=setup.device.pk).update(last_data_at=timezone.now() - timedelta(hours=5))
+    Device.objects.filter(pk=setup.device.pk).update(
+        paired_at=timezone.now() - timedelta(hours=6), last_data_at=timezone.now() - timedelta(hours=5)
+    )
     assert check_device_offline() == 1
 
     response = client.delete(f"/api/pregnancies/{setup.pregnancy.id}/device/", **setup.staff)
     assert response.status_code == 200, response.content
     assert not DeviceEvent.objects.filter(device=setup.device, event_type="offline", resolved_at=None).exists()
+    # Review batch 44: the staff take-back is in the band's history too.
+    unpaired = DeviceEvent.objects.get(device=setup.device, event_type="unpaired")
+    assert unpaired.pregnancy_id == setup.pregnancy.id and unpaired.actor_id is not None
 
     second = make_mother(setup.hospital, "second@band.test", first_name="Sana")
     setup.device.refresh_from_db()
@@ -587,12 +606,16 @@ def test_a_band_silent_again_after_data_returned_gets_a_new_notice(client, setup
     "paired" event as one: after her first silence ended, a second one was
     never reported."""
     pair(client, setup)
-    Device.objects.filter(pk=setup.device.pk).update(last_data_at=timezone.now() - timedelta(hours=5))
+    Device.objects.filter(pk=setup.device.pk).update(
+        paired_at=timezone.now() - timedelta(hours=6), last_data_at=timezone.now() - timedelta(hours=5)
+    )
     assert check_device_offline() == 1
     upload(client, setup.mine, [window(starts(1)[0])])  # data again: the notice ends
     assert client.get(MINE, **setup.mine).json()["notices"] == []
 
-    Device.objects.filter(pk=setup.device.pk).update(last_data_at=timezone.now() - timedelta(hours=5))
+    Device.objects.filter(pk=setup.device.pk).update(
+        paired_at=timezone.now() - timedelta(hours=6), last_data_at=timezone.now() - timedelta(hours=5)
+    )
     assert check_device_offline() == 1
 
 

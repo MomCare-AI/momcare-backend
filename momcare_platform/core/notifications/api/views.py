@@ -18,9 +18,12 @@ the old response shape (``unread_count`` in the list body).
 
 from __future__ import annotations
 
+import importlib
 from contextlib import nullcontext
 
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -160,7 +163,21 @@ class MyFeedView(_FeedMixin, APIView):
         return bypass_rls()
 
     def mine(self):
-        return Notification.objects.filter(recipient=self.request.user)
+        rows = Notification.objects.filter(recipient=self.request.user)
+        if (
+            self.request.user.role_code != settings.ROLE_FAMILY_MEMBER
+            and not rows.filter(notification_type=Notification.TYPE_FAMILY_ALERT).exists()
+        ):
+            return rows
+        # A notice about someone they follow is a family read like any other
+        # (review batch 44): once the grant is revoked, her consent withdrawn
+        # or her account closed, the old notices no longer show. They are
+        # kept, never deleted, and show again if access is given again.
+        family = importlib.import_module("momcare_platform.modules.pregnancy.family.services")
+        open_grants = [g.pk for g in family.viewer_grants(self.request.user)]
+        return rows.exclude(
+            Q(notification_type=Notification.TYPE_FAMILY_ALERT) & ~Q(related_object_id__in=open_grants)
+        )
 
 
 class MyNotificationListView(MyFeedView):

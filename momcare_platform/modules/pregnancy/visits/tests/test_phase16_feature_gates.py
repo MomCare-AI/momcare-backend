@@ -65,7 +65,10 @@ GATED = [
     ("contraction_timer", "provider_auth", "/api/pregnancies/{pregnancy}/contraction-sessions/"),
     ("birth_plan", "mother_auth", "/api/my-birth-plan/"),
     ("birth_plan", "nurse_auth", "/api/pregnancies/{pregnancy}/birth-plan/"),
-    ("family_access", "mother_auth", "/api/my-family-access/"),
+    # family_access: her own list of grants and their revoke stay open while the
+    # feature is off (review batch 44: she must be able to END access); her
+    # invitation stays gated (an empty body is a 400 while it is on).
+    ("family_access", "mother_auth", "POST /api/my-family-access/"),
     ("teleconsult", "provider_auth", "/api/appointments/{random}/join/"),
     ("teleconsult", "mother_auth", "/api/my-appointments/{random}/join/"),
     # Phase 20: her weekly content.
@@ -84,14 +87,21 @@ def test_every_switchable_view_key_has_a_gate_test():
 
 @pytest.mark.parametrize(("key", "who", "path"), GATED)
 def test_switching_a_feature_off_answers_403_at_that_hospital_only(client, clinic, key, who, path):
+    method, _, path = path.rpartition(" ")
     url = path.format(pregnancy=clinic.pregnancy.pk, patient=clinic.patient.pk, random=uuid.uuid4())
     headers = getattr(clinic, who)
-    before = client.get(url, **headers)
+
+    def call():
+        if method == "POST":
+            return client.post(url, data={}, content_type="application/json", **headers)
+        return client.get(url, **headers)
+
+    before = call()
     assert before.status_code != 403, before.content
 
     switch_off(clinic.a.org, key)
 
-    after = client.get(url, **headers)
+    after = call()
     assert after.status_code == 403
     assert after.json()["code"] == "feature_disabled" and after.json()["feature"] == key
     # Hospital B is untouched (its own staff, its own switch rows).

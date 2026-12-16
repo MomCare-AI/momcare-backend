@@ -82,6 +82,17 @@ class _HerFamilyView(FeatureGatedView, APIView):
 
     feature_key = services.FEATURE
     permission_classes = [IsAuthenticated, IsPatient]
+    # Seeing and ENDING the access she gave stay open while her hospital has
+    # the feature off (review batch 44): she could not revoke, and the grant
+    # came back to life when the switch was turned on again. Inviting,
+    # re-sending and changing a grant stay gated.
+    open_while_off = False
+
+    def initial(self, request, *args, **kwargs):
+        if self.open_while_off or request.method in ("GET", "HEAD", "OPTIONS"):
+            APIView.initial(self, request, *args, **kwargs)
+            return
+        super().initial(request, *args, **kwargs)
 
     def mine(self):
         return FamilyAccessGrant.objects.filter(patient_user=self.request.user)
@@ -152,6 +163,8 @@ class MyFamilyAccessDetailView(_HerFamilyView):
 
 
 class MyFamilyAccessRevokeView(_HerFamilyView):
+    open_while_off = True
+
     def post(self, request, grant_id):
         grant = self.get_mine(grant_id)
         if grant is None:

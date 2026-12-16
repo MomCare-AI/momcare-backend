@@ -173,7 +173,11 @@ def send_staff_email(
         "critical": critical,
         "recipient_user": user,
         "recipient_label": (user.get_full_name() or user.email)[:160],
-        "dedupe_key": f"{target_kind}:{target_id}:user:{user.pk}",
+        # The critical (High) email has its own key (review batch 44): an alert
+        # that escalated as Medium (the non-critical email) and then worsened
+        # to High found the key taken, and the one email that cannot be muted
+        # was skipped. At most one of each per alert per person.
+        "dedupe_key": f"{target_kind}:{target_id}:user:{user.pk}" + (":critical" if critical else ""),
     }
     skip_status = skip_detail = ""
     if not critical and not wants_non_critical_email(user):

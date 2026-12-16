@@ -269,6 +269,27 @@ def test_a_medium_alert_is_in_app_only_until_it_escalates(world, django_capture_
     assert sent_to(world.nurse.email) == []
 
 
+def test_a_medium_alert_that_escalated_and_then_worsens_still_sends_the_high_email(
+    world, django_capture_on_commit_callbacks
+):
+    """Review batch 44: the non-critical escalation email took the one dedupe
+    key, so when the same alert worsened to High the doctor's High email (the
+    one that cannot be muted) was skipped as a cooldown."""
+    with django_capture_on_commit_callbacks(execute=True):
+        reading(world, MEDIUM)
+    alert = Alert.objects.get(pregnancy=world.pregnancy)
+    with django_capture_on_commit_callbacks(execute=True):
+        escalate_due_alerts(now=alert.raised_at + timedelta(minutes=61))
+    assert EmailOutbox.objects.get(recipient_user=world.doctor).critical is False
+
+    with django_capture_on_commit_callbacks(execute=True):
+        reading(world, HIGH)
+    alert.refresh_from_db()
+    assert alert.level == "high"
+    critical = EmailOutbox.objects.filter(recipient_user=world.doctor, critical=True)
+    assert [row.status for row in critical] == ["sent"]
+
+
 def test_muting_never_silences_a_high_alert(world, django_capture_on_commit_callbacks):
     NotificationPreference.objects.create(user=world.doctor, email_non_critical=False)
     raise_high(world, django_capture_on_commit_callbacks)
