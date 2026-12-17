@@ -256,7 +256,7 @@ class TrainingRecordListView(RotaBase):
         data = body.validated_data
         crew = holder = None
         if data.get("crew_member"):
-            crew = _get(self.scope_to_ngo(CrewMember.objects.all()), data["crew_member"])
+            crew = self.crew_member(data["crew_member"])
             if crew is None:
                 return Response({"crew_member": ["Choose a crew member of your NGO."]}, status=400)
         else:

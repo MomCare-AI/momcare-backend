@@ -83,6 +83,21 @@ def her_week(pregnancy) -> tuple[str | None, int | None]:
     return (WeeklyContent.STAGE_PREGNANCY, week) if week is not None else (None, None)
 
 
+def baby_born_alive(pregnancy) -> bool:
+    """Whether the birth record names a baby born alive. The postnatal weeks
+    are written about feeding and caring for the baby, so they are served
+    only then (17 Dec 2026 review: after a stillbirth her app read "Feeding
+    your baby" the next week). Like the water log's breastfeeding line, a
+    death after the record locks is never written back to it."""
+    from momcare_platform.modules.pregnancy.delivery import catalogue  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.delivery.models import Newborn  # noqa: PLC0415
+
+    birth = pregnancy.birth
+    if birth is None:
+        return False
+    return Newborn.objects.filter(birth_record=birth, outcome=catalogue.OUTCOME_LIVE_BIRTH).exists()
+
+
 def weekly_entries(stage: str, week: int, *, request=None) -> tuple[dict | None, dict | None]:
     """This week's and next week's entries (None where there is none)."""
     entries = resolve_all(KIND_WEEKLY)

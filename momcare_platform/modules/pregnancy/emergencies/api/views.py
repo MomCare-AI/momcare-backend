@@ -45,6 +45,7 @@ from momcare_platform.core.patients.models import Patient
 from momcare_platform.core.users.models import User
 from momcare_platform.modules.pregnancy.emergencies import notes as coordination
 from momcare_platform.modules.pregnancy.emergencies import services
+from momcare_platform.modules.pregnancy.emergencies import rota
 from momcare_platform.modules.pregnancy.emergencies.api.serializers import (
     AdvanceSerializer,
     AmbulanceSerializer,
@@ -459,7 +460,12 @@ class CrewDeactivateView(NgoFleetBase):
             return Response({"detail": "Already deactivated.", "code": "already_deactivated"}, status=400)
         body = ReasonSerializer(data=request.data)
         body.is_valid(raise_exception=True)
+        # Locked like a shift booking locks the person, so no shift is booked in between.
+        member = type(member).objects.select_for_update(of=("self",)).select_related("user").get(pk=member.pk)
+        if not member.is_active:
+            return Response({"detail": "Already deactivated.", "code": "already_deactivated"}, status=400)
         member.deactivate(by=request.user, reason=body.validated_data["reason"])
+        rota.release_crew(member, reason=body.validated_data["reason"])
         return Response(crew_payload(member))
 
 

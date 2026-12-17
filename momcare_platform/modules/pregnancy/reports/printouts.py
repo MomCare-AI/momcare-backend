@@ -25,7 +25,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from momcare_platform.core.common import retention
-from momcare_platform.core.common.obstetrics import gestational_age_at_birth
+from momcare_platform.core.common.obstetrics import calculate_gestational_age, gestational_age_at_birth
 from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.common.pdf import render_pdf
 from momcare_platform.core.common.tasks import enqueue
@@ -104,7 +104,13 @@ def antenatal_card(printout: PatientPrintout) -> tuple[list[str], list]:
     organization_id = printout.organization_id
     factors = risk_factors(pregnancy)
     lines = _identity_lines(patient, pregnancy, printout.organization)
-    age = pregnancy.gestational_age
+    # Today in the branch's zone (the card renders under timezone.override), like the
+    # schedule rows below it; the model property counts the server's UTC day.
+    age = (
+        pregnancy.gestational_age
+        if pregnancy.delivered_on
+        else calculate_gestational_age(pregnancy.edd, timezone.localdate())
+    )
     lines.append(
         f"Gestational age: {age if age else 'unknown'}"
         + (f" (at the birth, {_day(pregnancy.delivered_on)})" if pregnancy.delivered_on else " (today)")
