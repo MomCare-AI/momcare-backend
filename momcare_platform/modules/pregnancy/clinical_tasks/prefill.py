@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from django.db.models import Exists, F, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Case, Exists, F, OuterRef, Prefetch, Q, Subquery, Value, When
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import calculate_gestational_age
@@ -114,6 +114,7 @@ def _handover_prefill(location, *, user=None, today: date | None = None) -> dict
         patient__is_active=True,
     )
     live = Alert.objects.filter(pregnancy=OuterRef("pk"), status__in=Alert.LIVE_STATUSES)
+    live_high = live.filter(level=Alert.LEVEL_HIGH)
     open_task = _open_tasks(organization_id, user).filter(patient=OuterRef("patient"))
     contacts_on = is_enabled("antenatal_visits", organization_id)
     candidate = Q(_live=True) | Q(_level=RiskAssessment.LEVEL_HIGH) | Q(_open_task=True)
@@ -123,6 +124,7 @@ def _handover_prefill(location, *, user=None, today: date | None = None) -> dict
     pregnancies = list(
         base.annotate(
             _live=Exists(live),
+            _live_high=Exists(live_high),
             _level=_latest("final_risk_level"),
             _assessment_id=_latest("id"),
             _open_task=Exists(open_task),
@@ -144,7 +146,15 @@ def _handover_prefill(location, *, user=None, today: date | None = None) -> dict
                 to_attr="anc_visit_rows",
             ),
         )
-        .order_by("patient__first_name", "patient__last_name", "pk")[: MAX_HANDOVER_ITEMS + 1]
+        # The sickest first IN THE DATABASE, before the cut (review batch 47):
+        # cut by name, a High-alert woman whose name sorts late was left out.
+        .order_by(
+            F("_live_high").desc(),
+            Case(When(_level=RiskAssessment.LEVEL_HIGH, then=Value(0)), default=Value(1)),
+            "patient__first_name",
+            "patient__last_name",
+            "pk",
+        )[: MAX_HANDOVER_ITEMS + 1]
     )
     truncated = len(pregnancies) > MAX_HANDOVER_ITEMS
     pregnancies = pregnancies[:MAX_HANDOVER_ITEMS]

@@ -321,9 +321,13 @@ def patients_with_missed_medication(queryset):
 
 def current_plan(pregnancy):
     """The plan holding the week she is in, else her latest -- the same rule
-    as ``current-care-plan``."""
+    as ``current-care-plan``. None after the birth (review batch 47): no plan
+    is written postnatally, so the latest antenatal plan's pregnancy exercises
+    were listed on her home as today's activities (after a caesarean too)."""
     from momcare_platform.modules.pregnancy.care_plans.models import CareWeek  # noqa: PLC0415
 
+    if pregnancy.birth is not None:
+        return None
     today = local_today(pregnancy)
     week = (
         CareWeek.objects.filter(care_plan__pregnancy=pregnancy, week_start__lte=today, week_end__gte=today)

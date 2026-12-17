@@ -181,6 +181,10 @@ class ReminderTaskView(ReminderBase):
             return Response(
                 {"detail": "The pregnancy has ended.", "code": "pregnancy_not_active"}, status=status.HTTP_409_CONFLICT
             )
+        if services.antenatal_after_birth(spec, pregnancy):
+            return Response(
+                {"detail": services.POSTNATAL_REFUSAL, "code": "postnatal_phase"}, status=status.HTTP_409_CONFLICT
+            )
         serializer = ReminderTaskSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data

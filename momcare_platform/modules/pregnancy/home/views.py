@@ -12,6 +12,7 @@ with only what does not need one: her unread notification count.
 
 from __future__ import annotations
 
+from django.db.models import F
 from django.utils import timezone
 from rest_framework.response import Response
 
@@ -140,7 +141,7 @@ def _ended_episode(request) -> dict | None:
     last = (
         Pregnancy.objects.filter(patient__location__organization_id=org_id, patient__user=request.user)
         .exclude(status=Pregnancy.STATUS_ACTIVE)
-        .order_by("-discharged_at", "-updated_at")
+        .order_by(F("discharged_at").desc(nulls_last=True), "-updated_at")
         .first()
     )
     if last is None:

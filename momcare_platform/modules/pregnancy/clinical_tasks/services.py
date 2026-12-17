@@ -102,7 +102,9 @@ def allowed_location(user, location_id) -> Location | None:
 
 
 def _assignee_users(staff) -> list:
-    return [staff.user] if staff is not None and staff.user.is_active else []
+    # A deactivated staff record too (review batch 47): deactivating staff
+    # leaves the User active, so their feed kept receiving notices.
+    return [staff.user] if staff is not None and staff.is_active and staff.user.is_active else []
 
 
 # ── Tasks ────────────────────────────────────────────────────────────────────
@@ -291,6 +293,14 @@ def submit_handover(handover: ShiftHandover, *, by) -> ShiftHandover:
     with transaction.atomic():
         locked = ShiftHandover.objects.select_for_update().get(pk=handover.pk)
         _refuse_unless_draft(locked)
+        if locked.to_staff is not None and not locked.to_staff.is_active:
+            # Nobody else could ever acknowledge it (review batch 47).
+            raise TaskError(
+                "The person this handover is addressed to is no longer active. Address it to someone else, "
+                "or to the branch.",
+                code="recipient_inactive",
+                status=409,
+            )
         locked.status = ShiftHandover.STATUS_SUBMITTED
         locked.submitted_at = timezone.now()
         locked.save(update_fields=["status", "submitted_at", "updated_at"])
@@ -314,7 +324,13 @@ def acknowledge_handover(handover: ShiftHandover, *, by) -> ShiftHandover:
                 "Only a submitted handover can be acknowledged.", code="handover_not_submitted", status=409
             )
         staff = getattr(by, "staff", None)
-        if locked.to_staff_id is not None:
+        # Addressed to someone deactivated since it was submitted: anyone
+        # who can read it but its author may acknowledge it (review batch 47),
+        # else it stayed "submitted" for ever.
+        to_staff_active = locked.to_staff is not None and locked.to_staff.is_active
+        if not to_staff_active and staff is not None and staff.pk == locked.from_staff_id:
+            raise TaskError("The author cannot acknowledge their own handover.", code="own_handover", status=403)
+        if to_staff_active:
             if staff is None or staff.pk != locked.to_staff_id:
                 raise TaskError("This handover is addressed to someone else.", code="not_recipient", status=403)
         elif staff is not None and staff.pk == locked.from_staff_id:

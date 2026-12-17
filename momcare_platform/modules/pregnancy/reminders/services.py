@@ -411,7 +411,7 @@ def reminder_payload(
         "never_does": spec.never_does,
         "sources": list(spec.sources),
         "phase": spec.phase,
-        "actions_allowed": True,
+        "actions_allowed": not antenatal_after_birth(spec, pregnancy),
     }
 
 
@@ -496,6 +496,17 @@ def reminders_for(pregnancy, *, today: date, organization_id, screening_details:
 # ── Recording an action ──────────────────────────────────────────────────────
 
 
+def antenatal_after_birth(spec: ReminderSpec, pregnancy) -> bool:
+    """An antenatal-only reminder once she has given birth (the episode stays
+    active postnatally): nothing may be recorded on it or made a task of it
+    (review batch 46: a GDM screen recorded "deferred" after the birth read as
+    deferred instead of not applicable)."""
+    return spec.phase == catalogue.PHASE_ANTENATAL and pregnancy.birth is not None
+
+
+POSTNATAL_REFUSAL = "This reminder is for pregnancy; she has given birth."
+
+
 def record_action(pregnancy, spec: ReminderSpec, data: dict, *, by, today: date) -> ClinicalReminderAction:
     """Append one clinician action. Writes nothing else: no medicine, no
     order, no task."""
@@ -503,6 +514,8 @@ def record_action(pregnancy, spec: ReminderSpec, data: dict, *, by, today: date)
         raise ReminderError(
             "Reminders can only be acted on for an active pregnancy.", code="pregnancy_not_active", status=409
         )
+    if antenatal_after_birth(spec, pregnancy):
+        raise ReminderError(POSTNATAL_REFUSAL, code="postnatal_phase", status=409)
     action = data["action"]
     done_on = data.get("done_on")
     if action == catalogue.ACTION_DONE and done_on is None:

@@ -59,6 +59,7 @@ from momcare_platform.modules.pregnancy.labs.models import LabResult
 from momcare_platform.modules.pregnancy.mental_health.models import MentalHealthScreening
 from momcare_platform.modules.pregnancy.nutrition.models import NUTRIENT_FIELDS, HydrationEntry, MealEntry
 from momcare_platform.modules.pregnancy.privacy.models import PatientDataExport
+from momcare_platform.modules.pregnancy.shared import local_today
 from momcare_platform.modules.pregnancy.visits import schedule as anc_schedule_rules
 from momcare_platform.modules.pregnancy.visits import services as visit_services
 from momcare_platform.modules.pregnancy.visits.api.serializers import my_visit_payload
@@ -186,9 +187,15 @@ def build_sections(user) -> list[tuple[str, object]]:
     section by far: one row per five-minute band window)."""
     patients = list(_her_patients(user))
     patient_ids = [p.pk for p in patients]
-    pregnancies = list(Pregnancy.objects.filter(patient_id__in=patient_ids).order_by("created_at"))
+    pregnancies = list(
+        Pregnancy.objects.filter(patient_id__in=patient_ids)
+        .select_related("birth_record", "patient__location")
+        .order_by("created_at")
+    )
     pregnancy_ids = [p.pk for p in pregnancies]
-    today = timezone.localdate()
+    # Each pregnancy's own day is her branch's (review batch 47): the server's
+    # UTC date put her export a day off her app after local midnight.
+    today_of = {p.pk: local_today(p) for p in pregnancies}
 
     account = {field: getattr(user, field) for field in ACCOUNT_FIELDS}
     account["role"] = user.role_code
@@ -201,7 +208,13 @@ def build_sections(user) -> list[tuple[str, object]]:
     pregnancy_rows = []
     for pregnancy in pregnancies:
         row = {field: getattr(pregnancy, field) for field in PREGNANCY_FIELDS}
-        ga = calculate_gestational_age(pregnancy.edd, today) if pregnancy.status == Pregnancy.STATUS_ACTIVE else None
+        # Frozen at the birth (Phase 18): the episode stays active postnatally,
+        # and the count went on ("44w") weeks after she gave birth (batch 47).
+        ga = (
+            calculate_gestational_age(pregnancy.edd, pregnancy.delivered_on or today_of[pregnancy.pk])
+            if pregnancy.status == Pregnancy.STATUS_ACTIVE
+            else None
+        )
         row["gestational_age_today"] = str(ga) if ga is not None else None
         row["patient_id"] = pregnancy.patient_id
         pregnancy_rows.append(row)
@@ -354,7 +367,7 @@ def build_sections(user) -> list[tuple[str, object]]:
                 for row in visit_services.contact_rows(
                     pregnancy,
                     [v for v in visit_rows if v.pregnancy_id == pregnancy.pk and v.kind == ClinicalVisit.KIND_ANC],
-                    today=today,
+                    today=today_of[pregnancy.pk],
                 )
             ],
         }
