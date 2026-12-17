@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from django.apps import apps
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, Sum
@@ -169,6 +170,19 @@ def deactivate_staff(staff, *, by=None, reason: str = "") -> Staff:
         msg = (
             f"This staff member can't be deactivated because {count} patient(s) are "
             "currently assigned to them. Reassign those patients before deactivating."
+        )
+        raise StaffError(msg)
+    # Review batch 45: her upcoming bookings with them stayed live (and were
+    # reminded); she came in, or opened a video room, for a doctor who had
+    # left. Same rule as assigned patients: move or cancel them first.
+    appointment = apps.get_model("appointments", "Appointment")
+    upcoming = appointment.objects.filter(
+        staff=staff, status=appointment.STATUS_BOOKED, starts_at__gt=timezone.now()
+    ).count()
+    if upcoming:
+        msg = (
+            f"This staff member can't be deactivated because {upcoming} upcoming appointment(s) "
+            "are booked with them. Move or cancel those appointments first."
         )
         raise StaffError(msg)
     staff.deactivate(by=by, reason=reason)

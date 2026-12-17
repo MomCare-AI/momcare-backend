@@ -447,3 +447,82 @@ def test_a_slot_is_at_most_two_years_ahead(client, clinic):
         },
     )
     assert response.status_code == 400 and "starts_at" in response.json()
+
+
+# ── Review batch 45 ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("closed", ["doctor", "account", "branch", "patient"])
+def test_no_reminder_for_a_doctor_who_left_a_closed_branch_or_a_closed_record(client, clinic, closed):
+    """Her booking stayed live and was reminded: she came in for nobody."""
+    soon = make_slot(clinic, timezone.now() + timedelta(hours=20))
+    booked = post(client, MINE, clinic.mother_auth, {"slot": str(soon.pk), "appointment_type": "anc_visit"})
+    assert booked.status_code == 201, booked.content
+    with bypass_rls():
+        if closed == "doctor":
+            type(clinic.provider.staff).objects.filter(pk=clinic.provider.staff.pk).update(is_active=False)
+        elif closed == "account":
+            type(clinic.provider).objects.filter(pk=clinic.provider.pk).update(is_active=False)
+        elif closed == "branch":
+            type(clinic.location).objects.filter(pk=clinic.location.pk).update(is_active=False)
+        else:
+            type(clinic.patient).objects.filter(pk=clinic.patient.pk).update(is_active=False)
+        assert services.send_appointment_reminders() == 0
+
+
+def test_the_staff_reminder_does_not_say_tomorrow_for_a_same_day_booking(client, clinic):
+    soon = make_slot(clinic, timezone.now() + timedelta(hours=3))
+    booked = post(client, MINE, clinic.mother_auth, {"slot": str(soon.pk), "appointment_type": "anc_visit"})
+    assert booked.status_code == 201, booked.content
+    with bypass_rls():
+        assert services.send_appointment_reminders() == 1
+    text = Notification.objects.get(recipient=clinic.provider, notification_type="appointment_reminder").message
+    assert not text.startswith("Tomorrow")
+
+
+def test_a_doctor_with_upcoming_bookings_is_not_deactivated(client, clinic):
+    from momcare_platform.core.staff import services as staff_services  # noqa: PLC0415
+
+    later = make_slot(clinic, timezone.now() + timedelta(days=3), staff=clinic.nurse.staff)
+    booked = post(client, MINE, clinic.mother_auth, {"slot": str(later.pk), "appointment_type": "anc_visit"})
+    assert booked.status_code == 201, booked.content
+    with pytest.raises(staff_services.StaffError, match="appointment"):
+        staff_services.deactivate_staff(clinic.nurse.staff)
+    clinic.nurse.staff.refresh_from_db()
+    assert clinic.nurse.staff.is_active
+
+
+def test_staff_cannot_move_a_booking_of_a_closed_record(client, clinic, slot):
+    appointment = post(client, MINE, clinic.mother_auth, {"slot": slot["id"]}).json()
+    with bypass_rls():
+        type(clinic.patient).objects.filter(pk=clinic.patient.pk).update(is_active=False)
+    later = make_slot(clinic, timezone.now() + timedelta(days=4))
+    moved = post(client, f"{APPTS}{appointment['id']}/reschedule/", clinic.nurse_auth, {"slot": str(later.pk)})
+    assert moved.status_code in (400, 404, 409), moved.content
+    assert not Appointment.objects.filter(slot=later).exists()
+
+
+def test_a_later_booking_she_also_missed_does_not_take_her_off_the_no_show_list(client, clinic):
+    missed = _past_booking(clinic, timezone.now() - timedelta(days=3))
+    assert post(client, f"{APPTS}{missed.pk}/no-show/", clinic.nurse_auth).status_code == 200
+    _past_booking(clinic, timezone.now() - timedelta(hours=3))  # booked after, missed, never marked
+    listed = client.get("/api/patients/?care_activity=appointment_no_show", **clinic.nurse_auth).json()
+    assert listed["count"] == 1
+
+
+def test_a_slot_time_without_its_time_zone_is_refused(client, clinic):
+    start = (timezone.now() + timedelta(days=2)).replace(minute=0, second=0, microsecond=0, tzinfo=None)
+    response = post(
+        client,
+        SLOTS,
+        clinic.admin_auth,
+        {
+            "location": str(clinic.location.pk),
+            "staff": str(clinic.provider.staff.pk),
+            "starts_at": start.isoformat(),
+            "ends_at": (start + timedelta(minutes=30)).isoformat(),
+        },
+    )
+    assert response.status_code == 400 and "starts_at" in response.json().get("errors", response.json()), (
+        response.content
+    )

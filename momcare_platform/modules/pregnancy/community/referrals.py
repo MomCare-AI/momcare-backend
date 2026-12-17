@@ -322,6 +322,12 @@ def send(
                 sent_at=now,
             )
     except IntegrityError as exc:
+        # A retried batch racing the first copy (review batch 45): the first
+        # one stored THIS referral; answer it as the replay it is.
+        if client_id is not None:
+            stored = CommunityReferral.objects.filter(ngo=ngo, sent_by=by, client_id=client_id).first()
+            if stored is not None:
+                return stored, False
         if "community_referral_one_open_per_hospital" in str(exc):
             raise CommunityError(
                 "She already has an open referral to this hospital.", "duplicate_referral", 409

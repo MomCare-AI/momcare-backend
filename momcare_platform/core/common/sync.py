@@ -218,8 +218,17 @@ def apply_batch(items: list[dict], handler: Callable[[dict], ItemResult]) -> lis
     for item in items:
         client_id = str(item.get("client_id"))
         try:
-            with transaction.atomic():
-                result = handler(item)
+            try:
+                with transaction.atomic():
+                    result = handler(item)
+            except IntegrityError:
+                # A retried batch racing the first copy (review batch 45): its
+                # "stored?" lookup ran before the first committed, so its insert
+                # hit the unique index. Run the item once more: the lookup now
+                # finds the stored row and answers ``duplicate``. A second
+                # IntegrityError is a real one and fails loudly.
+                with transaction.atomic():
+                    result = handler(item)
         except (DRFValidationError, DjangoValidationError) as exc:
             result = ItemResult(client_id, REJECTED, errors=_errors_of(exc))
         except SyncConflict as exc:

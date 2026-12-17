@@ -1,0 +1,305 @@
+........................................................................ [  1%]
+........................................................................ [  3%]
+........................................................................ [  5%]
+.........................................s.............................. [  6%]
+........................................................................ [  8%]
+........................................................................ [ 10%]
+........................................................................ [ 11%]
+........................................................................ [ 13%]
+........................................................................ [ 15%]
+........................................................................ [ 17%]
+........................................................................ [ 18%]
+........................................................................ [ 20%]
+........................................................................ [ 22%]
+........................................................................ [ 23%]
+........................................................................ [ 25%]
+........................................................................ [ 27%]
+........................................................................ [ 28%]
+........................................................................ [ 30%]
+........................................................................ [ 32%]
+........................................................................ [ 34%]
+........................................................................ [ 35%]
+........................................................................ [ 37%]
+........................................................................ [ 39%]
+........................................................................ [ 40%]
+........................................................................ [ 42%]
+........................................................................ [ 44%]
+........................................................................ [ 45%]
+........................................................................ [ 47%]
+........................................................................ [ 49%]
+........................................................................ [ 51%]
+........................................................................ [ 52%]
+........................................................................ [ 54%]
+........................................................................ [ 56%]
+........................................................................ [ 57%]
+........................................................................ [ 59%]
+........................................................................ [ 61%]
+........................................................................ [ 62%]
+........................................................................ [ 64%]
+........................................................................ [ 66%]
+......................F................................................. [ 68%]
+........................................................................ [ 69%]
+........................................................................ [ 71%]
+........................................................................ [ 73%]
+........................................................................ [ 74%]
+........................................................................ [ 76%]
+........................................................................ [ 78%]
+........................................................................ [ 79%]
+........................................................................ [ 81%]
+........................................................................ [ 83%]
+........................................................................ [ 85%]
+........................................................................ [ 86%]
+........................................................................ [ 88%]
+........................................................................ [ 90%]
+........................................................................ [ 91%]
+........................................................................ [ 93%]
+........................................................................ [ 95%]
+........................................................................ [ 96%]
+........................................................................ [ 98%]
+.........................................................                [100%]
+================================== FAILURES ===================================
+___________________ test_time_to_acknowledge_median_and_p90 ___________________
+
+client = <django.test.client.Client object at 0x000001DCB26AF4D0>
+hospital = namespace(a=namespace(org=<Organization: Report Hospital>, admin=<User: admin@reporthospital.test>, password='TestPass...NzI1MjUzMyIsInNpZCI6IjYxZmIyZGI5LTQxZTgtNGY1NC1hMjIxLTUzNjkyNmNkYTIzNSJ9.x51I0CemAottiySTLVS-U8ukdSUCu0zSbmlWsiCQUVo'})
+
+    def test_time_to_acknowledge_median_and_p90(client, hospital):
+        alerts = list(Alert.objects.filter(pregnancy__patient__organization=hospital.a.org).order_by("raised_at"))
+        assert len(alerts) == 2
+        for alert, minutes in zip(alerts, (10, 30), strict=True):
+            Alert.objects.filter(pk=alert.pk).update(
+                acknowledged_at=alert.raised_at + timedelta(minutes=minutes),
+                acknowledged_by=hospital.provider,
+                status=Alert.STATUS_ACKNOWLEDGED,
+            )
+        body = get(client, URL, hospital.admin_auth).json()
+        ack = body["alerts"]["time_to_acknowledge"]
+        assert ack["alerts"] == 2
+        assert ack["median_minutes"] == 20.0
+        assert ack["p90_minutes"] == 28.0
+        member = next(m for m in body["staff_workload"]["members"] if m["user_id"] == str(hospital.provider.pk))
+>       assert member["alerts_acknowledged"] == 2
+E       assert 1 == 2
+
+momcare_platform\modules\pregnancy\reports\tests\test_executive.py:65: AssertionError
+============================== warnings summary ===============================
+momcare_platform/core/ai/tests/api/test_patient_ai_summary.py: 5 warnings
+momcare_platform/core/ai/tests/test_phase0_baseline.py: 2 warnings
+momcare_platform/core/billing/tests/test_phase23_billing.py: 24 warnings
+momcare_platform/core/billing/tests/test_review_batch39_billed_to.py: 2 warnings
+momcare_platform/core/bulk_import/tests/test_phase23_bulk_import.py: 20 warnings
+momcare_platform/core/common/tests/test_admin_login_under_rls.py: 4 warnings
+momcare_platform/core/common/tests/test_admin_safety.py: 1 warning
+momcare_platform/core/common/tests/test_form_bodies_and_bounds.py: 7 warnings
+momcare_platform/core/common/tests/test_json_parser.py: 7 warnings
+momcare_platform/core/common/tests/test_phase13_api_versioning.py: 2 warnings
+momcare_platform/core/common/tests/test_phase1_private_files_audit_rls.py: 13 warnings
+momcare_platform/core/common/tests/test_phase2_background_jobs.py: 8 warnings
+momcare_platform/core/common/tests/test_phase2_query_counts.py: 12 warnings
+momcare_platform/core/common/tests/test_storage.py: 2 warnings
+momcare_platform/core/common/tests/test_validation_api.py: 19 warnings
+momcare_platform/core/common/tests/test_validation_audit.py: 1 warning
+momcare_platform/core/content/tests/test_phase20_content.py: 23 warnings
+momcare_platform/core/geo/tests/test_geo.py: 9 warnings
+momcare_platform/core/geo/tests/test_review_batch22_meta.py: 2 warnings
+momcare_platform/core/locations/tests/api/test_location_lifecycle.py: 18 warnings
+momcare_platform/core/locations/tests/api/test_locations.py: 24 warnings
+momcare_platform/core/locations/tests/test_review_batch23_locations.py: 2 warnings
+momcare_platform/core/media/tests/test_documents_api.py: 28 warnings
+momcare_platform/core/media/tests/test_review_batch41_ocr_save.py: 1 warning
+momcare_platform/core/monitoring/api/tests/test_clinical_tags.py: 14 warnings
+momcare_platform/core/monitoring/api/tests/test_combined.py: 14 warnings
+momcare_platform/core/monitoring/api/tests/test_monitoring_notes.py: 9 warnings
+momcare_platform/core/monitoring/api/tests/test_monitoring_sessions.py: 16 warnings
+momcare_platform/core/monitoring/api/tests/test_note_enhance.py: 6 warnings
+momcare_platform/core/monitoring/api/tests/test_note_templates.py: 16 warnings
+momcare_platform/core/monitoring/api/tests/test_patient_statuses.py: 15 warnings
+momcare_platform/core/monitoring/api/tests/test_review_batch26_authorship.py: 2 warnings
+momcare_platform/core/monitoring/api/tests/test_status_labels.py: 15 warnings
+momcare_platform/core/ngo/tests/test_application.py: 19 warnings
+momcare_platform/core/ngo/tests/test_members_and_areas.py: 12 warnings
+momcare_platform/core/ngo/tests/test_review.py: 40 warnings
+momcare_platform/core/notifications/tests/test_feeds.py: 11 warnings
+momcare_platform/core/notifications/tests/test_phase13_ops.py: 2 warnings
+momcare_platform/core/organization/tests/api/test_audit_log.py: 10 warnings
+momcare_platform/core/organization/tests/api/test_deactivation_request.py: 9 warnings
+momcare_platform/core/organization/tests/api/test_hospital_has_no_summary_templates.py: 4 warnings
+momcare_platform/core/organization/tests/api/test_notifications.py: 9 warnings
+momcare_platform/core/organization/tests/api/test_organization_profile.py: 10 warnings
+momcare_platform/core/organization/tests/api/test_region.py: 9 warnings
+momcare_platform/core/organization/tests/api/test_review_notifications.py: 3 warnings
+momcare_platform/core/organization/tests/test_deactivation.py: 2 warnings
+momcare_platform/core/organization/tests/test_phase16_feature_switches.py: 8 warnings
+momcare_platform/core/organization/tests/test_review_batch43_admin_audit.py: 1 warning
+momcare_platform/core/patients/tests/api/test_dashboard_kpis.py: 16 warnings
+momcare_platform/core/patients/tests/api/test_join_request_under_rls.py: 6 warnings
+momcare_platform/core/patients/tests/api/test_my_profile.py: 19 warnings
+momcare_platform/core/patients/tests/api/test_national_id_and_no_gender.py: 4 warnings
+momcare_platform/core/patients/tests/api/test_patient_address.py: 6 warnings
+momcare_platform/core/patients/tests/api/test_patient_lifecycle.py: 10 warnings
+momcare_platform/core/patients/tests/api/test_patient_list_enrichment.py: 16 warnings
+momcare_platform/core/patients/tests/api/test_patient_list_filters.py: 8 warnings
+momcare_platform/core/patients/tests/api/test_patient_status_embedding.py: 3 warnings
+momcare_platform/core/patients/tests/api/test_patient_workflow_and_care_activity_filters.py: 18 warnings
+momcare_platform/core/patients/tests/api/test_patients.py: 61 warnings
+momcare_platform/core/patients/tests/api/test_phase16_obstetric_history.py: 12 warnings
+momcare_platform/core/patients/tests/api/test_phase4_app_links.py: 3 warnings
+momcare_platform/core/patients/tests/api/test_phase4_consents.py: 13 warnings
+momcare_platform/core/patients/tests/api/test_phase7_emergency_contacts.py: 14 warnings
+momcare_platform/core/patients/tests/api/test_quick_lookup_kpis.py: 7 warnings
+momcare_platform/core/patients/tests/api/test_self_registration.py: 72 warnings
+momcare_platform/core/patients/tests/api/test_worklist.py: 15 warnings
+momcare_platform/core/platform_admin/tests/api/test_ai_config.py: 8 warnings
+momcare_platform/core/platform_admin/tests/api/test_ai_summary_template_enhance.py: 7 warnings
+momcare_platform/core/platform_admin/tests/api/test_ai_summary_templates.py: 20 warnings
+momcare_platform/core/platform_admin/tests/api/test_console_access_and_data.py: 15 warnings
+momcare_platform/core/platform_admin/tests/api/test_console_hospitals.py: 37 warnings
+momcare_platform/core/platform_admin/tests/api/test_console_users.py: 10 warnings
+momcare_platform/core/platform_admin/tests/api/test_license_image.py: 6 warnings
+momcare_platform/core/platform_admin/tests/api/test_phase23_admin.py: 23 warnings
+momcare_platform/core/platform_admin/tests/api/test_review_batch22_console.py: 4 warnings
+momcare_platform/core/platform_admin/tests/api/test_summary_templates_under_rls.py: 1 warning
+momcare_platform/core/staff/tests/api/test_review_batch43_last_admin.py: 2 warnings
+momcare_platform/core/staff/tests/api/test_secondary_providers.py: 16 warnings
+momcare_platform/core/staff/tests/api/test_staff_access.py: 23 warnings
+momcare_platform/core/staff/tests/api/test_staff_account_safety.py: 7 warnings
+momcare_platform/core/staff/tests/api/test_staff_audit_report.py: 9 warnings
+momcare_platform/core/staff/tests/api/test_staff_lifecycle.py: 19 warnings
+momcare_platform/core/staff/tests/api/test_staff_phone.py: 12 warnings
+momcare_platform/core/staff/tests/api/test_staff_profile.py: 7 warnings
+momcare_platform/core/support/tests/test_phase20_support.py: 28 warnings
+momcare_platform/core/support/tests/test_phase20_under_rls.py: 1 warning
+momcare_platform/core/users/tests/api/test_auth_gate.py: 9 warnings
+momcare_platform/core/users/tests/api/test_cors_app_headers.py: 4 warnings
+momcare_platform/core/users/tests/api/test_email_verification.py: 32 warnings
+momcare_platform/core/users/tests/api/test_last_login.py: 6 warnings
+momcare_platform/core/users/tests/api/test_login.py: 10 warnings
+momcare_platform/core/users/tests/api/test_me.py: 8 warnings
+momcare_platform/core/users/tests/api/test_passwords.py: 16 warnings
+momcare_platform/core/users/tests/api/test_phase16_roles_and_auth_events.py: 8 warnings
+momcare_platform/core/users/tests/api/test_phase1_auth_hardening.py: 26 warnings
+momcare_platform/core/users/tests/api/test_phase4_sessions.py: 27 warnings
+momcare_platform/core/users/tests/api/test_phase9_mfa.py: 19 warnings
+momcare_platform/core/users/tests/api/test_review_batch41_mfa_lock.py: 2 warnings
+momcare_platform/core/users/tests/test_login_under_rls.py: 5 warnings
+momcare_platform/core/users/tests/test_review_batch41_admin_login.py: 3 warnings
+momcare_platform/core/users/tests/test_self_service_under_rls.py: 8 warnings
+momcare_platform/modules/pregnancy/adherence/tests/test_adherence.py: 18 warnings
+momcare_platform/modules/pregnancy/adherence/tests/test_review_batch22_adherence.py: 5 warnings
+momcare_platform/modules/pregnancy/alerts/tests/api/test_alerts.py: 17 warnings
+momcare_platform/modules/pregnancy/alerts/tests/api/test_clinical_authority.py: 11 warnings
+momcare_platform/modules/pregnancy/alerts/tests/test_phase3_alerts.py: 8 warnings
+momcare_platform/modules/pregnancy/alerts/tests/test_phase7_alert_emails.py: 6 warnings
+momcare_platform/modules/pregnancy/alerts/tests/test_review_batch41_alert_recovery.py: 1 warning
+momcare_platform/modules/pregnancy/appointments/tests/test_appointments.py: 33 warnings
+momcare_platform/modules/pregnancy/appointments/tests/test_phase19_teleconsult.py: 8 warnings
+momcare_platform/modules/pregnancy/bands/tests/test_applications.py: 16 warnings
+momcare_platform/modules/pregnancy/bands/tests/test_bands.py: 44 warnings
+momcare_platform/modules/pregnancy/bands/tests/test_ngo_tenancy.py: 18 warnings
+momcare_platform/modules/pregnancy/bands/tests/test_review_batch24_bands.py: 3 warnings
+momcare_platform/modules/pregnancy/bands/tests/test_review_batch29_list_consent.py: 3 warnings
+momcare_platform/modules/pregnancy/bands/tests/test_tasks.py: 10 warnings
+momcare_platform/modules/pregnancy/care_plans/tests/api/test_care_plan_api.py: 62 warnings
+momcare_platform/modules/pregnancy/care_plans/tests/api/test_patient_reads.py: 20 warnings
+momcare_platform/modules/pregnancy/care_plans/tests/api/test_preferences.py: 27 warnings
+momcare_platform/modules/pregnancy/care_plans/tests/api/test_workflows.py: 10 warnings
+momcare_platform/modules/pregnancy/care_plans/tests/test_background.py: 3 warnings
+momcare_platform/modules/pregnancy/care_plans/tests/test_review_batch23_care_plans.py: 2 warnings
+momcare_platform/modules/pregnancy/clinical_tasks/tests/test_phase17_handovers.py: 21 warnings
+momcare_platform/modules/pregnancy/clinical_tasks/tests/test_phase17_tasks.py: 15 warnings
+momcare_platform/modules/pregnancy/clinical_tasks/tests/test_review_batch24_clock.py: 3 warnings
+momcare_platform/modules/pregnancy/community/tests/test_phase21_field.py: 38 warnings
+momcare_platform/modules/pregnancy/community/tests/test_phase21_referrals.py: 15 warnings
+momcare_platform/modules/pregnancy/community/tests/test_phase21_surveys.py: 6 warnings
+momcare_platform/modules/pregnancy/community/tests/test_phase22_camp_screening.py: 11 warnings
+momcare_platform/modules/pregnancy/community/tests/test_review_batch32_withdrawn_notes.py: 2 warnings
+momcare_platform/modules/pregnancy/community/tests/test_review_batch33_task_titles.py: 1 warning
+momcare_platform/modules/pregnancy/community/tests/test_review_batch35_consent_changes.py: 1 warning
+momcare_platform/modules/pregnancy/community/tests/test_review_batch42_task_notes.py: 1 warning
+momcare_platform/modules/pregnancy/community/tests/test_review_batch45_field_sync.py: 1 warning
+momcare_platform/modules/pregnancy/companion/tests/test_phase19_companion.py: 45 warnings
+momcare_platform/modules/pregnancy/delivery/tests/test_phase18_birth_and_episode.py: 33 warnings
+momcare_platform/modules/pregnancy/delivery/tests/test_phase18_postnatal.py: 18 warnings
+momcare_platform/modules/pregnancy/delivery/tests/test_review_batch23_delivery.py: 1 warning
+momcare_platform/modules/pregnancy/delivery/tests/test_review_batch31_appointments.py: 3 warnings
+momcare_platform/modules/pregnancy/emergencies/tests/test_emergencies.py: 30 warnings
+momcare_platform/modules/pregnancy/emergencies/tests/test_fleet_notes_settings.py: 10 warnings
+momcare_platform/modules/pregnancy/emergencies/tests/test_phase22_rota_training.py: 13 warnings
+momcare_platform/modules/pregnancy/emergencies/tests/test_phase22_tracking.py: 18 warnings
+momcare_platform/modules/pregnancy/emergencies/tests/test_review_batch28_list_queries.py: 4 warnings
+momcare_platform/modules/pregnancy/emergencies/tests/test_rls_and_concurrency.py: 1 warning
+momcare_platform/modules/pregnancy/family/tests/test_phase19_family.py: 26 warnings
+momcare_platform/modules/pregnancy/family/tests/test_phase19_under_rls.py: 2 warnings
+momcare_platform/modules/pregnancy/guidance/tests/test_guidance.py: 4 warnings
+momcare_platform/modules/pregnancy/guidance/tests/test_her_app_after_the_birth.py: 3 warnings
+momcare_platform/modules/pregnancy/guidance/tests/test_phase20_weekly_content.py: 12 warnings
+momcare_platform/modules/pregnancy/guidance/tests/test_review_batch22_audio.py: 3 warnings
+momcare_platform/modules/pregnancy/home/tests/test_my_home.py: 4 warnings
+momcare_platform/modules/pregnancy/labs/tests/test_lab_reviews.py: 36 warnings
+momcare_platform/modules/pregnancy/labs/tests/test_report_checks.py: 26 warnings
+momcare_platform/modules/pregnancy/mental_health/tests/test_phase18_screening.py: 19 warnings
+momcare_platform/modules/pregnancy/nutrition/tests/test_meal_recognition.py: 18 warnings
+momcare_platform/modules/pregnancy/nutrition/tests/test_nutrition_api.py: 30 warnings
+momcare_platform/modules/pregnancy/nutrition/tests/test_pk_dishes.py: 23 warnings
+momcare_platform/modules/pregnancy/nutrition/tests/test_review_batch43_after_discharge.py: 2 warnings
+momcare_platform/modules/pregnancy/nutrition/tests/test_usda_fdc.py: 13 warnings
+momcare_platform/modules/pregnancy/nutrition/tests/test_water_log.py: 23 warnings
+momcare_platform/modules/pregnancy/outreach/tests/test_outreach.py: 11 warnings
+momcare_platform/modules/pregnancy/outreach/tests/test_phase22_impact.py: 8 warnings
+momcare_platform/modules/pregnancy/outreach/tests/test_review_batch30_beneficiary_list.py: 2 warnings
+momcare_platform/modules/pregnancy/outreach/tests/test_review_batch42_impact_suppression.py: 1 warning
+momcare_platform/modules/pregnancy/privacy/tests/test_data_rights.py: 20 warnings
+momcare_platform/modules/pregnancy/privacy/tests/test_review_batch23_closure.py: 4 warnings
+momcare_platform/modules/pregnancy/reminders/tests/test_phase17_reminders.py: 38 warnings
+momcare_platform/modules/pregnancy/reminders/tests/test_review_batch25_dates.py: 2 warnings
+momcare_platform/modules/pregnancy/reminders/tests/test_review_batch34_screening_details.py: 1 warning
+momcare_platform/modules/pregnancy/reports/tests/test_alert_response.py: 6 warnings
+momcare_platform/modules/pregnancy/reports/tests/test_anc.py: 7 warnings
+momcare_platform/modules/pregnancy/reports/tests/test_executive.py: 12 warnings
+momcare_platform/modules/pregnancy/reports/tests/test_exports.py: 13 warnings
+momcare_platform/modules/pregnancy/reports/tests/test_phase18_printouts.py: 6 warnings
+momcare_platform/modules/pregnancy/reports/tests/test_phase23_compliance_exports.py: 5 warnings
+momcare_platform/modules/pregnancy/reports/tests/test_population_insight.py: 8 warnings
+momcare_platform/modules/pregnancy/reports/tests/test_reports_transfer_rls.py: 3 warnings
+momcare_platform/modules/pregnancy/supplies/tests/test_phase22_supplies.py: 13 warnings
+momcare_platform/modules/pregnancy/supplies/tests/test_review_batch38_low_stock_filter.py: 1 warning
+momcare_platform/modules/pregnancy/symptoms/tests/test_phase20_content_in_her_app.py: 7 warnings
+momcare_platform/modules/pregnancy/symptoms/tests/test_review_batch23_symptoms.py: 2 warnings
+momcare_platform/modules/pregnancy/symptoms/tests/test_symptom_reports.py: 12 warnings
+momcare_platform/modules/pregnancy/transfers/tests/test_phase18_transfer.py: 1 warning
+momcare_platform/modules/pregnancy/transfers/tests/test_phase19_transfer.py: 2 warnings
+momcare_platform/modules/pregnancy/transfers/tests/test_review_batch27_corrections.py: 2 warnings
+momcare_platform/modules/pregnancy/transfers/tests/test_review_batch40_billing_usage.py: 1 warning
+momcare_platform/modules/pregnancy/transfers/tests/test_review_batch41_inactive.py: 1 warning
+momcare_platform/modules/pregnancy/transfers/tests/test_transfer_api.py: 23 warnings
+momcare_platform/modules/pregnancy/transfers/tests/test_transfer_coverage.py: 3 warnings
+momcare_platform/modules/pregnancy/transfers/tests/test_transfer_rls.py: 4 warnings
+momcare_platform/modules/pregnancy/visits/tests/test_phase16_feature_gates.py: 43 warnings
+momcare_platform/modules/pregnancy/visits/tests/test_phase16_visits.py: 34 warnings
+momcare_platform/modules/pregnancy/visits/tests/test_phase17_anc_schedule.py: 15 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_device_models_under_rls.py: 1 warning
+momcare_platform/modules/pregnancy/vitals/tests/api/test_monitoring.py: 13 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_patient_readings.py: 41 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_phase15_approvals.py: 9 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_phase15_calibration.py: 20 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_phase15_firmware.py: 17 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_phase3_api.py: 43 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_phase5_devices_staff.py: 16 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_phase5_my_device.py: 33 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_reading_statistics.py: 12 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_review_batch22_calibration.py: 7 warnings
+momcare_platform/modules/pregnancy/vitals/tests/api/test_risk.py: 16 warnings
+momcare_platform/modules/pregnancy/vitals/tests/test_clinical_review_fixes.py: 11 warnings
+momcare_platform/modules/pregnancy/vitals/tests/test_review_batch41_empty_window.py: 1 warning
+  D:\BSIT\FYP\MomCare-Project\backend\.venv\Lib\site-packages\django\core\handlers\base.py:62: UserWarning: No directory at: D:\BSIT\FYP\MomCare-Project\backend\staticfiles\
+    mw_instance = middleware(adapted_handler)
+
+momcare_platform/core/ai/tests/test_data_snapshot.py::test_snapshot_includes_current_risk_level_and_recent_note
+  D:\BSIT\FYP\MomCare-Project\backend\.venv\Lib\site-packages\sklearn\base.py:525: InconsistentVersionWarning: Trying to unpickle estimator SimpleImputer from version 1.9.0 when using version 1.9.1. This might lead to breaking code or invalid results. Use at your own risk. For more info please refer to:
+  https://scikit-learn.org/stable/model_persistence.html#security-maintainability-limitations
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED momcare_platform/modules/pregnancy/reports/tests/test_executive.py::test_time_to_acknowledge_median_and_p90
+1 failed, 4231 passed, 1 skipped, 2645 warnings in 2581.44s (0:43:01)

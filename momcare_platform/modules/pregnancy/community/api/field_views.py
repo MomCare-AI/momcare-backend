@@ -246,6 +246,15 @@ class FieldChangesView(FieldView):
                     for r in self.my_referrals().filter(updated_at__gt=since).select_related("member")
                 ],
                 "tasks": [task_payload(t) for t in tasks.filter(updated_at__gt=since).select_related(*TASK_RELATED)],
+                # Changed and no longer this person's (reassigned, unassigned):
+                # the app drops them -- a task moved away stayed on the phone
+                # with her name, even after a withdrawal (review batch 45).
+                "tasks_removed": [
+                    str(pk)
+                    for pk in self.scope_to_ngo(tasks.model.objects.filter(updated_at__gt=since))
+                    .exclude(assigned_to=request.user)
+                    .values_list("pk", flat=True)
+                ],
                 "surveys": [
                     surveys.survey_payload(s)
                     for s in self.scope_to_ngo(Survey.objects.select_related("programme"))

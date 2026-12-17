@@ -19,11 +19,28 @@ def _staff_name(staff) -> str:
     return (user.get_full_name() or user.email) if user else ""
 
 
+class _ZonedDateTimeField(serializers.DateTimeField):
+    """A slot time must say its zone (review batch 45): a bare "09:00" was read
+    as 09:00 UTC, 14:00 at a Pakistani hospital. The portal always sends one."""
+
+    def to_internal_value(self, value):
+        if isinstance(value, str):
+            from django.utils.dateparse import parse_datetime  # noqa: PLC0415
+
+            try:
+                parsed = parse_datetime(value.strip())
+            except ValueError:
+                parsed = None
+            if parsed is not None and parsed.tzinfo is None:
+                raise serializers.ValidationError("Give the time with its time zone, e.g. 2026-12-20T09:00:00+05:00.")
+        return super().to_internal_value(value)
+
+
 class SlotWriteSerializer(serializers.Serializer):
     location = serializers.UUIDField(required=False)
     staff = serializers.UUIDField(required=False)
-    starts_at = serializers.DateTimeField(required=False)
-    ends_at = serializers.DateTimeField(required=False)
+    starts_at = _ZonedDateTimeField(required=False)
+    ends_at = _ZonedDateTimeField(required=False)
     appointment_type = serializers.ChoiceField(choices=TYPE_CHOICES, required=False, allow_blank=True)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=300)
     # Phase 19: a video slot (needs the hospital's teleconsult switch).
