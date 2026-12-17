@@ -360,6 +360,7 @@ def _result(window: ParsedWindow, status: str, reading: VitalReading | None = No
     }
 
 
+@transaction.atomic
 def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime | None = None) -> list[dict]:
     """Store and score each window for the pregnancy wearing ``device``.
 
@@ -370,9 +371,22 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
     own buffer, and a previous wearer's data must never land on her record.
     """
     now = now or timezone.now()
-    pregnancy = device.assigned_pregnancy
-    if pregnancy is None:
+    if device.assigned_pregnancy_id is None:
         raise ValueError("ingest_windows needs a device assigned to a pregnancy")
+    # Review batch 51: the band's row locked for the whole upload. Two uploads
+    # at once (a retrying phone, a shifted clock) both passed the overlap
+    # check below and stored the same minutes twice; and an upload racing an
+    # unpairing wrote to the pregnancy it was read with.
+    locked = Device.objects.select_for_update(of=("self",)).filter(pk=device.pk).first()
+    if (
+        locked is None
+        or locked.status != Device.STATUS_ASSIGNED
+        or locked.paired_at is None
+        or locked.assigned_pregnancy_id != device.assigned_pregnancy_id
+    ):
+        return [_result(window, "rejected", reason="This band is no longer paired to you.") for window in windows]
+    pregnancy = device.assigned_pregnancy
+    assert pregnancy is not None  # assigned_pregnancy_id checked above
     unverified = not device.is_verified
     results = []
     newest_data: datetime | None = None

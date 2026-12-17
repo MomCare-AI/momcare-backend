@@ -257,6 +257,17 @@ def _cancel_future_appointments(pregnancy) -> int:
 
 
 @transaction.atomic
+def default_ending(pregnancy) -> str:
+    """How an episode with a recorded birth ended, when the clinician did not
+    say: stillbirth when every baby is recorded stillborn, else delivered."""
+    birth = birth_of(pregnancy)
+    if birth is not None:
+        outcomes = list(birth.newborns.values_list("outcome", flat=True))
+        if outcomes and all(o in catalogue.STILLBIRTH_OUTCOMES for o in outcomes):
+            return Pregnancy.STATUS_STILLBIRTH
+    return Pregnancy.STATUS_DELIVERED
+
+
 def end_episode(pregnancy, *, status: str, reason: str, by, outcome_date=None, note: str = "") -> dict:
     """End her episode (discharge), or refuse with an ``EpisodeError``.
 
@@ -285,6 +296,15 @@ def end_episode(pregnancy, *, status: str, reason: str, by, outcome_date=None, n
         if status not in BIRTH_STATUSES:
             raise EpisodeError(
                 "A birth is recorded for this pregnancy: it ended as delivered or stillbirth.",
+                code="status_conflicts_with_birth",
+                field="status",
+            )
+        if (
+            status == Pregnancy.STATUS_STILLBIRTH
+            and birth.newborns.filter(outcome__in=catalogue.BORN_ALIVE_OUTCOMES).exists()
+        ):
+            raise EpisodeError(
+                "A baby of this birth was born alive: the pregnancy ended as delivered.",
                 code="status_conflicts_with_birth",
                 field="status",
             )

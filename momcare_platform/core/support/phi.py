@@ -25,9 +25,11 @@ The refusal names the *kind* of detail found, never the text that matched.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from django.conf import settings
 from django.db.models import CharField, Func, Q
+from django.db.models.functions import Right
 
 
 class _Digits(Func):
@@ -42,7 +44,13 @@ class _Digits(Func):
 # Dashes, spaces or dots between the 5-7-1 groups: "35202 1234567 1" got through.
 # Review batch 37: so did the en/em dash a phone or Word puts in when text
 # is pasted, a slash and an underscore ("35202\u20131234567\u20131").
-_ID_SEP = r"[-\s./_\u2010-\u2015\u2212]?"
+# Review batch 51: up to three of them ("35202 - 1234567 - 1"); invisible
+# characters (zero-width space, soft hyphen) are removed before any check.
+_ID_SEP = r"[-\s./_\u2010-\u2015\u2212]{0,3}"
+_INVISIBLE = re.compile("[\u00ad\u200b-\u200d\u2060\ufeff]")
+# A phone is compared on its last ten digits: "0300 4445556" in a ticket and
+# "+92 300 4445556" on her record are one number (review batch 51).
+PHONE_TAIL = 10
 NATIONAL_ID = re.compile(rf"(?<!\d)\d{{5}}{_ID_SEP}\d{{7}}{_ID_SEP}\d(?!\d)")
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_-]{3,40}")
 _NUMBER = re.compile(r"\+?\d[\d\s()-]{5,22}\d")
@@ -81,11 +89,18 @@ def _candidates(text: str) -> set[str]:
     return found
 
 
+def _plain(text: str) -> str:
+    """Invisible characters removed and every digit in ASCII (an Arabic-Indic
+    ``٣٥٢٠٢`` is ``35202``), so no check is dodged by how it was typed."""
+    text = _INVISIBLE.sub("", text)
+    return "".join(str(unicodedata.digit(ch)) if not ch.isascii() and ch.isdigit() else ch for ch in text)
+
+
 def screen(texts, *, organization_id=None) -> None:
     """Raise ``PatientDetailsFound`` when ``texts`` carry patient details.
     ``organization_id``: the requester's hospital (None for an NGO member or a
     platform admin: the pattern check only)."""
-    joined = "\n".join(t for t in texts if t)
+    joined = _plain("\n".join(t for t in texts if t))
     kinds: list[str] = []
     if NATIONAL_ID.search(joined):
         kinds.append("national_id_number")
@@ -95,21 +110,27 @@ def screen(texts, *, organization_id=None) -> None:
 
         candidates = _candidates(joined)
         digits = {c for c in candidates if c.isdigit() and len(c) >= 7}
+        tails = {d[-PHONE_TAIL:] for d in digits if len(d) >= PHONE_TAIL}
         emails = {e.lower() for e in _EMAIL.findall(joined)}
         if candidates and (
             Patient.objects.filter(organization_id=organization_id)
-            .annotate(_id_digits=_Digits("national_id"), _phone_digits=_Digits("phone"))
+            .annotate(
+                _id_digits=_Digits("national_id"),
+                _phone_digits=_Digits("phone"),
+                _phone_tail=Right(_Digits("phone"), PHONE_TAIL),
+            )
             .filter(
                 Q(mrn__in=candidates)
                 | Q(national_id__in=candidates)
                 | Q(phone__in=candidates)
                 | Q(_id_digits__in=digits)
                 | Q(_phone_digits__in=digits)
+                | Q(_phone_tail__in=tails)
             )
             .exists()
             or User.objects.filter(organization_id=organization_id, role__code=settings.ROLE_PATIENT)
-            .annotate(_phone_digits=_Digits("phone"))
-            .filter(Q(phone__in=candidates) | Q(_phone_digits__in=digits))
+            .annotate(_phone_digits=_Digits("phone"), _phone_tail=Right(_Digits("phone"), PHONE_TAIL))
+            .filter(Q(phone__in=candidates) | Q(_phone_digits__in=digits) | Q(_phone_tail__in=tails))
             .exists()
         ):
             kinds.append("patient_identifier")

@@ -312,6 +312,9 @@ def record_status(
     notice for her (not one per ping); charging past it resolves the notice.
     Versions (Phase 15) go through ``record_versions`` (history on change)."""
     now = timezone.now()
+    # Review batch 51: two pings at once both found no open notice and both
+    # opened one (two notifications). The band's row serialises them.
+    Device.objects.select_for_update(of=("self",)).filter(pk=device.pk).first()
     versions = dict(versions or {})
     if firmware is not None:
         versions.setdefault("firmware", firmware)
@@ -437,7 +440,8 @@ def check_device_offline(*, now: datetime | None = None) -> int:
     opened = 0
     for device in silent:
         try:
-            _open_offline_notice(device)
+            if not _open_offline_notice(device):
+                continue
         except Exception:
             # One band's failure must not roll back every other notice of the run.
             logger.exception("Offline notice for band %s failed; the sweep goes on", device.pk)
@@ -446,8 +450,22 @@ def check_device_offline(*, now: datetime | None = None) -> int:
     return opened
 
 
-def _open_offline_notice(device) -> None:
+def _open_offline_notice(device) -> bool:
     with transaction.atomic():
+        # Locked and checked again (review batch 51): the cron and the beat
+        # sweep running together both opened one, and data arriving between
+        # the sweep's read and here meant the band was no longer silent.
+        locked = Device.objects.select_for_update(of=("self",)).filter(pk=device.pk).first()
+        if (
+            locked is None
+            or locked.assigned_pregnancy_id != device.assigned_pregnancy_id
+            or DeviceEvent.objects.filter(
+                device=device, event_type=DeviceEvent.TYPE_OFFLINE, resolved_at__isnull=True
+            ).exists()
+            or max(filter(None, (locked.last_data_at, locked.paired_at)), default=None)
+            != max(filter(None, (device.last_data_at, device.paired_at)), default=None)
+        ):
+            return False
         pregnancy = device.assigned_pregnancy
         assert pregnancy is not None  # filtered on assigned_pregnancy__status above
         assert device.paired_at is not None
@@ -474,6 +492,7 @@ def _open_offline_notice(device) -> None:
             target_kind=Notification.TARGET_PATIENT,
             target_id=patient.pk,
         )
+    return True
 
 
 def coverage_by_month(device: Device, *, months: int, tzinfo, organization_id=None) -> list[dict]:

@@ -296,6 +296,10 @@ def redact(ticket: SupportTicket, *, by, reason: str, message: SupportMessage | 
         what: dict = {"message_id": str(message.pk)}
     else:
         ticket = _locked_ticket(ticket)
+        if ticket.subject_redacted_at is not None:
+            # Review batch 51: guarded like a message's -- a second call
+            # replaced the first redaction's time and wrote a second audit row.
+            raise SupportRefused("already_redacted", "This subject was already redacted.")
         ticket.subject = SupportTicket.SUBJECT_REDACTED
         ticket.subject_redacted_at = now
         ticket.save(update_fields=["subject", "subject_redacted_at", "updated_at"])

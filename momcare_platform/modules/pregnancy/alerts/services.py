@@ -587,7 +587,9 @@ def _close(alert: Alert, *, resolution: str, detail: str, actor=None, reading=No
 
 
 @transaction.atomic
-def raise_source_alert(pregnancy, *, source: str, level: str, reason: str, actor=None) -> Alert | None:
+def raise_source_alert(
+    pregnancy, *, source: str, level: str, reason: str, actor=None, renotify: bool = False
+) -> Alert | None:
     """Raise -- or sharpen -- the pregnancy's live alert for a non-vitals source.
 
     Used by symptom reports (and later SOS). D19: these never touch the risk
@@ -650,11 +652,23 @@ def raise_source_alert(pregnancy, *, source: str, level: str, reason: str, actor
         _notify_or_climb(live, cause="worsened")
         _email_family(live, reason="worsened")
         return live
-    live.save(update_fields=["reason_text", "updated_at"])
+    reopen = renotify and live.status == Alert.STATUS_ACKNOWLEDGED
+    if reopen:
+        # Review batch 51: a new self-harm answer while the earlier one is
+        # acknowledged but not resolved is a new disclosure: it reaches the
+        # care team again, like a worsening, instead of folding in silently.
+        live.status = Alert.STATUS_OPEN
+        live.acknowledged_at = None
+        live.acknowledged_by = None
+        live.save(update_fields=["reason_text", "status", "acknowledged_at", "acknowledged_by", "updated_at"])
+    else:
+        live.save(update_fields=["reason_text", "updated_at"])
     # Not a new episode, but the audit trail still shows the second report.
     AlertEvent.objects.create(
         alert=live, kind=AlertEvent.KIND_UPDATED, tier=live.tier, detail=f"Also reported: {reason}"[:255], actor=actor
     )
+    if reopen:
+        _notify_or_climb(live, cause="raised")
     return live
 
 
