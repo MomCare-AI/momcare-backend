@@ -276,6 +276,14 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
         read_only=True,
         default="",
     )
+    # Her patient record, for the portal's "Open patient" link: the patient page
+    # is keyed by the Patient id, and ``assigned_pregnancy`` is the Pregnancy id
+    # (the link used it and always landed on "not found"; local e2e, 17 Dec).
+    wearer_patient_id = serializers.UUIDField(
+        source="assigned_pregnancy.patient_id",
+        read_only=True,
+        default=None,
+    )
     is_assigned = serializers.BooleanField(read_only=True)
     # Phase 5. ``model`` is writable on register/update (an active catalogue
     # entry); ``model_detail`` is what it points at.
@@ -309,6 +317,7 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "acquisition_display",
             "assigned_pregnancy",
             "wearer_name",
+            "wearer_patient_id",
             "is_assigned",
             "assigned_at",
             "notes",
@@ -339,6 +348,7 @@ class DeviceSerializer(ValidatedFieldsMixin, serializers.ModelSerializer):
             "acquisition_display",
             "assigned_pregnancy",
             "wearer_name",
+            "wearer_patient_id",
             "is_assigned",
             "assigned_at",
             "created_at",

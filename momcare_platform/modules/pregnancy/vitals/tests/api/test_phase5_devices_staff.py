@@ -86,6 +86,8 @@ def test_get_device_shows_band_state_and_history(client, hospital):
 
     assert body["serial_number"] == device.serial_number
     assert body["wearer_name"] == patient.full_name
+    # The portal's "Open patient" link needs her Patient id, not the pregnancy's.
+    assert body["wearer_patient_id"] == str(patient.id)
     assert body["battery_pct"] == 64 and body["firmware"] == "2.0.1"
     assert body["is_paired"] is True and body["is_verified"] is False
     assert body["recent_events"] == []
@@ -390,3 +392,13 @@ def test_a_band_is_registered_in_stock_whatever_status_is_sent(client, hospital)
     )
     assert response.status_code == 201, response.content
     assert Device.objects.get(serial_number="ODD-0001").status == Device.STATUS_IN_STOCK
+
+
+def test_the_device_list_names_her_patient_record(client, hospital):
+    device, patient = worn_device(hospital)
+
+    rows = client.get("/api/devices/", **hospital.headers).json()["results"]
+
+    row = next(r for r in rows if r["id"] == str(device.id))
+    assert row["wearer_patient_id"] == str(patient.id)
+    assert row["wearer_patient_id"] != row["assigned_pregnancy"]
