@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  Add a medication line to this month's plan.
+
+  Permissions: IsAuthenticated + provider only -- medication is a clinician's decision. The AI never writes or mentions medicines or supplements anywhere in a plan.
+
+  The patient sees medications read-only. A finalized plan is locked (409).
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/medications/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "text": "As prescribed in clinic"
+    }
+order: 9000

@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  This staff member's activity report for a preset rolling window ending now: caseload, monitoring time (with a day-by-day distribution), call outcomes (2-way vs. voicemail), and alerts they've acknowledged/resolved. No RPM/CCM split and no "compliance %" -- MomCare runs one programme and neither concept has an equivalent here.
+
+  `period` (optional, default `month`) is one of: `2d` (last 2 days), `week` (last 7), `month` (last 30), `3month` (last 90), `6month` (last 180), `year` (last 365), `2year` (last 730). Any other value returns 400. The window always ends at the moment of the request, not a stored/cached value.
+
+  Permissions: IsAuthenticated + the staff member themselves, or anyone who can manage them (hospital_admin, or a manager of at least one of their locations -- same rule already used for edit/deactivate/reactivate). Any other staff member in the same hospital gets 403; another hospital's staff id resolves to 404.
+url: "{{base_url}}/api/staff/{{staff_id}}/audit-report/?period=month"
+method: GET
+queryParams:
+  period: month
+order: 7000

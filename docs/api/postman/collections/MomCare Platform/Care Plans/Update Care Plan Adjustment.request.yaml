@@ -1,0 +1,22 @@
+$kind: http-request
+description: |-
+  Reword a staff-written add/edit adjustment.
+
+  Permissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).
+
+  A removal has no content to edit (400); deactivate it instead.
+
+  Never physically deleted: DELETE deactivates (who/when kept). A finalized plan is locked (409) until reopened; editing a reviewed plan returns it to in_progress.
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/adjustments/{{adjustment_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "content": {
+        "text": "Paratha with yogurt and a banana"
+      }
+    }
+order: 7000

@@ -1,0 +1,41 @@
+$kind: http-request
+description: |-
+  The one and only self-service entry point on the whole platform. Creates the hospital's owning `hospital_admin` user and the hospital itself, together, in one atomic request -- there is no separate "sign up" step and no way to create a bare user with no organization.
+
+  Permissions: AllowAny -- no Authorization header required, no authentication_classes set.
+
+  Required: `first_name`, `last_name`, `email`, `password` (min 8 chars), `org_name`, `license_number`, `org_email`, `org_phone`, `address_line1`, `city`, `state`, `postal_code`, `country`.
+  Optional: `phone`, `gender`, `address_line2`.
+
+  `license_number` is the evidence a platform admin checks before approving -- an application with nothing to verify against isn't one a reviewer can act on. There is no upload path for a license image at onboarding yet (`Organization.license_image` exists as a column but is deliberately not wired into this endpoint or into Update My Organization below -- that upload flow is future work).
+
+  The organization always starts `status: "pending"` -- this is not settable -- and nobody at that hospital can sign in until a platform admin approves it in Django admin (see Auth -> Login's own note on the review gate). Returns 201 with `{ detail, status, organization_name, email }` -- a receipt, not a token; no access/refresh is issued here.
+
+  Staff (hospital_admin included, for anyone other than the founder) are never created this way -- they're onboarded directly by their own hospital's hospital_admin or location manager (see Staff -> Onboard Staff; no invite link, credentials are emailed immediately) and only ever see a login page. Patients are enrolled by staff, never self-service either.
+url: "{{base_url}}/api/organization/onboard/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "first_name": "Ahmed",
+      "last_name": "Khan",
+      "email": "ahmed@sunrisematernity.test",
+      "password": "BrandNewPass!2026",
+      "phone": "03001234567",
+      "org_name": "Sunrise Maternity Hospital",
+      "license_number": "LIC-2026-04521",
+      "org_email": "info@sunrisematernity.test",
+      "org_phone": "0511111111",
+      "address_line1": "22 Blue Area",
+      "address_line2": "",
+      "city": "Islamabad",
+      "state": "ICT",
+      "postal_code": "44000",
+      "country": "Pakistan"
+    }
+auth:
+  type: noauth
+order: 1000

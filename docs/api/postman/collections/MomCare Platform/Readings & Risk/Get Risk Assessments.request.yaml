@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  `{ current, history }` -- a record of level *transitions*, not one row per reading. Each assessment carries: `risk_level` (the trained model's raw answer) and `final_risk_level` (what is actually acted on -- these differ only when the Africa+Medium->High rule fires); the 5 clinical categories (bp_category, heart_rate_category, temperature_category, glucose_category, hemoglobin_category); `confidence` (the model's own certainty, 0-1); `flagged_for_review` (true when confidence fell below this hospital's effective_confidence_threshold); the doctor-review fields (`review_status`, `confirmed_risk_level`, `verified_by_name`, `verified_at`); and the exact `reading` this judgement was computed from, nested inline.
+
+  Note: the threshold value itself is not included here by design -- fetch it separately from Organization > Get My Organization if you need to show confidence and the threshold side by side.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/risk/"
+method: GET
+order: 14000

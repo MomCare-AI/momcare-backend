@@ -1,0 +1,22 @@
+$kind: http-request
+description: |-
+  Edit the patient's food allergies, dietary preference and pregnancy conditions from inside the care plan.
+
+  Permissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).
+
+  Writes straight through to the patient and pregnancy records (one copy -- the patient page shows the change at once), then re-evaluates the plan so a newly recorded allergy is reflected immediately. `dietary_preference`: none / vegetarian / vegan / other. Each condition (previous_c_section, previous_preeclampsia, previous_gestational_diabetes, previous_preterm_birth, chronic_hypertension, diabetes, multiple_pregnancy) is yes / no / unknown. Send at least one field.
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/allergies-conditions/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "food_allergies": [
+        "peanut"
+      ],
+      "dietary_preference": "vegetarian",
+      "diabetes": "yes"
+    }
+order: 15000

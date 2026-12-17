@@ -1,0 +1,14 @@
+$kind: http-request
+description: |-
+  Women asking to join YOUR hospital -- the join-request workflow.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Scoped on the request's own `organization` column; another hospital's queue is invisible. Filter with `status=pending|approved|rejected|withdrawn`.
+
+  Each row carries `profile` (a frozen copy of her profile taken when she sent the request), `location` / `location_name` (the branch she asked for, or null), plus `applicant_email` / `applicant_name`.
+
+  A request stays **pending** until staff save the onboarding form for her (see Patients -> Onboard Patient From Join Request). There is no approve button: saving the form is the approval.
+url: "{{base_url}}/api/patient-requests/"
+method: GET
+order: 1000

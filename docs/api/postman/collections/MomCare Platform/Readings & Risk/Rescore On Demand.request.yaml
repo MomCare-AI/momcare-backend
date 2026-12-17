@@ -1,0 +1,5 @@
+$kind: http-request
+description: 'Re-runs scoring against the latest reading without waiting for a new one -- useful after correcting a reading. Returns the new assessment (201) if the level changed, or `{"detail": "No change in risk level.", "current": ...}` (200) if it did not.'
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/risk/"
+method: POST
+order: 15000

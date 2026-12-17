@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  The platform-wide history of AI Summary templates, newest first. Each template is plain text the platform admin wrote (`content`) plus its `word_count`. Immutable once created, never deleted. Platform admin is the only place templates exist; hospitals have no template endpoints.
+
+  Permissions: IsAuthenticated + ROLE_PLATFORM_ADMIN only.
+url: "{{base_url}}/api/platform-admin/ai-config/summary-templates/"
+method: GET
+order: 4000

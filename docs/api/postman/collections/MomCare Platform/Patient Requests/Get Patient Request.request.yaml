@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  One request, opened by staff.
+
+  Permissions: IsAuthenticated + any hospital-side role. **404** if it is not this hospital's.
+
+  `profile` is the snapshot of her profile frozen when she sent the request. Its keys are exactly the fields of the Onboard Patient form (`first_name`, `last_name`, `date_of_birth`, `phone`, `national_id`, `blood_group`, the four `emergency_contact_*` fields and the six address fields), so the web app pre-fills the onboarding screen with it as is. Opening a request creates nothing.
+
+  Also returns `location` / `location_name` (the branch she asked for, or null), `applicant_email` and `applicant_name`.
+url: "{{base_url}}/api/patient-requests/{{patient_request_id}}/"
+method: GET
+order: 2000

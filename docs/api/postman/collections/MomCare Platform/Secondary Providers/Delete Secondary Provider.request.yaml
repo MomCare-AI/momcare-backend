@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Remove a clinician from the referral list. Returns 204.
+
+  Permissions: hospital_admin or care_manager only.
+
+  A REAL delete, unlike Patient or Staff — this is a contact-list entry, not a clinical record. Patients referencing it keep their own record and simply lose the link (`on_delete=SET_NULL`), so nothing clinical is destroyed and the delete is never blocked.
+url: "{{base_url}}/api/secondary-providers/{{secondary_provider_id}}/"
+method: DELETE
+order: 5000

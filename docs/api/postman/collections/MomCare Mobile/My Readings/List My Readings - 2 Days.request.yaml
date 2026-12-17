@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Same list, narrowed to today and yesterday. Swap the value for `1_week`, `1_month`, `3_months`, `6_months` or `1_year`.
+
+  **Read-only.** Readings are recorded by the hospital (or a device), never by the patient: there is no way to add or change one from the app. Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only (anyone else's, even at the same hospital, is 404). `pregnancy_id` comes from `GET /auth/me/`.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/my-readings/?period=2_days"
+method: GET
+queryParams:
+  period: 2_days
+order: 2000

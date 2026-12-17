@@ -1,0 +1,21 @@
+$kind: http-request
+description: 'Same endpoint as the device example, with `source: "manual"` -- a nurse with a cuff and a thermometer entering numbers by hand. These particular vitals are deliberately dangerous (Hypertensive Crisis / Tachycardia / Severe Anemia / Diabetes) to demonstrate a High-risk transition and the alert it raises.'
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/readings/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "source": "manual",
+      "systolic_bp": 168,
+      "diastolic_bp": 112,
+      "heart_rate": 130,
+      "body_temp_f": 103.0,
+      "hemoglobin": 6.0,
+      "blood_glucose": 250,
+      "stress_score": 9,
+      "phys_activity_score": 1
+    }
+order: 2000

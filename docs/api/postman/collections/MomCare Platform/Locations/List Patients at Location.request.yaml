@@ -1,0 +1,14 @@
+$kind: http-request
+description: |-
+  Sub-resource: every patient at this one site, not the hospital's whole roster. Same lean list shape and same active-pregnancy prefetch as the main Patients -> List endpoint, so the two never drift apart.
+
+  Permissions: IsAuthenticated + any hospital staff.
+
+  Optional query param: `is_active` (`true`/`false`) to filter. Pagination envelope: `{count, page, page_size, total_pages, next, previous, results}`.
+url: "{{base_url}}/api/locations/{{location_id}}/patients/"
+method: GET
+queryParams:
+  - key: is_active
+    value: "true"
+    disabled: true
+order: 6000

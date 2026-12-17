@@ -1,0 +1,17 @@
+$kind: http-request
+description: |-
+  This patient's clinical contact history as one merged, chronological feed -- every MonitoringSession (with its linked note, if any) and every standalone note (session=None) -- **scoped to one calendar month**, newest first.
+
+  Permissions: IsAuthenticated + any hospital-side role (hospital_admin/provider/nurse/care_manager). A patient's own account cannot read this -- it names staff and clinical detail, the same PHI boundary as the patient record itself.
+
+  Each row is `{session, note}` -- either half may be null: a duration-only contact has `note: null`, a standalone note has `session: null`.
+
+  `year`/`month` (both optional) pick which calendar month to view -- defaults to the current month in the patient's location timezone. The response carries a top-level `totals: {total_seconds, total_formatted}` block for that same month (summed across MonitoringSession.duration_seconds only -- notes carry no duration), plus the echoed `year`/`month` so the client can trust the server's interpretation. 400 if `month` is outside 1-12 or either value isn't an integer.
+url: "{{base_url}}/api/patients/{{patient_id}}/monitoring/?year=&month=&page=1&page_size=20"
+method: GET
+queryParams:
+  year: ""
+  month: ""
+  page: "1"
+  page_size: "20"
+order: 7000

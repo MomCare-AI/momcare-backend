@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Hard-delete -- mirrors Neuro_RPM's own `StaffViewSet.destroy()` exactly, including what it actually deletes: the underlying `User` account outright (cascading the `Staff` employment record with it), not just the employment record on its own.
+
+  Permissions: IsAuthenticated + hospital_admin only -- never extended to a manager, same as Neuro_RPM's own Admin-only `destroy`.
+
+  Blocked with 400 while `is_active` is true -- deactivate first. Also blocked with 400 (not a raw 500) if anything with a protected reference to this person still exists -- clinical notes they authored, pregnancies they led, alerts they handled are all kept forever even after their own deactivation. Returns 204 on success.
+url: "{{base_url}}/api/staff/{{staff_id}}/"
+method: DELETE
+order: 10000

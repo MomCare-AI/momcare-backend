@@ -1,0 +1,17 @@
+$kind: http-request
+description: |-
+  Rename and/or recolor a tag. Renaming it here changes what every note already carrying it displays -- it does not fork into a new tag.
+
+  Permissions: IsAuthenticated + hospital_admin only.
+url: "{{base_url}}/api/clinical-tags/{{tag_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "High Risk — Renamed",
+      "color": "#c41d1d"
+    }
+order: 5000

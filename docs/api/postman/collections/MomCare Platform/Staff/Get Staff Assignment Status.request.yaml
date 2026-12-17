@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Whether this staff member can be deactivated right now, and why not if not -- the same "don't make the frontend guess and fail" pattern Locations already uses.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Returns `{ has_active_patients, active_patient_count, message }`. The count is this person's real active caseload: patients where they hold any of the three care-team slots on an active pregnancy -- `Pregnancy.provider` (the accountable lead), `Pregnancy.nurse` or `Pregnancy.care_manager`. Counted as a set, so one person holding two slots on the same pregnancy counts once.
+url: "{{base_url}}/api/staff/{{staff_id}}/assignment-status/"
+method: GET
+order: 6000

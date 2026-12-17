@@ -1,0 +1,32 @@
+$kind: http-request
+description: |-
+  The full shape: a session and a note created together, atomically, with the note linked to the session.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  `tags` entries are get-or-create: pass `id` to attach an existing tag exactly as-is (its name/color are never touched by attaching it), or `name` (+ optional `color`) to create one on the fly -- a new ad-hoc tag is created at the *location* level (the patient's own branch), not hospital-wide, on the reasoning that a quick tag typed mid-note is local by default; a shared hospital-wide tag is a deliberate admin action (see Create Clinical Tag above). Matching on name is case-insensitive.
+
+  `left_voicemail`/`two_way_communication`: at most one may be true, and both require a non-empty `note` -- a call outcome with nothing said makes no sense.
+url: "{{base_url}}/api/patients/{{patient_id}}/monitoring/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "duration_seconds": 420,
+      "note": "Discussed medication adherence and scheduled a follow-up call.",
+      "tags": [
+        {
+          "name": "Follow Up",
+          "color": "#00a86b"
+        },
+        {
+          "id": "{{tag_id}}"
+        }
+      ],
+      "left_voicemail": false,
+      "two_way_communication": true
+    }
+order: 10000

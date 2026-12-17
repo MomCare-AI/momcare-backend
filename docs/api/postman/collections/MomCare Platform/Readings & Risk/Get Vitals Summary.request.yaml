@@ -1,0 +1,5 @@
+$kind: http-request
+description: "The quick glance-at-it card: rolling 30-day average across every vital, no filters. `null` (not 0 or an omitted key) for a vital with no readings in the window. For a deeper look at one specific vital over a chosen time range -- with min/max and category percentages -- use List Readings with `reading_type` and `period` instead."
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/vitals-summary/"
+method: GET
+order: 13000

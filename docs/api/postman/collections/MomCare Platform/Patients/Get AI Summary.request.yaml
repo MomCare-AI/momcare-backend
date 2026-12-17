@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  The cached AI-generated clinical summary for this patient -- `content` (never more than the platform word limit, 130 by default -- enforced on the saved text, not just requested from the AI), `generated_at`, `model_used`, and `citations` (an array of {text, type, id} -- `type` is "reading" or "staff" -- linking a value or name the generated text actually mentions back to the real reading/staff record it came from; a value the text never mentions, or phrases differently than stored, simply produces no citation rather than a wrong one). Never generated on the fly; this only reads whatever the last trigger (enrollment, a new reading, deactivation, or the periodic refresh -- the ai-summary-sweep cron service, every 4 hours) already produced and stored.
+
+  The summary is written from the platform's one active summary template (see List Platform Summary Templates) -- the same template for every hospital. If an admin has deactivated every template, no new summary is generated and the last saved one stays.
+
+  Permissions: IsAuthenticated + any hospital-side role, organization-scoped the same way as Get Patient (not location-scoped -- a provider with no location assigned can still read it, same access as the patient detail page).
+
+  404 if no summary has been generated yet (rare -- the enrollment trigger fires on patient creation) or if the patient belongs to another hospital (never 403).
+url: "{{base_url}}/api/patients/{{patient_id}}/ai-summary/"
+method: GET
+order: 7000

@@ -1,0 +1,13 @@
+$kind: http-request
+description: "Reword a note. Permissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager)."
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/notes/{{care_plan_note_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "text": "Please rest more this week."
+    }
+order: 13000

@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  Deactivates the adjustment (nothing is deleted). Deactivating a removal brings the generated item back.
+
+  Permissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).
+
+  Never physically deleted: DELETE deactivates (who/when kept). A finalized plan is locked (409) until reopened; editing a reviewed plan returns it to in_progress.
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/adjustments/{{adjustment_id}}/"
+method: DELETE
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "reason": ""
+    }
+order: 8000

@@ -1,0 +1,5 @@
+$kind: http-request
+description: Takes the band back. Readings already collected are never touched -- they are observations of things that already happened.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/device/"
+method: DELETE
+order: 4000

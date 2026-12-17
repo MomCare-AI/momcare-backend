@@ -1,0 +1,24 @@
+$kind: http-request
+description: |-
+  **This hospital's own PHI-access trail** — who looked at what, when. `hospital_admin` only.
+
+  Every request to `/api/patients`, `/api/pregnancies`, or `/api/alerts` writes one row automatically (see `AuditLogMiddleware`) — this endpoint is the only way to read that trail back. It is a HIPAA-style compliance record, not a general activity feed: read-only everywhere, nothing here is ever created, edited, or deleted through the API.
+
+  Scoped through the caller's own hospital — there is no way to see another hospital's entries, and an entry whose user account has since been deleted is invisible to every hospital (it cannot be attributed to one).
+
+  Always newest-first; no free-text `?ordering=`. Narrow with `?action=` (READ/CREATE/UPDATE/DELETE) and/or `?resource=` (patients/alerts/pregnancies).
+
+  **Responses**
+  - **200** — paginated `{count, page, page_size, total_pages, next, previous, results}`.
+  - **403** — caller is not this hospital's admin.
+  - **404** — caller has no hospital (e.g. a platform admin — use Django admin instead).
+url: "{{base_url}}/api/organization/me/audit-log/?action=&resource="
+method: GET
+queryParams:
+  - key: action
+    value: ""
+    description: "Optional: READ, CREATE, UPDATE, or DELETE"
+  - key: resource
+    value: ""
+    description: "Optional: e.g. patients, alerts, pregnancies"
+order: 7000

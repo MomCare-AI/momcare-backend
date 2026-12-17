@@ -1,0 +1,25 @@
+$kind: http-request
+description: |-
+  Correct the patient's own details (name, DOB, phone, national ID, blood group, emergency contact, consent_date). Partial update -- send only what changes.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  `location` and `organization` are read-only (tenant placement is never client-supplied). The pregnancy and its care team are edited through the pregnancy endpoints, not here.
+
+  `secondary_provider` links her to an external clinician from your referral list (see the Secondary Providers folder). The full details come back as `secondary_provider_detail` on any patient read. Address: any of `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country` can be sent to change it; none is required on update (they are all required only when the patient is first onboarded).
+url: "{{base_url}}/api/patients/{{patient_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "phone": "03009998888",
+      "emergency_contact_email": "newcontact@example.test",
+      "consent_date": "2026-02-10",
+      "secondary_provider": "{{secondary_provider_id}}",
+      "city": "Lahore",
+      "postal_code": "54000"
+    }
+order: 8000

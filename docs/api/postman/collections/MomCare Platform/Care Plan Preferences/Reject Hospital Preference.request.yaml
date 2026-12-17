@@ -1,0 +1,5 @@
+$kind: http-request
+description: Reject a suggestion. Patients whose plans were already edited keep their edits; the same item is not suggested again until 3 new corrections by distinct staff arrive after this decision. hospital_admin only; 409 unless `suggested`.
+url: "{{base_url}}/api/care-plan-preferences/{{preference_id}}/reject/"
+method: POST
+order: 5000

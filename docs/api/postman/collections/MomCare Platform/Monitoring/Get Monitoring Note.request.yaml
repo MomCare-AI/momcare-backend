@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  A single note by id -- flat, same reasoning as sessions above.
+
+  Permissions: IsAuthenticated + any hospital-side role. Another hospital's note resolves to 404.
+url: "{{base_url}}/api/monitoring-notes/{{note_id}}/"
+method: GET
+order: 16000

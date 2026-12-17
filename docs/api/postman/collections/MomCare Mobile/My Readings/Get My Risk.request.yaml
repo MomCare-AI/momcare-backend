@@ -1,0 +1,14 @@
+$kind: http-request
+description: |-
+  Her current risk and the last 30 days of risk history.
+
+  `current` is always the true current assessment: `final_risk_level` (`low`/`medium`/`high`) with its display text, the category of each vital (`bp_category`, `heart_rate_category`, `temperature_category`, `glucose_category`, `hemoglobin_category`), `assessed_at` and the reading behind it. `history` is the same shape, newest first, within the window (`period`, default `1_month`; same codes as the readings filters; at most 100 rows).
+
+  When the current level is high, `contact_care_team` is true and `contact_message` says to contact the care team today; every response carries a `notice` that this is an automatic check, not a diagnosis -- show it.
+
+  **Never shown to her:** the model's raw answer, its confidence, whether the assessment was flagged, its review status or who confirmed it. The staff filters (`review_status`, `flagged_for_review`, `actionable`) are ignored.
+
+  **Read-only.** Readings are recorded by the hospital (or a device), never by the patient: there is no way to add or change one from the app. Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only (anyone else's, even at the same hospital, is 404). `pregnancy_id` comes from `GET /auth/me/`.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/my-risk/"
+method: GET
+order: 7000

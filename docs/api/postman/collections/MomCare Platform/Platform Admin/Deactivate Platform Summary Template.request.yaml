@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Always refused for the active template (400): there must always be exactly one active template, otherwise patients would be left without a summary. To change which template is in use, save a new one (activated automatically) or activate another one -- the current one then switches off by itself. Returns 400 as well if the template is not active.
+
+  A starter template, "Default Summary Template", is created by migration and is active out of the box.
+
+  Permissions: IsAuthenticated + ROLE_PLATFORM_ADMIN only.
+url: "{{base_url}}/api/platform-admin/ai-config/summary-templates/{{template_id}}/deactivate/"
+method: POST
+order: 7000

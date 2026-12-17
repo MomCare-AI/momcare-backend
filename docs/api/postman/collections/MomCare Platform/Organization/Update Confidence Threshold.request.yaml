@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  A separate, single-purpose endpoint rather than folded into Update My Organization -- this is a clinical-safety setting, not a profile detail.
+
+  Permissions: IsAuthenticated + hospital_admin only.
+
+  Writable: `confidence_threshold` (0.000-1.000, 3 decimal places). Sets this hospital's own model-confidence threshold -- an assessment scoring below it is flagged for a doctor's review, regardless of risk level. Persisted to the database on the Organization row; it is a real column, not computed.
+
+  Send `{"confidence_threshold": null}` to clear this hospital's override and revert to following the platform default (`MOMCARE_DEFAULT_CONFIDENCE_THRESHOLD`, 80%) live -- including any future change to that default.
+url: "{{base_url}}/api/organization/me/confidence-threshold/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "confidence_threshold": 0.8
+    }
+order: 4000

@@ -1,0 +1,23 @@
+$kind: http-request
+name: Update Pregnancy / Reassign Care Team
+description: |-
+  Correct the dating, close the episode (`status` + `outcome_date`), or change the care team. THIS is how a clinician is reassigned -- there is no separate care-team endpoint.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Care-team fields get the same three checks as at onboarding (same hospital, role matches the slot, not over capacity). Re-sending the SAME staff member who is already in that slot is not treated as a new assignment, so saving an unrelated field never trips a capacity check nobody asked for. Send `null` to unassign.
+
+  No DELETE -- a pregnancy is historical clinical fact, corrected rather than removed (405).
+url: "{{base_url}}/api/patients/{{patient_id}}/pregnancies/{{pregnancy_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "nurse": "{{nurse_staff_id}}",
+      "status": "active",
+      "notes": "Reassigned nurse."
+    }
+order: 12000

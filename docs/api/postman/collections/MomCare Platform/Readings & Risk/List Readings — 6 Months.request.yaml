@@ -1,0 +1,7 @@
+$kind: http-request
+description: Readings from the last 180 days, inclusive of today.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/readings/?period=6_months"
+method: GET
+queryParams:
+  period: 6_months
+order: 8000

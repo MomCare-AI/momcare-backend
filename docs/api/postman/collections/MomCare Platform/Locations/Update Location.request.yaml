@@ -1,0 +1,21 @@
+$kind: http-request
+description: |-
+  Update a location's own profile. All fields optional (partial update).
+
+  Permissions: IsAuthenticated + hospital_admin OR this location's own `location_manager` -- mirrors Neuro_RPM's Admin | LocationAdmin write-access split, adapted to MomCare's compulsory per-location manager (that FK is the designation; there's no separate flag). Any other staff role gets 403, even if they manage a *different* location at this hospital.
+
+  Writable: `name`, `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country`, `timezone`, `phone`, `email`, `date_format`, and `location_manager` -- optional here (unlike on create), so omitting it leaves the current manager untouched rather than clearing it. The current manager can hand the role to a successor themselves; sending it re-validates against the same same-hospital, non-patient-role rule as create either way.
+
+  Read-only: `id`, `is_active`, `deactivated_at`, `deactivation_reason`, `active_patient_count`, `effective_date_format`, `created_at`, `updated_at`. Deactivation/reactivation go through their own endpoints below, not this one.
+url: "{{base_url}}/api/locations/{{location_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "phone": "0599998888",
+      "city": "Lahore"
+    }
+order: 4000

@@ -1,0 +1,13 @@
+$kind: http-request
+description: |-
+  The signed-in user's own hospital team. Paginated -- {count, page, page_size, total_pages, next, previous, results}, same envelope as every other list endpoint. `page`/`page_size` are optional (defaults: page 1, page_size 25, max 100).
+
+  Permissions: IsAuthenticated + any hospital-side role (read-only for everyone; onboarding below is restricted).
+
+  Each row's `location_ids` are the sites this person is assigned to (`User.locations`) -- currently just a tag recorded at onboarding time; it does not yet restrict what that person can see elsewhere (Patients/Monitoring/Alerts querysets are still organization-scoped only).
+url: "{{base_url}}/api/staff/?page=1&page_size=25"
+method: GET
+queryParams:
+  page: "1"
+  page_size: "25"
+order: 1000

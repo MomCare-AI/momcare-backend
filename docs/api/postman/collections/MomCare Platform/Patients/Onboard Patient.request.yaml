@@ -1,0 +1,68 @@
+$kind: http-request
+description: |-
+  Create a patient and, optionally, her current pregnancy — ONE atomic transaction (patients/services.py::onboard_patient). If any part fails, no patient row is created.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  `location` and `organization` are NEVER accepted from the client -- both are resolved server-side from the caller's own hospital, so onboarding cannot place a patient in another tenant.
+
+  Required: `first_name`. Everything else optional.
+
+  `national_id` is UNIQUE PER HOSPITAL (not globally -- the same woman may legitimately hold a record at two hospitals). A duplicate within one hospital returns 400 with 'A patient with this national ID is already registered at this hospital.' Blank national ID is stored as NULL, so any number of national ID-less patients coexist fine. `phone` is deliberately NOT unique -- rural households share one number.
+
+  `pregnancy.provider` / `.nurse` / `.care_manager` are the care team, one of each at a time. Each is validated three ways: the staff member must belong to YOUR hospital (another hospital's clinician fails as 'does not exist', never confirming they exist elsewhere), their actual role must match the slot (a nurse cannot fill `provider`), and they must not already be at `max_patients` capacity. All three return 400 under `pregnancy`.
+
+  `consent_date` is when she agreed to be monitored — a single optional date, not an event log. A hospital recording consent on paper leaves it blank rather than inventing one.
+
+  The seven obstetric-history answers (`previous_c_section`, `previous_preeclampsia`, `previous_gestational_diabetes`, `previous_preterm_birth`, `chronic_hypertension`, `diabetes`, `multiple_pregnancy`) are plain fields ON the pregnancy. Each is `yes`/`no`/`unknown` and defaults to `unknown` — deliberately three-state, because "not asked" is clinically different from "no", and a boolean would silently turn an unknown into a negative. Note the risk model does not currently read them.
+
+  `pregnancy` requires at least one of `lmp` or `edd` -- without one, gestational age cannot be derived and no reading can be interpreted.
+
+  `program_enrollments` is optional and explicit; today the only valid `program_code` is `rpm` (displayed as 'Maternal Monitoring'). Omitting it opens no enrollment.
+
+  `mrn` is SUPPLIED BY YOU, never generated. Hospitals arrive with their own numbering (paper files, lab slips, an older system), and a number this platform invented would become a second competing identifier for the same woman. It is optional -- leave it out and the patient simply has none (stored as NULL, so any number of MRN-less patients coexist). Uniqueness is GLOBAL and case-insensitive (unlike national ID, which is per-hospital): a duplicate returns 400 on the `mrn` field with 'A patient with this MRN already exists.'
+
+  Returns 201 with the full patient detail, including `current_pregnancy` and `consents`.
+
+  There is no separate 'program enrollment' step: MomCare runs one programme, so a patient's enrol-to-discharge episode IS her pregnancy. Open a new one through 'Open New Pregnancy'; close it by setting its `status` and `outcome_date`. Address: all six fields are required -- `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country` -- stored on the Patient row itself (not a linked User) so a walk-in with no app account still has one.
+
+  **Fields changed 7 Oct 2026:** `cnic` is now `national_id` (optional: not every country issues one) and `gender` no longer exists on a patient (the platform is for women). An optional `join_request` id turns this into the approval of a woman's join request -- see the next item.
+url: "{{base_url}}/api/patients/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "mrn": "AC-2026-0042",
+      "first_name": "Ayesha",
+      "last_name": "Bibi",
+      "date_of_birth": "1998-04-12",
+      "phone": "03001234567",
+      "national_id": "61101-1234567-8",
+      "blood_group": "O+",
+      "emergency_contact_name": "Imran Bibi",
+      "emergency_contact_phone": "03007654321",
+      "emergency_contact_relation": "husband",
+      "emergency_contact_email": "imran@example.test",
+      "pregnancy": {
+        "lmp": "2026-02-01",
+        "gravida": 2,
+        "para": 1,
+        "provider": "{{provider_staff_id}}",
+        "nurse": "{{nurse_staff_id}}",
+        "care_manager": "{{care_manager_staff_id}}",
+        "previous_c_section": "yes",
+        "previous_preeclampsia": "no",
+        "chronic_hypertension": "unknown"
+      },
+      "consent_date": "2026-02-10",
+      "address_line1": "House 12, Street 4",
+      "address_line2": "F-7",
+      "city": "Islamabad",
+      "state": "ICT",
+      "postal_code": "44000",
+      "country": "Pakistan"
+    }
+order: 4000

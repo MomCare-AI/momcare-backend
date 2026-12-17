@@ -1,0 +1,11 @@
+$kind: http-request
+description: |-
+  Same list, between two dates (inclusive, in the hospital's timezone).
+
+  **Read-only.** Readings are recorded by the hospital (or a device), never by the patient: there is no way to add or change one from the app. Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only (anyone else's, even at the same hospital, is 404). `pregnancy_id` comes from `GET /auth/me/`.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/my-readings/?start_date=2026-08-01&end_date=2026-08-31"
+method: GET
+queryParams:
+  start_date: 2026-08-01
+  end_date: 2026-08-31
+order: 3000

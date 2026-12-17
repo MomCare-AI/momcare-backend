@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  The signed-in user's own hospital -- scoped by `request.user.organization`, never by an id in the URL, so there is no tenant identifier a caller could tamper with to read another hospital.
+
+  Permissions: IsAuthenticated (any role in the hospital). 404 for a platform_admin -- they have no organization and work through Django admin instead.
+
+  Includes both `confidence_threshold` (this hospital's own override, or null if it has never set one) and `effective_confidence_threshold` (the number actually used for scoring -- this hospital's override if set, otherwise the platform default). Also includes `region`, derived from `country` and never independently settable, and the live counts `staff_count`/`patient_count`/`location_count`.
+url: "{{base_url}}/api/organization/me/"
+method: GET
+order: 2000

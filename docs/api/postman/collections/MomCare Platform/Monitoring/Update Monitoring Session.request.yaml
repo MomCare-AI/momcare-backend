@@ -1,0 +1,16 @@
+$kind: http-request
+description: |-
+  Correct a session's duration or backdate its `recorded_at`.
+
+  Permissions: IsAuthenticated + any hospital-side role for the request to reach the view, then **owner or hospital_admin** at the object level -- only the staff member who logged this session, or a hospital admin, may edit it. Anyone else gets 403.
+url: "{{base_url}}/api/monitoring-sessions/{{session_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "duration_seconds": 900
+    }
+order: 13000

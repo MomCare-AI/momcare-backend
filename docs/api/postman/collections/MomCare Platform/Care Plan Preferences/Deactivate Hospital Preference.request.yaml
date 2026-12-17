@@ -1,0 +1,5 @@
+$kind: http-request
+description: Stop using an approved preference in prompts. hospital_admin only; 409 unless `approved`.
+url: "{{base_url}}/api/care-plan-preferences/{{preference_id}}/deactivate/"
+method: POST
+order: 6000

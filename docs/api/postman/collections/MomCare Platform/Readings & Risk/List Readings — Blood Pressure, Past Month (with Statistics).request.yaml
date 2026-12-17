@@ -1,0 +1,8 @@
+$kind: http-request
+description: "`reading_type` is what triggers the `statistics` block -- no separate flag, matching Neuro_RPM's own trigger. Adds average/min/max/count for systolic_bp/diastolic_bp/heart_rate, plus a category-percentage breakdown (bp_category, heart_rate_category) alongside the normal reading list. Statistics are always scoped to exactly one `reading_type` -- never all 9 vitals dumped together, since averaging blood pressure with glucose would not mean anything. Other values: `temperature`, `blood_glucose`, `hemoglobin`, `wellness`. An unrecognized value returns 400."
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/readings/?period=1_month&reading_type=blood_pressure"
+method: GET
+queryParams:
+  period: 1_month
+  reading_type: blood_pressure
+order: 11000

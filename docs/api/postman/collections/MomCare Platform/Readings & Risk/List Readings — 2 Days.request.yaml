@@ -1,0 +1,7 @@
+$kind: http-request
+description: Readings from today and yesterday, in the pregnancy's own location timezone.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/readings/?period=2_days"
+method: GET
+queryParams:
+  period: 2_days
+order: 4000

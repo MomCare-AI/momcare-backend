@@ -1,0 +1,13 @@
+$kind: http-request
+description: "Clinicians only (provider, nurse, care_manager) -- a hospital_admin cannot review a clinical assessment. `confirmed_risk_level` is required and must be one of low/medium/high. Marks a pending assessment as reviewed -- no further action needed. Resolvable only if it needs attention: either the risk level itself is actionable (Medium/High), or the model's own confidence was below the hospital's threshold, whatever the level came out as (a flagged Low is still resolvable). Calling this on an assessment that needs neither, or one already reviewed/escalated, is a 400. The original `risk_level`/`final_risk_level` are never overwritten."
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/risk/{{assessment_id}}/review/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "confirmed_risk_level": "high"
+    }
+order: 16000

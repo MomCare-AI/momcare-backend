@@ -1,0 +1,13 @@
+$kind: http-request
+description: |-
+  This patient's full pregnancy history, newest first -- each with its care team and risk factors.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Paginated -- {count, page, page_size, total_pages, next, previous, results}, same envelope as every other list endpoint. `page`/`page_size` are optional (defaults: page 1, page_size 25, max 100).
+url: "{{base_url}}/api/patients/{{patient_id}}/pregnancies/?page=1&page_size=25"
+method: GET
+queryParams:
+  page: "1"
+  page_size: "25"
+order: 9000

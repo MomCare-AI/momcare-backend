@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  Create a hospital-wide tag, visible from every one of this hospital's locations.
+
+  Permissions: IsAuthenticated + hospital_admin only -- a tag is shared configuration used across every note that references it, so adding one directly is a deliberate admin action. (An ad-hoc tag typed inline while writing a note is still auto-created on the fly -- see Log Contact below -- this endpoint is for curating the catalogue itself.)
+
+  Exactly one of `organization`/`location` is required, and it must be your own hospital -- naming another tenant's id returns 400, not a leaked confirmation that it exists. `color` is optional, must be a hex code like `#RRGGBB` when given.
+url: "{{base_url}}/api/clinical-tags/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "High Risk",
+      "organization": "{{organization_id}}",
+      "color": "#ff4d4f"
+    }
+order: 2000

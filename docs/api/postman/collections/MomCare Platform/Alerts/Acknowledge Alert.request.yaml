@@ -1,0 +1,15 @@
+$kind: http-request
+description: |-
+  Record that a named clinician has SEEN this. Stops the escalation clock.
+
+  Permissions: IsAuthenticated + **IsClinician** (provider/nurse/care_manager). A hospital_admin is deliberately excluded: the escalation ladder climbs TOWARDS the administrator, so letting them acknowledge would let the ladder be stopped by the person it was climbing to, with nobody having looked at the patient - and the record would say it was answered.
+
+  If the patient then worsens, the acknowledgement is cleared automatically: a clinician who accepted 'medium' has not accepted 'high'.
+url: "{{base_url}}/api/alerts/{{alert_id}}/acknowledge/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: "{}"
+order: 3000

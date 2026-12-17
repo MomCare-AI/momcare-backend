@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  Templates visible to the caller: this hospital's org-level templates (shown in every branch), plus whichever locations they can see into -- every location for hospital_admin, only their own assigned location(s) for provider/nurse/care_manager. Optional `location_id` narrows to one location's own templates.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Purely a content library -- picking a template is a frontend action (copy `content` into a new note's text field); the backend never records which template a note came from, if any. `NoteTemplate` is scoped to exactly one of `organization` (hospital-wide) or `location` (one branch only) -- never both, never neither. A new Location automatically gets its own copy of every org-level template the moment it's created; after that the two sides are fully independent.
+url: "{{base_url}}/api/note-templates/?location_id="
+method: GET
+queryParams:
+  location_id: ""
+order: 1000

@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  The medications the doctor has added to her current plan, on their own.
+
+  Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only (anyone else's is 404).
+
+  `care_plan.items` is a list of `{id, text, added_by, created_at}`, oldest first; medications the doctor has removed are not shown. An empty list means the doctor has added none. `care_plan` is `null` until a plan exists. The same items are also inside Get Current Care Plan under `medications`.
+
+  **Read-only.** A patient never creates or changes anything in a care plan: the plan is generated from her readings and the doctor adds medications and notes. She only reads it.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/current-care-plan/medications/"
+method: GET
+order: 4000
