@@ -39,6 +39,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.geo.typed_areas import areas_named
 from momcare_platform.core.notifications import recipients as notification_recipients
 from momcare_platform.core.notifications.channels import notify
 from momcare_platform.core.notifications.models import Notification
@@ -214,10 +215,20 @@ def busy_ambulance_ids(ngo_id) -> set:
 
 
 def _area_from(*candidates):
-    """The first (country, admin1, admin2) with an admin1 among the records."""
+    """The first (country, admin1, admin2) with an admin1 among the records;
+    else the first whose typed province/city name one known area exactly
+    (``geo.typed_areas``: the portal's own forms store only the words, so a
+    hospital's request reached no NGO before, 17 Dec 2026)."""
     for record in candidates:
         if record is not None and getattr(record, "admin1_id", None):
             return (record.country_code or record.admin1.country_id), record.admin1, record.admin2
+    for record in candidates:
+        if record is None:
+            continue
+        code = getattr(record, "country_code", "") or ""
+        admin1, admin2 = areas_named(code, getattr(record, "state", ""), getattr(record, "city", ""))
+        if admin1 is not None:
+            return admin1.country_id, admin1, admin2
     return "", None, None
 
 
