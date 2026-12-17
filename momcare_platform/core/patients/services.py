@@ -129,6 +129,10 @@ def onboard_from_join_request(
     # guard would never fire in production -- local and test databases bypass RLS
     # anyway, so no test could show it.
     with bypass_rls():
+        # One enrolment of her at a time (review batch 46): two hospitals
+        # saving at once deadlocked on her request rows (a 500); locking her
+        # account first makes the second wait and then get the clean 409.
+        type(applicant).objects.select_for_update().filter(pk=applicant.pk).first()
         if Patient.objects.filter(user=applicant).exists():
             raise AlreadyOnboardedError(
                 "This applicant has already been accepted by another hospital and is under their care.",
@@ -220,6 +224,12 @@ def create_pregnancy(*, patient: Patient, data: dict) -> Pregnancy:
     """
     if patient.pregnancies.filter(status=Pregnancy.STATUS_ACTIVE).exists():
         raise OnboardingError("This patient already has an active pregnancy.")
+    # An episode is opened active and ends only through end_episode() (Phase
+    # 18): created already "delivered" it had no discharge, no birth record and
+    # an unchecked outcome date (review batch 46).
+    if data.get("status", Pregnancy.STATUS_ACTIVE) != Pregnancy.STATUS_ACTIVE:
+        raise OnboardingError("A pregnancy is opened as active; it ends through the discharge.")
+    data = {key: value for key, value in data.items() if key != "outcome_date"}
 
     pregnancy = Pregnancy.objects.create(patient=patient, **data)
 
@@ -252,6 +262,19 @@ def deactivate_patient(patient: Patient, *, by=None, reason: str = "") -> Patien
 
 @transaction.atomic
 def reactivate_patient(patient: Patient) -> Patient:
-    """Undo a deactivation."""
+    """Undo a deactivation. Her care team comes back with her, so each member
+    must still have room (review batch 46): deactivating her freed the slot,
+    it was given to someone else, and reactivating put them over their limit."""
+    from momcare_platform.core.staff.models import Staff  # noqa: PLC0415
+
+    pregnancy = patient.pregnancies.filter(status=Pregnancy.STATUS_ACTIVE).first()
+    if pregnancy is not None and not patient.is_active:
+        ids = [i for i in (pregnancy.provider_id, pregnancy.nurse_id, pregnancy.care_manager_id) if i is not None]
+        for staff in Staff.objects.select_for_update().filter(pk__in=ids).order_by("pk"):
+            if not staff.has_capacity:
+                raise OnboardingError(
+                    f"{staff.user.get_full_name() or 'A member of her care team'} has no room for another "
+                    "patient. Change her care team, or raise their limit, before reactivating her."
+                )
     patient.reactivate()
     return patient

@@ -134,7 +134,15 @@ def prefill_suggestions(patient) -> dict:
                     pregnancy,
                 )
 
-    ended = [p for p in earlier if p.outcome_date is not None]
+    # Review batch 41: only a birth is a "previous birth". A miscarriage,
+    # termination or an episode closed without one (lost to follow-up, care
+    # moved -- end_episode stamps today) was offered as her last birth, and the
+    # interval rule then flagged a short interval it was never about.
+    ended = [
+        p
+        for p in earlier
+        if p.outcome_date is not None and p.status in (Pregnancy.STATUS_DELIVERED, Pregnancy.STATUS_STILLBIRTH)
+    ]
     if ended:
         last = max(ended, key=lambda p: p.outcome_date)
         suggestions["previous_birth_date"] = {

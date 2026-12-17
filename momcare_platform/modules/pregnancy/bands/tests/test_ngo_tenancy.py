@@ -371,3 +371,37 @@ def test_pregnancy_unchanged_by_band_return(two_worlds, client):
     assert band.ngo_status == Device.NGO_RETURNED
     assert Pregnancy.objects.filter(patient__user=two_worlds.mother, status="active").exists()
     assert BandLoan.objects.get(device=band).returned_at is not None
+
+
+def test_her_hospital_can_take_back_an_ngo_band_lent_to_her_under_rls(two_worlds):
+    """Review batch 44: the device policy has no WITH CHECK, so its USING (the
+    wearer clause) is the check on UPDATE; clearing the pregnancy failed it and
+    unpair, staff unassign and discharge answered 500 in production."""
+    from momcare_platform.modules.pregnancy.vitals.services import unassign_device  # noqa: PLC0415
+
+    org = two_worlds.hospital.org.pk
+    with connection.cursor() as cursor:
+        role = _probe_role(cursor)
+        cursor.execute(f'GRANT ALL ON ALL TABLES IN SCHEMA public TO "{role}"')
+        cursor.execute("SAVEPOINT as_hospital")
+        try:
+            cursor.execute(f'SET LOCAL ROLE "{role}"')
+            cursor.execute("SELECT set_config('app.rls_bypass', '', true)")
+            cursor.execute("SELECT set_config('app.current_org_id', %s, true)", [str(org)])
+            cursor.execute("SELECT set_config('app.current_ngo_id', '', true)")
+            device = Device.objects.get(pk=two_worlds.band.pk)  # seen through the wearer clause
+            unassign_device(device=device)
+            cursor.execute("SELECT set_config('app.rls_bypass', 'on', true)")
+            assert Device.objects.get(pk=two_worlds.band.pk).assigned_pregnancy_id is None
+        finally:
+            cursor.execute("ROLLBACK TO SAVEPOINT as_hospital")
+
+
+def test_pairing_an_ngo_band_she_already_wears_again_is_the_same_answer(two_worlds):
+    """Review batch 44: a retried pair (lost response, new phone) of the NGO
+    band lent to her was a 404, where a hospital band answers the same."""
+    from momcare_platform.modules.pregnancy.vitals.devices import pair_device  # noqa: PLC0415
+
+    pregnancy = two_worlds.mother.patient_profile.current_pregnancy
+    device = pair_device(pregnancy=pregnancy, serial_number=two_worlds.band.serial_number, actor=two_worlds.mother)
+    assert device.pk == two_worlds.band.pk and device.assigned_pregnancy_id == pregnancy.pk

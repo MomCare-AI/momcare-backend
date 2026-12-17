@@ -4,6 +4,7 @@ from rest_framework import serializers
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.validators import ValidatedFieldsMixin, check_not_future
 from momcare_platform.core.locations.models import Location
+from momcare_platform.core.staff import services as staff_services
 from momcare_platform.core.staff.models import SecondaryProvider, Staff
 from momcare_platform.core.staff.services import STAFF_ROLE_CODES
 from momcare_platform.core.users.models import Role, User
@@ -276,6 +277,21 @@ class StaffUpdateSerializer(ValidatedFieldsMixin, serializers.Serializer):
             raise serializers.ValidationError(
                 {"role_code": "Only a hospital administrator can promote someone to hospital administrator."},
             )
+
+        if effective_role_code != settings.ROLE_HOSPITAL_ADMIN and staff_services.is_last_hospital_admin(
+            self.instance
+        ):
+            raise serializers.ValidationError({"role_code": staff_services.LAST_ADMIN_MESSAGE})
+        # A role change alone (no ``locations`` in the body) made a branchless
+        # admin a provider or nurse with no branch, which onboarding forbids
+        # (review batch 43).
+        if (
+            "locations" not in attrs
+            and "role_code" in attrs
+            and effective_role_code != settings.ROLE_HOSPITAL_ADMIN
+            and not self.instance.user.locations.exists()
+        ):
+            raise serializers.ValidationError({"locations": "At least one location is required for this role."})
 
         if "locations" in attrs:
             locations = attrs["locations"]

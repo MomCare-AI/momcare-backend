@@ -243,7 +243,13 @@ class LoginView(APIView):
                 {"detail": "Invalid credentials."},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
-        LoginFailureLimiter.reset(email)
+        # Review batch 41: a right password clears the count only when it
+        # finishes the sign-in. For an account with an authenticator it is
+        # half a sign-in -- clearing here let a caller who knows the password
+        # guess codes without end (4 wrong codes, sign in again, 4 more...).
+        # MFAVerifyView clears it once a code is right.
+        if not mfa.is_enrolled(user):
+            LoginFailureLimiter.reset(email)
 
         if not user.is_active or staff_deactivated(user):
             auth_events.record(AuthEvent.KIND_LOGIN_FAILED, request=request, user=user, reason="inactive")

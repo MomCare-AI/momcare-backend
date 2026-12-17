@@ -228,13 +228,13 @@ def _delivered_in(queryset, period: Period):
 def _contact_counts(scope: ReportScope, period: Period) -> dict:
     """4+ / 8+ contacts among pregnancies delivered in the period, and BP at
     every contact among pregnancies seen in the period: three queries."""
+    # Days in the report's zone, never ``__date`` (the ACTIVE zone): the export
+    # worker runs in UTC, so a visit at 02:00 Karachi the day after the birth
+    # counted, and the export differed from the screen (review batch 46).
     visit_days = (
-        ClinicalVisit.objects.filter(
-            pregnancy=OuterRef("pk"),
-            kind=ClinicalVisit.KIND_ANC,
-            visited_at__date__lte=OuterRef("_delivered_on"),
-        )
+        ClinicalVisit.objects.filter(pregnancy=OuterRef("pk"), kind=ClinicalVisit.KIND_ANC)
         .annotate(day=TruncDate("visited_at", tzinfo=period.tz))
+        .filter(day__lte=OuterRef("_delivered_on"))
         .order_by()
         .values("pregnancy")
         .annotate(n=Count("day", distinct=True))
@@ -279,12 +279,10 @@ def build_anc_indicators(scope: ReportScope, period: Period) -> dict:
     first_ok_days = PREGNANCY_LENGTH_DAYS - FIRST_CONTACT_MAX_WEEKS * 7
     third_trimester_offset = PREGNANCY_LENGTH_DAYS - T3_FIRST_WEEK * 7  # EDD - 84 days = 28+0
 
-    bp_in_t3 = VitalReading.objects.filter(
-        pregnancy=OuterRef("pk"),
-        systolic_bp__isnull=False,
-        diastolic_bp__isnull=False,
-        recorded_at__date__gte=OuterRef("t3_start"),
-        recorded_at__date__lte=OuterRef("care_end"),
+    bp_in_t3 = (
+        VitalReading.objects.filter(pregnancy=OuterRef("pk"), systolic_bp__isnull=False, diastolic_bp__isnull=False)
+        .annotate(_day=TruncDate("recorded_at", tzinfo=period.tz))
+        .filter(_day__gte=OuterRef("t3_start"), _day__lte=OuterRef("care_end"))
     )
     any_hb = VitalReading.objects.filter(pregnancy=OuterRef("pk"), hemoglobin__isnull=False)
     first_hb = VitalReading.objects.filter(pregnancy=OuterRef("pk"), hemoglobin__isnull=False).order_by("recorded_at")

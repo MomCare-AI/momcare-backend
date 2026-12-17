@@ -550,6 +550,12 @@ def test_her_hospital_switching_family_access_off(client, clinic, family):
     assert response.status_code == 403 and response.json()["code"] == "feature_disabled"
     assert client.get("/api/family/", **family.headers).json()["results"][0]["available"] is False
     assert invite(client, clinic.mother_auth, email="x@family.test").status_code == 403
+    # Review batch 44: she can still see and END the access she gave.
+    assert client.get("/api/my-family-access/", **clinic.mother_auth).status_code == 200
+    revoked = client.post(f"/api/my-family-access/{family.grant.pk}/revoke/", **clinic.mother_auth)
+    assert revoked.status_code == 200, revoked.content
+    family.grant.refresh_from_db()
+    assert family.grant.status == "revoked"
 
 
 # ── The in-app notice on a High alert ─────────────────────────────────────────
@@ -585,6 +591,25 @@ def test_a_high_alert_tells_followers_with_the_alerts_view_and_both_consents(cli
     FamilyAccessGrant.objects.filter(pk=family.grant.pk).update(scopes=["pregnancy_progress"])
     raise_source_alert(clinic.pregnancy, source="lab", level="high", reason="Lab")
     assert _notices(family.user).count() == 1
+
+
+def test_a_followers_old_notices_go_from_their_feed_once_access_ends(client, clinic, family):
+    """Review batch 44: revoking only ended the follower's sessions; signed in
+    again, their feed still listed "<her name>'s care team received an urgent
+    alert" with no grant or consent check. The rows are kept, never deleted."""
+    record_consent(
+        purpose="family_alerts",
+        status="granted",
+        recorded_by=clinic.patient.user,
+        recorded_via="patient_app",
+        user=clinic.patient.user,
+    )
+    raise_source_alert(clinic.pregnancy, source="sos", level="high", reason="SOS")
+    assert client.get("/api/my-notifications/", **family.headers).json()["count"] == 1
+
+    FamilyAccessGrant.objects.filter(pk=family.grant.pk).update(status=FamilyAccessGrant.STATUS_REVOKED)
+    assert client.get("/api/my-notifications/", **family.headers).json()["count"] == 0
+    assert _notices(family.user).count() == 1  # kept
 
 
 def test_her_data_export_lists_the_access_she_gave(client, clinic, family):

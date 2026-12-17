@@ -124,7 +124,11 @@ def build_impact(ngo_id, *, start: date | None = None, end: date | None = None, 
         Survey,
         SurveyResponse,
     )
-    from momcare_platform.modules.pregnancy.outreach.surveys import Q_RATING  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.outreach.surveys import (  # noqa: PLC0415
+        Q_RATING,
+        RATING_SCALE,
+        protected_counts,
+    )
     from momcare_platform.modules.pregnancy.supplies import services as supplies  # noqa: PLC0415
 
     since, until, start_day, end_day = period(start, end)
@@ -270,11 +274,18 @@ def build_impact(ngo_id, *, start: date | None = None, end: date | None = None, 
             if question["type"] != Q_RATING:
                 continue
             values = [a[question["code"]] for a in given if question["code"] in a]
+            # Review batch 42: the survey's own results hide small answer
+            # counts (batch 36); a mean beside them gives them back (5 answers,
+            # mean 4.8 = four 5s and one 4). Same rule as surveys.results.
+            counts = protected_counts({str(v): values.count(v) for v in RATING_SCALE})
+            hides = any(not isinstance(n, int) for n in counts.values())
             ratings.append(
                 {
                     "question": question["text"],
                     "answers": people(len(values)),
-                    "mean_out_of_5": round(sum(values) / len(values), 1) if len(values) >= SUPPRESS_BELOW else None,
+                    "mean_out_of_5": (
+                        round(sum(values) / len(values), 1) if len(values) >= SUPPRESS_BELOW and not hides else None
+                    ),
                 }
             )
         survey_rows.append({"survey": survey.title, "responses": people(len(given)), "ratings": ratings})
@@ -305,8 +316,9 @@ def build_impact(ngo_id, *, start: date | None = None, end: date | None = None, 
         "screenings": {
             "scope": narrowed,
             "screenings": people(screen["total"]),
-            "at_home_visits": people(screen["at_home"]),
-            "at_camps": people(screen["at_camps"]),
+            # The two parts add up to the exact total, so a lone "<5" part was
+            # the total minus the other (review batch 42): never hide one alone.
+            **protected_counts({"at_home_visits": screen["at_home"], "at_camps": screen["at_camps"]}),
             "out_of_range": people(screen["out_of_range"]),
             "out_of_range_percent": share(screen["out_of_range"], screen["levelled"]),
             "refer_today": people(screen["high"]),

@@ -29,7 +29,7 @@ from momcare_platform.modules.pregnancy.vitals.api.serializers import (
     VitalReadingCreateSerializer,
     VitalReadingSerializer,
 )
-from momcare_platform.modules.pregnancy.vitals.devices import hospital_devices
+from momcare_platform.modules.pregnancy.vitals.devices import hospital_devices, take_back_by_staff
 from momcare_platform.modules.pregnancy.vitals.models import Device, RiskAssessment
 from momcare_platform.modules.pregnancy.vitals.services import (
     MonitoringError,
@@ -43,7 +43,6 @@ from momcare_platform.modules.pregnancy.vitals.services import (
     reassess_risk,
     record_manual_reading,
     review_risk,
-    unassign_device,
 )
 
 NO_HOSPITAL = {"detail": "This account is not attached to a hospital."}
@@ -474,12 +473,10 @@ class DeviceAssignView(MonitoringView):
         if missing:
             return missing
 
-        device = pregnancy.devices.filter(status=Device.STATUS_ASSIGNED).first()
+        device = take_back_by_staff(pregnancy=pregnancy, actor=request.user)
         if device is None:
             return Response(
                 {"detail": "This patient is not wearing a device."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        unassign_device(device=device)
         return Response(DeviceSerializer(device).data)

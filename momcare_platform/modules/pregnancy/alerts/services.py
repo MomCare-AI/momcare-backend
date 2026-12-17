@@ -39,7 +39,11 @@ def _organization_of(alert: Alert):
 
 
 def recipients_for_tier(alert: Alert, tier: int) -> list:
-    """Who is told at this rung. May legitimately be empty - see ``notify``."""
+    """Who is told at this rung. May legitimately be empty - see ``notify``.
+
+    Review batch 41: a hospital deactivates staff with ``Staff.is_active``
+    (the account stays active), so the ward and admin tiers exclude them too;
+    before, a departed admin was still emailed and counted as reached."""
     from momcare_platform.core.users.models import User  # noqa: PLC0415
 
     organization = _organization_of(alert)
@@ -63,7 +67,7 @@ def recipients_for_tier(alert: Alert, tier: int) -> list:
                     settings.ROLE_NURSE,
                     settings.ROLE_CARE_MANAGER,
                 ],
-            ),
+            ).exclude(staff__is_active=False),
         )
 
     return list(
@@ -71,7 +75,7 @@ def recipients_for_tier(alert: Alert, tier: int) -> list:
             organization=organization,
             is_active=True,
             role__code=settings.ROLE_HOSPITAL_ADMIN,
-        ),
+        ).exclude(staff__is_active=False),
     )
 
 
@@ -140,15 +144,34 @@ def _reading_time(assessment) -> datetime:
     return reading.recorded_at if reading is not None else assessment.assessed_at
 
 
-def is_superseded_report_reading(reading) -> bool:
+def is_superseded_report_reading(reading, assessment=None) -> bool:
     """A lab-report reading collected before a newer reading of hers. It is scored and kept
     (the assessment says what it found) but it is not a new alarm: the alert would describe
     a moment that has passed, while her newer readings already speak for how she is now."""
     if reading is None or reading.source != reading.SOURCE_LAB_REPORT:
         return False
-    return (
-        type(reading).objects.filter(pregnancy_id=reading.pregnancy_id, recorded_at__gt=reading.recorded_at).exists()
+    newer = (
+        type(reading)
+        .objects.filter(pregnancy_id=reading.pregnancy_id, recorded_at__gt=reading.recorded_at)
+        .exclude(window_quality=reading.QUALITY_EMPTY)
     )
+    # Review batch 41: only a newer reading that measured the same thing speaks
+    # for how she is now. Before, ANY newer reading counted -- a BP-only visit
+    # or an empty band window silenced a report's Hb 6.5, and with no further
+    # Hb nobody was alerted. The fields come from the report's own actionable,
+    # measured reasons; a report with none keeps the plain rule.
+    if assessment is None:
+        assessment = reading.risk_assessments.order_by("-assessed_at").first()
+    fields = set()
+    if assessment is not None:
+        metrics = assessment.safety_net_metrics or {}
+        for r in assessment.safety_net_reasons or []:
+            field = (metrics.get(r.get("metric")) or {}).get("input")
+            if field and not r.get("carried_forward"):
+                fields.add(field)
+    if not fields:
+        return newer.exists()
+    return all(newer.filter(**{f"{field}__isnull": False}).exists() for field in fields)
 
 
 def _first_rule(assessment) -> str:
@@ -275,6 +298,15 @@ def _watch_breach(assessment) -> bool:
     return any((measured := parse_datetime(r.get("measured_at") or "")) is None or measured > started for r in reasons)
 
 
+def _measured_trigger_metrics(alert: Alert) -> list[str]:
+    """The safety-net metrics measured (not carried forward) behind the alert's
+    current reading."""
+    trigger = alert.assessment
+    if trigger is None:
+        return []
+    return sorted({r["metric"] for r in (trigger.safety_net_reasons or []) if not r.get("carried_forward")})
+
+
 def _sustained_low(alert: Alert, assessment) -> bool:
     """Has the final level stayed Low long enough, and often enough, to close?
 
@@ -288,6 +320,15 @@ def _sustained_low(alert: Alert, assessment) -> bool:
         reading__recorded_at__gt=since,
         final_risk_level="low",
     )
+    # Review batch 41: a Low counts only if it measured again what raised the
+    # alert. A band window with no blood pressure scores Low (the model fills
+    # the gap, the net checks only what is present), so six of them closed a
+    # severe-BP alert as "recovered" with no BP taken. ``safety_net_metrics``
+    # holds only the metrics actually checked. A model-only alert (no measured
+    # net reason) keeps the plain rule.
+    needed = _measured_trigger_metrics(alert)
+    if needed:
+        lows = lows.filter(safety_net_metrics__has_keys=needed)
     count = lows.values("reading_id").distinct().count()
     if count < RECOVERY_MIN_LOW_READINGS:
         return False
@@ -345,7 +386,7 @@ def sync_alert_for(assessment) -> Alert | None:
             return None
         return live
 
-    if is_superseded_report_reading(assessment.reading):
+    if is_superseded_report_reading(assessment.reading, assessment):
         return live
 
     if live is None:
@@ -777,6 +818,7 @@ def _escalate_one(pk, now) -> int:
         if target <= alert.tier:
             return 0
 
+        skipped_from = alert.tier + 1
         alert.tier = target
         alert.last_escalated_at = now
         alert.save(update_fields=["tier", "last_escalated_at", "updated_at"])
@@ -786,5 +828,10 @@ def _escalate_one(pk, now) -> int:
             tier=target,
             detail=f"No response - escalated to {escalation.tier_label(target).lower()}.",
         )
-        notify(alert, target, cause="escalated")
+        # Review batch 41: every rung passed on the way is told, not just the
+        # one it lands on. An alert sharpened hours after it was raised (or a
+        # late sweep) jumps from tier 1 straight to the administrator, and the
+        # clinical team -- the people who can act -- were never told.
+        for tier in range(skipped_from, target + 1):
+            notify(alert, tier, cause="escalated")
     return 1

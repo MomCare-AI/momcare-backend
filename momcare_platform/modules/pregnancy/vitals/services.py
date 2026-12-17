@@ -68,12 +68,25 @@ def assign_device(*, device: Device, pregnancy, acquisition: str = "") -> Device
 def unassign_device(*, device: Device, status: str = Device.STATUS_RETURNED) -> Device:
     """Take the band back. Readings already collected are never touched — they
     are observations of things that happened."""
+    from contextlib import nullcontext  # noqa: PLC0415
+
+    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+
     device.assigned_pregnancy = None
     device.assigned_at = None
     # Her app's claim ends with the assignment (Phase 5): the next wearer pairs afresh.
     device.paired_at = None
     device.status = status
-    device.save(update_fields=["assigned_pregnancy", "assigned_at", "paired_at", "status", "updated_at"])
+    # An NGO band lent to HER (no hospital owns or borrows it) is visible to her
+    # hospital only through the wearer clause of the device policy, which the
+    # new row (no pregnancy) fails: unpair, staff unassign and discharge all
+    # answered 500 under production RLS (review batch 44). Narrow bypass on the
+    # row the caller already reached, the mirror of how it was assigned.
+    lent_to_her = (
+        device.owner_ngo_id is not None and device.organization_id is None and device.loaned_organization_id is None
+    )
+    with bypass_rls() if lent_to_her else nullcontext():
+        device.save(update_fields=["assigned_pregnancy", "assigned_at", "paired_at", "status", "updated_at"])
     # Her open notices (no data, low battery) end with her: left open, they
     # stopped the next wearer's own notices being opened at all.
     DeviceEvent.objects.filter(device=device, event_type__in=DeviceEvent.NOTICE_TYPES, resolved_at=None).update(
@@ -612,8 +625,19 @@ def latest_readings(pregnancy) -> VitalReading | None:
 
     A reading event carries every vital known at that moment together (wide
     format), so there is exactly one "latest" — not one per type.
+
+    Review batch 41: an empty band window (the band off her wrist: nothing
+    usable in five minutes) is stored but never scored, so it is not her latest
+    reading either -- before, her home and ``my-readings/latest`` showed an
+    all-blank reading over her real one, a danger-sign snapshot froze nothing,
+    and a staff re-score scored a moment nobody measured.
     """
-    return VitalReading.objects.filter(pregnancy=pregnancy).order_by(*NEWEST_FIRST).first()
+    return (
+        VitalReading.objects.filter(pregnancy=pregnancy)
+        .exclude(window_quality=VitalReading.QUALITY_EMPTY)
+        .order_by(*NEWEST_FIRST)
+        .first()
+    )
 
 
 # ── Reading statistics & vitals summary ─────────────────────────────────────

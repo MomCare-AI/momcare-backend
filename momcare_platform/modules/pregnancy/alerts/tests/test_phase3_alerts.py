@@ -28,6 +28,7 @@ NORMAL = {
     "glucose_context": "random",
     "stress_score": 3,
     "phys_activity_score": 6,
+    "spo2": 98,
 }
 # Model Low (same inputs as NORMAL); the net's SpO2 < 95 line makes it High.
 NET_HIGH = {**NORMAL, "spo2": 92}

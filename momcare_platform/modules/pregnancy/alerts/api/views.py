@@ -6,7 +6,7 @@ and then refused.
 """
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Case, IntegerField, Value, When
+from django.db.models import Case, F, IntegerField, Value, When
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -120,7 +120,13 @@ class AlertListView(AlertScopedView):
             default=Value(0),
             output_field=IntegerField(),
         )
-        ordered = queryset.annotate(_severity=severity).order_by("-_severity", "raised_at", "id")
+        if requested == Alert.STATUS_RESOLVED:
+            # Review batch 41: a history reads newest first. Severity-then-oldest
+            # put the hospital's 25 oldest High alerts on the first page, so a
+            # resolution made today never appeared.
+            ordered = queryset.order_by(F("resolved_at").desc(nulls_last=True), "-raised_at", "id")
+        else:
+            ordered = queryset.annotate(_severity=severity).order_by("-_severity", "raised_at", "id")
 
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(ordered, request, view=self)

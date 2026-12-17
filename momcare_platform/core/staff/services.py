@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from django.apps import apps
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.db.models.functions import TruncDate
 from django.utils import timezone
@@ -127,15 +128,61 @@ def can_manage_staff(requester, staff) -> bool:
     return staff.user.locations.filter(location_manager=requester).exists()
 
 
+def is_last_hospital_admin(staff) -> bool:
+    """Whether ``staff`` is the only active, activated hospital admin of their
+    hospital. Review batch 43: an admin could deactivate or demote themselves
+    (or the only other admin), leaving nobody able to manage staff, import,
+    read invoices or ask for deactivation -- recoverable only in Django admin.
+    A pending invitation does not count: it may never be accepted."""
+    user = staff.user
+    if user.role_code != settings.ROLE_HOSPITAL_ADMIN or not staff.is_active or not user.is_active:
+        return False
+    from momcare_platform.core.users.models import User  # noqa: PLC0415
+
+    # Accounts, not Staff rows: the hospital's founding admin may have none.
+    others = (
+        User.objects.filter(
+            organization_id=user.organization_id,
+            role__code=settings.ROLE_HOSPITAL_ADMIN,
+            is_active=True,
+        )
+        .exclude(pk=user.pk)
+        .exclude(staff__is_active=False)
+        .filter(Q(last_login__isnull=False) | ~Q(password__startswith="!"))
+    )
+    return not others.exists()
+
+
+LAST_ADMIN_MESSAGE = (
+    "This is the hospital's only active administrator. Make someone else a hospital "
+    "administrator first, so the hospital is never left without one."
+)
+
+
 def deactivate_staff(staff, *, by=None, reason: str = "") -> Staff:
     """Deactivate a staff member — never delete. Blocked while patients are
     still assigned to them (as lead clinician or active care-team member);
     reassign those patients first."""
+    if is_last_hospital_admin(staff):
+        raise StaffError(LAST_ADMIN_MESSAGE)
     count = staff.current_patient_count
     if count:
         msg = (
             f"This staff member can't be deactivated because {count} patient(s) are "
             "currently assigned to them. Reassign those patients before deactivating."
+        )
+        raise StaffError(msg)
+    # Review batch 45: her upcoming bookings with them stayed live (and were
+    # reminded); she came in, or opened a video room, for a doctor who had
+    # left. Same rule as assigned patients: move or cancel them first.
+    appointment = apps.get_model("appointments", "Appointment")
+    upcoming = appointment.objects.filter(
+        staff=staff, status=appointment.STATUS_BOOKED, starts_at__gt=timezone.now()
+    ).count()
+    if upcoming:
+        msg = (
+            f"This staff member can't be deactivated because {upcoming} upcoming appointment(s) "
+            "are booked with them. Move or cancel those appointments first."
         )
         raise StaffError(msg)
     staff.deactivate(by=by, reason=reason)

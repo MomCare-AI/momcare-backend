@@ -161,6 +161,7 @@ def summary(camp_screenings, referrals) -> dict:
     people, so 1-4 is shown as "<5" (the NGO reports' rule). Two aggregate
     queries whatever the size of the camp."""
     from momcare_platform.modules.pregnancy.outreach.services import people  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.outreach.surveys import protected_counts  # noqa: PLC0415
 
     counts = effective(camp_screenings).aggregate(
         screened=Count("pk"),
@@ -175,8 +176,9 @@ def summary(camp_screenings, referrals) -> dict:
     )
     return {
         "screened": people(counts["screened"]),
-        "registered_women": people(counts["registered"]),
-        "walk_ins": people(counts["walk_in"]),
+        # The parts add up to the exact total: a lone "<5" part was the total
+        # minus the other (review batch 42), so they are protected together.
+        **protected_counts({"registered_women": counts["registered"], "walk_ins": counts["walk_in"]}),
         "out_of_range": people(counts["out_of_range"]),
         "refer_today": people(counts["high"]),
         "referred": people(sent["referred"]),

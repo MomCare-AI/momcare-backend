@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 from django.apps import apps
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from momcare_platform.core.ai import openrouter_client
@@ -783,7 +783,9 @@ def _latest_assessment(pregnancy: Pregnancy):
     return (
         RiskAssessment.objects.filter(pregnancy=pregnancy, reading__isnull=False)
         .select_related("reading")
-        .order_by("-assessed_at")
+        # Her newest reading in clinical time, as vitals.current_risk (review
+        # batch 42): a late, backdated report is the newest score, not her now.
+        .order_by(F("reading__recorded_at").desc(), "-assessed_at")
         .first()
     )
 

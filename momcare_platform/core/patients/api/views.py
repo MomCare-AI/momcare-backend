@@ -1095,7 +1095,10 @@ class PatientReactivateView(PatientScopedView):
         if missing:
             return missing
 
-        reactivate_patient(patient)
+        try:
+            reactivate_patient(patient)
+        except OnboardingError as exc:
+            return Response({"detail": str(exc), "code": "care_team_full"}, status=status.HTTP_409_CONFLICT)
         return Response(PatientDetailSerializer(patient).data)
 
 

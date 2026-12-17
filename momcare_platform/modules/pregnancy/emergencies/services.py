@@ -517,10 +517,26 @@ def open_from_referral(
         raise EmergencyError("Choose urgent or critical.", "invalid_severity", field="severity")
     if (latitude is None) != (longitude is None):
         raise EmergencyError("Send latitude and longitude together.", field="latitude")
-    if latitude is None and member.home_latitude is not None and community.has_consent(member, PURPOSE_HOME_LOCATION):
-        latitude, longitude, accuracy_m = member.home_latitude, member.home_longitude, None
     now = timezone.now()
     with transaction.atomic():
+        # Review batch 41: checked again under the lock her withdrawal takes
+        # before it de-identifies her (``outreach_consent_held``). Unlocked, a
+        # case opened while a withdrawal committed kept the phone and home the
+        # sweep had just cleared, on a referral it had just cancelled.
+        if not community.outreach_consent_held(member):
+            raise EmergencyError(
+                "Her consent to the NGO keeping her details is withdrawn.", "consent_withdrawn", status=409
+            )
+        referral = type(referral).objects.select_for_update().get(pk=referral.pk)
+        if not referral.is_open:
+            raise EmergencyError("This referral is no longer open.", "referral_not_open", status=409)
+        member.refresh_from_db()
+        if (
+            latitude is None
+            and member.home_latitude is not None
+            and community.has_consent(member, PURPOSE_HOME_LOCATION)
+        ):
+            latitude, longitude, accuracy_m = member.home_latitude, member.home_longitude, None
         if EmergencyCase.objects.filter(community_referral=referral, status__in=S.OPEN_STATUSES).exists():
             raise EmergencyError(
                 "An emergency case from this referral is already in progress.", "case_already_open", status=409

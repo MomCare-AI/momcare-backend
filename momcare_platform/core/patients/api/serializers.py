@@ -738,8 +738,10 @@ class PatientDetailSerializer(ValidatedFieldsMixin, StructuredAddressMixin, seri
 
     def validate_national_id(self, value):
         # NULL, never "": two patients at one hospital without a national ID
-        # must not collide under unique_national_id_per_organization.
-        return value or None
+        # must not collide under unique_national_id_per_organization. Upper
+        # case (review batch 46): the constraint compares exactly, the check
+        # ignores case, so "ab1234567" and "AB1234567" saved at once both stood.
+        return (value or "").strip().upper() or None
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -920,7 +922,7 @@ class PatientCreateSerializer(ValidatedFieldsMixin, StructuredAddressMixin, Addr
         return value or None
 
     def validate_national_id(self, value):
-        return value or None
+        return (value or "").strip().upper() or None  # see PatientDetailSerializer
 
     def validate(self, attrs):
         # Every applicable problem is collected into one dict and raised once,

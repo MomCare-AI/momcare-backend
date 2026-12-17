@@ -325,9 +325,10 @@ def test_deleting_a_staff_member_with_clinical_history_is_refused_not_500(client
         pregnancy_data={
             "lmp": datetime.date(2026, 1, 1),
             "provider": nurse.staff,
-            "status": "delivered",
         },
     )
+    # An ended episode (set directly: a pregnancy is never CREATED ended).
+    patient.pregnancies.update(status="delivered")
     assert patient.pregnancies.get().provider_id == nurse.staff.id
     nurse.staff.deactivate()
 

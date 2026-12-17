@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
-from django.db.models.functions import Coalesce, TruncDate, TruncMonth
+from django.db.models.functions import Greatest, TruncDate, TruncMonth
 from django.utils import timezone
 
 from momcare_platform.core.notifications import recipients
@@ -245,6 +245,11 @@ def _ngo_band_on_loan_to(pregnancy: Pregnancy, serial: str) -> Device | None:
         if loan is None:
             return None
         device = Device.objects.select_for_update().get(pk=loan.device_id)
+        if device.status == Device.STATUS_ASSIGNED and device.assigned_pregnancy_id == pregnancy.id:
+            # Already on her pregnancy: a retried pair (lost response, new phone,
+            # a version report) is the same answer, as for a hospital band
+            # (review batch 44: it was a 404).
+            return device
         if device.status not in PAIRABLE_STATUSES:
             return None
         # Assigned under the same bypass: until it is on her pregnancy, her
@@ -262,6 +267,25 @@ def unpair_device(*, device: Device, actor) -> Device:
     """
     pregnancy = device.assigned_pregnancy
     unassign_device(device=device, status=Device.STATUS_RETURNED)
+    _event(device, DeviceEvent.TYPE_UNPAIRED, pregnancy=pregnancy, actor=actor)
+    _resolve_notices(device)
+    return device
+
+
+@transaction.atomic
+def take_back_by_staff(*, pregnancy: Pregnancy, actor) -> Device | None:
+    """Staff take her band back (``DELETE /api/pregnancies/{id}/device/``).
+    Locked like the assign beside it, and one ``unpaired`` history row like
+    her own unpair (review batch 44: the staff path wrote none, so the band's
+    history could not say who had it until when). None = she wears none."""
+    device = (
+        Device.objects.select_for_update(of=("self",))
+        .filter(assigned_pregnancy=pregnancy, status=Device.STATUS_ASSIGNED)
+        .first()
+    )
+    if device is None:
+        return None
+    unassign_device(device=device)
     _event(device, DeviceEvent.TYPE_UNPAIRED, pregnancy=pregnancy, actor=actor)
     _resolve_notices(device)
     return device
@@ -392,7 +416,11 @@ def check_device_offline(*, now: datetime | None = None) -> int:
             paired_at__isnull=False,
             assigned_pregnancy__status=Pregnancy.STATUS_ACTIVE,
         )
-        .annotate(last=Coalesce("last_data_at", "paired_at"))
+        # Greatest, not Coalesce (review batch 44): a band returned and paired
+        # again kept the previous wearer's (or her own old) last_data_at, so a
+        # new pairing read as hours of silence at the next sweep. Postgres
+        # GREATEST ignores NULLs.
+        .annotate(last=Greatest("last_data_at", "paired_at"))
         .filter(last__lt=cutoff)
         # One subquery, one event: exclude() with two lookups across the
         # relation matched them on DIFFERENT events (a resolved offline notice
@@ -429,7 +457,7 @@ def _open_offline_notice(device) -> None:
             DeviceEvent.TYPE_OFFLINE,
             pregnancy=pregnancy,
             message=OFFLINE_MESSAGE,
-            detail={"last_data_at": (device.last_data_at or device.paired_at).isoformat()},
+            detail={"last_data_at": max(filter(None, (device.last_data_at, device.paired_at))).isoformat()},
         )
         # Phase 7: per person -- her, and her care team (else the admins).
         notify(

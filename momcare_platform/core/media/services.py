@@ -339,7 +339,30 @@ def run_extraction(extraction: DocumentExtraction) -> DocumentExtraction:
         _fail(extraction, "ocr_error", "The document could not be read. Try again or fill the form by hand.")
     extraction.finished_at = timezone.now()
     extraction.total_ms = int((time.monotonic() - started) * 1000)
-    extraction.save()
+    # Review batch 41: the reading takes seconds to minutes. If the file was
+    # removed meanwhile (a Save without storage consent, a deletion), what OCR
+    # read from it goes too -- before, this save wrote the ID card's text back
+    # over the emptied row. And only the job's own fields are written: a full
+    # save also wrote the hospital back over a transfer made meanwhile.
+    asset_now = MediaAsset.objects.filter(pk=extraction.asset_id).only("is_deleted", "blob_removed_at").first()
+    if asset_now is None or not asset_now.has_file:
+        extraction.lines = []
+        extraction.fields = {}
+    extraction.save(
+        update_fields=[
+            "status",
+            "engine",
+            "languages",
+            "ocr_ms",
+            "lines",
+            "fields",
+            "error_code",
+            "error",
+            "finished_at",
+            "total_ms",
+            "updated_at",
+        ]
+    )
     _tell_requester(extraction)
     _announce_finished(extraction)
     return extraction

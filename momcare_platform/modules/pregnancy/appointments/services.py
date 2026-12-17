@@ -300,6 +300,9 @@ def reschedule(
     appointment = Appointment.objects.select_for_update().get(pk=appointment.pk)
     if appointment.status != Appointment.STATUS_BOOKED or appointment.starts_at <= timezone.now():
         raise AppointmentError("Only an upcoming booked appointment can be moved.")
+    if not appointment.patient.is_active:
+        # Booking refuses a closed record; moving one booked a new slot for it.
+        raise AppointmentError("This patient's record is deactivated.")
     slot = _locked_bookable(slot_id, appointment.organization_id)
     # A new room for the new time; her acknowledgement carries over from a video booking.
     video_fields = video_terms_for(slot, terms=video_terms, by=by, carried_from=appointment)
@@ -437,6 +440,10 @@ def send_appointment_reminders(*, now: datetime | None = None) -> int:
         reminder_sent_at__isnull=True,
         starts_at__gt=now,
         starts_at__lte=now + REMINDER_LEAD,
+        # Review batch 45: never a reminder for a doctor who left, a closed
+        # branch or a record the hospital closed -- she came in for nobody.
+        patient__is_active=True,
+        **BOOKABLE_STAFF_AND_BRANCH,
     ).values_list("pk", flat=True)
     for pk in list(due):
         try:
@@ -489,7 +496,9 @@ def _remind(appointment: Appointment) -> None:
     notify(
         _staff_user(appointment),
         notification_type=Notification.TYPE_APPOINTMENT_REMINDER,
-        text=f"Tomorrow: {label} with {appointment.patient.full_name} on {when}.",
+        # "Upcoming", not "Tomorrow": the sweep reminds within 24 h, so a
+        # same-day booking read as tomorrow (review batch 45).
+        text=f"Upcoming: {label} with {appointment.patient.full_name} on {when}.",
         target_kind=Notification.TARGET_APPOINTMENT,
         target_id=appointment.pk,
     )
@@ -535,7 +544,13 @@ def patients_with_recent_no_show(queryset):
     # Booked since the no-show, or attended since it: an appointment booked in
     # advance and attended after the missed one also takes her off the list.
     rebooked = Appointment.objects.filter(patient=OuterRef("patient")).filter(
-        Q(status=Appointment.STATUS_BOOKED, created_at__gt=OuterRef("no_show_marked_at"))
+        # Only an UPCOMING booking is a rebooking (review batch 45): a later
+        # booking she also missed, never marked, took her off the list.
+        Q(
+            status=Appointment.STATUS_BOOKED,
+            created_at__gt=OuterRef("no_show_marked_at"),
+            starts_at__gt=timezone.now(),
+        )
         | Q(status=Appointment.STATUS_COMPLETED, completed_at__gt=OuterRef("no_show_marked_at"))
     )
     no_show = Appointment.objects.filter(

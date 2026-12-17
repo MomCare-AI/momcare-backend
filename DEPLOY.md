@@ -913,7 +913,7 @@ next one (db 1), so a cache clear can never flush queued jobs. Task results are 
      mail now). `DATABASE_URL` must be `web`'s restricted `momcare_app` role, **never**
      `${{Postgres.DATABASE_URL}}`; do **not** add `MIGRATION_DATABASE_URL`.
    - **Settings → Deploy → Custom Start Command**:
-     `celery -A config.celery_app worker -Q default,ai,email -l info --concurrency 2`
+     `celery -A config.celery_app worker -Q default,ai,email -l info --concurrency 1` (was 2 until 15 Dec 2026: one process is plenty at this traffic and saves ~100 MB)
    - No cron schedule, no public domain.
 3. **New service `beat`**: same repository, rename it `beat`, the **same variables** as `worker`.
    - **Custom Start Command**: `celery -A config.celery_app beat -l info`
@@ -999,7 +999,7 @@ start), so it runs as its own service on its own queue, `ocr`, with **one** proc
    https://download.pytorch.org/whl/cpu torch torchvision` after the sync) -- **not verified**: that index was
    unreachable from the build sandbox, so check that cp314 CPU wheels exist for the pinned torch first.
 4. **Settings → Deploy → Custom Start Command**:
-   `celery -A config.celery_app worker -Q ocr -l info --concurrency 1`
+   `celery -A config.celery_app worker -Q ocr -l info --concurrency 1 --max-tasks-per-child 1` (since 15 Dec 2026: the ~700 MB EasyOCR model is freed after each report instead of being held for days; each report reads ~10-20 s slower)
    (never add `ocr` to the main `worker`'s `-Q`: that process does not have easyocr installed.)
 5. **Memory: at least 2 GB** (measured peak ~1.35 GB for the process with English weights). No public
    domain, no cron.

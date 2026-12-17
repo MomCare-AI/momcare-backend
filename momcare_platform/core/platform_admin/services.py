@@ -391,3 +391,31 @@ def set_retention(key: str, *, value: int | None, reason: str, by, request=None)
             metadata={"from": before, "to": retention.effective(key), "unit": item.unit},
             request=request,
         )
+
+
+def set_hospital_access(organization, *, active: bool, by, reason: str = "", request=None) -> None:
+    """Retire or restore a hospital's platform access (Django admin's bulk
+    actions), audited like every other platform-admin action. Review batch 43:
+    the actions called the organization services directly and wrote no
+    ``PlatformAuditLog`` row, so access turned off or on from /admin/ never
+    showed in the activity log or its export."""
+    from momcare_platform.core.organization.services import (  # noqa: PLC0415
+        deactivate_organization,
+        reactivate_organization,
+    )
+
+    with transaction.atomic():
+        if active:
+            reactivate_organization(organization)
+        else:
+            deactivate_organization(organization, by=by, reason=reason)
+        audit.record(
+            actor=by,
+            action="hospital.reactivate_access" if active else "hospital.deactivate_access",
+            target_type=PlatformAuditLog.TARGET_ORGANIZATION,
+            target_id=organization.pk,
+            target_label=organization.name,
+            organization=organization,
+            note=reason,
+            request=request,
+        )

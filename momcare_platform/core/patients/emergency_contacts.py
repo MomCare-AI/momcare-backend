@@ -265,6 +265,21 @@ def link_user_contacts_to_patient(patient: Patient) -> int:
             row.patient = patient
             row.organization_id = patient.organization_id
             row.save(update_fields=["user", "patient", "organization", "updated_at"])
+        # Never past the maximum (review batch 46): the form's contacts plus
+        # hers made six of five, and every later add was refused. Hers win;
+        # the form's newest extras go first (deactivated, never deleted).
+        over = EmergencyContact.objects.filter(patient=patient, is_active=True).count() - (
+            settings.MOMCARE_MAX_EMERGENCY_CONTACTS
+        )
+        if over > 0:
+            mine_ids = {c.pk for c in mine}
+            extras = (
+                EmergencyContact.objects.filter(patient=patient, is_active=True, is_primary=False)
+                .exclude(pk__in=mine_ids)
+                .order_by("-created_at")[:over]
+            )
+            for row in list(extras):
+                row.deactivate()
         _ensure_one_primary(patient)
     sync_legacy_fields(patient)
     return len(mine)

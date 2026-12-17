@@ -50,13 +50,22 @@ def test_other_hospital_sees_none_of_this_hospital(client, hospital):
 def test_time_to_acknowledge_median_and_p90(client, hospital):
     alerts = list(Alert.objects.filter(pregnancy__patient__organization=hospital.a.org).order_by("raised_at"))
     assert len(alerts) == 2
+    # Raised hours ago and acknowledged before now, over an explicit window:
+    # acknowledgements in the future (raised just before midnight + 30 min)
+    # fell outside the report's day and the workload count read 1.
+    raised_at = timezone.now() - timedelta(hours=3)
     for alert, minutes in zip(alerts, (10, 30), strict=True):
         Alert.objects.filter(pk=alert.pk).update(
-            acknowledged_at=alert.raised_at + timedelta(minutes=minutes),
+            raised_at=raised_at,
+            ladder_started_at=None,
+            acknowledged_at=raised_at + timedelta(minutes=minutes),
             acknowledged_by=hospital.provider,
             status=Alert.STATUS_ACKNOWLEDGED,
         )
-    body = get(client, URL, hospital.admin_auth).json()
+    today = timezone.localdate()
+    # One day either side: the hospital's zone may be a day ahead of UTC.
+    window = f"?from={today - timedelta(days=30)}&to={today + timedelta(days=1)}"
+    body = get(client, URL + window, hospital.admin_auth).json()
     ack = body["alerts"]["time_to_acknowledge"]
     assert ack["alerts"] == 2
     assert ack["median_minutes"] == 20.0

@@ -393,7 +393,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   with the P1 safeguards (commit `da94b70` removed the unguarded ones — shared Resend quota):
   `MOMCARE_ALERT_EMAILS_ENABLED` (**off in production by default**), every email to
   `MOMCARE_TEST_INBOX` when set (outside production a real backend without one sends no alert
-  email), one email per alert per recipient (`EmailOutbox.dedupe_key` + partial unique index),
+  email), one email per alert per recipient, plus one critical (High) email if the alert worsened after a non-critical one (`EmailOutbox.dedupe_key`, `:critical` suffix, + partial unique index; review batch 44),
   every decision an outbox row shown as the alert's `email_deliveries`. Critical = High (cannot be
   muted); non-critical = a Medium alert's escalation. Family: one email per High alert, only with
   `family_alerts` consent, agreed text only (first name, plain-word reason, doctor's phone, one-time

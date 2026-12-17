@@ -607,3 +607,37 @@ def test_an_edit_on_a_stale_copy_never_overwrites_a_verified_review(client, worl
         lab_services.save_fields(stale, fields={"draft": "overwrite"}, by=world.provider)
 
     assert LabReview.objects.get(pk=review.pk).fields == verified_fields
+
+
+def test_review_batch41_a_newer_reading_that_never_measured_hb_does_not_silence_it(client, world, report_text):
+    """A BP-only reading today says nothing about her haemoglobin: an older
+    report's severe Hb still raises its alert."""
+    newer = post(
+        client,
+        f"/api/pregnancies/{world.pregnancy.pk}/readings/",
+        {"systolic_bp": 118, "diastolic_bp": 76, "heart_rate": 82, "source": "manual"},
+        world.nurse_auth,
+    )
+    assert newer.status_code == 201, newer.content
+    review = pending_review(client, world)
+    response = _verify(client, world, review, [{"analyte": "hemoglobin", "value": "6.5"}], days_ago=2)
+    assert response.status_code == 200, response.content
+    assert "raises no alert" not in (response.json().get("reading_note") or "")
+    assert Alert.objects.filter(pregnancy=world.pregnancy, status__in=Alert.LIVE_STATUSES).exists()
+
+
+def test_her_document_list_never_names_the_staff_uploader(client, world, report_text):
+    """Review batch 43: a staff upload carried the clinician's user id (and
+    e-mail when unnamed) in her app's document list."""
+    from momcare_platform.core.media.models import MediaAsset
+
+    review = pending_review(client, world)
+    mine = client.get(f"{MY_DOCS}{review.document_id}/", **world.mother_auth).json()
+    assert mine["uploaded_by"]["name"] == "You"
+
+    MediaAsset.objects.filter(pk=review.document_id).update(uploaded_by=world.provider)
+    body = client.get(f"{MY_DOCS}{review.document_id}/", **world.mother_auth).json()
+    assert body["uploaded_by"] == {"id": None, "name": "Your care team"}
+    listed = client.get(MY_DOCS, **world.mother_auth).json()
+    text = str(listed)
+    assert str(world.provider.pk) not in text and world.provider.email not in text

@@ -157,6 +157,21 @@ def _audit(version: ContentVersion, verb: str, *, by, request=None, note: str = 
     )
 
 
+def _edited_by(version: ContentVersion, user) -> bool:
+    """Whether ``user`` changed this version's draft. Review batch 43: a second
+    admin could edit another's draft (any wording) and then approve it, so the
+    second-approver rule never saw two people. The audit row is the record of
+    every edit, so it is read here rather than a second list of editors."""
+    from momcare_platform.core.platform_admin.models import PlatformAuditLog  # noqa: PLC0415
+
+    return PlatformAuditLog.objects.filter(
+        target_type=PlatformAuditLog.TARGET_CONTENT,
+        target_id=str(version.pk),
+        action="content.update",
+        actor_id=user.pk,
+    ).exists()
+
+
 def _kind(code: str) -> ContentKind:
     kind = registry.get(code)
     if kind is None:
@@ -275,9 +290,8 @@ def approve(version: ContentVersion, *, by, request=None) -> ContentVersion:
     version = _locked(version)
     if version.status != ContentVersion.STATUS_SUBMITTED:
         raise ContentRefused("not_submitted", "Only a submitted version can be approved.")
-    if getattr(settings, "MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED", False) and by.pk in (
-        version.created_by_id,
-        version.submitted_by_id,
+    if getattr(settings, "MOMCARE_CONTENT_SECOND_APPROVER_REQUIRED", False) and (
+        by.pk in (version.created_by_id, version.submitted_by_id) or _edited_by(version, by)
     ):
         raise ContentRefused(
             "second_approver_required",

@@ -354,8 +354,14 @@ class MyView(FeatureGatedView, APIView):
         return self.my_documents().filter(pk=pk).first() if pk else None
 
 
-def _my_document_body(asset) -> dict:
+def _my_document_body(asset, user) -> dict:
     body = MediaAssetSerializer(asset).data
+    # Review batch 43: a report staff uploaded for her carried that clinician's
+    # user id (and e-mail, when the account had no name). Her app says only who,
+    # as her lab results do ("no staff names" there, MyLabResultSerializer).
+    # Same shape as before (the app reads ``uploaded_by.name``), never an id.
+    if asset.uploaded_by_id is not None:
+        body["uploaded_by"] = {"id": None, "name": "You" if asset.uploaded_by_id == user.pk else "Your care team"}
     review = asset.lab_reviews.order_by("-created_at").first()
     body["lab_review"] = (
         {
@@ -386,7 +392,7 @@ class MyDocumentListCreateView(MyView):
             queryset = queryset.filter(category=request.query_params["category"])
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(queryset.order_by("-created_at", "id"), request, view=self)
-        return paginator.get_paginated_response([_my_document_body(a) for a in page])
+        return paginator.get_paginated_response([_my_document_body(a, request.user) for a in page])
 
     @her_rows
     def post(self, request):
@@ -428,7 +434,7 @@ class MyDocumentListCreateView(MyView):
         )
         # She sees that it was received and is waiting -- never the raw OCR
         # values: only a clinician's Verify makes them results.
-        body = _my_document_body(asset)
+        body = _my_document_body(asset, request.user)
         body["extraction"] = {
             "id": str(review.extraction_id),
             "status": review.extraction.status if review.extraction else None,
@@ -442,7 +448,7 @@ class MyDocumentDetailView(MyView):
         asset = self.my_document(asset_id)
         if asset is None:
             return Response({"detail": "Document not found."}, status=status.HTTP_404_NOT_FOUND)
-        return Response(_my_document_body(asset))
+        return Response(_my_document_body(asset, request.user))
 
 
 class MyDocumentFileLinkView(MyView):
