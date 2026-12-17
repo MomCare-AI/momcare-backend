@@ -186,7 +186,10 @@ def her_contact(row: dict) -> dict:
     }
 
 
-def her_next_contact(rows: list[dict]) -> dict | None:
+def her_next_contact(rows: list[dict], tz=None) -> dict | None:
+    """``tz``: her branch's zone. The window opens at a UTC instant (the birth
+    plus N hours); printed as a UTC date, a birth between midnight and 5 am in
+    Pakistan read a day early (review batch 51)."""
     row = next_contact(rows)
     if row is None:
         return None
@@ -197,8 +200,11 @@ def her_next_contact(rows: list[dict]) -> dict | None:
             "ur": "پیدائش کے بعد آپ کا معائنہ اب ہونا ہے۔ براہِ کرم اپنے ہسپتال سے رابطہ کریں۔",
         }
     else:
+        opens_at = row["window"]["opens_at"]
+        if tz is not None:
+            opens_at = opens_at.astimezone(tz)
         message = {
-            "en": f"Your next check-up after the birth is from {row['window']['opens_at']:%d %b %Y}.",
-            "ur": f"پیدائش کے بعد آپ کا اگلا معائنہ {row['window']['opens_at']:%d %b %Y} سے ہے۔",
+            "en": f"Your next check-up after the birth is from {opens_at:%d %b %Y}.",
+            "ur": f"پیدائش کے بعد آپ کا اگلا معائنہ {opens_at:%d %b %Y} سے ہے۔",
         }
     return {**contact, "message": message}

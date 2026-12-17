@@ -95,7 +95,10 @@ def enrolled(client, admin_user):
     secret = setup.json()["secret"]
     # Use the previous step's code, so the next test code (current step) is still fresh.
     confirm = client.post(
-        "/api/auth/mfa/confirm/", data={"code": _code(secret, -30)}, content_type="application/json", **headers
+        "/api/auth/mfa/confirm/",
+        data={"password": DEFAULT_PASSWORD, "code": _code(secret, -30)},
+        content_type="application/json",
+        **headers,
     )
     assert confirm.status_code == 200, confirm.content
     return secret, confirm.json()["recovery_codes"], headers
@@ -120,7 +123,10 @@ def test_confirm_needs_a_valid_code(client, admin_user):
     headers = _bearer(_login(client))
     client.post("/api/auth/mfa/setup/", **headers)
     response = client.post(
-        "/api/auth/mfa/confirm/", data={"code": "000000"}, content_type="application/json", **headers
+        "/api/auth/mfa/confirm/",
+        data={"password": DEFAULT_PASSWORD, "code": "000000"},
+        content_type="application/json",
+        **headers,
     )
     assert response.status_code == 400
     assert response.json()["code"] == "invalid_code"
@@ -264,7 +270,12 @@ def test_confirming_ends_the_accounts_other_sessions(client, admin_user):
     other_headers = _bearer(_login(client))
     headers = _bearer(_login(client))
     secret = client.post("/api/auth/mfa/setup/", **headers).json()["secret"]
-    client.post("/api/auth/mfa/confirm/", data={"code": _code(secret)}, content_type="application/json", **headers)
+    client.post(
+        "/api/auth/mfa/confirm/",
+        data={"password": DEFAULT_PASSWORD, "code": _code(secret)},
+        content_type="application/json",
+        **headers,
+    )
     assert client.get("/api/auth/me/", **other_headers).status_code == 401
     assert client.get("/api/auth/me/", **headers).status_code == 200
 
@@ -285,7 +296,12 @@ def test_required_setting_blocks_an_unenrolled_admin_until_enrolment(client, adm
 
     # Enrolment stays open to the same session, and confirming marks it.
     secret = client.post("/api/auth/mfa/setup/", **headers).json()["secret"]
-    client.post("/api/auth/mfa/confirm/", data={"code": _code(secret)}, content_type="application/json", **headers)
+    client.post(
+        "/api/auth/mfa/confirm/",
+        data={"password": DEFAULT_PASSWORD, "code": _code(secret)},
+        content_type="application/json",
+        **headers,
+    )
     assert client.get(CONSOLE_URL, **headers).status_code == 200
     # And it cannot be switched off while required.
     disable = client.post(

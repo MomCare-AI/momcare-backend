@@ -186,6 +186,10 @@ def overrides() -> dict[str, int]:
     return dict(model.objects.filter(key__in=EDITABLE_KEYS).values_list("key", "value"))
 
 
+def _clamp(item, value: int) -> int:
+    return min(max(value, item.minimum or 0), item.maximum or value)
+
+
 def effective(key: str) -> int:
     """The period in force for ``key`` (an override inside its bounds, else the
     environment's value)."""
@@ -195,8 +199,12 @@ def effective(key: str) -> int:
         model = apps.get_model("platform_admin", "RetentionSetting")
         stored = model.objects.filter(key=key).values_list("value", flat=True).first()
         if stored is not None:
-            # Clamped again on read: a bound tightened in code wins over an old row.
-            value = min(max(int(stored), item.minimum or 0), item.maximum or int(stored))
+            value = int(stored)
+        if value is not None:
+            # Clamped on read, whatever its source (review batch 50: an
+            # environment value of 1 day pruned notifications the catalogue
+            # keeps at least 30): a bound tightened in code wins too.
+            value = _clamp(item, value)
     if value is None:
         raise UnknownRetention(f"{key} has no period")
     return value
@@ -211,8 +219,10 @@ def rows() -> list[dict]:
         period = default(item.key)
         source = "environment" if item.setting else ("code" if period is not None else None)
         if item.key in stored:
-            period = min(max(stored[item.key], item.minimum or 0), item.maximum or stored[item.key])
+            period = stored[item.key]
             source = "console"
+        if period is not None and item.editable:
+            period = _clamp(item, period)
         out.append(
             {
                 "key": item.key,

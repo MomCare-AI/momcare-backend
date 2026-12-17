@@ -28,7 +28,7 @@ from momcare_platform.core.common.throttling import (
 from momcare_platform.core.media.validation import UploadRejected
 from momcare_platform.core.organization.services import store_license_document
 from momcare_platform.core.patients import profile as patient_profile
-from momcare_platform.core.users import auth_events, mfa
+from momcare_platform.core.users import auth_events, mfa, password_check
 from momcare_platform.core.users import sessions as auth_sessions
 from momcare_platform.core.users.api.serializers import (
     ForgotPasswordSerializer,
@@ -518,13 +518,10 @@ class RefreshView(APIView):
                 app_version = request.data.get("app_version") if hasattr(request.data, "get") else ""
                 new_refresh = auth_sessions.rotate(session, user, app_version=str(app_version or ""))
         else:
-            # Issued before sessions existed (Phase 4 deploy). Accepted
-            # once, the same as before, and its replacement starts a session.
-            try:
-                old_refresh.blacklist()
-            except AttributeError:
-                pass
-            _session, new_refresh = auth_sessions.start_session(user, request, client_type)
+            # A token with no session (review batch 49). Pre-Phase-4 tokens
+            # expired long ago and nothing mints one now; accepting it started
+            # a session with no two-factor check.
+            refused = "Token is invalid"
         if refused is not None or new_refresh is None:
             return self._refuse(refused or "Token is invalid")
 
@@ -680,6 +677,16 @@ class PasswordChangeView(APIView):
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
+        # The current password counts against the account's sign-in failures
+        # (review batch 49), before the rest of the form is checked.
+        current = request.data.get("current_password") if hasattr(request.data, "get") else None
+        checked = password_check.check_own_password(request, current)
+        if checked == password_check.LOCKED:
+            return password_check.locked_response(request)
+        if checked == password_check.WRONG_PASSWORD:
+            return Response(
+                {"current_password": ["That is not your current password."]}, status=status.HTTP_400_BAD_REQUEST
+            )
         serializer = PasswordChangeSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
 

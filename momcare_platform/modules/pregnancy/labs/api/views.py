@@ -23,7 +23,8 @@ no hospital) and every query is filtered on her own account.
 
 from __future__ import annotations
 
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Prefetch, Q
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -225,9 +226,16 @@ class LabReviewVerifyView(LabView):
             return Response(REVIEW_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
         serializer = VerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        results, collected = _verify_payload(review, serializer.validated_data)
         try:
-            outcome = services.verify(review, results=results, collected_on=collected, by=request.user)
+            with transaction.atomic():
+                # Read the saved fields under the row lock Verify takes (review
+                # batch 48): read before it, a correction PATCHed in between was
+                # verified away by the older values.
+                locked = (
+                    LabReview.objects.select_for_update(of=("self",)).select_related("extraction").get(pk=review.pk)
+                )
+                results, collected = _verify_payload(locked, serializer.validated_data)
+                outcome = services.verify(locked, results=results, collected_on=collected, by=request.user)
         except services.LabReviewError as exc:
             if exc.errors:
                 return Response(exc.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -276,7 +284,12 @@ class LabReviewRejectView(LabView):
         serializer = RejectSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            review = services.reject(review, reason=serializer.validated_data["reason"].strip(), by=request.user)
+            review = services.reject(
+                review,
+                reason=serializer.validated_data["reason"].strip(),
+                by=request.user,
+                wrong_patient=serializer.validated_data["wrong_patient"],
+            )
         except services.LabReviewError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
         return Response(LabReviewDetailSerializer(self.get_review(review.pk)).data)
@@ -346,7 +359,12 @@ class MyView(FeatureGatedView, APIView):
         return (
             MediaAsset.objects.filter(Q(owner=user) | Q(patient__user=user))
             .filter(is_deleted=False, attached_at__isnull=False)
-            .select_related("uploaded_by")
+            # Her list read each row's patient and latest review one by one
+            # (two queries a row, review batch 48).
+            .select_related("uploaded_by", "patient")
+            .prefetch_related(
+                Prefetch("lab_reviews", queryset=LabReview.objects.order_by("-created_at"), to_attr="reviews_newest")
+            )
         )
 
     def my_document(self, asset_id):
@@ -362,7 +380,10 @@ def _my_document_body(asset, user) -> dict:
     # Same shape as before (the app reads ``uploaded_by.name``), never an id.
     if asset.uploaded_by_id is not None:
         body["uploaded_by"] = {"id": None, "name": "You" if asset.uploaded_by_id == user.pk else "Your care team"}
-    review = asset.lab_reviews.order_by("-created_at").first()
+    newest = getattr(asset, "reviews_newest", None)
+    review = (
+        newest[0] if newest else (None if newest is not None else asset.lab_reviews.order_by("-created_at").first())
+    )
     body["lab_review"] = (
         {
             "id": str(review.pk),
@@ -373,7 +394,9 @@ def _my_document_body(asset, user) -> dict:
             # 10 Dec 2026: sent back by the automatic checks (labs/checks.py) --
             # her app shows reject_reason with an "Upload again" button.
             "auto_check": review.auto_check,
-            "upload_again": review.status == LabReview.STATUS_REJECTED,
+            # Only for her own upload: a report staff filed is theirs to redo.
+            "upload_again": review.status == LabReview.STATUS_REJECTED
+            and review.source == LabReview.SOURCE_PATIENT_APP,
         }
         if review
         else None

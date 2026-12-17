@@ -47,3 +47,26 @@ def test_a_transfer_leaves_the_senders_months_with_the_sender(client, world):
     assert during[sender]["active_pregnancies"] == during[receiver]["active_pregnancies"] == 1
     assert (during[sender]["readings"], during[receiver]["readings"]) == (this_month_before, 1)
     assert during[receiver]["readings_by_source"]["manual"] == 1
+
+
+def test_a_later_second_transfer_does_not_bill_a_month_the_hospital_never_had(client, world):
+    """Review batch 50: with two transfers after a month (A->B, then B->A),
+    that month was billed to B too -- every sender decided after the month
+    began was counted, even one that only received her later."""
+    sender, receiver = world.sender.org.pk, world.receiver.org.pk
+    last = usage_module.Month.of(last_month_start())
+    this = usage_module.Month.of(datetime.now(UTC).date())
+    Pregnancy.objects.filter(pk=world.pregnancy.pk).update(created_at=last.since + timedelta(days=1))
+    _accept(client, world)
+    transfer = apps.get_model("transfers", "PatientTransfer")
+    with bypass_rls():
+        first = transfer.objects.get(patient=world.pregnancy.patient, status="completed")
+        transfer.objects.filter(pk=first.pk).update(decided_at=this.since + timedelta(hours=1))
+        back = transfer.objects.get(pk=first.pk)
+        back.pk = None
+        back.from_organization_id, back.to_organization_id = receiver, sender
+        back.decided_at = this.since + timedelta(hours=2)
+        back.save()
+        before = usage_module.usage_for([sender, receiver], last)
+    assert before[sender]["active_pregnancies"] == 1
+    assert before[receiver]["active_pregnancies"] == 0

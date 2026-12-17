@@ -57,7 +57,8 @@ def test_the_nutrition_prompt_carries_the_food_log_summary_and_nothing_identifyi
     exercise = fake_model.calls_for("exercise")[0]
     assert "WHAT HER FOOD LOG SHOWS" in nutrition
     assert "Days with food logged: 2 of 7." in nutrition
-    assert "iron: off target on 2 of 2 logged days." in nutrition
+    # Review batch 50: the typed-only day has no score, so it is never "off target".
+    assert "iron: off target on 1 of 2 logged days." in nutrition
     assert "1 logged food(s) had no nutrient data" in nutrition
     for secret in ("Secret Biryani", "Mystery Halwa", "Old Kheer", "sister", "Zarmeena"):
         assert secret not in nutrition

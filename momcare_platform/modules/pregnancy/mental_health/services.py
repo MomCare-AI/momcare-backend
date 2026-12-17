@@ -59,6 +59,12 @@ def record_screening(
 ) -> tuple[MentalHealthScreening, bool]:
     """Store one completed screening (append-only). Returns (row, created):
     a replay of her app's ``client_id`` returns the stored row unchanged."""
+    if client_id is not None:
+        # Before the episode check (review batch 51): her app resending a
+        # screening it stored before the discharge gets the stored row, not 409.
+        existing = MentalHealthScreening.objects.filter(pregnancy=pregnancy, client_id=client_id).first()
+        if existing is not None:
+            return existing, False
     if not pregnancy.is_active:
         raise ScreeningError(
             "Screenings are recorded during an open care episode.", code="pregnancy_not_active", status=409
@@ -107,6 +113,7 @@ def record_screening(
                     level=Alert.LEVEL_HIGH,
                     reason=ALERT_REASON,
                     actor=by,
+                    renotify=True,
                 )
             screening = MentalHealthScreening.objects.create(
                 organization_id=pregnancy.patient.organization_id,

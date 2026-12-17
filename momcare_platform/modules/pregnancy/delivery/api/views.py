@@ -145,7 +145,11 @@ class DischargeView(DeliveryStaffView):
                     {"status": ["Say how the pregnancy ended (no birth is recorded)."], "code": "status_required"},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            chosen = pregnancy.STATUS_DELIVERED
+            # Review batch 51: when every baby is recorded stillborn, the
+            # episode ended as a stillbirth -- "delivered" lost it from her next
+            # pregnancy's history (risk_factors suggests previous_stillbirth
+            # from this status).
+            chosen = services.default_ending(pregnancy)
         try:
             result = services.end_episode(
                 pregnancy,

@@ -195,7 +195,10 @@ def apply_checks(review: LabReview) -> LabReview:
             or not extraction.is_finished
         ):
             return review
-        code = evaluate(review)
+        # A clinician already typing it by hand (a saved draft) is never
+        # overruled by OCR finishing late on the worker (review batch 48): the
+        # draft was lost and she was asked to upload again.
+        code = None if review.edited_at is not None else evaluate(review)
         now = timezone.now()
         review.checked_at = now
         if code is None:

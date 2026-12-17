@@ -166,7 +166,18 @@ def _credit_transferred_months(result: dict, ids: list, month: Month) -> None:
     ):
         # The base count put her at her hospital now; she counts instead at
         # every hospital that held her at some point in the month.
-        holders = {sender for decided_at, sender in moves[patient_id] if decided_at >= month.since}
+        # A sender held her from the transfer before its own (or always) up to
+        # its own: inside the month only if that earlier one came before the
+        # month ended (review batch 50: B was billed for January when she went
+        # A->B in February and B->C in March).
+        holders = set()
+        previous = None
+        for decided_at, sender in moves[patient_id]:
+            if previous is not None and previous >= month.until:
+                break
+            if decided_at >= month.since:
+                holders.add(sender)
+            previous = decided_at
         if moves[patient_id][-1][0] < month.until:
             holders.add(now_at)
         if now_at in result:

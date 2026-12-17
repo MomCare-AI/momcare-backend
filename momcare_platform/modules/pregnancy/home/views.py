@@ -159,7 +159,7 @@ def _next_contact(pregnancy, today, features) -> dict | None:
     visits are on), the postnatal contacts after it (always: the episode)."""
     if pregnancy.phase == PHASE_POSTNATAL:
         rows = delivery.pnc_rows(pregnancy, pregnancy.birth, delivery.pnc_visits(pregnancy))
-        return pnc_schedule.her_next_contact(rows)
+        return pnc_schedule.her_next_contact(rows, resolve_location_tz(pregnancy.patient.location))
     if not features["antenatal_visits"]:
         return None
     return anc_schedule.her_next_contact(

@@ -15,6 +15,7 @@ from momcare_platform.core.common.obstetrics import (
     postnatal_day,
 )
 from momcare_platform.core.common.people import related_or_none
+from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.core.common.validators import (
     BODY_MEASURE_LIMITS,
     body_measure_message,
@@ -228,5 +229,9 @@ def my_birth_payload(record: BirthRecord, pregnancy, newborns, rows) -> dict:
             for baby in newborns
         ],
         "pnc_schedule": [pnc_schedule.her_contact(row) for row in rows],
-        "next_check_up": pnc_schedule.her_next_contact(rows) if pregnancy.is_active else None,
+        "next_check_up": (
+            pnc_schedule.her_next_contact(rows, resolve_location_tz(pregnancy.patient.location))
+            if pregnancy.is_active
+            else None
+        ),
     }

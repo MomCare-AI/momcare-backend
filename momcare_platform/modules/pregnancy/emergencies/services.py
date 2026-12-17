@@ -35,6 +35,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
@@ -303,6 +304,23 @@ def send_sos(
             # ended. Close it and route this press as the new emergency it is.
             close(existing, side=S.SIDE_SYSTEM, by=None, note="Closed by a new SOS after the handover.")
             existing = None
+        elif (
+            existing is not None
+            and existing.owner_ngo_id is not None
+            and active_grant(existing, existing.owner_ngo_id) is None
+        ):
+            # Review batch 48: an accepted case whose access has ended (never
+            # closed, past MOMCARE_EMERGENCY_GRANT_MAX_HOURS) is over too: the
+            # owner can no longer read where she is, so a press folded into it
+            # reached nobody. It ends, and this press is routed anew.
+            cancel(
+                existing,
+                side=S.SIDE_SYSTEM,
+                by=None,
+                reason="Ended by a new SOS after the responder's access had ended.",
+                tell_her=False,
+            )
+            existing = None
         if existing is not None:
             _update_location(
                 existing, latitude=latitude, longitude=longitude, accuracy_m=accuracy_m, address=address, by=user
@@ -375,7 +393,12 @@ def send_sos(
             case,
             f"Help requested. {offered} responder(s) near you have been asked to come."
             if offered
-            else "Help requested. No responder covers your area yet; your hospital (if any) has been told.",
+            else (
+                "Help requested. No responder covers your area yet; your hospital has been asked to arrange transport."
+                if hospital_people(case)
+                else "Help requested. No responder covers your area yet. If you can, call your local emergency "
+                "number or go to the nearest hospital."
+            ),
         )
     return case, True
 
@@ -402,8 +425,18 @@ def request_for_patient(
     always presses this: a top-tier alert only suggests it. Her location goes
     to the responder only with her emergency-location consent on record, or
     confirmed by staff now (recorded via staff, D22)."""
-    if EmergencyCase.objects.filter(patient=patient, status__in=S.OPEN_STATUSES).exists():
-        open_case = EmergencyCase.objects.filter(patient=patient, status__in=S.OPEN_STATUSES).first()
+    hers = Q(patient=patient)
+    if patient.user_id is not None:
+        # Her account too (review batch 48): an SOS pressed before enrolment
+        # (or an NGO field case) carries only her account, and may be another
+        # tenant's -- the database's one-open-case-per-account rule then
+        # answered a bare 409 and the staff confirmation was lost. Existence
+        # is read under the bypass; the case id only if this hospital sees it.
+        hers |= Q(patient_user_id=patient.user_id)
+    with bypass_rls():
+        any_open = EmergencyCase.objects.filter(hers, status__in=S.OPEN_STATUSES).exists()
+    if any_open:
+        open_case = EmergencyCase.objects.filter(hers, status__in=S.OPEN_STATUSES).first()
         raise EmergencyError(
             "She already has an emergency case in progress.",
             "case_already_open",
@@ -646,7 +679,9 @@ def _route(case: EmergencyCase) -> int:
         )
     else:
         with bypass_rls():
-            _escalate(case, reason="No verified NGO covers her area.")
+            # Her message is the caller's (review batch 48): she was told
+            # "No responder has accepted yet" AND the caller's own words.
+            _escalate(case, reason="No verified NGO covers her area.", tell_her=False)
     return len(ngos)
 
 
@@ -772,7 +807,9 @@ def advance(case: EmergencyCase, *, action: str, ngo_id, by, ambulance_id=None, 
     eta = _eta(eta_minutes)
     if eta is not None:
         case.eta_at = eta
-        fields.append("eta_at")
+        # A person's estimate (review batch 48): it kept the provider's label.
+        case.eta_provider = ""
+        fields += ["eta_at", "eta_provider"]
     case.status = to_status
     setattr(case, _STAMP[to_status], timezone.now())
     case.save(update_fields=fields)
@@ -805,7 +842,8 @@ def update_eta(case: EmergencyCase, *, ngo_id, by, eta_minutes) -> EmergencyCase
     if case.status not in (S.STATUS_ACCEPTED, S.STATUS_DISPATCHED, S.STATUS_EN_ROUTE):
         raise EmergencyError("The arrival time can change only before the ambulance arrives.", "invalid_transition")
     case.eta_at = _eta(eta_minutes)
-    case.save(update_fields=["eta_at", "updated_at"])
+    case.eta_provider = ""  # set by a person (review batch 48)
+    case.save(update_fields=["eta_at", "eta_provider", "updated_at"])
     _event(case, EmergencyEvent.TYPE_ETA_UPDATED, side=S.SIDE_NGO, actor=by, ngo_id=ngo_id, note=f"{eta_minutes} min")
     return case
 
@@ -906,7 +944,9 @@ def close(case: EmergencyCase, *, side: str, by, ngo_id=None, note: str = "") ->
 
 
 @transaction.atomic
-def cancel(case: EmergencyCase, *, side: str, by, ngo_id=None, reason: str = "") -> EmergencyCase:
+def cancel(
+    case: EmergencyCase, *, side: str, by, ngo_id=None, reason: str = "", tell_her: bool = True
+) -> EmergencyCase:
     """She (her SOS), the hospital (its case) or the owning NGO stops the
     case. A hospital or NGO must say why; she need not. Access ends."""
     case = _locked(case)
@@ -935,7 +975,7 @@ def cancel(case: EmergencyCase, *, side: str, by, ngo_id=None, reason: str = "")
     )
     _revoke(case, "cancelled")
     owner_members = ngo_members([case.owner_ngo_id]) if case.owner_ngo_id else []
-    if side != S.SIDE_MOTHER:
+    if side != S.SIDE_MOTHER and tell_her:
         _tell_her(case, "Your emergency request was cancelled." + (f" {cleaned}" if cleaned else ""))
     if side != S.SIDE_HOSPITAL:
         _tell(hospital_people(case), "The emergency transport case was cancelled.", case)
@@ -947,7 +987,7 @@ def cancel(case: EmergencyCase, *, side: str, by, ngo_id=None, reason: str = "")
 # ── No acceptance in time (D15) ─────────────────────────────────────────────
 
 
-def _escalate(case: EmergencyCase, *, reason: str) -> bool:
+def _escalate(case: EmergencyCase, *, reason: str, tell_her: bool = True) -> bool:
     """Tell her hospital to arrange transport (and her, if she has none).
     Caller holds the bypass. The case stays open: an NGO may still accept."""
     now = timezone.now()
@@ -973,8 +1013,9 @@ def _escalate(case: EmergencyCase, *, reason: str) -> bool:
             case,
             Notification.TYPE_EMERGENCY_UNACCEPTED,
         )
-        _tell_her(case, "No responder has accepted yet. Your hospital has been asked to arrange transport.")
-    else:
+        if tell_her:
+            _tell_her(case, "No responder has accepted yet. Your hospital has been asked to arrange transport.")
+    elif tell_her:
         _tell_her(
             case,
             "No responder has accepted yet. If you can, call your local emergency number or go to the nearest hospital.",

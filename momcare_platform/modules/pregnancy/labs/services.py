@@ -374,7 +374,7 @@ def verify(review: LabReview, *, results: list, collected_on, by) -> dict:
 
 
 @transaction.atomic
-def reject(review: LabReview, *, reason: str, by) -> LabReview:
+def reject(review: LabReview, *, reason: str, by, wrong_patient: bool = False) -> LabReview:
     review = LabReview.objects.select_for_update().get(pk=review.pk)
     if review.status != LabReview.STATUS_PENDING:
         raise LabReviewError(f"This review is already {review.status}.")
@@ -383,11 +383,28 @@ def reject(review: LabReview, *, reason: str, by) -> LabReview:
     review.reviewed_by = by
     review.reviewed_at = timezone.now()
     review.save(update_fields=["status", "reject_reason", "reviewed_by", "reviewed_at", "updated_at"])
-    _tell_her(
-        review,
-        Notification.TYPE_LAB_REVIEW_REJECTED,
-        f"Your lab report could not be accepted: {reason}"[:255],
-    )
+    if review.source == LabReview.SOURCE_PATIENT_APP:
+        _tell_her(
+            review,
+            Notification.TYPE_LAB_REVIEW_REJECTED,
+            f"Your lab report could not be accepted: {reason}"[:255],
+        )
+        return review
+    # A report staff filed (review batch 48): she never sent it, so the
+    # decision goes to its uploader, never to her (the reason may name
+    # another woman; her app offered "Upload again" for a report she never
+    # sent). Filed under the wrong woman: the file goes, as the automatic name
+    # check does it (batch 41), else it stayed in HER documents and export.
+    if wrong_patient and review.document_id is not None:
+        media_services.soft_delete(review.document, remove_now=True)
+    if review.uploaded_by_id and review.uploaded_by_id != by.pk:
+        notify(
+            [review.uploaded_by],
+            notification_type=Notification.TYPE_LAB_REVIEW_REJECTED,
+            text=f"Lab report for {review.patient.full_name} not accepted: {reason}"[:255],
+            target_kind=Notification.TARGET_LAB_REVIEW,
+            target_id=review.pk,
+        )
     return review
 
 

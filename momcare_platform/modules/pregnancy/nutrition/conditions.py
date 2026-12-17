@@ -22,14 +22,14 @@ clinician can see why the score weighs what it weighs.
 from __future__ import annotations
 
 from momcare_model.safety_net import platform_rule
-from momcare_platform.core.common.obstetrics import calculate_gestational_age
 from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.nutrition.requirements import ANAEMIA, DIABETES, HYPERTENSION
 
 
 def _weeks(pregnancy: Pregnancy) -> int | None:
-    ga = calculate_gestational_age(pregnancy.edd) if pregnancy.edd else None
+    # ``Pregnancy.gestational_age`` stops at the birth (review batch 50).
+    ga = pregnancy.gestational_age if pregnancy.edd else None
     return ga.weeks if ga is not None else None
 
 
