@@ -35,7 +35,7 @@ from momcare_platform.core.organization.models import AuditLog
 from momcare_platform.core.patients.models import EmergencyContact, PatientJoinRequest, PatientProfile
 from momcare_platform.core.users import sessions as auth_sessions
 from momcare_platform.core.users.models import AuthSession
-from momcare_platform.modules.pregnancy.privacy.models import AccountClosureRequest
+from momcare_platform.modules.pregnancy.privacy.models import AccountClosureRequest, PatientDataExport
 
 AUDIT_RESOURCE = "account-closure"
 CLOSED_EMAIL_DOMAIN = "closed.momcare.invalid"  # .invalid never resolves (RFC 2606)
@@ -135,6 +135,24 @@ def _minimise_account(user) -> dict:
     # Documents on a hospital record stay with that record.
     own_files = list(
         MediaAsset.objects.filter(owner=user, organization__isnull=True, patient__isnull=True, is_deleted=False)
+    )
+    # Review batch 56: her data exports were never found by that query -- the export
+    # is stored without an owner (``store_generated`` stamps ``uploaded_by``) -- so
+    # the file of everything she sees in the app stayed until it expired. An export
+    # still waiting is ended too: the worker refuses a closed account.
+    exports = PatientDataExport.objects.filter(user=user)
+    own_files += [
+        asset
+        for asset in MediaAsset.objects.filter(
+            pk__in=exports.filter(asset__isnull=False).values("asset_id"), is_deleted=False
+        )
+        if asset not in own_files
+    ]
+    exports.filter(status__in=PatientDataExport.LIVE_STATUSES).update(
+        status=PatientDataExport.STATUS_FAILED,
+        error="This account was closed.",
+        finished_at=timezone.now(),
+        updated_at=timezone.now(),
     )
     for asset in own_files:
         media_services.soft_delete(asset, remove_now=True)

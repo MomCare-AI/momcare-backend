@@ -531,6 +531,14 @@ def run_export(export: PatientDataExport) -> PatientDataExport:
     if export.is_finished:
         return export  # a redelivered job changes nothing
     with bypass_rls():
+        if not type(export.user).objects.filter(pk=export.user_id, is_active=True).exists():
+            # Review batch 56: an export still queued when her account was closed
+            # (or suspended) is never built: it would store a fresh copy of her data.
+            export.status = PatientDataExport.STATUS_FAILED
+            export.error = "This account is closed."
+            export.finished_at = timezone.now()
+            export.save(update_fields=["status", "error", "finished_at", "updated_at"])
+            return export
         export.status = PatientDataExport.STATUS_RUNNING
         export.started_at = timezone.now()
         export.save(update_fields=["status", "started_at", "updated_at"])
