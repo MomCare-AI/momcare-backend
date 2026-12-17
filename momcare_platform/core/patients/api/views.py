@@ -513,7 +513,9 @@ class PatientListCreateView(PatientScopedView):
             require_feature("community_referrals", org.pk)
             community_referrals = importlib.import_module("momcare_platform.modules.pregnancy.community.referrals")
             try:
-                referral = community_referrals.referral_for_onboarding(org.pk, request.data["community_referral"])
+                referral = community_referrals.referral_for_onboarding(
+                    org.pk, request.data["community_referral"], request.user
+                )
             except community_referrals.CommunityError as exc:
                 return Response({"detail": str(exc), "code": exc.code}, status=exc.status)
 
