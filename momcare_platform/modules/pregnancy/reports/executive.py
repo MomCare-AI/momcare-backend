@@ -74,10 +74,30 @@ def active_pregnancies(scope: ReportScope):
 
 
 def alerts(scope: ReportScope):
+    """The alerts every report counts exactly. A ``mental_health`` alert is
+    raised exactly when a woman's self-harm answer was above 0 (review batch
+    46): counted exactly here -- or as part of any total, level, tier or
+    clinician group, where a subtraction recovers it -- it undid the "<5" the
+    screening section applies. It is counted once, suppressed, in
+    ``alert_section``, and in no other figure."""
     return scope.narrow(
-        Alert.objects.filter(pregnancy__patient__location__organization_id=scope.organization_id),
+        Alert.objects.filter(pregnancy__patient__location__organization_id=scope.organization_id).exclude(
+            source=Alert.SOURCE_MENTAL_HEALTH
+        ),
         "pregnancy__patient__location_id",
     )
+
+
+def _mental_health_alerts(scope: ReportScope, period: Period) -> int:
+    return scope.narrow(
+        Alert.objects.filter(
+            pregnancy__patient__location__organization_id=scope.organization_id,
+            source=Alert.SOURCE_MENTAL_HEALTH,
+            raised_at__gte=period.since,
+            raised_at__lt=period.until,
+        ),
+        "pregnancy__patient__location_id",
+    ).count()
 
 
 def latest_level_subquery():
@@ -172,8 +192,24 @@ def _by_month(queryset, field: str, period: Period) -> dict[str, int]:
 
 def enrolment_section(scope: ReportScope, period: Period) -> dict:
     in_period = {"created_at__gte": period.since, "created_at__lt": period.until}
-    new_pregnancies = _by_month(pregnancies(scope).filter(**in_period), "created_at", period)
-    new_patients = _by_month(patients(scope).filter(**in_period), "created_at", period)
+
+    # A transferred-in mother's rows keep the sender's created_at: the receiver
+    # counted her as new AND transferred in (review batch 46). A row created
+    # before her completed transfer to this hospital is the sender's enrolment.
+    def arrived(patient_ref: str):
+        return Exists(
+            PatientTransfer.objects.filter(
+                patient_id=OuterRef(patient_ref),
+                to_organization_id=scope.organization_id,
+                status=PatientTransfer.STATUS_COMPLETED,
+                completed_at__gt=OuterRef("created_at"),
+            )
+        )
+
+    new_pregnancies = _by_month(
+        pregnancies(scope).filter(**in_period).exclude(arrived("patient_id")), "created_at", period
+    )
+    new_patients = _by_month(patients(scope).filter(**in_period).exclude(arrived("pk")), "created_at", period)
     # The sender's own frozen record of who left (never the receiver's rows).
     transferred_out = _by_month(
         scope.narrow(
@@ -252,7 +288,7 @@ def alert_section(scope: ReportScope, period: Period) -> dict:
                 kind=AlertEvent.KIND_ESCALATED,
                 created_at__gte=period.since,
                 created_at__lt=period.until,
-            ),
+            ).exclude(alert__source=Alert.SOURCE_MENTAL_HEALTH),
             "alert__pregnancy__patient__location_id",
         )
         .order_by()
@@ -267,7 +303,16 @@ def alert_section(scope: ReportScope, period: Period) -> dict:
     return {
         "raised": totals["total"],
         "by_level": {Alert.LEVEL_MEDIUM: totals["medium"], Alert.LEVEL_HIGH: totals["high"]},
-        "by_source": {code: totals[f"source_{code}"] for code, _ in Alert.SOURCE_CHOICES},
+        # Every figure in this section leaves mental-health alerts out; their
+        # count stands alone, 1-4 shown as "<5" like the screening section.
+        "by_source": {
+            code: (
+                _small(_mental_health_alerts(scope, period))
+                if code == Alert.SOURCE_MENTAL_HEALTH
+                else totals[f"source_{code}"]
+            )
+            for code, _ in Alert.SOURCE_CHOICES
+        },
         "acknowledged": totals["acknowledged"],
         "resolved": totals["resolved"],
         "still_open": totals["still_open"],
@@ -353,11 +398,19 @@ def device_section(scope: ReportScope, period: Period) -> dict:
         patient_days = 0
     else:
         first = Greatest(TruncDate("created_at", tzinfo=period.tz), Value(period.start, output_field=DateField()))
-        last = Least(Coalesce("outcome_date", Value(last_day)), Value(last_day, output_field=DateField()))
+        # The episode runs to its postnatal DISCHARGE (Phase 18), not to the
+        # birth (``outcome_date``): ending it at the birth left the band days
+        # after it in the numerator, and coverage read 2000% (review batch 46).
+        # An episode ended without a discharge stamp ends at its outcome.
+        ended_on = Coalesce(TruncDate("discharged_at", tzinfo=period.tz), "outcome_date")
+        last = Least(Coalesce(ended_on, Value(last_day)), Value(last_day, output_field=DateField()))
         patient_days = (
             pregnancies(scope)
             .filter(created_at__lt=period.until)
-            .exclude(outcome_date__lt=period.start)
+            .annotate(_ended_on=ended_on)
+            # An open episode (no end) stays: excluding on the annotation alone
+            # reads NOT (NULL < start) as NULL and dropped every open one.
+            .filter(Q(_ended_on__isnull=True) | Q(_ended_on__gte=period.start))
             .aggregate(days=Sum(Greatest(DaysBetween(last, first) + 1, Value(0))))["days"]
             or 0
         )

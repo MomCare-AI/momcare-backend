@@ -158,7 +158,9 @@ def build_alert_response(scope: ReportScope, period: Period, group_by: str) -> d
         "totals": _row(totals),
         "groups": groups,
         "definitions": {
-            "cohort": "Alerts raised in the period at this hospital (and branch scope).",
+            "cohort": "Alerts raised in the period at this hospital (and branch scope), except "
+            "mental-health screening alerts: each one is a woman's self-harm answer, and exact small counts "
+            'could point at her (the executive report shows their count, 1-4 as "<5").',
             "clock": "Durations run from when the alert's escalation ladder started (the raise, or the "
             "transfer that handed it to this hospital).",
             "time_to_acknowledge": "Over acknowledged alerts only; a worsening clears an earlier "
