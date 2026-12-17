@@ -240,13 +240,26 @@ def build_report(ngo_id, *, start: date | None = None, end: date | None = None) 
 
     applications = BandApplication.objects.filter(ngo_id=ngo_id, created_at__gte=since, created_at__lt=until)
     by_status = dict(applications.values_list("status").annotate(n=Count("pk")).order_by())
+    # Review batch 60: each split adds up to the exact total beside it, so a lone
+    # "<5" part was the total minus the others (as batches 36/42 found for surveys
+    # and the impact report): every split goes through ``protected_counts``.
+    from momcare_platform.modules.pregnancy.outreach.surveys import protected_counts  # noqa: PLC0415
+
     application_rows = {
         "received": people(applications.count()),
-        "approved": people(by_status.get(BandApplication.STATUS_APPROVED, 0)),
-        "rejected": people(by_status.get(BandApplication.STATUS_REJECTED, 0)),
-        "pending": people(by_status.get(BandApplication.STATUS_PENDING, 0)),
-        "from_mothers_app": people(applications.filter(source=BandApplication.SOURCE_MOTHER_APP).count()),
-        "from_hospitals": people(applications.filter(source=BandApplication.SOURCE_HOSPITAL).count()),
+        **protected_counts(
+            {
+                "approved": by_status.get(BandApplication.STATUS_APPROVED, 0),
+                "rejected": by_status.get(BandApplication.STATUS_REJECTED, 0),
+                "pending": by_status.get(BandApplication.STATUS_PENDING, 0),
+            }
+        ),
+        **protected_counts(
+            {
+                "from_mothers_app": applications.filter(source=BandApplication.SOURCE_MOTHER_APP).count(),
+                "from_hospitals": applications.filter(source=BandApplication.SOURCE_HOSPITAL).count(),
+            }
+        ),
     }
 
     camps = HealthCamp.objects.filter(ngo_id=ngo_id, starts_at__gte=since, starts_at__lt=until)
@@ -271,9 +284,13 @@ def build_report(ngo_id, *, start: date | None = None, end: date | None = None) 
         "declined": people(offered.filter(declined_at__isnull=False).count()),
         "accepted": people(len(owned_rows)),
         "handed_to_hospital": people(sum(1 for c in owned_rows if c.handed_over_at is not None)),
-        "closed": people(sum(1 for c in owned_rows if c.status == EmergencyCase.STATUS_CLOSED)),
-        "cancelled": people(sum(1 for c in owned_rows if c.status == EmergencyCase.STATUS_CANCELLED)),
-        "still_open": people(sum(1 for c in owned_rows if c.is_open)),
+        **protected_counts(
+            {
+                "closed": sum(1 for c in owned_rows if c.status == EmergencyCase.STATUS_CLOSED),
+                "cancelled": sum(1 for c in owned_rows if c.status == EmergencyCase.STATUS_CANCELLED),
+                "still_open": sum(1 for c in owned_rows if c.is_open),
+            }
+        ),
         "from_sos": people(sum(1 for c in owned_rows if c.source == EmergencyCase.SOURCE_SOS)),
         "from_hospitals": people(sum(1 for c in owned_rows if c.source == EmergencyCase.SOURCE_CLINICIAN)),
         "response_times": {
@@ -333,7 +350,11 @@ def _by_district(cases) -> list[dict]:
     for case in cases:
         label = ", ".join(a.name for a in (case.admin2, case.admin1) if a is not None) or "Area not recorded"
         tally[label] = tally.get(label, 0) + 1
-    return [{"area": label, "cases": people(n)} for label, n in sorted(tally.items())]
+    # The districts add up to the exact "accepted": protected together (batch 60).
+    from momcare_platform.modules.pregnancy.outreach.surveys import protected_counts  # noqa: PLC0415
+
+    shown = protected_counts(tally)
+    return [{"area": label, "cases": shown[label]} for label in sorted(tally)]
 
 
 def report_rows(report: dict) -> list[tuple[str, str, str]]:

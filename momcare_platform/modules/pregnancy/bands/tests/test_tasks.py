@@ -10,7 +10,7 @@ from django.utils import timezone
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.ngo.tests.fixtures import PASSWORD, make_coordinator, make_ngo
 from momcare_platform.modules.pregnancy.bands import services
-from momcare_platform.modules.pregnancy.bands.models import NgoTask
+from momcare_platform.modules.pregnancy.bands.models import BandLoan, NgoTask
 from momcare_platform.modules.pregnancy.bands.tasks import generate_ngo_tasks_task
 from momcare_platform.modules.pregnancy.vitals.models import Device, DeviceEvent
 
@@ -31,6 +31,10 @@ def lent(make_hospital, auth):
         subsidy_level="standard",
         due_back_on=(timezone.now() + timedelta(days=30)).date(),
     )
+    # Lent a day ago, so the tests' syncs hours back fall inside this loan
+    # (a sync before the loan is the previous holder's: review batch 60).
+    BandLoan.objects.filter(pk=loan.pk).update(loaned_at=timezone.now() - timedelta(days=1))
+    loan.refresh_from_db()
     made.band, made.loan, made.hospital = band, loan, hospital
     made.headers = auth(made.admin.email, PASSWORD)
     return made

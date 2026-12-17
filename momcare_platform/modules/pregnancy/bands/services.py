@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
-from django.db.models.functions import Coalesce, Upper
+from django.db.models.functions import Coalesce, Greatest, Upper
 from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
@@ -94,14 +94,20 @@ def open_loan(device: Device) -> BandLoan | None:
 def live_status(device: Device, loan: BandLoan | None = None, *, now: datetime | None = None) -> str:
     """The display status. ``deployed`` becomes ``offline`` after 4 hours
     without a sync (counted from the loan when it never synced) and
-    ``low_battery`` below 20 % -- the Phase 5 thresholds."""
+    ``low_battery`` below 20 % -- the Phase 5 thresholds. A sync from before
+    this loan (the band's previous holder) is not this loan's: review batch 60
+    found a re-lent band shown offline, at its old battery, minutes after it
+    was handed over."""
     if device.ngo_status != Device.NGO_DEPLOYED:
         return device.ngo_status
     now = now or timezone.now()
-    seen = device.last_seen_at or (loan.loaned_at if loan is not None else None)
+    seen = device.last_seen_at
+    synced_this_loan = seen is not None and (loan is None or seen >= loan.loaned_at)
+    if not synced_this_loan:
+        seen = loan.loaned_at if loan is not None else None
     if seen is not None and seen < now - OFFLINE_AFTER:
         return LIVE_OFFLINE
-    if device.battery_pct is not None and device.battery_pct < LOW_BATTERY_PCT:
+    if synced_this_loan and device.battery_pct is not None and device.battery_pct < LOW_BATTERY_PCT:
         return LIVE_LOW_BATTERY
     return Device.NGO_DEPLOYED
 
@@ -170,10 +176,11 @@ def holder_visible(loan: BandLoan | None, snapshot: ConsentSnapshot | None = Non
 def _next_serials(ngo, quantity: int) -> list[str]:
     """``MCB-<NGO code>-0001`` onwards. Serials are unique across every band
     on the platform, so the highest existing number is read through the bypass
-    (only serials with this NGO's own prefix are considered)."""
+    (only serials with this NGO's own prefix, in any case: "mcb-rl-0001" beside a
+    generated "MCB-RL-0001" made pairing ambiguous -- review batch 60)."""
     prefix = f"MCB-{ngo.band_code}-"
     with bypass_rls():
-        existing = Device.objects.filter(serial_number__startswith=prefix).values_list("serial_number", flat=True)
+        existing = Device.objects.filter(serial_number__istartswith=prefix).values_list("serial_number", flat=True)
         numbers = [int(s[len(prefix) :]) for s in existing if s[len(prefix) :].isdigit()]
     start = max(numbers, default=0) + 1
     return [f"{prefix}{n:04d}" for n in range(start, start + quantity)]
@@ -722,7 +729,8 @@ def generate_tasks(*, now: datetime | None = None) -> dict:
         BandLoan.objects.filter(
             returned_at__isnull=True, device__ngo_status=Device.NGO_DEPLOYED, device__is_active=True
         )
-        .annotate(seen=Coalesce("device__last_seen_at", "loaned_at"))
+        # Counted from the loan when the band has not synced since (batch 60).
+        .annotate(seen=Greatest(Coalesce("device__last_seen_at", "loaned_at"), "loaned_at"))
         .filter(seen__lt=now - OFFLINE_AFTER)
         .select_related("device")
     )
@@ -730,7 +738,7 @@ def generate_tasks(*, now: datetime | None = None) -> dict:
         device = loan.device
         if has_open(device.pk, NgoTask.TYPE_BAND_OFFLINE):
             continue
-        since = device.last_seen_at
+        since = device.last_seen_at if device.last_seen_at and device.last_seen_at >= loan.loaned_at else None
         detail = (
             f"No sync since {since:%Y-%m-%d %H:%M} UTC." if since else "This band has never synced since it was lent."
         )
@@ -747,10 +755,14 @@ def generate_tasks(*, now: datetime | None = None) -> dict:
 
     low = (
         DeviceEvent.objects.filter(
+            # One filter call: the loan's two conditions must name the same loan row.
+            Q(created_at__gte=F("device__band_loans__loaned_at")),
             event_type=DeviceEvent.TYPE_LOW_BATTERY,
             created_at__gte=now - LOW_BATTERY_WINDOW,
             device__owner_ngo__isnull=False,
             device__ngo_status=Device.NGO_DEPLOYED,
+            # Only this loan's episodes, never the previous holder's (batch 60).
+            device__band_loans__returned_at__isnull=True,
         )
         .values("device_id")
         .annotate(n=Count("pk"))
