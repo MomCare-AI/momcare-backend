@@ -38,7 +38,7 @@ from momcare_platform.core.platform_admin import audit
 from momcare_platform.core.platform_admin.models import PlatformAuditLog
 from momcare_platform.core.users import auth_events, mfa, password_check
 from momcare_platform.core.users import sessions as auth_sessions
-from momcare_platform.core.users.api.auth import _signed_in_response, _tenant_access_error
+from momcare_platform.core.users.api.auth import _signed_in_response, _tenant_access_error, ip_refusal
 from momcare_platform.core.users.models import AuthEvent, AuthSession, User
 
 INVALID_TOKEN = {
@@ -275,6 +275,12 @@ class MFAVerifyView(APIView):
                 {"detail": "Enter the code from your authenticator app, or a recovery code."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # Review batch 62: before the code is checked -- from a refused address
+        # the recovery code was spent (and audited as used) for a sign-in that
+        # the allow-list then refused.
+        outside = ip_refusal(request, user)
+        if outside is not None:
+            return outside
         method = mfa.verify_code(user, code=code, recovery_code=recovery_code)
         if method is None:
             LoginFailureLimiter.record_failure(user.email)

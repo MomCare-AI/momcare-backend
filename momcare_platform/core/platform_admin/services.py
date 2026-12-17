@@ -288,13 +288,19 @@ def _networks_after(*, change=None, new=None) -> list:
     is_active) or ``new`` (cidr, is_active) is applied."""
     import ipaddress  # noqa: PLC0415
 
+    from momcare_platform.core.platform_admin import ip_rules  # noqa: PLC0415
     from momcare_platform.core.platform_admin.models import PlatformAdminIpRule  # noqa: PLC0415
 
     networks = []
     for rule in PlatformAdminIpRule.objects.filter(is_active=True):
         if change is not None and rule.pk == change[0].pk:
             continue
-        networks.append(ipaddress.ip_network(rule.cidr))
+        try:
+            networks.append(ipaddress.ip_network(rule.cidr))
+        except ValueError:
+            # The same stand-in as enforcement (batch 62): an unreadable row no
+            # longer makes every change to the list a 500.
+            networks.append(ip_rules.UNREADABLE_RULE)
     if change is not None and change[2]:
         networks.append(change[1])
     if new is not None and new[1]:

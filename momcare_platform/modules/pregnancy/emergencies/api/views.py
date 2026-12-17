@@ -431,6 +431,7 @@ class CrewDetailView(NgoFleetBase):
                 if ambulance is None:
                     return Response({"ambulance": ["Choose an ambulance of your fleet."]}, status=400)
                 member.ambulance = ambulance
+        linked_before = member.user_id
         if "user" in data:
             if data["user"] is None:
                 member.user = None
@@ -445,6 +446,8 @@ class CrewDetailView(NgoFleetBase):
         try:
             with transaction.atomic():
                 member.save()
+                if member.user_id != linked_before:
+                    rota.account_link_changed(member)
         except IntegrityError:
             return Response(CREW_ACCOUNT_TAKEN, status=status.HTTP_409_CONFLICT)
         return Response(crew_payload(member))

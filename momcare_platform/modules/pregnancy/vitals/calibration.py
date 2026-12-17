@@ -243,8 +243,10 @@ def void_check(check: DeviceCalibrationCheck, *, by, reason: str) -> DeviceCalib
     return check
 
 
-def iso_81060_2_criterion_1(stats: dict, *, pairs: int, subjects: int) -> dict:
-    """Criterion 1 for one of systolic / diastolic, with the minimum sample."""
+def iso_81060_2_criterion_1(stats: dict, *, pairs: int, subjects: int, differences=None) -> dict:
+    """Criterion 1 for one of systolic / diastolic, with the minimum sample.
+    Judged on the unrounded mean and SD of ``differences`` when given (review
+    batch 62: a bias of 5.004 mmHg rounds to 5.00 and read as met)."""
     out = {
         "max_abs_bias": CRITERION_1_MAX_BIAS,
         "max_sd": CRITERION_1_MAX_SD,
@@ -259,7 +261,12 @@ def iso_81060_2_criterion_1(stats: dict, *, pairs: int, subjects: int) -> dict:
             f"{MIN_SUBJECTS} women are needed."
         )
         return out
-    met = abs(stats["bias"]) <= CRITERION_1_MAX_BIAS and stats["sd"] <= CRITERION_1_MAX_SD
+    bias, sd = stats["bias"], stats["sd"]
+    if differences is not None:
+        values = [float(d) for d in differences]
+        if len(values) >= 2:
+            bias, sd = statistics.fmean(values), statistics.stdev(values)
+    met = abs(bias) <= CRITERION_1_MAX_BIAS and sd <= CRITERION_1_MAX_SD
     out["met"] = met
     out["reason"] = (
         f"Mean difference {stats['bias']:+.2f} mmHg (limit +/-{CRITERION_1_MAX_BIAS:g}), "
@@ -321,8 +328,12 @@ def report(checks, *, include_hospitals: bool = False) -> dict:
         bp_subjects += len(own) >= PAIRS_PER_SUBJECT
     systolic = agreement(float(row[2]) for row in bp_rows)
     diastolic = agreement(float(row[3]) for row in bp_rows)
-    systolic["criterion_1"] = iso_81060_2_criterion_1(systolic, pairs=len(bp_rows), subjects=bp_subjects)
-    diastolic["criterion_1"] = iso_81060_2_criterion_1(diastolic, pairs=len(bp_rows), subjects=bp_subjects)
+    systolic["criterion_1"] = iso_81060_2_criterion_1(
+        systolic, pairs=len(bp_rows), subjects=bp_subjects, differences=[row[2] for row in bp_rows]
+    )
+    diastolic["criterion_1"] = iso_81060_2_criterion_1(
+        diastolic, pairs=len(bp_rows), subjects=bp_subjects, differences=[row[3] for row in bp_rows]
+    )
     heart_rate = agreement(float(row[4]) for row in hr_rows)
     heart_rate["criterion"] = None
     heart_rate["note"] = "Reported only: no accuracy criterion for band pulse against cuff pulse has been adopted."

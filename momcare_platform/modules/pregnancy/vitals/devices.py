@@ -90,6 +90,7 @@ def record_versions(device: Device, versions: dict, *, actor=None) -> bool:
     if not reported:
         return False
     before = {key: getattr(device, key) for key in VERSION_FIELDS}
+    previous_report_at = device.versions_reported_at
     changed = {key: value for key, value in reported.items() if before[key] != value}
     device.versions_reported_at = timezone.now()
     fields = ["versions_reported_at", "updated_at"]
@@ -106,6 +107,9 @@ def record_versions(device: Device, versions: dict, *, actor=None) -> bool:
                 "from": {key: before[key] for key in changed},
                 "to": changed,
                 "verified": device.is_verified,
+                # When the old versions were last confirmed (batch 62): a window
+                # that started before it was made by the old firmware.
+                "previous_report_at": previous_report_at.isoformat() if previous_report_at else None,
             },
             actor=actor,
         )

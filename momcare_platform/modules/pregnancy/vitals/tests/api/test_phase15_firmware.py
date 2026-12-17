@@ -137,6 +137,9 @@ def test_a_validated_model_on_unvalidated_firmware_stays_unverified(client, setu
     mine = client.get(MINE, **setup.mine).json()
     assert "software version" in mine["warning"] and mine["device"]["unverified_reason"] == "firmware_not_validated"
 
+    # 2.3.0 was last confirmed before the next window began (batch 62: a window
+    # started before that confirmation was made by 2.3.0, not by the new one).
+    Device.objects.filter(pk=setup.device.pk).update(versions_reported_at=timezone.now() - timedelta(minutes=20))
     new = _post(
         client, WINDOWS, {"device": {"firmware": "2.4.1"}, "windows": [window(starts(2)[1])]}, setup.mine
     ).json()

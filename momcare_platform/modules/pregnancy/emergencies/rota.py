@@ -346,6 +346,16 @@ def update_record(record: TrainingRecord, data: dict) -> TrainingRecord:
     return locked
 
 
+def account_link_changed(member) -> int:
+    """The crew member's account changed: a verification given while someone
+    else held the link is no longer independent of the holder. Review batch 62:
+    unlink yourself, verify your own record, link yourself back -- the record
+    read "verified by" its own holder. Returns how many were cleared."""
+    return TrainingRecord.objects.filter(crew_member=member, verified_at__isnull=False).update(
+        verified_by=None, verified_at=None, updated_at=timezone.now()
+    )
+
+
 def _holder_is(record: TrainingRecord, user) -> bool:
     if record.user_id is not None:
         return record.user_id == user.pk
