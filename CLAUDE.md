@@ -330,7 +330,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   arrives °C, stored °F; BP = last valid pair; one `VitalReading(source=device, window_start/end,
   sample_counts, window_quality, unverified_device)` per window, **idempotent on (device,
   window_start)** (DB constraint), each scored by the normal signal; an `empty` window is stored
-  but never scored. Windows ending before `assigned_at` (a previous wearer) or in the future are
+  but never scored. Windows starting before `assigned_at` (a previous wearer; review batch 57) or in the future are
   rejected per window. `DeviceModel` catalogue (`/api/platform-admin/device-models/`): a band
   whose model is missing/retired/unvalidated still pairs, readings flagged `unverified_device`.
   Notices (`DeviceEvent`, low battery < 20%, no data > 4 h via `check_device_offline` beat/cron)

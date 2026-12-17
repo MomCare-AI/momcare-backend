@@ -367,7 +367,7 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
     One result per window, in the order sent: ``created``, ``duplicate`` (the
     stored result of an earlier upload) or ``rejected`` with a reason the phone
     can act on (drop it, do not retry). A window is rejected when it ends in
-    the future, or ended before the band was handed to her -- a band keeps its
+    the future, or started before the band was handed to her -- a band keeps its
     own buffer, and a previous wearer's data must never land on her record.
     """
     now = now or timezone.now()
@@ -402,7 +402,10 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
         if window.window_end > now + RECORDED_AT_SKEW:
             results.append(_result(window, "rejected", reason="This window ends in the future."))
             continue
-        if device.assigned_at and window.window_end <= device.assigned_at:
+        # Review batch 57: a window that only ENDED after the hand-over was taken whole --
+        # up to 299 of its seconds, and a BP spot reading, from the previous wearer
+        # stored and scored on her record. Only windows wholly hers are kept.
+        if locked.assigned_at and window.window_start < locked.assigned_at:
             results.append(_result(window, "rejected", reason="This window was recorded before your pairing."))
             continue
         # A window shifted by a few seconds (a retrying or buggy phone) is a
