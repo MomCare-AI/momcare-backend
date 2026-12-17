@@ -1,0 +1,19 @@
+$kind: http-request
+description: |-
+  Correct the details. Partial update — send only what changes.
+
+  Permissions: hospital_admin or care_manager only.
+
+  This is the payoff of the shared-record design: one edit updates what every patient referencing this clinician sees.
+url: "{{base_url}}/api/secondary-providers/{{secondary_provider_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "phone": "03005559999",
+      "affiliation": "District HQ Hospital, Rawalpindi"
+    }
+order: 4000

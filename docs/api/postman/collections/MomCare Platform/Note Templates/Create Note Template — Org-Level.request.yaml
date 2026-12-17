@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  Create a hospital-wide note template, visible from every one of this hospital's locations.
+
+  Permissions: IsAuthenticated + hospital_admin only -- a template is shared configuration, curating it is a deliberate admin action.
+
+  Exactly one of `organization`/`location` is required, and it must be your own hospital -- naming another tenant's id returns 400, not a leaked confirmation that it exists. `title` must be unique within its scope (unlike Neuro_RPM, which allows duplicate titles) -- two templates with the same name in a picker is just confusing.
+url: "{{base_url}}/api/note-templates/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "title": "Routine Check-in",
+      "content": "Patient reports feeling well. No new symptoms since last contact.",
+      "organization": "{{organization_id}}"
+    }
+order: 2000

@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Mark the plan reviewed (in_progress -> reviewed), recording who and when. The patient already sees the plan -- review changes its label from "suggested automatically" to "reviewed by your provider".
+
+  Permissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).
+
+  409 if the plan is not in progress.
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/review/"
+method: POST
+order: 16000

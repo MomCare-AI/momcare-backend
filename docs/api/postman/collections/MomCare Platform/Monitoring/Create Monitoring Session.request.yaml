@@ -1,0 +1,19 @@
+$kind: http-request
+description: |-
+  Log time spent on this patient with no note attached -- creates a MonitoringSession, `note` in the response is null.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  `duration_seconds` must be 1-86400 (24 hours). `recorded_at` is optional -- omit it to use now, or backdate a retroactive entry (rejected if in the future). `pregnancy` is filled in automatically from the patient's current active pregnancy -- there is no field for it in this request; if she has none yet (or is between two), the session is still created, just with no pregnancy attached.
+url: "{{base_url}}/api/patients/{{patient_id}}/monitoring/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "duration_seconds": 600,
+      "recorded_at": ""
+    }
+order: 8000

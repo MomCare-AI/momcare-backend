@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  Deactivate -- never delete. Immediate effect, no platform-admin approval, unlike organization deactivation which is request-and-review only.
+
+  Permissions: IsAuthenticated + hospital_admin OR this location's own `location_manager` (same split as Update Location above). A staff member who manages a *different* location gets 403.
+
+  Writable: `reason` (optional free text).
+
+  Blocked with 400 while `active_patient_count` is non-zero -- unlike organization deactivation, a location has somewhere else in the same hospital to send its patients, so that guard exists here and nowhere upstream. Check Get Assignment Status first, or use Move Patients, to clear it.
+url: "{{base_url}}/api/locations/{{location_id}}/deactivate/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "reason": "Closing this branch."
+    }
+order: 8000

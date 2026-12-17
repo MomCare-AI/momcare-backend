@@ -1,0 +1,29 @@
+$kind: http-request
+description: |-
+  The second half of signup. **No auth required** — she has no token yet; this is what produces her first one.
+
+  Submit the six-digit code emailed to her along with `Sign Up`. On success, sets `is_email_verified=True` and returns real tokens — she's finally signed in.
+
+  **400 for every failure case** — wrong code, expired (15 minutes), already used, or exhausted (5 wrong attempts invalidates the code entirely, even to the right one afterward) — all the same generic message. Which one it was is not information worth handing to whoever is submitting codes, same reasoning as `Login`'s wrong-password-vs-unknown-email answer.
+
+  If the code expired or never arrived, use **Resend Verification Code** for a fresh one.
+url: "{{base_url}}/api/auth/patient/verify-email/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "email": "ayesha@example.test",
+      "code": "123456"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      if (pm.response.code === 200) {
+        const data = pm.response.json();
+        if (data.access) { pm.collectionVariables.set('access_token', data.access); }
+      }
+    language: text/javascript
+order: 2000

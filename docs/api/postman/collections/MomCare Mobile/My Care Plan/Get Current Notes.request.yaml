@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  The notes the care team has written for her on her current plan, on their own.
+
+  Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only.
+
+  `care_plan.items` is a list of `{id, text, added_by, created_at}`, oldest first; removed notes are not shown. These are the notes written for the patient to read -- staff's private monitoring notes are a different thing and are never shown here. She cannot reply to a note: if something is wrong she uses the contact-your-care-team message and her readings.
+
+  **Read-only.** A patient never creates or changes anything in a care plan: the plan is generated from her readings and the doctor adds medications and notes. She only reads it.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/current-care-plan/notes/"
+method: GET
+order: 5000

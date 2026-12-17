@@ -1,0 +1,11 @@
+$kind: http-request
+description: |-
+  This patient's status timeline -- full history, newest first. The current status is simply the most recent entry; there is no separate "current status" pointer field.
+
+  Permissions: IsAuthenticated + any hospital-side role. Another hospital's patient resolves to 404.
+url: "{{base_url}}/api/patients/{{patient_id}}/statuses/?page=1&page_size=20"
+method: GET
+queryParams:
+  page: "1"
+  page_size: "20"
+order: 16000

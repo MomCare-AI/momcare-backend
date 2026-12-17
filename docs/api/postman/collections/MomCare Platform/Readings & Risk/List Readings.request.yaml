@@ -1,0 +1,9 @@
+$kind: http-request
+description: Paginated, newest first.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/readings/?since="
+method: GET
+queryParams:
+  - key: since
+    value: ""
+    description: Optional ISO datetime -- only readings recorded at or after this moment.
+order: 3000

@@ -1,0 +1,16 @@
+$kind: http-request
+description: |-
+  Her own profile -- the details she enters **once** and every join request reuses.
+
+  Permissions: IsAuthenticated + **IsPatient**. Only ever her own rows.
+
+  **When to call it:** straight after the first login (and on launch, when `GET /auth/me/` says `profile_complete` is false). If `is_complete` is false, show the profile form; `missing_fields` lists exactly which fields to highlight.
+
+  Identity only: nothing medical. Name, phone, date of birth and address are `User` columns (name and address came from sign-up); `national_id`, `blood_group` and the emergency contact are her `PatientProfile`.
+
+  **Required before she can send a join request:** `first_name`, `last_name`, `phone`, `date_of_birth`, the six address fields and all four `emergency_contact_*` fields. **Optional:** `national_id` (not every country issues one) and `blood_group`.
+
+  Response: every field above, plus `email` (read-only), `is_complete` and `missing_fields`.
+url: "{{base_url}}/api/my-profile/"
+method: GET
+order: 1000

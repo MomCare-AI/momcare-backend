@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  The quick card: `last_30_days_average` of every vital (`null` for a vital with no reading in the window) and `risk_this_month`, the share of her risk assessments this calendar month that were low, medium and high (`null` if there were none).
+
+  **Read-only.** Readings are recorded by the hospital (or a device), never by the patient: there is no way to add or change one from the app. Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only (anyone else's, even at the same hospital, is 404). `pregnancy_id` comes from `GET /auth/me/`.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/my-vitals-summary/"
+method: GET
+order: 6000

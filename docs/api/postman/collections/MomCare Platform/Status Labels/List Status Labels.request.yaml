@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  Labels visible to the caller: this hospital's org-level status labels, plus whichever locations they can see into -- every location for hospital_admin, only their own assigned location(s) for provider/nurse/care_manager. Optional `location_id` narrows to one location's own labels.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  StatusLabel is a hospital-invented status catalogue (e.g. "Critical", "Waiting", "Telehealth Connected") -- scoped to exactly one of `organization` (hospital-wide) or `location` (one branch only), never both, never neither. A new Location automatically gets its own copy of every org-level label the moment it's created; after that the two sides are fully independent. This catalogue is decoupled from Patient Statuses below -- it exists to power a picker in the frontend, not to constrain what can actually be logged against a patient.
+url: "{{base_url}}/api/status-labels/?location_id="
+method: GET
+queryParams:
+  location_id: ""
+order: 1000

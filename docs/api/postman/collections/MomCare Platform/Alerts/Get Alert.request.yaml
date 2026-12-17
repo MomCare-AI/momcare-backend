@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  One alert with its full `events` trail - raised, notified, worsened, acknowledged, resolved, each with its tier and timestamp.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  `AlertEvent` is append-only: escalation that isn't written down is escalation that never happened.
+url: "{{base_url}}/api/alerts/{{alert_id}}/"
+method: GET
+order: 2000

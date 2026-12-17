@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  The hospital's own most recent deactivation request, whatever its status -- `pending` / `approved` / `dismissed`, with the platform admin's `review_note` once decided.
+
+  Permissions: IsAuthenticated + hospital_admin only.
+
+  404 if this hospital has never made one.
+url: "{{base_url}}/api/organization/me/deactivation-request/"
+method: GET
+order: 6000

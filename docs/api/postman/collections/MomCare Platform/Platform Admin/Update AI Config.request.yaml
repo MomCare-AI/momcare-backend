@@ -1,0 +1,19 @@
+$kind: http-request
+description: |-
+  Change the platform's model and/or word cap (`max_words`, currently 130). The cap applies to every saved patient summary and to the text of every new summary template. Partial update.
+
+  Permissions: IsAuthenticated + ROLE_PLATFORM_ADMIN only.
+
+  `current_model` is validated against OpenRouter's live model catalog on every write (see List Available AI Models) -- a typo, or a model OpenRouter has stopped serving, is rejected with 400 rather than saved silently. If the catalog is briefly unreachable, validation falls back to whatever catalog was last fetched successfully rather than failing every write.
+url: "{{base_url}}/api/platform-admin/ai-config/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "current_model": "deepseek/deepseek-chat",
+      "max_words": 130
+    }
+order: 2000

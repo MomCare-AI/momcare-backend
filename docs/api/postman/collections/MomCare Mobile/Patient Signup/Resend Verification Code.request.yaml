@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  A fresh code, if the first one expired or never arrived. **No auth required.**
+
+  **Always answers 200 with the same generic message**, whether or not that email has a pending signup — confirming "yes, someone started signing up with this address" is itself information a stranger should not get from this endpoint. Same enumeration reasoning as `Forgot Password`.
+
+  Issuing a new code invalidates any earlier one for that account — at most one code is ever live at a time.
+url: "{{base_url}}/api/auth/patient/resend-verification/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "email": "ayesha@example.test"
+    }
+order: 3000

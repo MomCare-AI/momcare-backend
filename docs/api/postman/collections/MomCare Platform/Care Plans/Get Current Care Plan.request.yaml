@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  The plan holding the pregnancy week she is in (a week belongs to the month containing its first day), or the latest plan, or `{"care_plan": null}` if no reading has generated one yet. GET never creates a plan.
+
+  Permissions: IsAuthenticated + any hospital-side role, OR the patient herself -- a patient only ever reaches her own pregnancy and gets the same payload read-only, without staff bookkeeping (reviewer names, clinical_review, evaluation time). A patient who asks for someone else's pregnancy gets 404.
+
+  WEEKLY STRUCTURE (docs/design/2026-10-06-weekly-care-plan-design.md): nutrition and exercise are written once per PREGNANCY WEEK (week 17 = 17w0d-17w6d, counted from day 1), by the first reading of the week or by the sweep job. The response adds: `week` ({week_number, week_start, week_end, replans, last_replan_reason}); `progress` ({facts, text}: last week's readings as percentages by risk level, the main concerns, the trend against earlier readings this month, and the areas to work on -- computed by code from her readings, never by the AI); `reading_advice` (short quick advice for the latest medium/high or worse-than-plan reading, with `tips`, `contact_care_team`/`contact_message` -- always set for high risk -- and the weekly plan's `basis`, `sources`, `source_links`, `generated_by_ai_notice`, `sources_verified: false`; it disappears once the week has been re-planned, and it never replaces the weekly plan); and `weeks` (this monthly plan's weeks with their trend).
+
+  WHEN THE WEEKLY PLAN CHANGES: at the start of each pregnancy week; at once if her allergies, diet, conditions or stage of pregnancy change; and mid-week only if a worse-than-plan condition PERSISTS (3 consecutive worse readings, counted in readings only -- there is no time rule). A single worse reading only produces the quick advice. A new pregnancy week's plan is written at 12 am local time (where she lives) by a scheduled job, not at her first reading.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/current-care-plan/"
+method: GET
+order: 5000

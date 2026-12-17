@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Full clinical record: identity, emergency contact, `current_pregnancy` (with its care team and risk factors), full `consents` history, and `program_enrollments`.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  A patient belonging to another hospital returns 404, never 403 -- a 403 would confirm the record exists somewhere else.
+url: "{{base_url}}/api/patients/{{patient_id}}/"
+method: GET
+order: 6000

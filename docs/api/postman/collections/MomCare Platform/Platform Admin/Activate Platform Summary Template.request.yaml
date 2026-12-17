@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Re-activate an older template (e.g. to roll back). It becomes the one active template and the previously active one is deactivated in the same step -- exactly one template is active at all times. A newly saved template is activated automatically, so this is only needed to go back to an older one.
+
+  Permissions: IsAuthenticated + ROLE_PLATFORM_ADMIN only.
+
+  400 if this template is already active.
+url: "{{base_url}}/api/platform-admin/ai-config/summary-templates/{{template_id}}/activate/"
+method: POST
+order: 6000

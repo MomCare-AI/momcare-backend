@@ -1,0 +1,13 @@
+$kind: http-request
+description: Reads the HttpOnly refresh cookie set by Login and issues a new access token. Re-reads the user's current role/hospital fresh each time, so a staff member moved to a different hospital does not keep acting as the old one until the refresh token itself expires.
+url: "{{base_url}}/api/auth/refresh/"
+method: POST
+scripts:
+  - type: afterResponse
+    code: |-
+      if (pm.response.code === 200) {
+        const data = pm.response.json();
+        if (data.access) { pm.collectionVariables.set('access_token', data.access); }
+      }
+    language: text/javascript
+order: 2000

@@ -1,0 +1,5 @@
+$kind: http-request
+description: Blacklists the current refresh token and clears the cookie.
+url: "{{base_url}}/api/auth/logout/"
+method: POST
+order: 3000

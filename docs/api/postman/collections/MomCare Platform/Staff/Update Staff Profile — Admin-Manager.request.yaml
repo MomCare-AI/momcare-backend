@@ -1,0 +1,29 @@
+$kind: http-request
+name: Update Staff Profile — Admin/Manager
+description: |-
+  Hitting the exact same URL as Update Staff Profile (Self-Service) above, but as hospital_admin or a manager of (at least one of) this staff member's locations -- the server picks the wider serializer automatically based on who's calling, same endpoint either way.
+
+  Permissions: IsAuthenticated + hospital_admin (any staff at the hospital) or a manager of one of this person's locations.
+
+  Writable: everything the self-service path allows, plus `email`, `first_name`, `last_name`, `phone`, `role_code`, and `locations`. All fields optional (omit one to leave it untouched).
+
+  Same escalation guard as onboarding: a non-admin caller can never set `role_code` to `hospital_admin`, and may only assign `locations` they themselves manage -- both return 400, not a silent no-op.
+
+  **`password` is not settable here.** An admin can change someone's role, locations and credentialing details, but never their password — see Invite Staff. A staff member who is locked out uses `Auth > Forgot Password` themselves.
+
+  **`phone` is optional contact information, not a credential.** Sign-in is by email only (see Auth > Login). It is stored so the hospital can reach a clinician about an alert away from the portal. It is UNIQUE platform-wide, so a number already held by another account — at any hospital — returns **400**, not 500. Omit it or send `""` and it is stored as NULL.
+url: "{{base_url}}/api/staff/{{staff_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "role_code": "care_manager",
+      "locations": [
+        "{{location_id}}"
+      ],
+      "phone": "+923001234567"
+    }
+order: 5000

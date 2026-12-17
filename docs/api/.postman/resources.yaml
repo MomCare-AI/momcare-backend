@@ -1,0 +1,14 @@
+# Use this workspace to collaborate
+workspace:
+  id: 91ee2e0d-3b2e-42a6-89bd-3464c957b8be
+
+localResources:
+  collections:
+    - ../MomCare Platform.postman_collection.json
+
+# Each entry here maps a local resource to one or more corresponding objects in Postman Cloud
+
+cloudResources:
+  collections:
+    ../postman/collections/MomCare Mobile: 63583140-9b86-4d90-bdec-d8f103000e31
+    ../postman/collections/MomCare Platform: 58239c8b-ba04-43ca-8fbe-2e6cc807e8a7

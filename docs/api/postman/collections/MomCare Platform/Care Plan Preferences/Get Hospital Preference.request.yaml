@@ -1,0 +1,5 @@
+$kind: http-request
+description: "One preference: region, trimester, section, item_key, guidance text, the replacements staff used, supporting staff count, who decided and when. hospital_admin only; another hospital's preference returns 404."
+url: "{{base_url}}/api/care-plan-preferences/{{preference_id}}/"
+method: GET
+order: 2000

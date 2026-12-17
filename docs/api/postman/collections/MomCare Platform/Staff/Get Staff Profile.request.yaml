@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  One staff member's profile, including credentialing fields and `location_ids`.
+
+  Permissions: IsAuthenticated + any hospital-side role. Another hospital's staff id resolves to 404, never 403.
+url: "{{base_url}}/api/staff/{{staff_id}}/"
+method: GET
+order: 3000

@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  Remove a tag from the catalogue -- it is also removed from every note currently carrying it (a plain M2M row deletion, the notes themselves are untouched).
+
+  Permissions: IsAuthenticated + hospital_admin only.
+url: "{{base_url}}/api/clinical-tags/{{tag_id}}/"
+method: DELETE
+order: 6000

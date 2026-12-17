@@ -1,0 +1,24 @@
+$kind: http-request
+description: |-
+  Review step for a draft template. Send the plain-text `content` you've written.
+
+  The AI first decides which of the 17 pieces of patient information the text covers. If any are missing the response is `complete: false` with `missing_fields`, `missing_labels` (plain English) and a `message` -- show it as an alert asking the admin to add them. Nothing else is generated.
+
+  Once everything is covered, the AI polishes grammar and wording (keeping everything the admin asked for) and the response is `complete: true` with `enhanced_content` (use it or keep the original, then save through Create) and `preview_text`: the entire summary as a patient would see it, rendered from fixed sample data (never a real patient), plus `word_count`/`word_limit`.
+
+  Blank text or text over the word limit is a 400. Stateless -- nothing is saved.
+
+  Permissions: IsAuthenticated + ROLE_PLATFORM_ADMIN only.
+
+  503 if the AI cannot verify coverage, the polish fails, or the polished version dropped a topic or ran over the limit -- try again.
+url: "{{base_url}}/api/platform-admin/ai-config/summary-templates/enhance/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "content": "Start with the latest reading, like 120/80, and the 30-day average. Then the risk level and how it split this month. Mention the patient's name and how far along she is. Include the doctor, nurse and care manager, the latest clinical note and who wrote it, when staff last contacted her and when her last reading came in, her monitoring time this month, her current statuses, how many risk reviews are pending, and whether she has an open alert."
+    }
+order: 8000

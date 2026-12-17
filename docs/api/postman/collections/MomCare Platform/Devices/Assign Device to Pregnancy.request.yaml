@@ -1,0 +1,14 @@
+$kind: http-request
+description: Puts a band on a wrist. A pregnancy may wear at most one device at a time; a device may be worn by at most one pregnancy.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/device/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "device_id": "{{device_id}}",
+      "acquisition": "loaned"
+    }
+order: 3000

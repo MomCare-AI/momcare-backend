@@ -1,0 +1,22 @@
+$kind: http-request
+description: |-
+  Decline the request.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Her account and profile both survive -- she can send the same details to a different hospital. No Patient record is created.
+
+  `note` is optional and shown to her on her own requests list.
+
+  **409** if already decided. **404** if the request is not this hospital's.
+url: "{{base_url}}/api/patient-requests/{{patient_request_id}}/reject/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "note": "Outside our catchment area."
+    }
+order: 3000

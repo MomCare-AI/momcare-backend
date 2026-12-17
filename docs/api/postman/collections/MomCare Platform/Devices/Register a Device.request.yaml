@@ -1,0 +1,14 @@
+$kind: http-request
+description: Adds one unit to this hospital's stock, unassigned. `acquisition` is one of sold / loaned / subsidised.
+url: "{{base_url}}/api/devices/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "serial_number": "BAND-0001",
+      "acquisition": "loaned"
+    }
+order: 2000

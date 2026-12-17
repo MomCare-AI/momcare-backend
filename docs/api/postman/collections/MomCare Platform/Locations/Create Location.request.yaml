@@ -1,0 +1,28 @@
+$kind: http-request
+description: |-
+  Add another site under this hospital. Immediate effect -- no platform-admin approval anywhere in this app, unlike organization onboarding; a location is entirely internal to one hospital.
+
+  Permissions: IsAuthenticated + hospital_admin only (403 for any other role).
+
+  Required: `name` (unique within this hospital, not globally -- two different hospitals can each have a "Main Branch"), `location_manager` (a staff id from this same hospital, any non-patient role -- compulsory on every location, including the auto-created default one, because something in this system always needs someone accountable for it).
+  Optional: `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country`, `timezone`, `phone`, `email`, `date_format`.
+
+  `location_manager` must resolve to a staff member already in this hospital -- another hospital's staff id, or a patient's user id, both return 400 on the `location_manager` field, not a silent cross-tenant assignment.
+url: "{{base_url}}/api/locations/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "North Wing",
+      "address_line1": "9 North Road",
+      "city": "Lahore",
+      "state": "Punjab",
+      "postal_code": "54000",
+      "country": "Pakistan",
+      "timezone": "Asia/Karachi",
+      "location_manager": "{{location_manager_id}}"
+    }
+order: 2000

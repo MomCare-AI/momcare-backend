@@ -1,0 +1,15 @@
+$kind: http-request
+description: |-
+  This patient's notes only, searchable -- used to look back through her clinical contact history.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  `search` matches note text, tag names, or the author's name. `tag_id` narrows to notes carrying one specific tag.
+url: "{{base_url}}/api/patients/{{patient_id}}/monitoring/notes/?search=&tag_id=&page=1&page_size=20"
+method: GET
+queryParams:
+  search: ""
+  tag_id: ""
+  page: "1"
+  page_size: "20"
+order: 15000

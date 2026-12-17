@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  One location's full profile, including `effective_date_format` (this location's own override, falling back to its organization's -- never a raw stored default) and `active_patient_count`.
+
+  Permissions: IsAuthenticated + any hospital staff.
+
+  Another hospital's location id resolves to 404, never 403 -- scoping happens before the lookup, so a mismatched id simply doesn't exist as far as this request is concerned.
+url: "{{base_url}}/api/locations/{{location_id}}/"
+method: GET
+order: 3000

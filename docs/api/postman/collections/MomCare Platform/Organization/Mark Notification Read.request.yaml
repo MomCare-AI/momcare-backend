@@ -1,0 +1,13 @@
+$kind: http-request
+description: |-
+  Mark one notification as seen -- clears it off the unread count. Idempotent: marking an already-read notification again just returns it unchanged, the `read_at` timestamp is not moved.
+
+  Permissions: IsAuthenticated + any hospital-side role. Another hospital's notification id resolves to 404, never 403.
+url: "{{base_url}}/api/organization/me/notifications/{{notification_id}}/mark-read/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: "{}"
+order: 9000

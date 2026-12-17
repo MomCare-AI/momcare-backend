@@ -1,0 +1,38 @@
+$kind: collection
+description: |-
+  MomCare patient-side API for the Flutter mobile app. The hospital-staff web app (Next.js) has its own collection, `MomCare Platform`.
+
+  Setup:
+  1. Set `base_url` (default http://localhost:8000).
+  2. Sign up (Patient Signup -> Sign Up), confirm the emailed code (Verify Email), then call Auth -> Login -- it auto-saves `access_token` used by every protected request.
+  3. The refresh token is an HttpOnly cookie set by Login; Refresh/Logout read it automatically.
+  4. Fill in her profile once (My Profile -> Update My Profile). Auth -> Me says `profile_complete`.
+  5. Join a Hospital -> Browse Hospitals, set `organization_id` (and optionally `location_id`), then Send Request to Hospital. A request cannot be sent until the profile is complete.
+  6. The hospital opens her request, completes the clinical details at her visit and saves the onboarding form -- that is the approval. After that Auth -> Me returns `organization_id`, `patient_id` and (once a clinician opens a pregnancy) `pregnancy_id`; set `pregnancy_id` to use My Care Plan (her plan appears once a reading has been recorded for her; the folder is read-only -- she can see the plan, nutrition, exercise, medications, notes and earlier months, but change none of it).
+
+  7. My Readings is read-only: she sees her readings (with the 2 days / 1 week / 1 month / 3 months / 6 months / 1 year / custom filters and averages), her latest reading, the 30-day summary and her risk. Readings are entered by the hospital, never in the app.
+
+  Conventions:
+  - Every endpoint works WITH or WITHOUT a trailing slash.
+  - All endpoints require `Authorization: Bearer {{access_token}}` except Login, Forgot/Verify/Reset Password and the three sign-up verification calls.
+  - IDs are UUID strings, never integers.
+  - A patient only ever reaches her own records; anything else resolves to 404, never 403.
+  - Pagination envelope on list endpoints: `{count, page, page_size, total_pages, next, previous, results}`.
+  - Her profile is identity only. Medical history, allergies and pregnancy dating are recorded by the hospital at her visit, never asked in the app.
+  - Auth and My Care Plan requests are shared with the web collection (staff use them too); keep the two in sync when they change.
+variables:
+  base_url: http://localhost:8000
+  access_token: ""
+  pregnancy_id: ""
+  reset_uid: ""
+  reset_token: ""
+  patient_request_id: ""
+  organization_id: ""
+  location_id: ""
+  care_plan_id: ""
+auth:
+  - id: 4c22a586-37b6-4026-9f8b-46d351579ba9
+    type: bearer
+    name: bearer auth
+    credentials:
+      token: "{{access_token}}"

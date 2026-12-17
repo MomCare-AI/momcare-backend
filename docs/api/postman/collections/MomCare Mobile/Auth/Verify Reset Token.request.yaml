@@ -1,0 +1,21 @@
+$kind: http-request
+description: |-
+  Step 1.5 (optional, additive) -- lets the frontend confirm a reset link is still good *before* showing the new-password form, instead of only finding out after it's filled in and submitted.
+
+  Permissions: AllowAny.
+
+  Required: `uid`, `token` -- both come from the emailed reset link. Purely read-only: never changes the password, never revokes sessions. Reset Password below still re-validates the token itself regardless of what this said (the link could expire in the gap between the two calls), so this is a UX layer on top, not a second source of truth.
+url: "{{base_url}}/api/auth/verify-reset-token/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "uid": "{{reset_uid}}",
+      "token": "{{reset_token}}"
+    }
+auth:
+  type: noauth
+order: 7000

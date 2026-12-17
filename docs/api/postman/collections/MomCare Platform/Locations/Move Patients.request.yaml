@@ -1,0 +1,19 @@
+$kind: http-request
+description: |-
+  The necessary companion to Deactivate's guard -- a location with active patients can't be deactivated until they're moved somewhere else in the same hospital.
+
+  Permissions: IsAuthenticated + hospital_admin OR the *source* location's own manager -- without this exception, a manager who can deactivate their own location could still get stuck needing hospital_admin just to clear it first.
+
+  Writable: `target_location_id` (required, a different active location in this same hospital), and either `move_all: true` (every active patient currently at the source) or `patient_ids: [...]` (a specific list -- 400 if any id isn't actually assigned to the source location). Moving to the same location, or to a location outside this hospital, both return 400.
+url: "{{base_url}}/api/locations/{{location_id}}/move-patients/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "target_location_id": "{{target_location_id}}",
+      "move_all": true
+    }
+order: 7000

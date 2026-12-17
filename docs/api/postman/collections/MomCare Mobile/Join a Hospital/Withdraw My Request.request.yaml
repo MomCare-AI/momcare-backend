@@ -1,0 +1,23 @@
+$kind: http-request
+description: |-
+  **The patient takes back a request she has not had answered yet.** Her own token, not the hospital's.
+
+  Only works while the request is still `pending`:
+
+  - **200** — withdrawn. The slot is released, so she can apply to that same hospital again (the one-pending-request-per-hospital rule counts only pending ones).
+  - **404** — not her request. Scoped to her own rows *before* the lookup, so another woman's request is 'not found' rather than found-and-refused.
+  - **409** — already `approved`, `rejected`, or `withdrawn`. Approval created a real Patient row and a care relationship; undoing that is a discharge the hospital performs, not a POST from the phone. Withdrawing a rejection would rewrite the hospital's record of a decision it actually made.
+  - **403** — hospital staff calling it. Withdraw is hers alone; a hospital declining someone is a *rejection*, recorded with who decided it.
+
+  **There is deliberately no edit endpoint.** The `draft` is what staff read when deciding, so it must not change under them — otherwise they could approve details they never saw. Withdraw and send a new request instead.
+url: "{{base_url}}/api/my-requests/{{patient_request_id}}/withdraw/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "note": "Applying to a hospital closer to home."
+    }
+order: 4000

@@ -1,0 +1,35 @@
+$kind: http-request
+description: |-
+  Sign in with **email + password**. No auth required.
+
+  Email is deliberately the only accepted identifier. Phone sign-in was built and then removed: a phone number has no single global format, so the same number reaches the API as `+923001234567`, `0300 1234567` or `03001234567` depending on who typed it, and an exact-match lookup authenticates only the one spelling stored at signup. Matching them properly means normalising every number to E.164, which needs a country to interpret a bare national number against — a guess the platform cannot safely make. Email has one worldwide format and no such ambiguity.
+
+  `User.phone` is still collected for staff and patients — it is contact information, not a credential.
+
+  **Responses**
+  - **200** — `access` token in the body, refresh token in an HttpOnly cookie.
+  - **400** — email or password missing.
+  - **401** — wrong password, unknown address, or a deactivated account. Byte-for-byte the same response in every case, so it cannot be used to discover who has an account here.
+  - **403** — credentials were right, but the hospital is pending/rejected/suspended (`org_status` says which); or, for a self-registered patient specifically, her email is not yet confirmed (`requires_email_verification: true` — see Patient Signup > Verify Email).
+url: "{{base_url}}/api/auth/login/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "email": "patient@example.test",
+      "password": "ChangeMe!2026"
+    }
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      if (pm.response.code === 200) {
+        const data = pm.response.json();
+        if (data.access) { pm.collectionVariables.set('access_token', data.access); }
+      }
+    language: text/javascript
+order: 1000

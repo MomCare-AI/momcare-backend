@@ -1,0 +1,15 @@
+$kind: http-request
+description: |-
+  Her readings, newest first, in the standard pagination envelope. Each row has the vitals, `source` (device or manual) and `recorded_at`; the internal device id is not shown.
+
+  The response also carries a `statistics` block, empty unless `reading_type` is sent (see the variants below).
+
+  Filters, all optional: `period` = `2_days`, `1_week`, `1_month`, `3_months`, `6_months`, `1_year`; or `start_date` + `end_date` (YYYY-MM-DD, a custom range wins over `period`); or `since`. A bad value is a 400.
+
+  **Read-only.** Readings are recorded by the hospital (or a device), never by the patient: there is no way to add or change one from the app. Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only (anyone else's, even at the same hospital, is 404). `pregnancy_id` comes from `GET /auth/me/`.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/my-readings/?page=1&page_size=20"
+method: GET
+queryParams:
+  page: "1"
+  page_size: "20"
+order: 1000

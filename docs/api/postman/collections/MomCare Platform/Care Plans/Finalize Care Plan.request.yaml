@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  Sign off a reviewed plan (reviewed -> finalized), recording who and when. A finalized plan is locked.
+
+  Permissions: IsAuthenticated + provider or hospital_admin. 409 if the plan is not reviewed.
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/finalize/"
+method: POST
+order: 17000

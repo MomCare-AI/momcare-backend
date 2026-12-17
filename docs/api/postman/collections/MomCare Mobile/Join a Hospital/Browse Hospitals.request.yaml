@@ -1,0 +1,13 @@
+$kind: http-request
+description: |-
+  The hospitals she can ask to join. Searchable (`search`, `city`).
+
+  Permissions: IsAuthenticated. Approved, active hospitals only; only public-facing fields.
+
+  Each hospital lists its active branches under `locations` (`id`, `name`, `city`, `state`). Pass one of those ids as `location` when sending a request to be onboarded at that branch. A hospital that has not set up a branch yet returns an empty list, and then admits her to its default location.
+url: "{{base_url}}/api/hospitals/?page=1&page_size=25"
+method: GET
+queryParams:
+  page: "1"
+  page_size: "25"
+order: 1000

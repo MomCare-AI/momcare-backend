@@ -1,0 +1,13 @@
+$kind: http-request
+description: Approve a suggestion (optionally with new `guidance` wording in the same call); it is then included in later prompts for this hospital's patients in the same region and trimester. Records who and when. hospital_admin only; 409 unless `suggested`.
+url: "{{base_url}}/api/care-plan-preferences/{{preference_id}}/approve/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "guidance": "Prefer local breakfast foods such as paratha or roti."
+    }
+order: 4000

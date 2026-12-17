@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  One external clinician, including `patient_count` — how many of your patients currently reference them.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Another hospital's record returns 404, never 403.
+url: "{{base_url}}/api/secondary-providers/{{secondary_provider_id}}/"
+method: GET
+order: 3000

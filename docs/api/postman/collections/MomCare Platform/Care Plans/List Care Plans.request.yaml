@@ -1,0 +1,19 @@
+$kind: http-request
+description: |-
+  Care plans of one pregnancy, newest first, in the standard pagination envelope. Optional `pregnancy` filter.
+
+  Permissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).
+
+  Every plan is the same aggregate shape as Get Care Plan. Another hospital's plans never appear (scoped through the pregnancy's patient's location to the hospital).
+url: "{{base_url}}/api/care-plans/?pregnancy={{pregnancy_id}}"
+method: GET
+queryParams:
+  pregnancy: "{{pregnancy_id}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      const value = (body.results && body.results[0]) ? body.results[0].id : null;
+      if (value) pm.collectionVariables.set('care_plan_id', value);
+    language: text/javascript
+order: 1000

@@ -1,0 +1,14 @@
+$kind: http-request
+description: Create a label visible only at one branch. Same rules as the org-level variant above.
+url: "{{base_url}}/api/status-labels/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Waiting",
+      "location": "{{location_id}}"
+    }
+order: 3000

@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  Restore a previously deactivated staff member.
+
+  Permissions: IsAuthenticated + hospital_admin or a manager of this staff member -- unlike Locations' own Reactivate Location (hospital_admin-only there), Staff reactivate is not admin-restricted, matching Neuro_RPM's own `StaffViewSet` exactly: only its hard-delete is Admin-only, reactivate is not.
+url: "{{base_url}}/api/staff/{{staff_id}}/reactivate/"
+method: POST
+order: 9000

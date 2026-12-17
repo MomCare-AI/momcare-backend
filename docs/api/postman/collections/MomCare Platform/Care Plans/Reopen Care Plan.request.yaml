@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  Return a reviewed or finalized plan to in_progress, clearing the review/finalize stamps.
+
+  Permissions: IsAuthenticated + provider or hospital_admin. 409 if already in progress.
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/reopen/"
+method: POST
+order: 18000

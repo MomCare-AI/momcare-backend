@@ -1,0 +1,23 @@
+$kind: http-request
+description: |-
+  Add an external clinician to your hospital's referral list.
+
+  Permissions to WRITE: IsAuthenticated + **hospital_admin or care_manager** only. A nurse or provider gets 403 — curating the referral list is administrative work, not a clinical judgement made mid-shift. (Same Admin|CareManager split the reference platform uses.)
+
+  Required: `name`. Optional: `email`, `phone`, `affiliation`.
+
+  `organization` is NEVER read from the body — sending another hospital's id is ignored and the record still lands in yours.
+url: "{{base_url}}/api/secondary-providers/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Dr. Ahmed Khan",
+      "email": "ahmed@ruralclinic.test",
+      "phone": "03005551234",
+      "affiliation": "Rural Health Centre, Kahuta"
+    }
+order: 2000

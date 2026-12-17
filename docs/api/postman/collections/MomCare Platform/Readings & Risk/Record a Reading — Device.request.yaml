@@ -1,0 +1,27 @@
+$kind: http-request
+description: |-
+  Records one reading event and scores it immediately in the same request: momcare_model.predict() runs against the pregnancy's latest reading right after this save, so the response already reflects whether risk changed.
+
+  Every vital is optional -- at least one must be present, or there is nothing to record. `age` is separate from the 9 vitals used for scoring identity purposes. `hemoglobin` usually will not be present here: it comes from a monthly lab report, not a band.
+
+  `source` is required: `"device"` if these numbers came from the wearable's own transmission, `"manual"` if a staff member typed them in by hand -- even if a band happens to be assigned to this pregnancy at the same time, since the two facts are independent.
+
+  Response adds `risk_changed` (bool) and `risk_level` (the new `final_risk_level`, or null if the risk level did not transition) on top of the saved reading.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/readings/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "source": "device",
+      "systolic_bp": 118,
+      "diastolic_bp": 76,
+      "heart_rate": 82,
+      "body_temp_f": 98.2,
+      "blood_glucose": 92,
+      "stress_score": 3,
+      "phys_activity_score": 6
+    }
+order: 1000

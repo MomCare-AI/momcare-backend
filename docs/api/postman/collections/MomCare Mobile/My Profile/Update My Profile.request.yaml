@@ -1,0 +1,27 @@
+$kind: http-request
+description: |-
+  Save part or all of her profile. Send only the fields being changed -- the app can save one section at a time.
+
+  Permissions: IsAuthenticated + **IsPatient**.
+
+  Returns the whole profile with the new `is_complete` / `missing_fields`.
+
+  **400** cases: a required field blanked (a given detail can be changed but not emptied), a phone number already used by another account, a date of birth in the future, an unknown `blood_group`, a malformed emergency-contact email. `national_id` may be blank. `email` cannot be changed here.
+url: "{{base_url}}/api/my-profile/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "phone": "03001234567",
+      "date_of_birth": "1996-04-12",
+      "national_id": "61101-7654321-0",
+      "blood_group": "O+",
+      "emergency_contact_name": "Bilal Ahmed",
+      "emergency_contact_phone": "03007654321",
+      "emergency_contact_relation": "Husband",
+      "emergency_contact_email": "bilal@example.test"
+    }
+order: 2000

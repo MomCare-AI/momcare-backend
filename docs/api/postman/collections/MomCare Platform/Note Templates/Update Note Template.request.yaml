@@ -1,0 +1,16 @@
+$kind: http-request
+description: |-
+  Edit a template's title or content.
+
+  Permissions: IsAuthenticated + hospital_admin only.
+url: "{{base_url}}/api/note-templates/{{note_template_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "content": "Updated wording for this template."
+    }
+order: 5000
