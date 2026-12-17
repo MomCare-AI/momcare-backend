@@ -24,6 +24,7 @@ from momcare_platform.core.billing.api.serializers import invoice_payload, subsc
 from momcare_platform.core.billing.models import Invoice, Subscription
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsHospitalAdmin
+from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
 from momcare_platform.core.media import links
 
@@ -59,7 +60,12 @@ class MySubscriptionView(HospitalBillingView):
             .first()
         )
         month = usage_module.Month.of(timezone.now().date())
-        usage = usage_module.usage_for([org_id], month)[org_id]
+        # Under the bypass, as the console computes it (review batch 55): her
+        # readings moved to the receiver on a transfer, so this hospital's own
+        # session could not credit the months it held her. Every query of
+        # usage_for names the hospital ids it is given.
+        with bypass_rls():
+            usage = usage_module.usage_for([org_id], month)[org_id]
         return Response(
             subscription_payload(
                 subscription,

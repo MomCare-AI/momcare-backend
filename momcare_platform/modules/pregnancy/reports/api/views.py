@@ -140,7 +140,12 @@ class ExportRequestSerializer(serializers.Serializer):
 
 def export_payload(export: ReportExport, request) -> dict:
     asset = export.asset
-    available = export.status == ReportExport.STATUS_READY and asset is not None and asset.has_file
+    available = (
+        export.status == ReportExport.STATUS_READY
+        and asset is not None
+        and asset.has_file
+        and (asset.expires_at is None or asset.expires_at > timezone.now())
+    )
     expired = export.status == ReportExport.STATUS_READY and not available
     file = asset if available else None
     if file is not None:

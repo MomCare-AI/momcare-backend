@@ -35,11 +35,28 @@ def check_own_password(request, password) -> str:
     return OK
 
 
+def code_attempts_locked(request) -> bool:
+    """Before a signed-in person's two-factor code is checked (review batch
+    55): the recovery-code and switch-off endpoints let a stolen session guess
+    codes with no count at all. They now share sign-in's per-account lockout."""
+    email = request.user.email
+    LoginFailureLimiter.serialize(email)
+    if LoginFailureLimiter.is_locked(email):
+        auth_events.record(AuthEvent.KIND_LOGIN_LOCKED_OUT, request=request, user=request.user, reason="mfa_manage")
+        return True
+    return False
+
+
+def count_wrong_code(request) -> None:
+    LoginFailureLimiter.record_failure(request.user.email)
+    auth_events.record(AuthEvent.KIND_MFA_FAILED, request=request, user=request.user, reason="mfa_manage")
+
+
 def locked_response(request) -> Response:
     wait = LoginFailureLimiter.retry_after(request.user.email)
     return Response(
         {
-            "detail": f"Too many wrong passwords for this account. Try again in {wait} seconds.",
+            "detail": f"Too many wrong attempts for this account. Try again in {wait} seconds.",
             "code": "too_many_attempts",
             "retry_after": wait,
         },

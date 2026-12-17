@@ -174,9 +174,13 @@ class MFARecoveryCodesView(MFAManagementView):
                 {"detail": "Two-factor sign-in is not on for this account.", "code": "mfa_not_enabled"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if password_check.code_attempts_locked(request):
+            return password_check.locked_response(request)
         try:
             codes = mfa.regenerate_recovery_codes(request.user, _code(request))
         except mfa.MFAError as exc:
+            if exc.code == "invalid_code":
+                password_check.count_wrong_code(request)
             return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
         _audit(request, "mfa.recovery_codes_regenerated")
         return Response({"recovery_codes": codes})
@@ -211,7 +215,10 @@ class MFADisableView(MFAManagementView):
                 {"detail": "Your password is not correct.", "code": "invalid_password"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if password_check.code_attempts_locked(request):
+            return password_check.locked_response(request)
         if mfa.verify_code(request.user, code=_code(request), recovery_code=_code(request, "recovery_code")) is None:
+            password_check.count_wrong_code(request)
             return Response(INVALID_CODE, status=status.HTTP_400_BAD_REQUEST)
         mfa.disable(request.user)
         current = _current_session_id(request)

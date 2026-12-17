@@ -126,9 +126,10 @@ def price_lines(plan: Plan, usage: dict) -> tuple[list[dict], Decimal]:
             {
                 "code": key,
                 "label": f"{label} above the included {included.normalize():f} {unit}",
-                "used": str(used.normalize()),
-                "included": str(included.normalize()),
-                "quantity": str(billable.normalize()),
+                # ":f": a bare normalize() printed 100 as "1E+2" on the frozen invoice.
+                "used": f"{used.normalize():f}",
+                "included": f"{included.normalize():f}",
+                "quantity": f"{billable.normalize():f}",
                 "unit_price": str(Decimal(str(price))),
                 "amount": str(amount),
             }
@@ -206,9 +207,14 @@ def issue(invoice: Invoice, *, by, due_on=None, request=None) -> Invoice:
     subscription = Subscription.objects.select_related("plan").filter(organization_id=invoice.organization_id).first()
     if subscription is None:
         raise BillingRefused("This hospital has no subscription to invoice.", "no_subscription")
-    if subscription.status == Subscription.STATUS_TRIALING and (
-        subscription.trial_ends_on is None or subscription.trial_ends_on >= invoice.period_end
-    ):
+    # The trial is judged by its end date whatever the status now (review batch
+    # 55: once a trialing hospital was set active, its trial months could be issued).
+    in_trial = (
+        subscription.trial_ends_on >= invoice.period_end
+        if subscription.trial_ends_on is not None
+        else subscription.status == Subscription.STATUS_TRIALING
+    )
+    if in_trial:
         raise BillingRefused("That month falls inside the hospital's free trial.", "in_trial")
     if due_on is not None and due_on < today:
         raise BillingRefused("The due date cannot be in the past.", "invalid_due_date", status=400)
