@@ -735,5 +735,5 @@ def accept_transfer(transfer_id, *, by, location_id=None, mrn: str | None = None
         # holds her row locked; without a broker the refresh runs inline).
         from momcare_platform.core.ai.services import schedule_patient_summary  # noqa: PLC0415
 
-        transaction.on_commit(lambda: schedule_patient_summary(patient))
+        transaction.on_commit(lambda: schedule_patient_summary(patient, after_commit=True))
     return transfer

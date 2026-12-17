@@ -24,6 +24,7 @@ from django.core import signing
 from django.http import FileResponse, Http404, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_GET
 
 from momcare_platform.core.common.rls import bypass_rls
@@ -118,7 +119,12 @@ def download(request, asset_id):
         MediaAsset.CATEGORY_BULK_IMPORT,  # Phase 23 (never linked today; a CSV is a file to save)
     )
     disposition = "attachment" if asset.category in saved else "inline"
-    response["Content-Disposition"] = f'{disposition}; filename="{asset.original_filename or "document"}"'
+    # Review batch 59: a name outside Latin-1 (an Urdu file name, kept by
+    # ``sanitize_filename``) made Django MIME-encode the whole header, losing
+    # ``inline`` and the name. An ASCII fallback plus RFC 6266 ``filename*``.
+    response["Content-Disposition"] = content_disposition_header(
+        disposition == "attachment", asset.original_filename or "document"
+    )
     response["Content-Length"] = str(asset.size_bytes)
     response["Cache-Control"] = f"private, max-age={settings.MOMCARE_MEDIA_LINK_MAX_AGE}"
     response["X-Content-Type-Options"] = "nosniff"

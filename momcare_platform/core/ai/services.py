@@ -531,7 +531,7 @@ def _pending_key(patient_id) -> str:
     return f"ai-summary-pending:{patient_id}"
 
 
-def schedule_patient_summary(patient, *, deactivated: bool = False) -> None:
+def schedule_patient_summary(patient, *, deactivated: bool = False, after_commit: bool = False) -> None:
     """Every trigger's way in. Never raises.
 
     No broker: written right here, inline, as before Phase 2.
@@ -551,6 +551,13 @@ def schedule_patient_summary(patient, *, deactivated: bool = False) -> None:
         # Phase 23: a bulk import; the refresh sweep writes the missing summary.
         return
     if not background_jobs_enabled():
+        if after_commit:
+            # Review batch 59: run after the request's transaction (a transfer's
+            # on_commit), no hospital is set any more: under the production role
+            # every read saw nothing, the AI was sent an empty record and the
+            # write failed. Load her by id under the bypass, as a worker does.
+            run_queued_summary(str(patient.pk), deactivated)
+            return
         generate_patient_summary(patient, deactivated=deactivated)
         return
 

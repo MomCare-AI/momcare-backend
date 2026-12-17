@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import PREGNANCY_LENGTH_DAYS, calculate_gestational_age
 from momcare_platform.core.common.people import written_elsewhere
+from momcare_platform.core.common.timezones import days_from_today, with_today
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.appointments import services as appointment_services
 from momcare_platform.modules.pregnancy.appointments.models import Appointment
@@ -276,7 +277,7 @@ def _closes_on(window: schedule.Window):
     )
 
 
-def pregnancies_with_overdue_contact(pregnancies, *, today: date):
+def pregnancies_with_overdue_contact(pregnancies, *, today: date | None = None):
     """``schedule.contact_statuses`` gives ``overdue`` for some contact, written
     as SQL so the care activity and its dashboard count stay one query each (a
     test checks the two agree on every boundary). Active pregnancies with an
@@ -300,15 +301,16 @@ def pregnancies_with_overdue_contact(pregnancies, *, today: date):
             continue
         lo, hi = overdue
         # GA(today) = today - (edd - 280), so lo <= GA < hi is a range of EDDs.
-        in_window = Q(edd__lte=today + timedelta(days=PREGNANCY_LENGTH_DAYS - lo))
+        in_window = Q(edd__lte=days_from_today(PREGNANCY_LENGTH_DAYS - lo))
         if hi is not None:
-            in_window &= Q(edd__gt=today + timedelta(days=PREGNANCY_LENGTH_DAYS - hi))
+            in_window &= Q(edd__gt=days_from_today(PREGNANCY_LENGTH_DAYS - hi))
         held = ClinicalVisit.objects.filter(
             pregnancy=OuterRef("pk"), kind=ClinicalVisit.KIND_ANC, contact_number__gte=window.number
         )
         condition |= in_window & ~Exists(held) & Q(_booked_on__lt=_closes_on(window))
     return (
-        pregnancies.filter(status=Pregnancy.STATUS_ACTIVE, edd__isnull=False)
+        # Review batch 59: "today" is her branch's date per row (``with_today``).
+        with_today(pregnancies.filter(status=Pregnancy.STATUS_ACTIVE, edd__isnull=False), today)
         # Phase 18: after the birth no antenatal contact is overdue.
         .exclude(Exists(BirthRecord.objects.filter(pregnancy=OuterRef("pk"))))
         .annotate(_booked_on=Least(TruncDate("created_at"), first_visit_day))
@@ -320,6 +322,5 @@ def patients_with_overdue_anc_contact(queryset, today: date | None = None):
     """``?care_activity=anc_contact_overdue`` and its dashboard count (resolved
     from core.patients via importlib): patients whose active pregnancy has an
     overdue WHO contact today."""
-    today = today or timezone.localdate()
     overdue = pregnancies_with_overdue_contact(Pregnancy.objects.filter(patient=OuterRef("pk")), today=today)
     return queryset.filter(Exists(overdue))
