@@ -203,3 +203,6 @@ class VerifySerializer(serializers.Serializer):
 
 class RejectSerializer(serializers.Serializer):
     reason = serializers.CharField(min_length=3, max_length=500)
+    # A report staff filed under the wrong woman: its file is removed from her
+    # record (ignored for her own upload, which stays hers).
+    wrong_patient = serializers.BooleanField(default=False)
