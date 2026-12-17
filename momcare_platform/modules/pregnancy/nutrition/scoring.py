@@ -84,6 +84,32 @@ def score_day(entries: Iterable, requirements: list[Requirement], *, conditions:
             "explanation": "Nothing logged for this day, so there is no score.",
         }
 
+    if not any(_has_any(e) for e in entries):
+        # Review batch 50: only typed foods (no nutrient data) used to score
+        # 0/100 with every nutrient "below" -- and the weekly care plan read
+        # that as a week of undereating. No data is no score.
+        return {
+            "status": STATUS_SCORED,
+            "score": None,
+            "complete": False,
+            "entries_count": len(entries),
+            "entries_without_nutrients": len(entries),
+            "meals_logged": sorted({(e.get("meal_slot") if isinstance(e, dict) else e.meal_slot) for e in entries}),
+            "components": [
+                {
+                    **r.as_dict(),
+                    "counted": None,
+                    "points": None,
+                    "status": None,
+                    "in_score": False,
+                    "lower_bound": True,
+                }
+                for r in requirements
+            ],
+            "carbohydrate_share_of_energy": None,
+            "explanation": "None of the foods logged had nutrient data, so there is no score for this day.",
+        }
+
     components = []
     weighted = 0.0
     total_weight = 0

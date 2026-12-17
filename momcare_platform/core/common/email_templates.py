@@ -77,6 +77,11 @@ def placeholders_in(text: str) -> list[str]:
     return [match.group(1) for match in _PLACEHOLDER.finditer(text)]
 
 
+# Never in a subject (review batch 50): secrets (link, code) and values that
+# may span lines (address, reason, message).
+SUBJECT_BARRED = frozenset({"link", "code", "address", "reason", "message"})
+
+
 def check(template: EmailTemplate, subject, body) -> dict[str, list[str]]:
     """Every reason ``subject``/``body`` cannot replace ``template``'s
     wording, by field. Empty when it can."""
@@ -95,6 +100,16 @@ def check(template: EmailTemplate, subject, body) -> dict[str, list[str]]:
         except TemplateError as exc:
             errors.setdefault(name, []).extend(exc.errors["template"])
             continue
+        if name == "subject":
+            # Review batch 50: a subject is logged when a send fails and is a
+            # single header line. A one-time link or code must never reach a
+            # log, and an address or a free-text value can hold line breaks
+            # that make every send fail.
+            barred = sorted(set(names) & SUBJECT_BARRED)
+            if barred:
+                errors.setdefault(name, []).append(
+                    f"Not allowed in a subject: {', '.join('{' + n + '}' for n in barred)}. Use them in the body."
+                )
         unknown = sorted(set(names) - set(template.placeholders))
         if unknown:
             errors.setdefault(name, []).append(
@@ -121,7 +136,11 @@ def render_text(template: EmailTemplate, subject, body, context: Mapping[str, ob
     errors = check(template, subject, body)
     if errors:
         raise TemplateError(errors)
-    return fill(subject, context), fill(body, context)
+    filled = fill(subject, context)
+    if "\n" in filled or "\r" in filled:
+        # Backstop: a value with a line break would make every send fail.
+        raise TemplateError({"subject": ["The filled subject is not a single line."]})
+    return filled, fill(body, context)
 
 
 def _published_override(key: str):

@@ -263,7 +263,11 @@ def _age(pregnancy: Pregnancy, on: date) -> int | None:
 
 def context_for(pregnancy: Pregnancy, day: date) -> dict:
     """What the requirements depend on: gestational age, age, conditions."""
-    ga = calculate_gestational_age(pregnancy.edd, day) if pregnancy.edd else None
+    # Frozen at the birth (Phase 18; review batch 50: a score after it read
+    # "42w5d", trimester 3, still counting up).
+    delivered_on = pregnancy.delivered_on
+    on = min(day, delivered_on) if delivered_on is not None else day
+    ga = calculate_gestational_age(pregnancy.edd, on) if pregnancy.edd else None
     found = conditions_for(pregnancy)
     return {
         "gestational_age": str(ga) if ga is not None else None,
