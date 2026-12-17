@@ -15,6 +15,7 @@ after the scope check found the printout, while the file exists.
 
 from __future__ import annotations
 
+from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
@@ -48,7 +49,15 @@ class MyPrintoutRequestSerializer(PrintoutRequestSerializer):
 
 def printout_payload(printout: PatientPrintout, request) -> dict:
     asset = printout.asset
-    available = printout.status == PatientPrintout.STATUS_READY and asset is not None and asset.has_file
+    # Review batch 61: past its expiry it is "expired" even before cleanup_media
+    # removes the bytes (the link minted then answered 404), as batch 55 did for
+    # report exports.
+    available = (
+        printout.status == PatientPrintout.STATUS_READY
+        and asset is not None
+        and asset.has_file
+        and (asset.expires_at is None or asset.expires_at > timezone.now())
+    )
     expired = printout.status == PatientPrintout.STATUS_READY and not available
     file = asset if available else None
     return {

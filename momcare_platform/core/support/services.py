@@ -324,11 +324,15 @@ def visible_announcements(user, *, now=None):
     if portal is None:
         return Announcement.objects.none()
     role = getattr(user, "role_code", None) or ""
-    tenant = Q(organization_ids=[], ngo_ids=[])
+    # Each list narrows only its own kind of tenant (review batch 61): "every
+    # hospital and NGO N" (hospital + ngo portals, ngo_ids=[N]) reached no
+    # hospital, because a hospital caller needed BOTH lists empty.
     if getattr(user, "organization_id", None):
-        tenant |= Q(organization_ids__contains=[str(user.organization_id)])
-    if getattr(user, "ngo_id", None):
-        tenant |= Q(ngo_ids__contains=[str(user.ngo_id)])
+        tenant = Q(organization_ids=[]) | Q(organization_ids__contains=[str(user.organization_id)])
+    elif getattr(user, "ngo_id", None):
+        tenant = Q(ngo_ids=[]) | Q(ngo_ids__contains=[str(user.ngo_id)])
+    else:
+        tenant = Q(organization_ids=[], ngo_ids=[])
     return (
         Announcement.objects.filter(status=Announcement.STATUS_PUBLISHED, audience_portals__contains=[portal])
         .filter(Q(starts_at__isnull=True) | Q(starts_at__lte=now))

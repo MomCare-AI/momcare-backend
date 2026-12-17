@@ -83,6 +83,17 @@ def log_movements(pregnancy: Pregnancy, data: dict, *, by) -> tuple[FetalMovemen
     if client_id is not None:
         existing = FetalMovementLog.objects.filter(pregnancy=pregnancy, client_id=client_id).first()
         if existing is not None:
+            if existing.pattern != data.get("pattern"):
+                # Review batch 61: the same entry sent again with a different
+                # answer (edited after a lost response) came back "duplicate"
+                # with the stored "as usual" -- a "none" was dropped silently.
+                raise CompanionError(
+                    "This entry was already saved with a different answer. Log it again as a new entry; if your "
+                    "baby is moving less, report it under 'How are you feeling?' or contact your maternity unit now.",
+                    code="client_id_conflict",
+                    status=409,
+                    report_danger_sign="/api/my-symptoms/",
+                )
             return existing, False
     _require_open_antenatal(pregnancy, "The baby-movement log")
     started_at = data["started_at"]
