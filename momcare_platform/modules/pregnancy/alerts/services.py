@@ -633,6 +633,12 @@ def raise_source_alert(
 
     if reason and reason not in live.reason_text:
         combined = f"{live.reason_text}; {reason}" if live.reason_text else reason
+        if len(combined) > 255:
+            # The new reason is kept whole and the older text shortened (review
+            # batch 54: the cut kept the oldest text, so the sign that made the
+            # alert High was never shown on it).
+            room = 255 - len(reason) - len("...; ")
+            combined = f"{live.reason_text[:room]}...; {reason}" if room > 0 else reason
         live.reason_text = combined[:255]
     if _worse(level, live.level):
         previous = live.level

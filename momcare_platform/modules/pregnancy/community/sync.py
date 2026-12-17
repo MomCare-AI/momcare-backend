@@ -481,7 +481,8 @@ class FieldSync:
         if stored is not None:
             return sync.ItemResult(str(client_id), sync.DUPLICATE, id=str(stored.pk), data=_handed(stored))
         body = _valid(DistributionItemSerializer(data=item))
-        supply = SupplyItem.objects.filter(pk=body["supply_item"], ngo=self.ngo, is_active=True).first()
+        # A retired item too: the service accepts a distribution that happened before the retirement.
+        supply = SupplyItem.objects.filter(pk=body["supply_item"], ngo=self.ngo).first()
         if supply is None:
             raise ValidationError({"supply_item": ["Not one of your NGO's supply items."]})
         member = self.member_of(item) if (item.get("member") or item.get("member_client_id")) else None

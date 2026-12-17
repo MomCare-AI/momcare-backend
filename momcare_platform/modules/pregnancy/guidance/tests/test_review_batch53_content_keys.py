@@ -4,7 +4,7 @@ one tip were published at once."""
 
 import pytest
 
-from momcare_platform.core.content.tests.conftest import CONSOLE
+from momcare_platform.core.content.tests.conftest import CONSOLE, root, root_user  # noqa: F401
 from momcare_platform.modules.pregnancy.guidance.models import PregnancyTip
 
 pytestmark = pytest.mark.django_db
@@ -19,7 +19,7 @@ def _draft(client, headers, kind, key):
     )
 
 
-def test_a_tip_id_is_accepted_only_in_its_standard_spelling(client, root):
+def test_a_tip_id_is_accepted_only_in_its_standard_spelling(client, root):  # noqa: F811 -- `root` is the imported fixture
     tip = PregnancyTip.objects.filter(is_active=True).order_by("week_from").first()
     standard = str(tip.pk)
     assert _draft(client, root, "tip", standard).status_code == 201
@@ -28,6 +28,6 @@ def test_a_tip_id_is_accepted_only_in_its_standard_spelling(client, root):
         assert response.status_code == 400, (variant, response.content)
 
 
-def test_a_week_is_accepted_only_without_a_leading_zero(client, root):
+def test_a_week_is_accepted_only_without_a_leading_zero(client, root):  # noqa: F811 -- `root` is the imported fixture
     assert _draft(client, root, "weekly_content", "pregnancy-12").status_code == 201
     assert _draft(client, root, "weekly_content", "pregnancy-012").status_code == 400

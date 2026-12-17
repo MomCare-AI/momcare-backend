@@ -11,7 +11,7 @@ from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.modules.pregnancy.bands import services as band_services
 from momcare_platform.modules.pregnancy.bands.models import NgoTask
 from momcare_platform.modules.pregnancy.emergencies.models import CrewMember, CrewShift, TrainingRecord
-from momcare_platform.modules.pregnancy.emergencies.tests.conftest import post, world  # noqa: F401
+from momcare_platform.modules.pregnancy.emergencies.tests.conftest import post
 
 pytestmark = pytest.mark.django_db
 SHIFTS = "/api/ngo/crew-shifts/"

@@ -49,17 +49,42 @@ def vitals_snapshot(pregnancy) -> dict | None:
     }
 
 
+REASON_MAX = 255  # Alert.reason_text
+
+
 def alert_reason(codes: list[str]) -> str:
     """Her signs, then her baby's (Phase 18: a newborn sign is reported on her
     pregnancy, worded "Newborn: ..." so the care team knows whose it is)."""
-    hers = [c for c in codes if c not in catalogue.NEWBORN_CODES]
-    baby = [c for c in codes if c in catalogue.NEWBORN_CODES]
+    hers = catalogue.worst_first([c for c in codes if c not in catalogue.NEWBORN_CODES])
+    baby = catalogue.worst_first([c for c in codes if c in catalogue.NEWBORN_CODES])
     parts = []
     if hers:
         parts.append(f"Reported danger sign: {', '.join(catalogue.labels(hers))}")
     if baby:
         parts.append(f"Newborn: {', '.join(catalogue.labels(baby))}")
-    return "; ".join(parts)
+    # The alert's reason holds 255 characters (review batch 54: a baby's sign
+    # listed after five of hers was cut away). Signs are worst first, and when
+    # both do not fit her list is shortened, never the baby's.
+    if hers and baby and len("; ".join(parts)) > REASON_MAX:
+        room = REASON_MAX - len(parts[1]) - len("...; ")
+        parts[0] = f"{parts[0][:room]}..." if room > 0 else ""
+    return "; ".join(p for p in parts if p)[:REASON_MAX]
+
+
+def _adds_a_sign(pregnancy, codes: list[str]) -> bool:
+    """Whether this report names a danger sign the live symptom alert has not
+    had yet. Review batch 54: a new sign (her baby's fits after her own
+    bleeding was acknowledged) folded into the acknowledged alert and reached
+    nobody; the same sign reported again still folds in quietly."""
+    live = Alert.objects.filter(
+        pregnancy=pregnancy, source=Alert.SOURCE_SYMPTOM, status__in=Alert.LIVE_STATUSES
+    ).first()
+    if live is None:
+        return False
+    before: set[str] = set()
+    for signs in SymptomReport.objects.filter(alert=live).values_list("signs", flat=True):
+        before.update(signs or [])
+    return any(c not in before and catalogue.worst_severity([c]) in ALERT_LEVEL for c in codes)
 
 
 class SignNotForPhase(ValueError):
@@ -111,7 +136,12 @@ def create_report(pregnancy, *, signs: list[str], note: str, by, client_id=None)
     )
     if severity in ALERT_LEVEL:
         report.alert = raise_source_alert(
-            pregnancy, source=Alert.SOURCE_SYMPTOM, level=ALERT_LEVEL[severity], reason=alert_reason(codes), actor=by
+            pregnancy,
+            source=Alert.SOURCE_SYMPTOM,
+            level=ALERT_LEVEL[severity],
+            reason=alert_reason(codes),
+            actor=by,
+            renotify=_adds_a_sign(pregnancy, codes),
         )
         report.save(update_fields=["alert"])
     if severity in ALERT_LEVEL and report.alert is None:

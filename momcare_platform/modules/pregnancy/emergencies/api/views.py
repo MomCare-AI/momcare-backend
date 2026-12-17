@@ -44,8 +44,7 @@ from momcare_platform.core.ngo.api.serializers import resolve_area
 from momcare_platform.core.patients.models import Patient
 from momcare_platform.core.users.models import User
 from momcare_platform.modules.pregnancy.emergencies import notes as coordination
-from momcare_platform.modules.pregnancy.emergencies import services
-from momcare_platform.modules.pregnancy.emergencies import rota
+from momcare_platform.modules.pregnancy.emergencies import rota, services
 from momcare_platform.modules.pregnancy.emergencies.api.serializers import (
     AdvanceSerializer,
     AmbulanceSerializer,

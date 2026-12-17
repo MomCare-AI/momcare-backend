@@ -1,6 +1,8 @@
 """Review batch 52: the postnatal weekly content is about feeding and caring
 for the baby, so it is served only after a live birth."""
 
+from datetime import UTC
+
 import pytest
 
 from momcare_platform.modules.pregnancy.delivery.tests.conftest import record_birth
@@ -36,7 +38,6 @@ def test_the_antenatal_card_counts_gestation_on_her_branchs_day(client, clinic):
     card's "Gestational age (today)" used the server's UTC day, a day behind
     the schedule rows printed beside it."""
     from datetime import date, datetime, timedelta
-    from datetime import timezone as dt_timezone
     from unittest import mock
 
     from django.utils import timezone
@@ -59,7 +60,7 @@ def test_the_antenatal_card_counts_gestation_on_her_branchs_day(client, clinic):
         requested_by=clinic.nurse,
     )
     printout.refresh_from_db()
-    fixed = datetime(2026, 6, 10, 20, 0, tzinfo=dt_timezone.utc)
+    fixed = datetime(2026, 6, 10, 20, 0, tzinfo=UTC)
     with (
         mock.patch("django.utils.timezone.now", return_value=fixed),
         mock.patch("momcare_platform.core.common.obstetrics.date") as fake_date,
