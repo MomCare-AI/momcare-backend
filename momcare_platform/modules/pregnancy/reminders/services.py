@@ -13,8 +13,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from django.db import transaction
-from django.db.models import DateField, Exists, OuterRef, Q, Subquery
-from django.db.models.functions import TruncDate
+from django.db.models import CharField, DateField, DateTimeField, Exists, F, Func, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Cast, Coalesce, NullIf
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import (
@@ -114,8 +114,22 @@ def state_of(
 def _birth_day():
     from momcare_platform.modules.pregnancy.delivery.models import BirthRecord  # noqa: PLC0415
 
+    # Review batch 58: the birth's calendar day in HER branch's zone (else her
+    # hospital's, else UTC: ``BirthRecord.delivered_on``), not the caller's. In the
+    # request's zone (staff default to UTC) a birth at 02:00 in Karachi was a day
+    # earlier, so the care activity listed her as due while her reminder said "not yet".
+    location = "pregnancy__patient__location__"
+    zone = Coalesce(
+        NullIf(F(f"{location}timezone"), Value("")),
+        NullIf(F(f"{location}organization__timezone"), Value("")),
+        Value("UTC"),
+        output_field=CharField(),
+    )
+    local = Func(zone, F("delivered_at"), function="timezone", output_field=DateTimeField())
     return Subquery(
-        BirthRecord.objects.filter(pregnancy=OuterRef("pk")).annotate(day=TruncDate("delivered_at")).values("day")[:1],
+        BirthRecord.objects.filter(pregnancy=OuterRef("pk"))
+        .annotate(day=Cast(local, output_field=DateField()))
+        .values("day")[:1],
         output_field=DateField(),
     )
 

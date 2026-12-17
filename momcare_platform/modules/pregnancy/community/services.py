@@ -481,6 +481,9 @@ def update_member(
 def assign_member(member: CommunityMember, worker) -> CommunityMember:
     member.assigned_worker = worker
     member.save(update_fields=["assigned_worker", "updated_at"])
+    # Review batch 58: her referrals move with her in the field feed (sent to the
+    # new worker, ``referrals_removed`` for the one she left).
+    CommunityReferral.objects.filter(member=member).update(updated_at=timezone.now())
     return member
 
 

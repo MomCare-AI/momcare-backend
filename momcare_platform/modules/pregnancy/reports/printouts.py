@@ -151,9 +151,18 @@ def antenatal_card(printout: PatientPrintout) -> tuple[list[str], list]:
         [str(row["number"]), f"{row['target_week']} weeks", _day(row["target_date"]), row["status"].replace("_", " ")]
         for row in visit_services.contact_rows(pregnancy, visits, today=timezone.localdate())
     ]
-    actions = ClinicalReminderAction.objects.filter(
-        pregnancy=pregnancy, organization_id=organization_id, action=reminder_catalogue.ACTION_DONE
-    ).order_by("done_on", "created_at")
+    actions = (
+        ClinicalReminderAction.objects.filter(
+            pregnancy=pregnancy, organization_id=organization_id, action=reminder_catalogue.ACTION_DONE
+        )
+        .exclude(
+            # Review batch 58: that a depression screen was done is screening detail,
+            # hidden from non-clinicians in her reminders (review batch 34), and any
+            # staff member may print the card. Screening is never printed.
+            code=reminder_catalogue.EPDS_SCREEN
+        )
+        .order_by("done_on", "created_at")
+    )
     reminder_rows = [
         [
             reminder_catalogue.BY_CODE[a.code].label if a.code in reminder_catalogue.BY_CODE else a.code,

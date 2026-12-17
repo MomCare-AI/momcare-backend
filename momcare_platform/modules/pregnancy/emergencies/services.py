@@ -332,6 +332,23 @@ def send_sos(
                 tell_her=False,
             )
             existing = None
+        elif (
+            existing is not None
+            and existing.status == S.STATUS_REQUESTED
+            and existing.requested_at < timezone.now() - timedelta(hours=settings.MOMCARE_EMERGENCY_GRANT_MAX_HOURS)
+        ):
+            # Review batch 58: a request nobody accepted and nobody closed (the
+            # hospital handled her alert, the case stayed "requested") swallowed
+            # every later press: weeks on, a new emergency reached no hospital, NGO
+            # or alert. Past the same limit as a responder's access it is over.
+            cancel(
+                existing,
+                side=S.SIDE_SYSTEM,
+                by=None,
+                reason="Ended by a new SOS long after the request was made.",
+                tell_her=False,
+            )
+            existing = None
         if existing is not None:
             _update_location(
                 existing, latitude=latitude, longitude=longitude, accuracy_m=accuracy_m, address=address, by=user
@@ -710,6 +727,14 @@ def accept(case: EmergencyCase, *, ngo_id, by) -> EmergencyCase:
         raise EmergencyError("This request was not sent to your NGO.", "not_offered", status=404)
     now = timezone.now()
     with transaction.atomic():
+        # Review batch 58: the declined check above ran unlocked, so a colleague's
+        # Decline committing in between (the case already escalated to the hospital
+        # as "every NGO declined") still let this NGO take the case and a grant to
+        # her location. Lock the case (decline's own first lock) and read the offer
+        # again: a new statement sees the committed decline.
+        EmergencyCase.objects.select_for_update().filter(pk=case.pk).first()
+        if not EmergencyOffer.objects.filter(case_id=case.pk, ngo_id=ngo_id, declined_at__isnull=True).exists():
+            raise EmergencyError("This request was not sent to your NGO.", "not_offered", status=404)
         won = EmergencyCase.objects.filter(pk=case.pk, status=S.STATUS_REQUESTED).update(
             status=S.STATUS_ACCEPTED, owner_ngo_id=ngo_id, accepted_at=now, updated_at=now
         )

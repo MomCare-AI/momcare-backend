@@ -245,6 +245,15 @@ class FieldChangesView(FieldView):
                     referrals.ngo_payload(r)
                     for r in self.my_referrals().filter(updated_at__gt=since).select_related("member")
                 ],
+                # Changed and no longer this person's (she was reassigned, then
+                # perhaps withdrew): the app drops them -- a referral carries her
+                # name (review batch 58, as tasks in batch 45). Ids only.
+                "referrals_removed": [
+                    str(pk)
+                    for pk in self.scope_to_ngo(CommunityReferral.objects.filter(updated_at__gt=since))
+                    .exclude(Q(sent_by=request.user) | Q(member__assigned_worker=request.user))
+                    .values_list("pk", flat=True)
+                ],
                 "tasks": [task_payload(t) for t in tasks.filter(updated_at__gt=since).select_related(*TASK_RELATED)],
                 # Changed and no longer this person's (reassigned, unassigned):
                 # the app drops them -- a task moved away stayed on the phone

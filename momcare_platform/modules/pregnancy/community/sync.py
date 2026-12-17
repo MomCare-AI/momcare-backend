@@ -145,6 +145,20 @@ class FieldSync:
     def _member(self, item: dict, client_id) -> sync.ItemResult:
         context = {"default_country": self.ngo.country_code}
         if item.get("id"):
+            # Review batch 58: an edit already applied answers as such before any
+            # check, like a create below: a lost answer retried after the month
+            # moved (or after she was reassigned) came back "rejected" for an edit
+            # the server had stored.
+            pk = sync.parse_client_id(item["id"])
+            applied = (
+                CommunityMember.objects.filter(ngo=self.ngo, pk=pk, last_edit_client_id=client_id).first()
+                if pk
+                else None
+            )
+            if applied is not None:
+                return sync.ItemResult(
+                    str(client_id), sync.DUPLICATE, id=str(applied.pk), data={"updated_at": applied.updated_at}
+                )
             member = self.member_of(item, field="id")
             data = _valid(MemberUpdateSerializer(data=item, partial=True, context=context))
             base = data.pop("base_updated_at", None)
