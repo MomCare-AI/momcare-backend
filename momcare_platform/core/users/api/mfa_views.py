@@ -7,7 +7,7 @@ two-factor condition, since these are the endpoints an admin needs in order to
 
 - ``GET  /api/auth/mfa/``                -- is it on, how many recovery codes are left
 - ``POST /api/auth/mfa/setup/``          -- a fresh secret and its provisioning URI
-- ``POST /api/auth/mfa/confirm/``        -- ``{code}``: turn it on; returns recovery codes once
+- ``POST /api/auth/mfa/confirm/``        -- ``{code, password}``: turn it on; returns recovery codes once
 - ``POST /api/auth/mfa/recovery-codes/`` -- ``{code}``: replace the recovery codes
 - ``POST /api/auth/mfa/disable/``        -- ``{password, code}``: turn it off (refused
   while ``MOMCARE_PLATFORM_ADMIN_MFA_REQUIRED`` is on)
@@ -36,7 +36,7 @@ from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.common.throttling import AUTH_THROTTLES, LOGIN_THROTTLES, LoginFailureLimiter
 from momcare_platform.core.platform_admin import audit
 from momcare_platform.core.platform_admin.models import PlatformAuditLog
-from momcare_platform.core.users import auth_events, mfa
+from momcare_platform.core.users import auth_events, mfa, password_check
 from momcare_platform.core.users import sessions as auth_sessions
 from momcare_platform.core.users.api.auth import _signed_in_response, _tenant_access_error
 from momcare_platform.core.users.models import AuthEvent, AuthSession, User
@@ -131,6 +131,19 @@ class MFAConfirmView(MFAManagementView):
     throttle_scope = "auth_sensitive"
 
     def post(self, request):
+        # Review batch 49: the password too. With a code alone, a stolen
+        # session could switch it on with ITS authenticator, sign every other
+        # session out, and lock the real owner out (a password reset does not
+        # clear an authenticator).
+        password = request.data.get("password") if hasattr(request.data, "get") else None
+        checked = password_check.check_own_password(request, password)
+        if checked == password_check.LOCKED:
+            return password_check.locked_response(request)
+        if checked == password_check.WRONG_PASSWORD:
+            return Response(
+                {"detail": "Your password is not correct.", "code": "invalid_password"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
             codes = mfa.confirm_enrolment(request.user, _code(request))
         except mfa.MFAError as exc:
@@ -190,7 +203,10 @@ class MFADisableView(MFAManagementView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         password = request.data.get("password") if hasattr(request.data, "get") else None
-        if not isinstance(password, str) or not password or not request.user.check_password(password):
+        checked = password_check.check_own_password(request, password)
+        if checked == password_check.LOCKED:
+            return password_check.locked_response(request)
+        if checked == password_check.WRONG_PASSWORD:
             return Response(
                 {"detail": "Your password is not correct.", "code": "invalid_password"},
                 status=status.HTTP_400_BAD_REQUEST,

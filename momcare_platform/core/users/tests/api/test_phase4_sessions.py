@@ -197,9 +197,10 @@ def test_web_login_and_refresh_are_exactly_as_before(make_hospital):
     assert AuthSession.objects.filter(user=hospital.admin, client_type="web", revoked_at__isnull=True).count() == 1
 
 
-def test_a_token_issued_before_sessions_existed_still_refreshes_once(make_hospital):
-    """Tokens in browsers at deploy time carry no ``sid``; they refresh like
-    before and their replacement starts a session."""
+def test_a_token_with_no_session_is_refused(make_hospital):
+    """Review batch 49: a refresh token without a ``sid`` used to start a new
+    session -- with no two-factor check. Pre-Phase-4 tokens expired long ago
+    and nothing mints one now, so it is refused."""
     from momcare_platform.core.common.jwt_auth import issue_tokens_for  # noqa: PLC0415
 
     hospital = make_hospital("Legacy Token Hospital")
@@ -209,9 +210,8 @@ def test_a_token_issued_before_sessions_existed_still_refreshes_once(make_hospit
 
     response = post(client, REFRESH)
 
-    assert response.status_code == 200
-    new = RefreshToken(client.cookies[settings.REFRESH_COOKIE_NAME].value)
-    assert AuthSession.objects.filter(pk=new["sid"], user=hospital.admin).exists()
+    assert response.status_code == 403
+    assert not AuthSession.objects.filter(user=hospital.admin).exists()
 
 
 # ── Replay detection ─────────────────────────────────────────────────────────

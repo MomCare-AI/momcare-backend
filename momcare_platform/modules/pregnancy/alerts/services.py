@@ -299,12 +299,37 @@ def _watch_breach(assessment) -> bool:
 
 
 def _measured_trigger_metrics(alert: Alert) -> list[str]:
-    """The safety-net metrics measured (not carried forward) behind the alert's
-    current reading."""
+    """The safety-net metrics measured (not carried forward) behind EVERY
+    reading that kept this alert going -- from the one that raised it to its
+    newest abnormal one.
+
+    Review batch 49: only the alert's current reading was read, and a
+    repoint (a newer actionable reading, same or lower level) or a worsening
+    swaps it. SpO2 92 raised it, a BP 145/95 reading without SpO2 took its
+    place, and six normal BP readings then closed it "recovered" with her
+    oxygen never measured again.
+    """
     trigger = alert.assessment
     if trigger is None:
         return []
-    return sorted({r["metric"] for r in (trigger.safety_net_reasons or []) if not r.get("carried_forward")})
+    model = trigger.__class__
+    raised = (
+        AlertEvent.objects.filter(alert=alert, kind=AlertEvent.KIND_RAISED, reading__isnull=False)
+        .values_list("reading__recorded_at", flat=True)
+        .first()
+    )
+    start = raised or alert.raised_at
+    end = alert.last_trigger_recorded_at or _reading_time(trigger)
+    rows = list(
+        model.objects.filter(
+            pregnancy_id=alert.pregnancy_id,
+            final_risk_level__in=ACTIONABLE_LEVELS,
+            reading__recorded_at__gte=start,
+            reading__recorded_at__lte=end,
+        ).values_list("safety_net_reasons", flat=True)
+    )
+    rows.append(trigger.safety_net_reasons)
+    return sorted({r["metric"] for reasons in rows for r in (reasons or []) if not r.get("carried_forward")})
 
 
 def _sustained_low(alert: Alert, assessment) -> bool:

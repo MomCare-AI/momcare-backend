@@ -285,7 +285,12 @@ def test_a_hospital_admin_can_turn_on_two_factor_and_sign_in_with_it(client, mak
     setup = client.post("/api/auth/mfa/setup/", **headers)
     assert setup.status_code == 201
     secret = setup.json()["secret"]
-    confirm = post(client, "/api/auth/mfa/confirm/", headers, {"code": mfa.code_at(secret, time.time() - 30)})
+    confirm = post(
+        client,
+        "/api/auth/mfa/confirm/",
+        headers,
+        {"password": DEFAULT_PASSWORD, "code": mfa.code_at(secret, time.time() - 30)},
+    )
     assert confirm.status_code == 200
     status = client.get("/api/auth/mfa/", **headers).json()
     assert status["enabled"] is True and status["required"] is False
@@ -306,7 +311,12 @@ def test_the_platform_mfa_requirement_does_not_bind_a_hospital_admin(client, mak
     hospital = make_hospital("Optional Mfa Maternity")
     headers = {"HTTP_AUTHORIZATION": f"Bearer {_login(client, hospital.admin.email).json()['access']}"}
     secret = client.post("/api/auth/mfa/setup/", **headers).json()["secret"]
-    post(client, "/api/auth/mfa/confirm/", headers, {"code": mfa.code_at(secret, time.time() - 30)})
+    post(
+        client,
+        "/api/auth/mfa/confirm/",
+        headers,
+        {"password": DEFAULT_PASSWORD, "code": mfa.code_at(secret, time.time() - 30)},
+    )
     assert client.get("/api/auth/mfa/", **headers).json()["required"] is False
     off = post(
         client,

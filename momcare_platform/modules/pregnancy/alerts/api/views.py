@@ -102,6 +102,9 @@ class AlertListView(AlertScopedView):
 
         requested = request.query_params.get("status", "live")
         queryset = self._scope_to_assigned(self.alerts(), request)
+        # The badge's count, before the list's status/source filters (review
+        # batch 49): "Resolved" read 0 unanswered and "Symptom" only its own.
+        unanswered = queryset.filter(status=Alert.STATUS_OPEN)
         if requested == "live":
             queryset = queryset.filter(status__in=Alert.LIVE_STATUSES)
         elif requested in dict(Alert.STATUS_CHOICES):
@@ -133,7 +136,7 @@ class AlertListView(AlertScopedView):
         body = paginator.get_paginated_response(AlertSerializer(page, many=True).data)
         # The unanswered count drives the notification badge. Derived here so
         # the portal never has to fetch the whole list to render a number.
-        body.data["unacknowledged"] = queryset.filter(status=Alert.STATUS_OPEN).count()
+        body.data["unacknowledged"] = unanswered.count()
         return body
 
 
