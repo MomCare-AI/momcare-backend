@@ -685,7 +685,12 @@ def hospital_payload(referral: CommunityReferral, *, detail: bool = False, patie
     return body
 
 
-def pending_count(organization_id) -> int:
-    return CommunityReferral.objects.filter(
-        to_organization_id=organization_id, status__in=CommunityReferral.OPEN_STATUSES
+def pending_count(organization_id, user=None) -> int:
+    """Open referrals the caller can open (review batch 65: the badge counted
+    other branches' referrals, which the inbox answers 404)."""
+    return within_reach(
+        CommunityReferral.objects.filter(
+            to_organization_id=organization_id, status__in=CommunityReferral.OPEN_STATUSES
+        ),
+        user,
     ).count()

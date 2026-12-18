@@ -72,6 +72,23 @@ def hospital_phone(pregnancy: Pregnancy) -> str:
 # ── Baby-movement log (P1) ────────────────────────────────────────────────────
 
 
+def _replay_or_conflict(existing: FetalMovementLog, data: dict) -> FetalMovementLog:
+    """The stored log for a replay of the same answer; a conflict for another
+    answer under the same ``client_id``."""
+    if existing.pattern != data.get("pattern"):
+        # Review batch 61: the same entry sent again with a different answer
+        # (edited after a lost response) came back "duplicate" with the stored
+        # "as usual" -- a "none" was dropped silently.
+        raise CompanionError(
+            "This entry was already saved with a different answer. Log it again as a new entry; if your "
+            "baby is moving less, report it under 'How are you feeling?' or contact your maternity unit now.",
+            code="client_id_conflict",
+            status=409,
+            report_danger_sign="/api/my-symptoms/",
+        )
+    return existing
+
+
 @transaction.atomic
 def log_movements(pregnancy: Pregnancy, data: dict, *, by) -> tuple[FetalMovementLog, bool]:
     """Store one movement session. "Less than usual" or "none" ALWAYS files the
@@ -83,18 +100,7 @@ def log_movements(pregnancy: Pregnancy, data: dict, *, by) -> tuple[FetalMovemen
     if client_id is not None:
         existing = FetalMovementLog.objects.filter(pregnancy=pregnancy, client_id=client_id).first()
         if existing is not None:
-            if existing.pattern != data.get("pattern"):
-                # Review batch 61: the same entry sent again with a different
-                # answer (edited after a lost response) came back "duplicate"
-                # with the stored "as usual" -- a "none" was dropped silently.
-                raise CompanionError(
-                    "This entry was already saved with a different answer. Log it again as a new entry; if your "
-                    "baby is moving less, report it under 'How are you feeling?' or contact your maternity unit now.",
-                    code="client_id_conflict",
-                    status=409,
-                    report_danger_sign="/api/my-symptoms/",
-                )
-            return existing, False
+            return _replay_or_conflict(existing, data), False
     _require_open_antenatal(pregnancy, "The baby-movement log")
     started_at = data["started_at"]
     age = gestational_age_at(pregnancy, started_at)
@@ -127,7 +133,9 @@ def log_movements(pregnancy: Pregnancy, data: dict, *, by) -> tuple[FetalMovemen
         winner = FetalMovementLog.objects.filter(pregnancy=pregnancy, client_id=client_id).first()
         if client_id is None or winner is None:
             raise
-        return winner, False
+        # Review batch 65: the race path skipped the answer check, so a "none"
+        # arriving beside its own earlier "as usual" was dropped as a duplicate.
+        return _replay_or_conflict(winner, data), False
     if log.is_reduced:
         from momcare_platform.modules.pregnancy.symptoms import services as symptoms  # noqa: PLC0415
 
@@ -256,7 +264,9 @@ def save_contractions(pregnancy: Pregnancy, data: dict, *, by) -> tuple[Contract
         winner = ContractionSession.objects.filter(pregnancy=pregnancy, client_id=client_id).first()
         if client_id is None or winner is None:
             raise
-        return winner, False
+        # Review batch 65: the race path skipped the answer check, so a "none"
+        # arriving beside its own earlier "as usual" was dropped as a duplicate.
+        return _replay_or_conflict(winner, data), False
     return session, True
 
 
@@ -430,6 +440,10 @@ def save_plan(user, data: dict) -> tuple[BirthPlan, bool]:
     organization, facility_name = _check_place(data)
     contact_ids = _check_contacts(user, data.get("emergency_contact_ids") or [])
     items = list(dict.fromkeys(data.get("items_ready") or []))
+    # Her account row locked first (review batch 65): two first PUTs at once
+    # both read "no plan" and the second answered a generic 409.
+    with bypass_rls():
+        type(user).objects.select_for_update().filter(pk=user.pk).exists()
     plan, pregnancy = current_plan(user)
     created = plan is None
     with bypass_rls():

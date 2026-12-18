@@ -666,7 +666,7 @@ class PatientDashboardKpisView(PatientScopedView):
                 # community_referrals switch is off.
                 "community_referrals_pending": (
                     importlib.import_module("momcare_platform.modules.pregnancy.community.referrals").pending_count(
-                        org.pk
+                        org.pk, request.user
                     )
                     if feature_enabled("community_referrals", org.pk)
                     else None

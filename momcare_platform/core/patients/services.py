@@ -249,6 +249,12 @@ def create_pregnancy(*, patient: Patient, data: dict) -> Pregnancy:
 def deactivate_patient(patient: Patient, *, by=None, reason: str = "") -> Patient:
     """Deactivate a patient — never delete. Clinical records survive."""
     patient.deactivate(by=by, reason=reason)
+    # Review batch 65: her booked visits are cancelled (the slot freed, no
+    # reminder, no video link for a closed record). Core reaches the module
+    # by importlib (import-linter: core never imports modules).
+    importlib.import_module("momcare_platform.modules.pregnancy.appointments.services").cancel_upcoming_for_patient(
+        patient, reason="Cancelled: her record was closed."
+    )
     # core.ai is another core app -- no import-linter concern reaching it
     # directly, unlike modules.pregnancy.vitals elsewhere in this file.
     # Local import purely to avoid a hard top-level circular dependency
