@@ -29,7 +29,7 @@ import unicodedata
 
 from django.conf import settings
 from django.db.models import CharField, Func, Q
-from django.db.models.functions import Right
+from django.db.models.functions import Lower, Right
 
 
 class _Digits(Func):
@@ -54,6 +54,14 @@ PHONE_TAIL = 10
 NATIONAL_ID = re.compile(rf"(?<!\d)\d{{5}}{_ID_SEP}\d{{7}}{_ID_SEP}\d(?!\d)")
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_-]{3,40}")
 _NUMBER = re.compile(r"\+?\d[\d\s()-]{5,22}\d")
+# Review batch 63: a phone or MRN written with dots, an en dash or a non-breaking
+# space ("0300.444.5556", "MRN\u201355021") was never a candidate: every dash
+# becomes "-", a dot or space between digits "-", before any check.
+_DASHES = re.compile("[\u2010-\u2015\u2212]")
+_DIGIT_DOT = re.compile(r"(?<=\d)[.\u00a0](?=\d)")
+# A label and its number with a space or colon between ("MRN 55021"): the
+# record may keep it joined either way.
+_LABELLED = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{1,10})[\s:#]{1,3}(\d[A-Za-z0-9/_-]{2,30})")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 KIND_LABELS = {
@@ -82,6 +90,9 @@ def _candidates(text: str) -> set[str]:
             digits = re.sub(r"\D", "", token)
             if len(digits) >= 5:
                 found.update({digits, f"+{digits}"})
+    for label, number in _LABELLED.findall(text):
+        for joined in (f"{label}-{number}", f"{label}{number}", f"{label} {number}"):
+            found.update({joined, joined.upper(), joined.lower()})
     for number in _NUMBER.findall(text):
         digits = re.sub(r"\D", "", number)
         if len(digits) >= 7:
@@ -93,6 +104,7 @@ def _plain(text: str) -> str:
     """Invisible characters removed and every digit in ASCII (an Arabic-Indic
     ``٣٥٢٠٢`` is ``35202``), so no check is dodged by how it was typed."""
     text = _INVISIBLE.sub("", text)
+    text = _DIGIT_DOT.sub("-", _DASHES.sub("-", text)).replace("\u00a0", " ")
     return "".join(str(unicodedata.digit(ch)) if not ch.isascii() and ch.isdigit() else ch for ch in text)
 
 
@@ -115,12 +127,13 @@ def screen(texts, *, organization_id=None) -> None:
         if candidates and (
             Patient.objects.filter(organization_id=organization_id)
             .annotate(
+                _mrn_lower=Lower("mrn"),
                 _id_digits=_Digits("national_id"),
                 _phone_digits=_Digits("phone"),
                 _phone_tail=Right(_Digits("phone"), PHONE_TAIL),
             )
             .filter(
-                Q(mrn__in=candidates)
+                Q(_mrn_lower__in={c.lower() for c in candidates})
                 | Q(national_id__in=candidates)
                 | Q(phone__in=candidates)
                 | Q(_id_digits__in=digits)

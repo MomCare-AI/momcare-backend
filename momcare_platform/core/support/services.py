@@ -134,10 +134,17 @@ def reply_as_requester(ticket: SupportTicket, *, author, body: str) -> SupportMe
     ticket.last_message_at = now
     ticket.save(update_fields=["status", "resolved_at", "last_message_at", "updated_at"])
     # Its assignee, or every platform admin while nobody has taken it.
+    # Review batch 63: an assignee deactivated (or no longer a platform admin)
+    # since taking it was told alone, i.e. nobody; every admin is told then.
+    recipients = []
     if ticket.assigned_to_id:
         with bypass_rls():
-            recipients = list(type(author).objects.filter(pk=ticket.assigned_to_id, is_active=True))
-    else:
+            recipients = list(
+                type(author).objects.filter(
+                    pk=ticket.assigned_to_id, is_active=True, role__code=settings.ROLE_PLATFORM_ADMIN
+                )
+            )
+    if not recipients:
         recipients = platform_admins()
     notify(
         recipients,
@@ -167,7 +174,13 @@ def _tell_requester(ticket: SupportTicket, text: str, *, email: bool) -> None:
     from momcare_platform.core.common.mail import send_template  # noqa: PLC0415
 
     requester = ticket.requester
-    if not requester.is_active:
+    # Review batch 63: a requester who has since moved to another hospital or
+    # NGO can no longer open the ticket (404), so is not sent its subject.
+    if (
+        not requester.is_active
+        or requester.organization_id != ticket.organization_id
+        or requester.ngo_id != ticket.ngo_id
+    ):
         return
     notify(
         [requester],

@@ -11,7 +11,7 @@ hospital (looked up by its admin's email) and adds nothing twice.
 
 import importlib
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.apps import apps
@@ -1642,6 +1642,13 @@ class Command(BaseCommand):
         today = timezone.now().date()
         last_month = billing_usage.Month.of(today.replace(day=1) - timedelta(days=1))
         month_before = billing_usage.Month.of(last_month.first_day - timedelta(days=1))
+        # A month before a hospital registered is never invoiced (review batch
+        # 63): the demo hospital is dated before both demo months.
+        if timezone.localdate(org.created_at) > month_before.first_day:
+            type(org).objects.filter(pk=org.pk).update(
+                created_at=timezone.make_aware(datetime.combine(month_before.first_day, time.min))
+            )
+            org.refresh_from_db()
         issued = Invoice.objects.filter(organization=org, period_start=last_month.first_day).first()
         if issued is None:
             issued = billing.issue(billing.create_draft(org, last_month, by=platform), by=platform)
