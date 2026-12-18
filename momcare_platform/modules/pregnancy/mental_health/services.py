@@ -17,7 +17,6 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import episode_phase
-from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.alerts.models import Alert
 from momcare_platform.modules.pregnancy.alerts.services import raise_source_alert
 from momcare_platform.modules.pregnancy.mental_health import instruments
@@ -165,10 +164,9 @@ def screenings_needing_follow_up(screenings):
 
 def patients_needing_mental_health_follow_up(queryset):
     """``?care_activity=mental_health_follow_up`` and its dashboard count:
-    her open episode holds a positive screen nobody has followed up."""
-    pending = screenings_needing_follow_up(
-        MentalHealthScreening.objects.filter(
-            pregnancy__patient=OuterRef("pk"), pregnancy__status=Pregnancy.STATUS_ACTIVE
-        )
-    )
+    she holds a positive screen nobody has followed up. Not only in her open
+    episode (review batch 64): a positive total raises no alert, so nothing
+    stopped a discharge, and the need vanished unrecorded. It stays until a
+    clinician records a follow-up of that screen."""
+    pending = screenings_needing_follow_up(MentalHealthScreening.objects.filter(pregnancy__patient=OuterRef("pk")))
     return queryset.filter(Exists(pending))
