@@ -79,7 +79,7 @@ def recipients_for_tier(alert: Alert, tier: int) -> list:
     )
 
 
-def notify(alert: Alert, tier: int, *, cause: str = "raised") -> int:
+def notify(alert: Alert, tier: int, *, cause: str = "raised", told: set | None = None) -> int:
     """Tell everyone at this rung, and write down that we did.
 
     Returns how many people were reached. Zero is recorded explicitly rather
@@ -95,8 +95,16 @@ def notify(alert: Alert, tier: int, *, cause: str = "raised") -> int:
     decision). Commit da94b70 removed the old, unguarded email leg because one
     Resend quota is shared by every hospital; P1 is what lets it return.
     ``cause`` (raised / worsened / escalated) words the notice.
+    ``told``: people already told of this change on a lower rung -- counted as
+    reached, never told twice (the set is extended with this rung's people).
     """
     recipients = recipients_for_tier(alert, tier)
+    if told is not None and recipients:
+        reached = len(recipients)
+        recipients = [u for u in recipients if u.pk not in told]
+        told.update(u.pk for u in recipients)
+        if not recipients:
+            return reached
 
     if not recipients:
         AlertEvent.objects.create(
@@ -517,7 +525,7 @@ def _worsen(alert: Alert, assessment, *, level: str, watch: bool = False) -> Ale
     if watch:
         _notify_watch_tiers(alert, cause="worsened")
     else:
-        _notify_or_climb(alert, cause="worsened")
+        _notify_every_rung(alert, cause="worsened")
     _email_family(alert, reason="worsened")
     return alert
 
@@ -526,23 +534,44 @@ def _notify_watch_tiers(alert: Alert, *, cause: str) -> None:
     """MC-013: during a watch the assigned clinician AND the clinical team are
     told at once, rather than the team only after the 5-minute clock. The
     alert then sits at tier 2, so the ladder's next rung is the administrator."""
-    notify(alert, escalation.TIER_CLINICIAN, cause=cause)
     if alert.tier < escalation.TIER_WARD:
         alert.tier = escalation.TIER_WARD
         alert.last_escalated_at = timezone.now()
         alert.save(update_fields=["tier", "last_escalated_at", "updated_at"])
-    _notify_or_climb(alert, cause=cause)
+    # Every rung up to where it stands (review batch 66: at the administrator
+    # tier the clinical team in between was skipped).
+    _notify_every_rung(alert, cause=cause)
 
 
-def _notify_or_climb(alert: Alert, *, cause: str) -> None:
+def _notify_every_rung(alert: Alert, *, cause: str) -> None:
+    """Every rung from the assigned clinician up to the alert's tier, then on
+    up if nobody at all was reached. Review batch 66: a worsening told only
+    the current rung, so an alert that had climbed to the administrator and
+    then went High reached no clinician -- and the administrator cannot
+    acknowledge or resolve it. One critical email per person still holds
+    (the outbox dedupe)."""
+    reached = 0
+    told: set = set()
+    for tier in range(escalation.TIER_CLINICIAN, alert.tier):
+        reached += notify(alert, tier, cause=cause, told=told)
+    if notify(alert, alert.tier, cause=cause, told=told):
+        return
+    if reached and alert.tier == escalation.MAX_TIER:
+        return
+    _notify_or_climb(alert, cause=cause, current_tried=True)
+
+
+def _notify_or_climb(alert: Alert, *, cause: str, current_tried: bool = False) -> None:
     """Notify the current tier; climb straight past it if nobody is there.
+    ``current_tried``: the current tier was already notified and was empty.
 
     Bounded by the height of the ladder, so an organization with no staff at
     all ends at the top rung with the emptiness recorded, rather than looping.
     """
     while alert.tier <= escalation.MAX_TIER:
-        if notify(alert, alert.tier, cause=cause):
+        if not current_tried and notify(alert, alert.tier, cause=cause):
             return
+        current_tried = False
         if alert.tier == escalation.MAX_TIER:
             logger.error(
                 "Alert %s has no recipient at any tier for organization %s",
@@ -655,7 +684,7 @@ def raise_source_alert(
             detail=f"{previous} -> {level}. {reason}".strip()[:255],
             actor=actor,
         )
-        _notify_or_climb(live, cause="worsened")
+        _notify_every_rung(live, cause="worsened")
         _email_family(live, reason="worsened")
         return live
     reopen = renotify and live.status == Alert.STATUS_ACKNOWLEDGED
@@ -877,6 +906,11 @@ def _escalate_one(pk, now) -> int:
         # one it lands on. An alert sharpened hours after it was raised (or a
         # late sweep) jumps from tier 1 straight to the administrator, and the
         # clinical team -- the people who can act -- were never told.
-        for tier in range(skipped_from, target + 1):
+        for tier in range(skipped_from, target):
             notify(alert, tier, cause="escalated")
+        # Review batch 66: an empty landing rung climbs at once, as on the
+        # raise path; the sweep wrote "escalating" and then waited out the
+        # next rung's clock with nobody told.
+        if not notify(alert, target, cause="escalated"):
+            _notify_or_climb(alert, cause="escalated", current_tried=True)
     return 1

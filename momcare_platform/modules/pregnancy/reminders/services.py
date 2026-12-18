@@ -469,7 +469,8 @@ def pnc_contact_payload(pregnancy, *, now) -> dict:
 def reminders_for(pregnancy, *, today: date, organization_id, screening_details: bool = True) -> dict:
     grouped = actions_by_code(pregnancy, organization_id)
     tasks = open_tasks_by_code(pregnancy)
-    age = calculate_gestational_age(pregnancy.edd, today) if pregnancy.edd else None
+    # Gestational age is frozen at the birth (Phase 18): never counted on past it.
+    age = calculate_gestational_age(pregnancy.edd, pregnancy.delivered_on or today) if pregnancy.edd else None
     return {
         "pregnancy_id": str(pregnancy.pk),
         "as_of": today,

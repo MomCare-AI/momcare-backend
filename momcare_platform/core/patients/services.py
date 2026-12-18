@@ -165,6 +165,11 @@ def onboard_from_join_request(
         link_user_contacts_to_patient(patient)
         # Phase 19: and the birth plan she drafted (core never imports modules).
         importlib.import_module("momcare_platform.modules.pregnancy.companion.services").link_unattached_plan(patient)
+        # Review batch 66: an SOS she pressed before any hospital had her joins
+        # this one (else her hospital could neither see nor request for her).
+        importlib.import_module("momcare_platform.modules.pregnancy.emergencies.services").adopt_open_case(
+            patient, by=decided_by
+        )
         # Phase 13: a closure request she sent before any hospital had her was the
         # console's to decide (organization NULL). Her hospital decides from now
         # on, as after a transfer; left NULL, the console could close the account

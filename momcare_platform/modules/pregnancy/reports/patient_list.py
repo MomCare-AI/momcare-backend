@@ -47,7 +47,7 @@ def patient_rows(scope: ReportScope, *, today) -> list[list[str]]:
     current = {
         preg.patient_id: preg
         for preg in Pregnancy.objects.filter(patient_id__in=ids, status=Pregnancy.STATUS_ACTIVE).select_related(
-            "provider__user", "nurse__user", "care_manager__user"
+            "provider__user", "nurse__user", "care_manager__user", "birth_record"
         )
     }
     levels = dict(
@@ -59,7 +59,7 @@ def patient_rows(scope: ReportScope, *, today) -> list[list[str]]:
     rows = []
     for person in people:
         preg = current.get(person.pk)
-        age = calculate_gestational_age(preg.edd, today) if preg is not None else None
+        age = calculate_gestational_age(preg.edd, preg.delivered_on or today) if preg is not None else None
         rows.append(
             [
                 person.mrn or "",
