@@ -792,7 +792,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `/api/ngo/field/ambulance/` (+`positions/`), portal relay `/api/ngo/ambulances/{id}/positions/`, owner track
   `/api/ngo/emergencies/{id}/track/`; **ETA derived on read** (`routing.py`: `straight_line` default = haversine × 1.4 at
   30 km/h, `estimate: true`; `osrm` with `MOMCARE_ROUTING_OSRM_URL`, falls back `provider_unavailable`), refreshes
-  `eta_at` + `eta_provider`; her app gets the ETA only, the hospital + the latest fix, the owner the track; prune after
+  `eta_at` + `eta_provider`; her app gets the ETA and (21 Dec 2026, `tracking.her_ambulance_position`) the latest fix while dispatched/en_route AND the grant is live -- never the track --, the hospital + the latest fix, the owner the track; prune after
   30 days (first/last kept). **NGO-raised case**: `POST /api/ngo/referrals/{id}/emergency/` from an open EMERGENCY
   referral, owned at once (`source=ngo_field`, basis `ngo_recorded`), never routed. **Rota/training** (`rota.py`): no
   overlapping shifts per person (crew row lock), on duty derived, never changes the ambulance's status; a record

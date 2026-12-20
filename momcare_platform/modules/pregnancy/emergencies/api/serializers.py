@@ -364,13 +364,15 @@ def my_case_payload(case: EmergencyCase) -> dict:
         "eta_at": case.eta_at,
         "eta_minutes": _eta_minutes(case),
         "eta_provider": case.eta_provider or None,
-        # Phase 22: time, distance, provider and the last fix's age -- never
-        # where the ambulance is, never its track.
+        # Phase 22: time, distance, provider and the last fix's age.
         "eta": tracking.eta_for(
             case,
             position=tracking.latest_position(case) if case.status in case.VEHICLE_STATUSES else None,
             pickup=contact,
         ),
+        # 21 Dec 2026: where the ambulance coming to her is -- its latest fix
+        # only, never its track (tracking.her_ambulance_position).
+        "ambulance_position": tracking.her_ambulance_position(case),
         "destination_hospital": case.destination_name or None,
         "hospital_asked_to_arrange_transport": case.transport_escalated_at is not None,
         "location_shared": location_payload(contact),
