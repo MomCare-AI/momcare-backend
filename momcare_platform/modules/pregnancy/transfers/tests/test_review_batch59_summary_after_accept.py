@@ -18,11 +18,12 @@ def test_the_refresh_after_an_accept_reads_under_the_bypass(
     client, world, requested, monkeypatch, django_capture_on_commit_callbacks
 ):
     calls = []
-    monkeypatch.setattr(
-        ai_services,
-        "generate_patient_summary",
-        lambda patient, **kwargs: calls.append((str(patient.pk), kwargs)) or True,
-    )
+
+    def fake_summary(patient, **kwargs):
+        calls.append((str(patient.pk), kwargs))
+        return True
+
+    monkeypatch.setattr(ai_services, "generate_patient_summary", fake_summary)
     with django_capture_on_commit_callbacks(execute=True):
         response = post(
             client,

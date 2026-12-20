@@ -403,7 +403,7 @@ def over_capacity_in_file(rows, organization) -> dict[int, dict[str, list[str]]]
     remaining: dict[str, int | None] = {}
     found: dict[int, dict[str, list[str]]] = {}
     for line, cells in rows:
-        named = {}
+        named: dict[str, str] = {}
         for column in _CARE_TEAM_COLUMNS:
             email = (cells.get(column) or "").strip().lower()
             if email:

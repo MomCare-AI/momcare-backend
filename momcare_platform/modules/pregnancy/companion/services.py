@@ -264,9 +264,10 @@ def save_contractions(pregnancy: Pregnancy, data: dict, *, by) -> tuple[Contract
         winner = ContractionSession.objects.filter(pregnancy=pregnancy, client_id=client_id).first()
         if client_id is None or winner is None:
             raise
-        # Review batch 65: the race path skipped the answer check, so a "none"
-        # arriving beside its own earlier "as usual" was dropped as a duplicate.
-        return _replay_or_conflict(winner, data), False
+        # A session has no answer to compare (the movement log's check reads
+        # ``pattern``, which a session does not have: the race answered 500).
+        # Like the replay above, the stored session is the answer.
+        return winner, False
     return session, True
 
 

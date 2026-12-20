@@ -21,6 +21,7 @@ def _draft(client, headers, kind, key):
 
 def test_a_tip_id_is_accepted_only_in_its_standard_spelling(client, root):  # noqa: F811 -- `root` is the imported fixture
     tip = PregnancyTip.objects.filter(is_active=True).order_by("week_from").first()
+    assert tip is not None
     standard = str(tip.pk)
     assert _draft(client, root, "tip", standard).status_code == 201
     for variant in (standard.upper(), standard.replace("-", "")):

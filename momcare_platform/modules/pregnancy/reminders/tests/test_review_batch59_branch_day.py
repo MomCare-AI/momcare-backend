@@ -30,6 +30,7 @@ def test_the_worklist_and_her_reminders_agree_on_her_branchs_day(client, clinic)
     location.timezone = zone
     location.save(update_fields=["timezone"])
     start = catalogue.BY_CODE["gdm_screen"].window_from_days
+    assert start is not None
     # Ahead: due on her day (24+0), not yet on UTC's. Behind: not yet on her day, due on UTC's.
     ga = start if ahead else start - 1
     Pregnancy.objects.filter(pk=clinic.pregnancy.pk).update(

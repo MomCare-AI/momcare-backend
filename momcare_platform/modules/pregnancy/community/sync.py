@@ -165,13 +165,13 @@ class FieldSync:
             if base is None:
                 raise ValidationError({"base_updated_at": ["Send the updated_at of the copy you edited."]})
             try:
-                member, applied = services.update_member(
+                member, changed = services.update_member(
                     member, data=data, by=self.user, base_updated_at=base, edit_client_id=client_id
                 )
             except services.StaleEdit:
                 fresh = CommunityMember.objects.select_related("admin1", "admin2", "assigned_worker").get(pk=member.pk)
                 raise sync.SyncConflict(server=services.member_payload(fresh)) from None
-            status = sync.CREATED if applied else sync.DUPLICATE
+            status = sync.CREATED if changed else sync.DUPLICATE
             return sync.ItemResult(str(client_id), status, id=str(member.pk), data={"updated_at": member.updated_at})
         # A replay answers its stored row before any check: a lost answer
         # retried after midnight was refused (the expected month had moved).

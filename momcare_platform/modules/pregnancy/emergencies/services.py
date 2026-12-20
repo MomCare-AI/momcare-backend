@@ -262,6 +262,8 @@ def _owner_verified(case: EmergencyCase) -> bool:
     cannot sign in, so a press folded into its case reached nobody."""
     from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
 
+    if case.owner_ngo_id is None:
+        return False
     return Ngo.objects.filter(pk=case.owner_ngo_id, status=Ngo.STATUS_VERIFIED).exists()
 
 
