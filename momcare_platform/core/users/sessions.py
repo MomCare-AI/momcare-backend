@@ -124,6 +124,20 @@ def _blacklist_jti(jti: str) -> None:
         BlacklistedToken.objects.get_or_create(token=outstanding)
 
 
+def lock_sessions(user, session_ids) -> None:
+    """Take the row locks of ``user``'s sessions, in one fixed (id) order,
+    BEFORE any refresh token is blacklisted.
+
+    Token refresh locks the session row first and then blacklists the old
+    token; logout used to blacklist first and then update the session. Run at
+    the same instant they each waited for what the other held, and Postgres
+    killed one with "deadlock detected" (a 500 on logout, 19 Dec 2026). Every
+    path that touches both now locks the session first, so they queue."""
+    ids = sorted({str(value) for value in session_ids if value})
+    if ids:
+        list(AuthSession.objects.select_for_update().filter(pk__in=ids, user=user).order_by("pk"))
+
+
 def revoke(session: AuthSession, reason: str) -> bool:
     """End a session: blacklist its live refresh token and mark it revoked.
     Returns False when it was already revoked (nothing changes then)."""
@@ -205,11 +219,12 @@ def revoke_by_refresh_token(raw: str, user, reason: str) -> None:
     payload = decode_signed(raw)
     if payload is None or str(payload.get(simplejwt_settings.USER_ID_CLAIM)) != str(user.pk):
         return
+    session_id = payload.get(SESSION_CLAIM)
+    lock_sessions(user, [session_id])
     try:
         RefreshToken(raw).blacklist()  # type: ignore[arg-type]
     except TokenError:
         pass
-    session_id = payload.get(SESSION_CLAIM)
     if session_id:
         session = AuthSession.objects.filter(pk=session_id, user=user).first()
         if session is not None:
