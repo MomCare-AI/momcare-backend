@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Whether this location can be deactivated right now, and why not if not -- so the frontend never has to guess or attempt-and-fail.
+
+  Permissions: IsAuthenticated + any hospital staff.
+
+  Returns `{ has_active_patients, active_patient_count, message }`. A non-zero `active_patient_count` is the only thing standing between this location and deactivation -- move those patients first (see Move Patients below).
+url: "{{base_url}}/api/locations/{{location_id}}/assignment-status/"
+method: GET
+order: 5000

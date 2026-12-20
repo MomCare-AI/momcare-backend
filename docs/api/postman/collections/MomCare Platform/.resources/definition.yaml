@@ -1,0 +1,58 @@
+$kind: collection
+description: |-
+  MomCare backend API: Auth (JWT), Organization (onboarding a hospital, hospital settings, confidence threshold, AI Summary instruction presets), Locations (a hospital's own sites -- create/update/deactivate/reactivate/move-patients, no platform-admin approval), Staff (onboarding a hospital's own team directly, no invite link), Monitoring (readings, risk assessments, devices), Platform Admin (the platform-wide AI Summary model/word-cap config and its own instruction presets -- ROLE_PLATFORM_ADMIN only).
+
+  Setup:
+  1. Set `base_url` (default http://localhost:8000).
+  2. Call Auth -> Login -- it auto-saves `access_token` (collection variable) used by every protected request below.
+  3. The refresh token is an HttpOnly cookie set by Login; Refresh/Logout read it automatically (Postman keeps cookies per domain).
+  4. Set `pregnancy_id` to a real pregnancy UUID (from the patients API) before running the Monitoring folder.
+  5. Set `preset_id` to a real AI instruction preset UUID before running Activate/Deactivate Organization or Platform Instruction Preset.
+
+  Conventions:
+  - Every endpoint works WITH or WITHOUT a trailing slash.
+  - All endpoints below require `Authorization: Bearer {{access_token}}` except Login and Organization -> Onboard Organization.
+  - IDs are UUID strings throughout -- never integers.
+  - `source` on a reading is required on every POST: `"device"` or `"manual"`. It is never inferred -- a band can be assigned to a pregnancy while a nurse still enters a separate manual measurement by hand, so the two are independent facts the caller must declare.
+  - Roles: platform_admin, hospital_admin, provider, nurse, care_manager, patient. Access is hospital-scoped via `request.user.organization`; a request against another hospital's pregnancy resolves to 404, never 403 (a 403 would confirm the record exists elsewhere).
+  - Pagination envelope on list endpoints: `{count, page, page_size, total_pages, next, previous, results}`.
+  - There is no self-registration for anyone except a hospital itself. Staff (hospital_admin, provider, nurse, care_manager) are onboarded directly by their hospital_admin or their own location's manager (see Staff -> Onboard Staff) -- there is no invite link or acceptance step; the new account's sign-in credentials are emailed to them and work immediately. Patients are enrolled by staff, or sign themselves up from the mobile app and are approved by a hospital (Patient Requests). The patient-side endpoints (sign-up, profile, join requests) live in the separate `MomCare Mobile` collection. A join request is approved by saving the onboarding form with `join_request` (Patients -> Onboard Patient From Join Request); there is no approve endpoint.
+variables:
+  base_url: http://localhost:8000
+  access_token: ""
+  pregnancy_id: ""
+  assessment_id: ""
+  device_id: ""
+  location_id: ""
+  target_location_id: ""
+  location_manager_id: ""
+  staff_id: ""
+  reset_uid: ""
+  reset_token: ""
+  patient_id: ""
+  provider_staff_id: ""
+  nurse_staff_id: ""
+  care_manager_staff_id: ""
+  alert_id: ""
+  secondary_provider_id: ""
+  patient_request_id: ""
+  organization_id: ""
+  tag_id: ""
+  session_id: ""
+  note_id: ""
+  notification_id: ""
+  label_id: ""
+  status_id: ""
+  note_template_id: ""
+  template_id: ""
+  care_plan_id: ""
+  adjustment_id: ""
+  care_plan_medication_id: ""
+  care_plan_note_id: ""
+  preference_id: ""
+auth:
+  - id: 202bfa9e-f81c-4621-b67a-06434dc6d4b3
+    type: bearer
+    name: bearer auth
+    credentials:
+      token: "{{access_token}}"

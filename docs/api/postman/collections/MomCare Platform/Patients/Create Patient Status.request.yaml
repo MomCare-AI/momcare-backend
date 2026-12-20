@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  Log a status entry against this patient. `name`/`description`/`color` are free text -- not a foreign key into Status Labels above -- so logging something that isn't in the catalogue is allowed; the catalogue exists to power a frontend picker, not to constrain what can be logged. The same name may be logged again later for the same patient (a status like "Stable" plausibly recurs over the months a pregnancy spans).
+
+  Permissions: IsAuthenticated + any hospital-side role. `name`/`description` cannot be blank; `color` must be a hex code like `#RRGGBB`.
+url: "{{base_url}}/api/patients/{{patient_id}}/statuses/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Critical",
+      "description": "Needs urgent review",
+      "color": "#ff0000"
+    }
+order: 17000

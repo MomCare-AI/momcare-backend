@@ -20,6 +20,8 @@ passwordless, with an invitation link (the staff-invite pattern).
 
 from __future__ import annotations
 
+import importlib
+
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -174,6 +176,13 @@ def decide(ngo: Ngo, action: str, *, by, note: str = "", request=None) -> dict:
             outcome = emails.send_rejected(locked, cleaned)
         elif action == SUSPEND:
             outcome = emails.send_suspended(locked, cleaned)
+            # Review batch 66: a suspended NGO cannot sign in, so the emergencies
+            # it owns would sit with nobody able to dispatch while its access to
+            # her location stayed live. They go back to the hospital (core never
+            # imports modules).
+            importlib.import_module("momcare_platform.modules.pregnancy.emergencies.services").release_suspended_ngo(
+                locked.pk
+            )
         else:
             outcome = emails.send_reactivated(locked, cleaned)
         _record(

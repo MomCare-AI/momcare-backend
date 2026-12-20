@@ -1,0 +1,25 @@
+$kind: http-request
+description: |-
+  Ask a hospital to take her on. **The body is only the hospital** (and optionally one of its branches) -- everything else comes from her profile.
+
+  Permissions: IsAuthenticated + **IsPatient**.
+
+  `organization` is required. `location` is optional: one of that hospital's active branches from Browse Hospitals; leave it out to be admitted to the hospital's default location.
+
+  The server copies her profile into the request as a frozen snapshot (`profile` in the response). Editing her profile afterwards does not change a request already sent; a request sent later carries the newer details. Nothing the client sends can alter the snapshot.
+
+  **400** with `missing_fields` if her profile is incomplete (see My Profile -> Get My Profile). **400** if `location` is not an active branch of that hospital. **404** if the hospital does not exist or is not approved (same response either way). **409** if she already has a request waiting with this hospital.
+
+  The request stays `pending` until the hospital saves her onboarding form, which may be after she visits in person. Still no Patient record until then.
+url: "{{base_url}}/api/my-requests/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "organization": "{{organization_id}}",
+      "location": "{{location_id}}"
+    }
+order: 2000

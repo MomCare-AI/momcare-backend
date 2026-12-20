@@ -177,7 +177,16 @@ def record_movement(
         raise SupplyError(f"At most {MAX_QUANTITY} in one movement.", "invalid_quantity", field="quantity")
     change = _signed(kind, quantity)
     locked = SupplyItem.objects.select_for_update().get(pk=item.pk)
-    if not locked.is_active:
+    # A field distribution that happened before the item was retired is
+    # recorded all the same (design decision 10: it already happened; review
+    # batch 54: a worker offline across the retirement lost it for good).
+    happened_before_retirement = (
+        via == StockMovement.VIA_FIELD_APP
+        and occurred_at is not None
+        and locked.deactivated_at is not None
+        and occurred_at <= locked.deactivated_at
+    )
+    if not locked.is_active and not happened_before_retirement:
         raise SupplyError("This item is retired.", "retired", 409, field="item")
     if kind == StockMovement.KIND_TO_CAMP and camp is None:
         raise SupplyError("Name the camp the stock went to.", "camp_required", field="camp")
@@ -304,9 +313,15 @@ def movement_payload(movement: StockMovement) -> dict:
 
 def handed_out(queryset_filter: Q) -> list[dict]:
     """Quantities handed out (distributed to women and at camps) per item, for
-    the impact report: supply quantities, not people, so never suppressed."""
+    the impact report: supply quantities, not people, so never suppressed.
+    Leftovers brought back from a camp (a positive adjust naming the camp,
+    the documented workflow) are taken off: they were not handed out (review
+    batch 54: the report counted them)."""
     rows = (
-        StockMovement.objects.filter(queryset_filter, kind__in=StockMovement.HANDED_OUT)
+        StockMovement.objects.filter(
+            queryset_filter,
+            Q(kind__in=StockMovement.HANDED_OUT) | Q(kind=StockMovement.KIND_ADJUST, camp__isnull=False, change__gt=0),
+        )
         .values("item__name", "item__category", "item__unit")
         .annotate(total=Sum("change"))
         .order_by("item__name")
@@ -316,7 +331,7 @@ def handed_out(queryset_filter: Q) -> list[dict]:
             "item": row["item__name"],
             "category": row["item__category"],
             "unit": row["item__unit"],
-            "quantity": -(row["total"] or 0),
+            "quantity": max(0, -(row["total"] or 0)),
         }
         for row in rows
     ]

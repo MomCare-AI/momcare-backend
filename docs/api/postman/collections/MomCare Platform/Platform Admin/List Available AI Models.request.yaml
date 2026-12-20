@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  The live OpenRouter model catalog -- each entry's `id`, `pricing`, `context_length`. Powers a model picker; also what Update AI Config validates `current_model` against.
+
+  Permissions: IsAuthenticated + ROLE_PLATFORM_ADMIN only.
+
+  Returns `[]` (never an error) if OpenRouter is briefly unreachable.
+url: "{{base_url}}/api/platform-admin/ai-config/available-models/"
+method: GET
+order: 3000

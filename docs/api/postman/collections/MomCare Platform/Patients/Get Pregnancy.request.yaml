@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  One pregnancy: dating (LMP/EDD/source), gravida/para, live-derived gestational age, care team (provider/nurse/care_manager + their names and whether the provider is still active), status and risk factors.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  `gestational_age_*` is derived from EDD on every read and NEVER stored -- a stored value would be wrong the next day.
+url: "{{base_url}}/api/patients/{{patient_id}}/pregnancies/{{pregnancy_id}}/"
+method: GET
+order: 11000

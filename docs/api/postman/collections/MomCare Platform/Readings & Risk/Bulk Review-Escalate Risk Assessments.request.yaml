@@ -1,0 +1,20 @@
+$kind: http-request
+name: Bulk Review/Escalate Risk Assessments
+description: "Review or escalate several pending assessments in one call. Each item picks its own target status, so one call can review some and escalate others. All-or-nothing: a bad `assessment_id` (not found, not accessible, already resolved, or not actionable) rolls back every write this call made."
+url: "{{base_url}}/api/risk/bulk-review/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "items": [
+        {
+          "assessment_id": "{{assessment_id}}",
+          "review_status": "reviewed",
+          "confirmed_risk_level": "high"
+        }
+      ]
+    }
+order: 18000

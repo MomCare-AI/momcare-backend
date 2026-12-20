@@ -1,0 +1,32 @@
+$kind: http-request
+description: |-
+  A woman signing herself up from the mobile app. **No auth required.**
+
+  Creates an account and nothing else — **no tokens yet**. Her account has no organization and there is no Patient record; that only happens once a hospital approves a later join request.
+
+  Required: `email` (globally unique among *verified* accounts — see below), `password` (min 8, Django validators), `first_name`, `last_name`. Optional: `phone` (asked for again, and required, at the profile step).
+
+  **201 does not mean she's signed in.** A six-digit code is emailed to her; she must confirm it at **Verify Email** before she can sign in at all — `LoginView` refuses an unverified patient outright. This is deliberately the *one* signup path on this platform that gets this check: hospital owners are identity-checked by a human reviewer, and staff are invited to a specific address by an admin — neither needs an OTP on top of that.
+
+  **Retrying is safe.** If she abandons this attempt (lost the code, let it expire, mistyped something) and signs up again with the *same* email before verifying, this endpoint quietly replaces the old unverified attempt rather than saying "email taken" — an abandoned first try can never permanently lock her out of her own address. Once verified, that same email is locked for good. Address: all six fields are required -- `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country`. It is stored on her account here, once, and copied onto her own Patient record when a hospital approves her join request.
+url: "{{base_url}}/api/auth/patient/register/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "email": "ayesha@example.test",
+      "password": "HerOwnPick!2026",
+      "first_name": "Ayesha",
+      "last_name": "Bibi",
+      "phone": "03001234567",
+      "address_line1": "House 12, Street 4",
+      "address_line2": "F-7",
+      "city": "Islamabad",
+      "state": "ICT",
+      "postal_code": "44000",
+      "country": "Pakistan"
+    }
+order: 1000

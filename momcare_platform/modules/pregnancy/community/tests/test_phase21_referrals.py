@@ -496,7 +496,7 @@ def test_a_referral_decided_while_the_form_was_saved_undoes_the_onboarding(clien
     opened = CommunityReferral.objects.get(pk=referral_id)
     CommunityReferral.objects.filter(pk=referral_id).update(status="closed")
     # The view resolved it while it was still open (the race).
-    monkeypatch.setattr(referrals, "referral_for_onboarding", lambda org_id, raw: opened)
+    monkeypatch.setattr(referrals, "referral_for_onboarding", lambda org_id, raw, user=None: opened)
     before = Patient.objects.count()
     body = with_onboarding_defaults(
         {

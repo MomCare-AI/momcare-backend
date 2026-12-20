@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  A single session by id -- flat, not nested under its patient, the same way `/alerts/<id>/` is flat even though an Alert hangs off a pregnancy.
+
+  Permissions: IsAuthenticated + any hospital-side role. Another hospital's session resolves to 404.
+url: "{{base_url}}/api/monitoring-sessions/{{session_id}}/"
+method: GET
+order: 12000

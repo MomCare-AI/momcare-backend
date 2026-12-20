@@ -91,8 +91,14 @@ class TipKind(ContentKind):
         ]
 
     def check_key(self, key: str) -> None:
-        if _as_uuid(key) is not None:
-            if not PregnancyTip.objects.filter(pk=key).exists():
+        pk = _as_uuid(key)
+        if pk is not None:
+            # One spelling per tip (review batch 53): an upper-case or dashless
+            # id is the same tip under another key, so two overrides of it
+            # were published at once and her app showed the tip twice.
+            if key != str(pk):
+                raise KeyRefused("invalid_key", f"Write the tip's id as {pk}.")
+            if not PregnancyTip.objects.filter(pk=pk).exists():
                 raise KeyRefused("unknown_key", "There is no tip with this id; use a slug for a new tip.")
             return
         if not _SLUG.match(key):
@@ -160,7 +166,9 @@ def weekly_payload(row: WeeklyContent) -> dict:
 
 def parse_weekly_key(key: str) -> tuple[str, int] | None:
     stage, _, week = key.partition("-")
-    if stage not in WeeklyContent.WEEKS or not week.isdigit():
+    # "pregnancy-012" is refused (review batch 53): a second key for week 12,
+    # published beside "pregnancy-12" but never served.
+    if stage not in WeeklyContent.WEEKS or not week.isdigit() or week != str(int(week)):
         return None
     low, high = WeeklyContent.WEEKS[stage]
     return (stage, int(week)) if low <= int(week) <= high else None

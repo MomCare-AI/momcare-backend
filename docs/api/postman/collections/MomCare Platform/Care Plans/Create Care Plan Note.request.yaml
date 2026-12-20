@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  Write a note for the patient.
+
+  Permissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).
+
+  Care plan notes are ALWAYS visible to the patient ("Notes for the patient") -- write them for her to read. Private clinical remarks belong in Clinical Notes (`/api/patients/{id}/monitoring/`), which stays staff-only.
+
+  Never physically deleted: DELETE deactivates (who/when kept). A finalized plan is locked (409) until reopened; editing a reviewed plan returns it to in_progress.
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/notes/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "text": "Please rest more this week and drink plenty of water."
+    }
+order: 12000

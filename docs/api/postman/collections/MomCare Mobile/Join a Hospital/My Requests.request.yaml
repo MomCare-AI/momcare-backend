@@ -1,0 +1,21 @@
+$kind: http-request
+description: |-
+  Every request she has sent, with its status and the hospital's decision note.
+
+  Permissions: IsAuthenticated + IsPatient.
+
+  She has no organization, so Postgres RLS — correctly fail-closed — would show her nothing. This endpoint runs inside `bypass_rls()` with an explicit `user=request.user` filter instead: the filter, not the policy, is what keeps her to her own rows here.
+
+  Once approved, `patient_id` points at her new clinical record.
+
+  Statuses: `pending`, `approved`, `rejected`, and `withdrawn` — the last meaning she was accepted elsewhere while this one was still open.
+
+  Paginated -- {count, page, page_size, total_pages, next, previous, results}, same envelope as every other list endpoint. `page`/`page_size` are optional (defaults: page 1, page_size 25, max 100).
+
+  Each row has `status` (`pending`, `approved`, `rejected`, `withdrawn`), `location` / `location_name` and the `profile` snapshot that was sent. `approved` means a hospital has onboarded her: sign in again (or refresh) and `GET /auth/me/` now returns her `organization_id`, `patient_id` and, once a clinician opens it, `pregnancy_id`.
+url: "{{base_url}}/api/my-requests/?page=1&page_size=25"
+method: GET
+queryParams:
+  page: "1"
+  page_size: "25"
+order: 3000

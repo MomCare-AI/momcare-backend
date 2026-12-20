@@ -227,6 +227,12 @@ def update_entry(entry: MealEntry, data: dict) -> MealEntry:
                 },
             )
         else:
+            if "servings" not in data and data.get("serving_id", entry.serving_ref) != entry.serving_ref:
+                # Review batch 54: the old count was kept for the new portion, so
+                # 150 g of rice (1.5 x 100 g) became 1.5 cups, about 297 g.
+                raise NutritionError(
+                    "Say how many of the new portion she had (servings).", code="servings_required", field="servings"
+                )
             _apply_item(
                 entry,
                 {

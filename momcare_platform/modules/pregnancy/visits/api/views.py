@@ -220,7 +220,12 @@ class WeightGainView(VisitStaffView):
         pregnancy = self.scoped_pregnancy(pregnancy_id)
         if pregnancy is None:
             return Response(PREGNANCY_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
-        visits = list(self.visits().filter(pregnancy=pregnancy, weight_kg__isnull=False).order_by("visited_at", "id"))
+        # Only antenatal weights sit on the IOM gain band: a postnatal weight is not gestational gain.
+        visits = list(
+            self.visits()
+            .filter(pregnancy=pregnancy, kind=ClinicalVisit.KIND_ANC, weight_kg__isnull=False)
+            .order_by("visited_at", "id")
+        )
         return Response(weight_gain.weight_gain(pregnancy, visits))
 
 

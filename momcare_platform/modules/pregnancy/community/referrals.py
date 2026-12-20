@@ -37,6 +37,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
+from momcare_platform.core.common.scoping import user_location_ids
 from momcare_platform.modules.pregnancy.community.models import (
     METHOD_APP,
     METHOD_CHOICES,
@@ -431,16 +432,26 @@ def mark_enrolled(referral: CommunityReferral, *, patient, by) -> CommunityRefer
     return locked
 
 
-def referral_for_onboarding(organization_id, raw_id) -> CommunityReferral:
+def within_reach(queryset, user):
+    """The hospital side's branch reach: an admin every referral of the
+    hospital, anyone else their branches' plus the unbranched ones."""
+    if user is None or user.is_superuser or user.role_code == settings.ROLE_HOSPITAL_ADMIN:
+        return queryset
+    return queryset.filter(Q(to_location__isnull=True) | Q(to_location_id__in=user_location_ids(user)))
+
+
+def referral_for_onboarding(organization_id, raw_id, user=None) -> CommunityReferral:
     """The open referral an onboarding form answers, found inside this
-    hospital only (another hospital's referral is "not found")."""
+    hospital and the caller's branch reach only (another hospital's, or a
+    branch the caller cannot read, is "not found" -- review batch 53: staff of
+    another branch could enrol from a referral their inbox answered 404 to)."""
     import uuid  # noqa: PLC0415
 
     try:
         pk = uuid.UUID(str(raw_id))
     except ValueError, TypeError, AttributeError:
         raise CommunityError("Referral not found.", "not_found", 404, field="community_referral") from None
-    referral = CommunityReferral.objects.filter(pk=pk, to_organization_id=organization_id).first()
+    referral = within_reach(CommunityReferral.objects.filter(pk=pk, to_organization_id=organization_id), user).first()
     if referral is None:
         raise CommunityError("Referral not found.", "not_found", 404, field="community_referral")
     if not referral.is_open:
@@ -674,7 +685,12 @@ def hospital_payload(referral: CommunityReferral, *, detail: bool = False, patie
     return body
 
 
-def pending_count(organization_id) -> int:
-    return CommunityReferral.objects.filter(
-        to_organization_id=organization_id, status__in=CommunityReferral.OPEN_STATUSES
+def pending_count(organization_id, user=None) -> int:
+    """Open referrals the caller can open (review batch 65: the badge counted
+    other branches' referrals, which the inbox answers 404)."""
+    return within_reach(
+        CommunityReferral.objects.filter(
+            to_organization_id=organization_id, status__in=CommunityReferral.OPEN_STATUSES
+        ),
+        user,
     ).count()

@@ -1,0 +1,21 @@
+$kind: http-request
+description: |-
+  Save a template the admin wrote. Saving it makes it the template in use: it is activated immediately and the previous active template is deactivated in the same step. A rejected template (400/503) changes nothing -- the previous one stays active.
+
+  Permissions: IsAuthenticated + ROLE_PLATFORM_ADMIN only.
+
+  Required: `name`, `content`. `content` is plain text in the admin's own words and order -- no special syntax. It must ask for all 17 pieces of patient information (name, gestational age, risk level, risk this month, latest readings, 30-day average, doctor, nurse, care manager, latest note, note author, last staff contact, last reading received, monitoring time, current statuses, pending risk reviews, open alert). The AI judges this.
+
+  400 (nothing saved) if the text is blank, uses more words than the platform limit `max_words` (see Get AI Config), or leaves details out -- in that case the response lists `missing_fields` and `missing_labels` (plain-English names to show the admin). 503 if the AI could not verify coverage -- try again.
+url: "{{base_url}}/api/platform-admin/ai-config/summary-templates/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Readings First",
+      "content": "Start with the latest reading, like 120/80, and the 30-day average. Then the risk level and how it split this month. Mention the patient's name and how far along she is. Include the doctor, nurse and care manager, the latest clinical note and who wrote it, when staff last contacted her and when her last reading came in, her monitoring time this month, her current statuses, how many risk reviews are pending, and whether she has an open alert."
+    }
+order: 5000

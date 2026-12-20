@@ -1,0 +1,51 @@
+$kind: http-request
+description: |-
+  Save the onboarding form for a woman who asked to join -- **this save is the approval**.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Flow: open the request (Patient Requests -> Get Patient Request), pre-fill this form from its `profile`, let staff complete the clinical fields (MRN, consent date, allergies, the optional pregnancy block...), then POST it here with `join_request` set. The request may stay pending for as long as it takes her to visit.
+
+  In one transaction: the Patient (and pregnancy, if given) is created in the branch she asked for (else the hospital's default location), her login is linked to the record and joins the hospital, the request becomes `approved`, and her other pending requests are withdrawn. Values staff send always win over her snapshot.
+
+  **404** if the request is not this hospital's. **409** if it was already decided, or she has already been onboarded by another hospital. **400** for the usual form errors (for example a duplicate `national_id`), in which case nothing is created and the request stays pending.
+url: "{{base_url}}/api/patients/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "mrn": "AC-2026-0042",
+      "first_name": "Ayesha",
+      "last_name": "Bibi",
+      "date_of_birth": "1998-04-12",
+      "phone": "03001234567",
+      "national_id": "61101-1234567-8",
+      "blood_group": "O+",
+      "emergency_contact_name": "Imran Bibi",
+      "emergency_contact_phone": "03007654321",
+      "emergency_contact_relation": "husband",
+      "emergency_contact_email": "imran@example.test",
+      "pregnancy": {
+        "lmp": "2026-02-01",
+        "gravida": 2,
+        "para": 1,
+        "provider": "{{provider_staff_id}}",
+        "nurse": "{{nurse_staff_id}}",
+        "care_manager": "{{care_manager_staff_id}}",
+        "previous_c_section": "yes",
+        "previous_preeclampsia": "no",
+        "chronic_hypertension": "unknown"
+      },
+      "consent_date": "2026-02-10",
+      "address_line1": "House 12, Street 4",
+      "address_line2": "F-7",
+      "city": "Islamabad",
+      "state": "ICT",
+      "postal_code": "44000",
+      "country": "Pakistan",
+      "join_request": "{{patient_request_id}}"
+    }
+order: 5000

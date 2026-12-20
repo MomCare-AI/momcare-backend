@@ -17,6 +17,8 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 from django.db import connection, transaction
+from django.db.models import BigIntegerField
+from django.db.models.functions import Cast, Substr
 from django.utils import timezone
 
 from momcare_platform.core.billing import usage as usage_module
@@ -72,6 +74,13 @@ def set_subscription(organization, *, data: dict, by, request=None) -> Subscript
     gets the plan's ``trial_days`` from today."""
     existing = Subscription.objects.select_for_update().filter(organization=organization).first()
     created = existing is None
+    if existing is not None and existing.trial_ends_on is not None and "trial_ends_on" in data:
+        if data["trial_ends_on"] is None:
+            # Review batch 63: clearing it made the trial months invoiceable
+            # (a month is a trial month by this date, whatever the status).
+            raise BillingRefused(
+                "A trial's end date cannot be removed; set another date instead.", "trial_end_required", status=400
+            )
     before = {} if existing is None else {"plan": existing.plan.code, "status": existing.status}
     subscription = existing if existing is not None else Subscription(organization=organization)
     for field, value in data.items():
@@ -126,9 +135,10 @@ def price_lines(plan: Plan, usage: dict) -> tuple[list[dict], Decimal]:
             {
                 "code": key,
                 "label": f"{label} above the included {included.normalize():f} {unit}",
-                "used": str(used.normalize()),
-                "included": str(included.normalize()),
-                "quantity": str(billable.normalize()),
+                # ":f": a bare normalize() printed 100 as "1E+2" on the frozen invoice.
+                "used": f"{used.normalize():f}",
+                "included": f"{included.normalize():f}",
+                "quantity": f"{billable.normalize():f}",
                 "unit_price": str(Decimal(str(price))),
                 "amount": str(amount),
             }
@@ -155,11 +165,34 @@ def preview(invoice: Invoice) -> dict:
     }
 
 
+def _refuse_before_subscription(organization, subscription, month: usage_module.Month) -> None:
+    """Review batch 63: a month that ended before the hospital existed or its
+    subscription began could be drafted and issued (a whole plan price for a
+    month nobody used). The subscription's own row date is not used: a console
+    may record a hospital's subscription after it began."""
+    started = timezone.localdate(organization.created_at)
+    if subscription.current_period_start is not None:
+        started = max(started, subscription.current_period_start)
+    if month.last_day < started:
+        raise BillingRefused("That month ended before this hospital's subscription began.", "before_subscription")
+
+
+def _refuse_changed_plan(invoice: Invoice, subscription) -> None:
+    """Review batch 63: issue priced with the plan current at issue time, so a
+    plan changed after the draft billed the month at prices it never had."""
+    if invoice.plan_code and invoice.plan_code != subscription.plan.code:
+        raise BillingRefused(
+            "The hospital's plan changed after this draft was made; void it and draft the month again.",
+            "plan_changed",
+        )
+
+
 @transaction.atomic
 def create_draft(organization, month: usage_module.Month, *, by, request=None) -> Invoice:
-    subscription = Subscription.objects.filter(organization=organization).first()
+    subscription = Subscription.objects.select_related("plan").filter(organization=organization).first()
     if subscription is None:
         raise BillingRefused("This hospital has no subscription to invoice.", "no_subscription")
+    _refuse_before_subscription(organization, subscription, month)
     if (
         Invoice.objects.filter(organization=organization, period_start=month.first_day)
         .exclude(status=Invoice.STATUS_VOID)
@@ -171,6 +204,8 @@ def create_draft(organization, month: usage_module.Month, *, by, request=None) -
         period_start=month.first_day,
         period_end=month.last_day,
         currency=subscription.plan.currency,
+        plan_code=subscription.plan.code,
+        plan_name=subscription.plan.name,
         created_by=by,
     )
     _audit(invoice, "invoice.drafted", by=by, request=request, metadata={"month": month.label})
@@ -184,8 +219,14 @@ def _next_number(year: int) -> str:
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", [230_000 + year])
     prefix = f"MC-{year}-"
+    # Ordered by the number after the prefix, not as text: "MC-2027-100000"
+    # sorts before "MC-2027-99999" as a string (review batch 63).
     last = (
-        Invoice.objects.filter(number__startswith=prefix).order_by("-number").values_list("number", flat=True).first()
+        Invoice.objects.filter(number__startswith=prefix)
+        .annotate(_sequence=Cast(Substr("number", len(prefix) + 1), BigIntegerField()))
+        .order_by("-_sequence")
+        .values_list("number", flat=True)
+        .first()
     )
     sequence = int(last.rsplit("-", 1)[1]) + 1 if last else 1
     return f"{prefix}{sequence:05d}"
@@ -206,9 +247,16 @@ def issue(invoice: Invoice, *, by, due_on=None, request=None) -> Invoice:
     subscription = Subscription.objects.select_related("plan").filter(organization_id=invoice.organization_id).first()
     if subscription is None:
         raise BillingRefused("This hospital has no subscription to invoice.", "no_subscription")
-    if subscription.status == Subscription.STATUS_TRIALING and (
-        subscription.trial_ends_on is None or subscription.trial_ends_on >= invoice.period_end
-    ):
+    _refuse_before_subscription(invoice.organization, subscription, month)
+    _refuse_changed_plan(invoice, subscription)
+    # The trial is judged by its end date whatever the status now (review batch
+    # 55: once a trialing hospital was set active, its trial months could be issued).
+    in_trial = (
+        subscription.trial_ends_on >= invoice.period_end
+        if subscription.trial_ends_on is not None
+        else subscription.status == Subscription.STATUS_TRIALING
+    )
+    if in_trial:
         raise BillingRefused("That month falls inside the hospital's free trial.", "in_trial")
     if due_on is not None and due_on < today:
         raise BillingRefused("The due date cannot be in the past.", "invalid_due_date", status=400)

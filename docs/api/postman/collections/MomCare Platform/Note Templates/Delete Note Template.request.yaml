@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  Hard delete -- the catalogue entry only. Any note previously written using this template's content is a plain, independent MonitoringNote with no link back to it, so deleting a template never touches notes already written.
+
+  Permissions: IsAuthenticated + hospital_admin only.
+url: "{{base_url}}/api/note-templates/{{note_template_id}}/"
+method: DELETE
+order: 6000

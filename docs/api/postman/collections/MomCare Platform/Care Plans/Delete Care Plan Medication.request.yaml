@@ -1,0 +1,13 @@
+$kind: http-request
+description: "Deactivates a medication line (who/when/why kept; hidden from the plan and from the patient). Permissions: provider only."
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/medications/{{care_plan_medication_id}}/"
+method: DELETE
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "reason": "Stopped"
+    }
+order: 11000

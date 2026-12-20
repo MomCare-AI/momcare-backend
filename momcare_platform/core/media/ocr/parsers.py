@@ -1071,6 +1071,21 @@ def _cells_by_column(row: Row, columns: list[MomentColumn]) -> list[tuple[Moment
 _VITAL_CODES = frozenset({"systolic_bp", "diastolic_bp", "heart_rate", "respiratory_rate", "temperature", "spo2"})
 # A label that only STARTS like a vital: "Pulse pressure", "Heart rate variability", the
 # baby's heart rate. The number beside one of these is not her vital.
+# Review batch 56: a haemoglobin electrophoresis row ("Hb A2 2.8 %", "Hb-S 12 %", "Hemoglobin F
+# 0.5 %") names a haemoglobin TYPE as a share of the whole, never her haemoglobin count. Read as one,
+# "Hb A2 2.8" was proposed as haemoglobin 2.8 g/dL (severe anaemia) and "Hb S 12" as a normal 12.
+# Such a row is left unread, like "Hemoglobin A1c" before _resolve_a1c.
+_HB_VARIANT = re.compile(
+    r"^[\s\-\u2013:(,]*(?:a\s?[12]|[asfcedh]|electrophoresis|variants?|fractions?)(?![a-z0-9])",
+    re.IGNORECASE,
+)
+# Review batch 56: the hours or minutes of a glucose timed after a load or a meal ("Glucose 1 hour
+# 180 mg/dL", "Blood Sugar 2 hrs after meal 160") were taken as her value: "1 hour" -> 1, read as mmol/L
+# -> 18 mg/dL, a severe low she never had, and the printed 180 lost. That number is skipped; the value
+# after it is read and, as before, filed with its timing not stated.
+_TIMING_UNIT = re.compile(r"\s*(?:h|hrs?|hours?|mins?|minutes)(?![a-z])", re.IGNORECASE)
+
+
 _NOT_HER_VITAL = re.compile(
     r"^\W*(?:variab|pressure\b|interval|ox(?:\b|im|y)|\(?\s*(?:fetal|foetal|fetus|baby))", re.IGNORECASE
 )
@@ -1142,6 +1157,8 @@ def parse_result_rows(
         analyte, rest = matched
         if analyte.code in _VITAL_CODES and _NOT_HER_VITAL.match(rest):
             return []
+        if analyte.code == "hemoglobin" and _HB_VARIANT.match(rest):
+            return []
     label_unit = ""
     bracket = _LABEL_UNIT.match(rest)
     if bracket:
@@ -1173,6 +1190,8 @@ def parse_result_rows(
         return _blood_pressure(row, rest, label_unit=label_unit, notes=notes, attention=attention)
     rest = re.sub(r"^\(\s*[a-z]\s*\)\s*", "", rest, flags=re.IGNORECASE)  # "(F)" left over
     value_match = _VALUE.search(rest)
+    while value_match is not None and analyte.code.endswith("glucose") and _TIMING_UNIT.match(rest, value_match.end()):
+        value_match = _VALUE.search(rest, value_match.end())
     if value_match is None:
         return []
     original = _decimal(value_match.group(2))

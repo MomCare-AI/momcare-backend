@@ -1,0 +1,13 @@
+$kind: http-request
+description: "Clinicians only. Marks a pending assessment as escalated -- a triage label only, no Alert side effect and no notification (MomCare's real escalation ladder is the separate Alert/AlertEvent system, which already runs independently). Same guards as Review: `confirmed_risk_level` required, only an assessment that needs attention (actionable, flagged, or both) and is still pending can be escalated."
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/risk/{{assessment_id}}/escalate/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "confirmed_risk_level": "high"
+    }
+order: 17000

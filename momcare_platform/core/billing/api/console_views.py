@@ -139,7 +139,10 @@ class HospitalSubscriptionView(PlatformConsoleView):
         current = Subscription.objects.filter(organization=org).first()
         body = SubscriptionInputSerializer(data=request.data, context={"current": current})
         body.is_valid(raise_exception=True)
-        subscription = services.set_subscription(org, data=body.validated_data, by=request.user, request=request)
+        try:
+            subscription = services.set_subscription(org, data=body.validated_data, by=request.user, request=request)
+        except services.BillingRefused as exc:
+            return refused(exc)
         subscription = Subscription.objects.select_related("plan").get(pk=subscription.pk)
         return Response(
             {

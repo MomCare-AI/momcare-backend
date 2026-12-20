@@ -217,6 +217,17 @@ class MyWeeklyContentView(FeatureGatedView, HerView):
                     }
                 )
             stage, week = her_stage, her_week
+            if stage == WeeklyContent.STAGE_POSTNATAL and not services.baby_born_alive(pregnancy):
+                return Response(
+                    {
+                        "stage": stage,
+                        "week": week,
+                        "this_week": None,
+                        "next_week": None,
+                        "detail": "Your care team will talk with you about your recovery.",
+                        "notice": WEEKLY_NOTICE,
+                    }
+                )
         this_week, next_week = services.weekly_entries(stage, week, request=request)
         return Response(
             {

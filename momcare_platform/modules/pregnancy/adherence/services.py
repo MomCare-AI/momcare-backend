@@ -12,6 +12,7 @@ import logging
 from datetime import date, timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from momcare_platform.core.common.timezones import resolve_location_tz
@@ -92,6 +93,25 @@ def _drop_unscheduled_placeholders(schedule: MedicationSchedule, today: date) ->
 def stop_schedule(schedule: MedicationSchedule, *, by, reason: str = "") -> None:
     schedule.deactivate(by=by, reason=reason)
     _drop_unscheduled_placeholders(schedule, local_today(schedule.pregnancy))
+    clear_flag_if_nothing_to_take(schedule.pregnancy)
+
+
+def clear_flag_if_nothing_to_take(pregnancy) -> bool:
+    """Close her open missed-medicines flag once no medicine is left that she
+    could confirm (stopped, or ended before yesterday). Review batch 60: only a
+    taken dose cleared it, and a stopped or finished medicine has none to take,
+    so she stayed on the worklist and in the KPI until discharge."""
+    oldest_confirmable = local_today(pregnancy) - timedelta(days=CONFIRM_WINDOW_DAYS)
+    running = MedicationSchedule.objects.filter(pregnancy=pregnancy, is_active=True).filter(
+        Q(end_date__isnull=True) | Q(end_date__gte=oldest_confirmable)
+    )
+    if running.exists():
+        return False
+    return bool(
+        MedicationMissedFlag.objects.filter(pregnancy=pregnancy, cleared_at__isnull=True).update(
+            cleared_at=timezone.now()
+        )
+    )
 
 
 # ── Doses ────────────────────────────────────────────────────────────────────
@@ -302,6 +322,15 @@ def sweep_missed() -> int:
                 opened += 1
         except Exception:  # noqa: BLE001 - one pregnancy must not stop the sweep
             logger.exception("Medication adherence check failed for pregnancy %s", pregnancy.pk)
+    # A flag whose medicines have all stopped or ended has no dose left to clear it.
+    flagged = Pregnancy.objects.filter(
+        status=Pregnancy.STATUS_ACTIVE, medication_missed_flags__cleared_at__isnull=True
+    ).distinct()
+    for pregnancy in flagged.select_related("patient__location__organization"):
+        try:
+            clear_flag_if_nothing_to_take(pregnancy)
+        except Exception:  # noqa: BLE001 - one pregnancy must not stop the sweep
+            logger.exception("Medication flag check failed for pregnancy %s", pregnancy.pk)
     return opened
 
 

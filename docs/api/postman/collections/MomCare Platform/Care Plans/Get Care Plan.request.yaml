@@ -1,0 +1,25 @@
+$kind: http-request
+description: |-
+  One monthly care plan, everything in one response: month number, week range, trimester, status, `nutrition`, `exercise`, `medications`, `notes`, `allergies_and_conditions`, disclaimer and warning signs.
+
+  Permissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).
+
+  A plan covers a 30-day block counted from day 1 of the pregnancy (EDD - 280); the trimester decides what the advice says, and the AI sections change when the patient's condition changes (tighten at once, loosen after two readings in a row). Each nutrition/exercise item carries `source`: `ai` or `staff`. `clinical_review: "unreviewed"` -- the generator's rules and thresholds have not been reviewed by an obstetrician or dietitian.
+
+  Another hospital's plan returns 404, never 403. EACH SECTION CARRIES ITS OWN `progress` ({facts, text}, computed by code from her readings, in the plan response and in the nutrition-only / exercise-only responses): nutrition reports hemoglobin, blood glucose and blood pressure; exercise reports heart rate, activity score, stress and blood pressure; the plan-level `progress` is the overall summary. PLANS ARE WRITTEN IN THE BACKGROUND: a reading saves at once and a worker writes the plan 10-20 seconds later, so this response also carries `preparing` (she has readings but no plan for this week yet: show `status_message`, "Your plan is being prepared"), `update_pending` (the plan shown has not yet looked at her newest reading: "Your plan is being updated") and `status_message`. Poll this endpoint every few seconds while either is true. A patient with no readings has `care_plan: null` and `preparing: false` (she is in the Care Plan Missing workflow).
+
+  Each of `nutrition` and `exercise` carries its own `basis`, `sources`, `source_links`, `generated_by_ai_notice` and `generated_at` (`basis` says where the plan comes from: `web_search` = the AI searched the web, for THIS plan, for the official guidance of the patient's country and `source_links` ([{title, url, host}]) are the pages it really read (recorded by code from the search, never typed by the model); `ai_only` = no official document was found (or the search was unavailable), so the plan is the AI's own work and `generated_by_ai_notice` says so -- show it; `baseline` = MomCare's fixed generic plan. `sources` is the same as readable text. `sources_verified` stays false: the content is not checked against the pages), and each of the current plan's sections is also available as its own response (Get Current Nutrition / Get Current Exercise).
+
+  WEEKLY STRUCTURE (docs/design/2026-10-06-weekly-care-plan-design.md): nutrition and exercise are written once per PREGNANCY WEEK (week 17 = 17w0d-17w6d, counted from day 1), by the first reading of the week or by the sweep job. The response adds: `week` ({week_number, week_start, week_end, replans, last_replan_reason}); `progress` ({facts, text}: last week's readings as percentages by risk level, the main concerns, the trend against earlier readings this month, and the areas to work on -- computed by code from her readings, never by the AI); `reading_advice` (short quick advice for the latest medium/high or worse-than-plan reading, with `tips`, `contact_care_team`/`contact_message` -- always set for high risk -- and the weekly plan's `basis`, `sources`, `source_links`, `generated_by_ai_notice`, `sources_verified: false`; it disappears once the week has been re-planned, and it never replaces the weekly plan); and `weeks` (this monthly plan's weeks with their trend).
+
+  WHEN THE WEEKLY PLAN CHANGES: at the start of each pregnancy week; at once if her allergies, diet, conditions or stage of pregnancy change; and mid-week only if a worse-than-plan condition PERSISTS (3 consecutive worse readings, counted in readings only -- there is no time rule). A single worse reading only produces the quick advice. A new pregnancy week's plan is written at 12 am local time (where she lives) by a scheduled job, not at her first reading.
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      const value = (body.notes && body.notes[0]) ? body.notes[0].id : null;
+      if (value) pm.collectionVariables.set('care_plan_note_id', value);
+    language: text/javascript
+order: 2000

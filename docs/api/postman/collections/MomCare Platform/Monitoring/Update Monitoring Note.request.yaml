@@ -1,0 +1,25 @@
+$kind: http-request
+description: |-
+  Correct a note's text, replace its tag set, or update its call-outcome flags.
+
+  Permissions: owner or hospital_admin at the object level, same as Update Session.
+
+  `tags_input` (write-only) *replaces* the note's whole tag set with the resolved result of this list -- same get-or-create semantics as `tags` on Log Contact. Omit it entirely to leave the existing tags untouched; send `[]` to clear them. `note` cannot be blank.
+url: "{{base_url}}/api/monitoring-notes/{{note_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "note": "Corrected: reports mild swelling, not severe.",
+      "tags_input": [
+        {
+          "name": "Watch Closely"
+        }
+      ],
+      "left_voicemail": false,
+      "two_way_communication": true
+    }
+order: 17000

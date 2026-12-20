@@ -20,6 +20,7 @@ administrator's to decide): the same four under ``/api/platform-admin/account-cl
 
 from __future__ import annotations
 
+from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
@@ -140,7 +141,13 @@ def _error(exc: closure_service.ClosureError) -> Response:
 
 def export_payload(export: PatientDataExport, request) -> dict:
     asset = export.asset
-    available = export.status == PatientDataExport.STATUS_READY and asset is not None and asset.has_file
+    # Review batch 61: past its expiry it is "expired" before the cleanup runs.
+    available = (
+        export.status == PatientDataExport.STATUS_READY
+        and asset is not None
+        and asset.has_file
+        and (asset.expires_at is None or asset.expires_at > timezone.now())
+    )
     expired = export.status == PatientDataExport.STATUS_READY and not available
     file = asset if available else None
     return {

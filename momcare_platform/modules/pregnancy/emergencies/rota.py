@@ -129,6 +129,8 @@ def create_shift(
 def update_shift(shift: CrewShift, data: dict) -> CrewShift:
     """Move, re-assign or annotate a scheduled shift that has not ended."""
     person = CrewMember.objects.select_for_update().get(pk=shift.crew_member_id)
+    if not person.is_active:
+        raise RotaError("This crew member is deactivated.", "crew_inactive", field="crew_member")
     locked = CrewShift.objects.select_for_update().get(pk=shift.pk)
     if locked.status != CrewShift.STATUS_SCHEDULED:
         raise RotaError("A cancelled shift cannot be edited.", "cancelled", 409)
@@ -158,6 +160,25 @@ def cancel_shift(shift: CrewShift, *, reason: str) -> CrewShift:
     locked.status, locked.cancelled_at, locked.cancel_reason = CrewShift.STATUS_CANCELLED, timezone.now(), cleaned
     locked.save(update_fields=["status", "cancelled_at", "cancel_reason", "updated_at"])
     return locked
+
+
+@transaction.atomic
+def release_crew(member: CrewMember, *, reason: str) -> None:
+    """A deactivated crew member's rota: shifts not yet started are cancelled
+    and a running one ends now (review batch 52: they stayed "on duty" and the
+    ambulance read as crewed). Ended shifts stay as the record."""
+    now = timezone.now()
+    note = f"Crew member deactivated: {(reason or '').strip()}"[:300]
+    live = CrewShift.objects.select_for_update().filter(
+        crew_member=member, status=CrewShift.STATUS_SCHEDULED, ends_at__gt=now
+    )
+    for shift in live:
+        if shift.starts_at >= now:
+            shift.status, shift.cancelled_at, shift.cancel_reason = CrewShift.STATUS_CANCELLED, now, note
+            shift.save(update_fields=["status", "cancelled_at", "cancel_reason", "updated_at"])
+        else:
+            shift.ends_at = now
+            shift.save(update_fields=["ends_at", "updated_at"])
 
 
 def on_duty(shift: CrewShift, now: datetime | None = None) -> bool:
@@ -203,10 +224,14 @@ def rota_payload(shifts: list[CrewShift], ambulances: list[Ambulance], *, day: d
     """One day of the rota, by ambulance (and "on call" for shifts without
     one), with who is on duty now."""
     now = timezone.now()
+    # "Now" only means something on today's rota (another day read "uncovered").
+    is_today = day == timezone.localdate(now)
     by_vehicle: dict = {a.pk: [] for a in ambulances}
     on_call: list[CrewShift] = []
     for shift in shifts:
-        (by_vehicle.setdefault(shift.ambulance_id, []) if shift.ambulance_id else on_call).append(shift)
+        # A shift on an ambulance that has left the fleet is listed with the
+        # on-call ones (it carries its registration), never dropped.
+        (by_vehicle[shift.ambulance_id] if shift.ambulance_id in by_vehicle else on_call).append(shift)
     vehicles = []
     for ambulance in ambulances:
         rows = by_vehicle.get(ambulance.pk, [])
@@ -218,8 +243,8 @@ def rota_payload(shifts: list[CrewShift], ambulances: list[Ambulance], *, day: d
                     "status": ambulance.status,
                 },
                 "shifts": [shift_payload(s, now=now) for s in rows],
-                "on_duty_now": [s.crew_member.name for s in rows if on_duty(s, now)],
-                "uncovered_now": not any(on_duty(s, now) for s in rows),
+                "on_duty_now": [s.crew_member.name for s in rows if on_duty(s, now)] if is_today else None,
+                "uncovered_now": (not any(on_duty(s, now) for s in rows)) if is_today else None,
             }
         )
     return {
@@ -254,7 +279,12 @@ def expiring(queryset, *, today: date | None = None, days: int | None = None):
     expired ones included: they need renewing most)."""
     today = today or timezone.localdate()
     days = warning_days() if days is None else days
-    return queryset.filter(is_active=True, expires_on__isnull=False, expires_on__lte=today + timedelta(days=days))
+    # A holder who has left (crew deactivated, account deactivated) needs no refresher.
+    return (
+        queryset.filter(is_active=True, expires_on__isnull=False, expires_on__lte=today + timedelta(days=days))
+        .exclude(crew_member__is_active=False)
+        .exclude(user__is_active=False)
+    )
 
 
 def _check_dates(completed_on: date, expires_on: date | None) -> None:
@@ -314,6 +344,16 @@ def update_record(record: TrainingRecord, data: dict) -> TrainingRecord:
         locked.verified_by, locked.verified_at = None, None
     locked.save()
     return locked
+
+
+def account_link_changed(member) -> int:
+    """The crew member's account changed: a verification given while someone
+    else held the link is no longer independent of the holder. Review batch 62:
+    unlink yourself, verify your own record, link yourself back -- the record
+    read "verified by" its own holder. Returns how many were cleared."""
+    return TrainingRecord.objects.filter(crew_member=member, verified_at__isnull=False).update(
+        verified_by=None, verified_at=None, updated_at=timezone.now()
+    )
 
 
 def _holder_is(record: TrainingRecord, user) -> bool:

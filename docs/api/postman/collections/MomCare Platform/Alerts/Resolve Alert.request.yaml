@@ -1,0 +1,19 @@
+$kind: http-request
+description: |-
+  Close the alert episode. Separate from acknowledging on purpose - seeing an alert and deciding it is over are two different clinical judgements.
+
+  Permissions: IsAuthenticated + **IsClinician** (same reasoning as acknowledge).
+
+  An alert the patient recovered from is closed automatically by the system with `resolution=recovered` and no `resolved_by` - nobody is credited with a decision they didn't make.
+url: "{{base_url}}/api/alerts/{{alert_id}}/resolve/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "resolution": "handled",
+      "note": "Reviewed, BP settled after rest."
+    }
+order: 4000

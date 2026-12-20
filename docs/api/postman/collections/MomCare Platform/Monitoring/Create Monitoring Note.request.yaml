@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  Log a note with no duration -- creates a standalone MonitoringNote, `session` in the response is null.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  At least one of `duration_seconds`/`note` is required on every call to this endpoint -- an empty payload is rejected with 400.
+url: "{{base_url}}/api/patients/{{patient_id}}/monitoring/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "note": "Called to check on nausea; advised hydration and small frequent meals."
+    }
+order: 9000

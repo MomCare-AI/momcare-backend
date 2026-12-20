@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from contextvars import ContextVar
 from decimal import Decimal
 
 from django.apps import apps
@@ -87,8 +88,18 @@ def pick(obj, fields) -> dict:
     return {name: plain(getattr(obj, name)) for name in fields if hasattr(obj, name)}
 
 
+# The hospital whose snapshot is being built (review batch 64): the snapshot
+# is built under the acceptance's bypass, so a second transfer (A -> B -> C)
+# copied A's staff names into B's permanent copy. A name is kept only for a
+# person of the sending hospital; anyone else's entry reads unnamed.
+_SENDER: ContextVar = ContextVar("transfer_snapshot_sender", default=None)
+
+
 def _name(user) -> str:
     if user is None:
+        return ""
+    sender = _SENDER.get()
+    if sender is not None and user.organization_id != sender:
         return ""
     return user.get_full_name() or user.email
 
@@ -195,6 +206,14 @@ def _risk_summary(assessments) -> dict:
 def build_snapshot(transfer: PatientTransfer, patient, *, at) -> TransferredPatientSnapshot:
     """Copy what the sender holds about her into its own tenant. Caller holds
     the bypass and the open transaction."""
+    token = _SENDER.set(transfer.from_organization_id)
+    try:
+        return _build_snapshot(transfer, patient, at=at)
+    finally:
+        _SENDER.reset(token)
+
+
+def _build_snapshot(transfer: PatientTransfer, patient, *, at) -> TransferredPatientSnapshot:
     Pregnancy = apps.get_model("patients", "Pregnancy")
     VitalReading = apps.get_model("monitoring", "VitalReading")
     RiskAssessment = apps.get_model("monitoring", "RiskAssessment")
@@ -319,7 +338,9 @@ def build_snapshot(transfer: PatientTransfer, patient, *, at) -> TransferredPati
             "location": a.location.name,
             "staff": _staff_name(a.staff),
         }
-        for a in Appointment.objects.filter(patient=patient)
+        # Bookings stay with the hospital that made them (KEPT_WITH_SENDER):
+        # only the sender's own, never an earlier hospital's (review batch 64).
+        for a in Appointment.objects.filter(patient=patient, organization_id=transfer.from_organization_id)
         .select_related("location", "staff__user")
         .order_by("starts_at")
     ]

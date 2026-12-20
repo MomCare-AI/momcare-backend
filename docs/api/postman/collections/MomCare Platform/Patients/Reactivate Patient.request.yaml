@@ -1,0 +1,15 @@
+$kind: http-request
+description: |-
+  Undo a deactivation.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Clears `deactivated_at`, `deactivated_by` and `deactivation_reason`, and puts the patient back in the active roster.
+url: "{{base_url}}/api/patients/{{patient_id}}/reactivate/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: "{}"
+order: 15000

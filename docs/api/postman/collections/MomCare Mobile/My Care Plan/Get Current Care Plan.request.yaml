@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  Her whole current plan in one response: nutrition, exercise, the doctor's medications and notes, allergies and conditions, this week's progress, quick reading advice, the contact-your-care-team message, warning signs and a disclaimer.
+
+  Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only (anyone else's is 404). The patient version never carries staff bookkeeping (who reviewed or finalized it).
+
+  `care_plan` is `null` until her first reading has produced a plan. `preparing` / progress flags in the same response say what is happening, so the app can show "your plan is being prepared" instead of an empty screen.
+
+  **Read-only.** A patient never creates or changes anything in a care plan: the plan is generated from her readings and the doctor adds medications and notes. She only reads it.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/current-care-plan/"
+method: GET
+order: 1000

@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  A single tag by id, within what the caller can see (their hospital's org-level tags, or whichever locations they can see into).
+
+  Permissions: IsAuthenticated + any hospital-side role. Another hospital's tag resolves to 404, never 403.
+url: "{{base_url}}/api/clinical-tags/{{tag_id}}/"
+method: GET
+order: 4000

@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Same, with the history window widened. `period` takes `2_days`, `1_week`, `1_month`, `3_months`, `6_months` or `1_year`.
+
+  **Read-only.** Readings are recorded by the hospital (or a device), never by the patient: there is no way to add or change one from the app. Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only (anyone else's, even at the same hospital, is 404). `pregnancy_id` comes from `GET /auth/me/`.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/my-risk/?period=3_months"
+method: GET
+queryParams:
+  period: 3_months
+order: 8000

@@ -86,9 +86,10 @@ SDG_CONTEXT = {
 
 
 def share(part: int, whole: int) -> float | None:
-    """A percentage, or None when either part would single someone out
-    (1 to 4) or there is nothing to divide by."""
-    if whole < SUPPRESS_BELOW or 0 < part < SUPPRESS_BELOW:
+    """A percentage, or None when the part or the rest would single someone
+    out (1 to 4) or there is nothing to divide by."""
+    # Review batch 60: the rest (whole - part) is read back from the share too.
+    if whole < SUPPRESS_BELOW or 0 < part < SUPPRESS_BELOW or 0 < whole - part < SUPPRESS_BELOW:
         return None
     return round(100 * part / whole, 1)
 

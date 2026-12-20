@@ -1,0 +1,22 @@
+$kind: http-request
+description: |-
+  A staff member updating their own credentialing profile -- self-reported, not verified against any registry.
+
+  Permissions: IsAuthenticated + the staff member themselves (calling this on their own `staff_id`). A different, non-managing clinician gets 403.
+
+  Writable (this path only): `photo`, `qualifications`, `specialty`, `registration_number`, `registration_authority`, `practicing_since`. `role_code` and `locations` sent here are silently ignored, not escalated -- see Update Staff (Admin/Manager) below for who can actually change those.
+url: "{{base_url}}/api/staff/{{staff_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "qualifications": "MBBS, FCPS (Gynae & Obs)",
+      "specialty": "Obstetrics",
+      "registration_number": "12345-P",
+      "registration_authority": "PMDC",
+      "practicing_since": "2015-06-01"
+    }
+order: 4000

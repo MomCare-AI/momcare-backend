@@ -1,0 +1,15 @@
+$kind: http-request
+description: |-
+  Every month's plan of her pregnancy, newest first -- her history, not just the current month.
+
+  Permissions: IsAuthenticated + **IsPatient**. Only her own plans. Optional `pregnancy` filter. Standard pagination envelope.
+
+  Each row is the same patient version of the plan as Get Current Care Plan (nutrition, exercise, medications, notes, ...). Use `id` with Get My Care Plan and `is_current_month` to tell the current month apart.
+
+  **Read-only.** A patient never creates or changes anything in a care plan: the plan is generated from her readings and the doctor adds medications and notes. She only reads it.
+url: "{{base_url}}/api/my-care-plans/?page=1&page_size=12"
+method: GET
+queryParams:
+  page: "1"
+  page_size: "12"
+order: 6000

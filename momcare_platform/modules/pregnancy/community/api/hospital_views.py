@@ -14,8 +14,6 @@ Enrolling her is the onboarding form: ``POST /api/patients/`` with
 
 from __future__ import annotations
 
-from django.conf import settings
-from django.db.models import Q
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -25,7 +23,7 @@ from momcare_platform.core.common import sync
 from momcare_platform.core.common.gating import FeatureGatedView
 from momcare_platform.core.common.pagination import DefaultPagination
 from momcare_platform.core.common.permissions import IsCareManager, IsHospitalAdmin, IsHospitalStaff
-from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin, user_location_ids
+from momcare_platform.core.common.scoping import OrganizationScopedQuerysetMixin
 from momcare_platform.modules.pregnancy.community import referrals
 from momcare_platform.modules.pregnancy.community.api.field_views import error_response
 from momcare_platform.modules.pregnancy.community.api.serializers import OutcomeSerializer
@@ -41,11 +39,7 @@ class HospitalReferralView(FeatureGatedView, OrganizationScopedQuerysetMixin, AP
     organization_lookup = "to_organization"
 
     def referrals(self):
-        queryset = self.scope_to_organization(CommunityReferral.objects.all())
-        user = self.request.user
-        if user.role_code != settings.ROLE_HOSPITAL_ADMIN and not user.is_superuser:
-            queryset = queryset.filter(Q(to_location__isnull=True) | Q(to_location_id__in=user_location_ids(user)))
-        return queryset
+        return referrals.within_reach(self.scope_to_organization(CommunityReferral.objects.all()), self.request.user)
 
     def get_referral(self, referral_id):
         pk = sync.parse_client_id(referral_id)

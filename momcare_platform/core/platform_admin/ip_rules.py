@@ -81,11 +81,19 @@ def active_networks() -> list[Network]:
         try:
             networks.append(ipaddress.ip_network(cidr))
         except ValueError:
-            # Never stored (the API validates), but a bad row must not open the door:
-            # it is skipped, and the remaining rules still enforce.
-            logger.error("Skipping an unreadable admin IP rule")
+            # Never stored (the API validates), but a bad row must not open the door.
+            # Review batch 62: skipping it alone did -- the only active rule
+            # unreadable left no network, and no network means "not enforced".
+            # It stands for a network nobody signs in from, so enforcement stays on.
+            logger.error("An unreadable admin IP rule; enforcement stays on")
+            networks.append(UNREADABLE_RULE)
     cache.set(_CACHE_KEY, [str(n) for n in networks], _CACHE_SECONDS)
     return networks
+
+
+# Matches no client address (0.0.0.0 is never a peer): stands in for a rule that
+# cannot be read, so the allow-list stays enforced (fail closed).
+UNREADABLE_RULE = ipaddress.ip_network("0.0.0.0/32")
 
 
 def clear_cache() -> None:

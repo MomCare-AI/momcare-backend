@@ -300,6 +300,10 @@ def deidentify(member: CommunityMember, *, by) -> None:
             reason_category="consent_withdrawn",
             actor_name=_actor_name(by),
         )
+    # Her other referrals keep their stored summary (the hospital's record; the
+    # NGO's payload strips identity on read), but the field app's changes feed
+    # must send them again, or a phone keeps her name on them (review batch 53).
+    CommunityReferral.objects.filter(member=member).update(updated_at=now)
     # A finished task's note is a coordinator's free text about her ("called
     # Ayesha on 0300..., moved to her mother's") -- review batch 42: it stayed,
     # in the portal and the field app's changes feed.
@@ -477,6 +481,9 @@ def update_member(
 def assign_member(member: CommunityMember, worker) -> CommunityMember:
     member.assigned_worker = worker
     member.save(update_fields=["assigned_worker", "updated_at"])
+    # Review batch 58: her referrals move with her in the field feed (sent to the
+    # new worker, ``referrals_removed`` for the one she left).
+    CommunityReferral.objects.filter(member=member).update(updated_at=timezone.now())
     return member
 
 

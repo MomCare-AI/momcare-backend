@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  Hard delete.
+
+  Permissions: IsAuthenticated + the staff member who logged it, or a hospital admin.
+url: "{{base_url}}/api/patient-statuses/{{status_id}}/"
+method: DELETE
+order: 20000

@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  An EXTERNAL clinician referenced on a patient's record — the doctor at the rural clinic who referred her in and stays involved, or a specialist she also sees elsewhere.
+
+  **Not platform staff**: no login, no role, no permissions, never appears in /api/staff/. Do not confuse with:
+  - **Staff** (/api/staff/) — your own employees, who log in and hold care-team slots.
+  - **Patient.emergency_contact_*** — her own husband or mother, stored on HER row because it is personal to her.
+
+  This is a table of its own precisely because ONE such clinician is shared across MANY patients: change their phone number once, not once per patient. `patient_count` on each row shows how many patients currently reference them.
+
+  Scoped to your hospital — `organization` is taken from your token, never the request body, and another hospital's referral list is invisible (404, never 403).
+
+  Permissions to READ: IsAuthenticated + any hospital-side role — a nurse needs the referring doctor's number to make a call.
+
+  `search` matches name, email or phone. Standard pagination envelope.
+url: "{{base_url}}/api/secondary-providers/"
+method: GET
+order: 1000

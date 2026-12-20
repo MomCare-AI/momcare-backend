@@ -1,0 +1,16 @@
+$kind: http-request
+description: |-
+  Edit a status entry.
+
+  Permissions: IsAuthenticated + the staff member who logged it, or a hospital admin -- a different staff member's attempt returns 403.
+url: "{{base_url}}/api/patient-statuses/{{status_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Stable"
+    }
+order: 19000

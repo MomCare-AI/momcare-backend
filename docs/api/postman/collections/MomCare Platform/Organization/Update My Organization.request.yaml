@@ -1,0 +1,27 @@
+$kind: http-request
+description: |-
+  Update the hospital's own profile. All fields optional (partial update).
+
+  Permissions: IsAuthenticated + hospital_admin only (a 403 for any other role, checked explicitly in the view).
+
+  Writable: `name`, `license_number`, `phone`, `email`, `address_line1`, `address_line2`, `city`, `state`, `postal_code`, `country`, `timezone` (IANA zone name -- invalid returns 400, not 500), `date_format` (one of `DD-MM-YYYY` / `MM-DD-YYYY` / `YYYY-MM-DD`), `established_date` (nullable ISO date).
+
+  Correcting `country` moves `region` with it live on the very next GET -- region is derived, never stored, so there is no stale copy to fix separately.
+
+  Read-only (present in the response, silently ignored if sent): `id`, `license_image` (the column exists but its upload path is deliberately not wired into this endpoint yet), `status`, `status_display`, `reviewed_at`, `region`, `region_display`, `owner_name`, `staff_count`, `patient_count`, `location_count`, `confidence_threshold`, `effective_confidence_threshold`, `created_at`. The review state can only be changed by a platform admin in Django admin; the confidence threshold has its own endpoint below.
+url: "{{base_url}}/api/organization/me/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "license_number": "LIC-2026-04521-A",
+      "phone": "0512223333",
+      "email": "new-contact@sunrisematernity.test",
+      "city": "Lahore",
+      "timezone": "Asia/Karachi",
+      "date_format": "DD-MM-YYYY"
+    }
+order: 3000

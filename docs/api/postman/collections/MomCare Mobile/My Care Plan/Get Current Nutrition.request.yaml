@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Just the nutrition section of her current plan, with its own progress summary and the sources it was based on.
+
+  Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only. `care_plan` is `null` until a plan exists.
+
+  **Read-only.** A patient never creates or changes anything in a care plan: the plan is generated from her readings and the doctor adds medications and notes. She only reads it.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/current-care-plan/nutrition/"
+method: GET
+order: 2000

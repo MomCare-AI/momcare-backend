@@ -1,0 +1,18 @@
+$kind: http-request
+description: |-
+  AI-assist for a staff member actively drafting a clinical note -- distinct from the AI Summary feature entirely (that reads structured patient data and writes new prose; this takes free text a person already wrote and only ever improves its wording). The AI may never add, drop, or alter a fact, only phrase it better. Stateless: no patient_id, doesn't touch any patient or note record. Saving still only ever happens through the ordinary Create/Update Monitoring Note requests -- calling this is optional and can be done as many times as wanted before saving.
+
+  Permissions: IsAuthenticated + any hospital-side staff role (same as who can already write notes).
+
+  503 if the AI call fails after retrying -- try again.
+url: "{{base_url}}/api/monitoring-notes/enhance/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "text": "pt c/o mild ankle swelling both sides, otherwise ok"
+    }
+order: 19000

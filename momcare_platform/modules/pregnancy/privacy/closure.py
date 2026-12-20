@@ -35,7 +35,7 @@ from momcare_platform.core.organization.models import AuditLog
 from momcare_platform.core.patients.models import EmergencyContact, PatientJoinRequest, PatientProfile
 from momcare_platform.core.users import sessions as auth_sessions
 from momcare_platform.core.users.models import AuthSession
-from momcare_platform.modules.pregnancy.privacy.models import AccountClosureRequest
+from momcare_platform.modules.pregnancy.privacy.models import AccountClosureRequest, PatientDataExport
 
 AUDIT_RESOURCE = "account-closure"
 CLOSED_EMAIL_DOMAIN = "closed.momcare.invalid"  # .invalid never resolves (RFC 2606)
@@ -136,6 +136,24 @@ def _minimise_account(user) -> dict:
     own_files = list(
         MediaAsset.objects.filter(owner=user, organization__isnull=True, patient__isnull=True, is_deleted=False)
     )
+    # Review batch 56: her data exports were never found by that query -- the export
+    # is stored without an owner (``store_generated`` stamps ``uploaded_by``) -- so
+    # the file of everything she sees in the app stayed until it expired. An export
+    # still waiting is ended too: the worker refuses a closed account.
+    exports = PatientDataExport.objects.filter(user=user)
+    own_files += [
+        asset
+        for asset in MediaAsset.objects.filter(
+            pk__in=exports.filter(asset__isnull=False).values("asset_id"), is_deleted=False
+        )
+        if asset not in own_files
+    ]
+    exports.filter(status__in=PatientDataExport.LIVE_STATUSES).update(
+        status=PatientDataExport.STATUS_FAILED,
+        error="This account was closed.",
+        finished_at=timezone.now(),
+        updated_at=timezone.now(),
+    )
     for asset in own_files:
         media_services.soft_delete(asset, remove_now=True)
     # The identity snapshot she sent to hospitals that never enrolled her. An
@@ -186,11 +204,21 @@ def complete_closure(
         from momcare_platform.modules.pregnancy.family.services import revoke_all  # noqa: PLC0415
 
         grants_revoked = revoke_all(user, by=by, reason=FamilyAccessGrant.REVOKED_ACCOUNT_CLOSED)
+        # Review batch 65: her booked visits are cancelled with her account
+        # (the slots stayed held and her clinician was still reminded).
+        from momcare_platform.core.patients.models import Patient  # noqa: PLC0415
+        from momcare_platform.modules.pregnancy.appointments.services import (  # noqa: PLC0415
+            cancel_upcoming_for_patient,
+        )
+        from momcare_platform.modules.pregnancy.community.models import CommunityMember  # noqa: PLC0415
+
+        appointments_cancelled = sum(
+            cancel_upcoming_for_patient(patient, reason="Cancelled: her account was closed.")
+            for patient in Patient.objects.filter(user=user)
+        )
         # Phase 21: the NGO records she linked are unlinked from the closed
         # account (the NGO's own record of her stays the NGO's, under her
         # NGO-side consent).
-        from momcare_platform.modules.pregnancy.community.models import CommunityMember  # noqa: PLC0415
-
         community_unlinked = CommunityMember.objects.filter(user=user).update(
             user=None, linked_at=None, updated_at=timezone.now()
         )
@@ -199,6 +227,7 @@ def complete_closure(
             **_minimise_account(user),
             "family_grants_revoked": grants_revoked,
             "community_records_unlinked": community_unlinked,
+            "appointments_cancelled": appointments_cancelled,
             "clinical_record": "retained",
         }
         closure.status = AccountClosureRequest.STATUS_COMPLETED

@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  Deactivate a patient - never delete. Clinical records are kept.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Her clinical record survives intact — consent history, pregnancies and notes are all still readable. Deactivation is reversible; deletion is not offered at all.
+
+  `reason` is optional and stored on the record alongside who deactivated her and when.
+url: "{{base_url}}/api/patients/{{patient_id}}/deactivate/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "reason": "Moved out of the catchment area"
+    }
+order: 14000

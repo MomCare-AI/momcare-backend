@@ -24,8 +24,8 @@ from datetime import date, datetime, timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q
-from django.db.models.functions import Coalesce, Upper
+from django.db.models import Count, F, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce, Greatest, Upper
 from django.utils import timezone
 
 from momcare_platform.core.common.rls import bypass_rls
@@ -94,14 +94,20 @@ def open_loan(device: Device) -> BandLoan | None:
 def live_status(device: Device, loan: BandLoan | None = None, *, now: datetime | None = None) -> str:
     """The display status. ``deployed`` becomes ``offline`` after 4 hours
     without a sync (counted from the loan when it never synced) and
-    ``low_battery`` below 20 % -- the Phase 5 thresholds."""
+    ``low_battery`` below 20 % -- the Phase 5 thresholds. A sync from before
+    this loan (the band's previous holder) is not this loan's: review batch 60
+    found a re-lent band shown offline, at its old battery, minutes after it
+    was handed over."""
     if device.ngo_status != Device.NGO_DEPLOYED:
         return device.ngo_status
     now = now or timezone.now()
-    seen = device.last_seen_at or (loan.loaned_at if loan is not None else None)
+    seen = device.last_seen_at
+    synced_this_loan = seen is not None and (loan is None or seen >= loan.loaned_at)
+    if not synced_this_loan:
+        seen = loan.loaned_at if loan is not None else None
     if seen is not None and seen < now - OFFLINE_AFTER:
         return LIVE_OFFLINE
-    if device.battery_pct is not None and device.battery_pct < LOW_BATTERY_PCT:
+    if synced_this_loan and device.battery_pct is not None and device.battery_pct < LOW_BATTERY_PCT:
         return LIVE_LOW_BATTERY
     return Device.NGO_DEPLOYED
 
@@ -170,10 +176,11 @@ def holder_visible(loan: BandLoan | None, snapshot: ConsentSnapshot | None = Non
 def _next_serials(ngo, quantity: int) -> list[str]:
     """``MCB-<NGO code>-0001`` onwards. Serials are unique across every band
     on the platform, so the highest existing number is read through the bypass
-    (only serials with this NGO's own prefix are considered)."""
+    (only serials with this NGO's own prefix, in any case: "mcb-rl-0001" beside a
+    generated "MCB-RL-0001" made pairing ambiguous -- review batch 60)."""
     prefix = f"MCB-{ngo.band_code}-"
     with bypass_rls():
-        existing = Device.objects.filter(serial_number__startswith=prefix).values_list("serial_number", flat=True)
+        existing = Device.objects.filter(serial_number__istartswith=prefix).values_list("serial_number", flat=True)
         numbers = [int(s[len(prefix) :]) for s in existing if s[len(prefix) :].isdigit()]
     start = max(numbers, default=0) + 1
     return [f"{prefix}{n:04d}" for n in range(start, start + quantity)]
@@ -722,7 +729,8 @@ def generate_tasks(*, now: datetime | None = None) -> dict:
         BandLoan.objects.filter(
             returned_at__isnull=True, device__ngo_status=Device.NGO_DEPLOYED, device__is_active=True
         )
-        .annotate(seen=Coalesce("device__last_seen_at", "loaned_at"))
+        # Counted from the loan when the band has not synced since (batch 60).
+        .annotate(seen=Greatest(Coalesce("device__last_seen_at", "loaned_at"), "loaned_at"))
         .filter(seen__lt=now - OFFLINE_AFTER)
         .select_related("device")
     )
@@ -730,7 +738,7 @@ def generate_tasks(*, now: datetime | None = None) -> dict:
         device = loan.device
         if has_open(device.pk, NgoTask.TYPE_BAND_OFFLINE):
             continue
-        since = device.last_seen_at
+        since = device.last_seen_at if device.last_seen_at and device.last_seen_at >= loan.loaned_at else None
         detail = (
             f"No sync since {since:%Y-%m-%d %H:%M} UTC." if since else "This band has never synced since it was lent."
         )
@@ -747,10 +755,14 @@ def generate_tasks(*, now: datetime | None = None) -> dict:
 
     low = (
         DeviceEvent.objects.filter(
+            # One filter call: the loan's two conditions must name the same loan row.
+            Q(created_at__gte=F("device__band_loans__loaned_at")),
             event_type=DeviceEvent.TYPE_LOW_BATTERY,
             created_at__gte=now - LOW_BATTERY_WINDOW,
             device__owner_ngo__isnull=False,
             device__ngo_status=Device.NGO_DEPLOYED,
+            # Only this loan's episodes, never the previous holder's (batch 60).
+            device__band_loans__returned_at__isnull=True,
         )
         .values("device_id")
         .annotate(n=Count("pk"))
@@ -834,11 +846,29 @@ def generate_supply_and_training_tasks(*, now: datetime | None = None) -> dict:
         "closed_renewed": 0,
     }
 
+    from momcare_platform.modules.pregnancy.supplies.models import StockMovement  # noqa: PLC0415
+
+    # Review batch 62: a task a person closed (done, or cancelled) covers its
+    # subject until the subject changes -- stock coming in, a certificate edited.
+    # Only open tasks counted before, so "reorder placed" reopened every 15
+    # minutes with a new notification to the whole NGO.
+    closed_by_person = Q(status=NgoTask.STATUS_CANCELLED) | Q(status=NgoTask.STATUS_DONE, completed_by__isnull=False)
     low = list(supplies.low_stock(SupplyItem.objects.all()))
     taken = set(
         NgoTask.objects.filter(
             task_type=NgoTask.TYPE_LOW_STOCK, status__in=NgoTask.OPEN_STATUSES, supply_item__in=[i.pk for i in low]
         ).values_list("supply_item_id", flat=True)
+    )
+    latest_in = (
+        StockMovement.objects.filter(item=OuterRef("supply_item"), change__gt=0)
+        .order_by("-created_at")
+        .values("created_at")[:1]
+    )
+    taken |= set(
+        NgoTask.objects.filter(closed_by_person, task_type=NgoTask.TYPE_LOW_STOCK, supply_item__in=[i.pk for i in low])
+        .annotate(latest_in=Subquery(latest_in))
+        .filter(Q(latest_in__isnull=True) | Q(updated_at__gte=F("latest_in")))
+        .values_list("supply_item_id", flat=True)
     )
     for item in low:
         if item.pk in taken:
@@ -854,7 +884,9 @@ def generate_supply_and_training_tasks(*, now: datetime | None = None) -> dict:
         _tell_ngo(item.ngo_id, task, Notification.TYPE_LOW_STOCK)
         counts[NgoTask.TYPE_LOW_STOCK] += 1
     counts["closed_restocked"] = (
-        NgoTask.objects.filter(task_type=NgoTask.TYPE_LOW_STOCK, status__in=NgoTask.OPEN_STATUSES)
+        NgoTask.objects.filter(
+            task_type=NgoTask.TYPE_LOW_STOCK, status__in=NgoTask.OPEN_STATUSES, supply_item__is_active=True
+        )
         .exclude(supply_item__in=[i.pk for i in low])
         .update(
             status=NgoTask.STATUS_DONE,
@@ -870,6 +902,14 @@ def generate_supply_and_training_tasks(*, now: datetime | None = None) -> dict:
             task_type=NgoTask.TYPE_CERTIFICATION_EXPIRING,
             status__in=NgoTask.OPEN_STATUSES,
             training_record__in=[r.pk for r in due],
+        ).values_list("training_record_id", flat=True)
+    )
+    taken |= set(
+        NgoTask.objects.filter(
+            closed_by_person,
+            task_type=NgoTask.TYPE_CERTIFICATION_EXPIRING,
+            training_record__in=[r.pk for r in due],
+            updated_at__gte=F("training_record__updated_at"),
         ).values_list("training_record_id", flat=True)
     )
     for record in due:
@@ -889,15 +929,17 @@ def generate_supply_and_training_tasks(*, now: datetime | None = None) -> dict:
         )
         _tell_ngo(record.ngo_id, task, Notification.TYPE_CERTIFICATION_EXPIRING)
         counts[NgoTask.TYPE_CERTIFICATION_EXPIRING] += 1
-    counts["closed_renewed"] = (
-        NgoTask.objects.filter(task_type=NgoTask.TYPE_CERTIFICATION_EXPIRING, status__in=NgoTask.OPEN_STATUSES)
-        .exclude(training_record__in=[r.pk for r in due])
-        .update(
-            status=NgoTask.STATUS_DONE,
-            completed_at=now,
-            resolution_note="Certificate renewed",
-            updated_at=now,
-        )
+    gone = NgoTask.objects.filter(
+        task_type=NgoTask.TYPE_CERTIFICATION_EXPIRING, status__in=NgoTask.OPEN_STATUSES
+    ).exclude(training_record__in=[r.pk for r in due])
+    # A holder who left drops out of ``expiring`` too: never "renewed" (batch 62).
+    left = Q(training_record__crew_member__is_active=False) | Q(training_record__user__is_active=False)
+    gone.filter(left).update(status=NgoTask.STATUS_CANCELLED, resolution_note="The holder has left", updated_at=now)
+    counts["closed_renewed"] = gone.exclude(left).update(
+        status=NgoTask.STATUS_DONE,
+        completed_at=now,
+        resolution_note="Certificate renewed",
+        updated_at=now,
     )
     return counts
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from django.apps import apps
 from django.conf import settings
 from django.db import transaction
 
@@ -174,6 +175,15 @@ def scope_to_assigned_staff(queryset, request, *, path_prefix: str = ""):
         # this role.
         return queryset.none()
 
+    if path_prefix == "pregnancies__":
+        # Review batch 56/57: through the reverse join a woman came out once per
+        # pregnancy with this person on it (a re-enrolled mother twice, counted twice
+        # by dashboard-kpis), and a past episode made her "mine" while someone else
+        # cares for her now. Her ACTIVE pregnancy decides, as for ``?nurse=``.
+        pregnancy = apps.get_model("patients", "Pregnancy")
+        return queryset.filter(
+            pk__in=pregnancy.objects.filter(status=pregnancy.STATUS_ACTIVE, **{role: staff}).values("patient_id")
+        )
     return queryset.filter(**{f"{path_prefix}{role}": staff})
 
 

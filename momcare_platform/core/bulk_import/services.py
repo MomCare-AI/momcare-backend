@@ -391,14 +391,59 @@ def duplicates_in_file(kind: str, rows: list[tuple[int, dict[str, str]]]) -> dic
     return found
 
 
+_CARE_TEAM_COLUMNS = ("provider_email", "nurse_email", "care_manager_email")
+
+
+def over_capacity_in_file(rows, organization) -> dict[int, dict[str, list[str]]]:
+    """Rows naming a clinician whose places the earlier rows of this file have
+    already taken (review batch 63): each row was checked against the database
+    alone, so a dry run passed a file that the run then half-loaded."""
+    from momcare_platform.core.staff.models import Staff  # noqa: PLC0415
+
+    remaining: dict[str, int | None] = {}
+    found: dict[int, dict[str, list[str]]] = {}
+    for line, cells in rows:
+        named = {}
+        for column in _CARE_TEAM_COLUMNS:
+            email = (cells.get(column) or "").strip().lower()
+            if email:
+                named.setdefault(email, column)
+        for email, column in named.items():
+            if email not in remaining:
+                staff = Staff.objects.filter(user__organization=organization, user__email__iexact=email).first()
+                if staff is None or staff.max_patients is None:
+                    remaining[email] = None
+                else:
+                    remaining[email] = max(staff.max_patients - staff.current_patient_count, 0)
+            places = remaining[email]
+            if places is None:
+                continue
+            if places <= 0:
+                found.setdefault(line, {})[column] = [
+                    "This staff member's remaining patient places are taken by earlier rows of this file."
+                ]
+            remaining[email] = places - 1
+    return found
+
+
 def validate_file(kind: str, rows, request) -> list[RowResult]:
     duplicates = duplicates_in_file(kind, rows)
     results = []
+    valid_rows = []
     for line, cells in rows:
         _serializer, _payload, errors = validate_row(kind, cells, request)
         for column, messages in duplicates.get(line, {}).items():
             errors.setdefault(column, []).extend(messages)
         results.append(RowResult(line, "error" if errors else "ok", errors))
+        if not errors:
+            valid_rows.append((line, cells))
+    if kind == ImportJob.KIND_PATIENTS:
+        # Only rows that would be created take a place, in file order.
+        crowded = over_capacity_in_file(valid_rows, request.user.organization)
+        for result in results:
+            for column, messages in crowded.get(result.row, {}).items():
+                result.errors.setdefault(column, []).extend(messages)
+                result.status = "error"
     return results
 
 
@@ -509,8 +554,19 @@ def run_job(job: ImportJob, request) -> ImportJob:
         data = handle.read()
     if hashlib.sha256(data).hexdigest() != job.file_sha256:
         raise ImportRefused("The stored file does not match the one checked; upload it again.", "file_changed", 409)
+    # Review batch 63: the same bytes uploaded twice made two clean dry runs,
+    # and running both doubled the register (no MRN or national ID to collide).
+    if (
+        ImportJob.objects.filter(
+            organization_id=job.organization_id, kind=job.kind, file_sha256=job.file_sha256, ran_at__isnull=False
+        )
+        .exclude(pk=job.pk)
+        .exists()
+    ):
+        raise ImportRefused("This file has already been imported.", "already_imported", status=409)
     rows = parse(job.kind, check_bytes(data))
     results: list[RowResult] = []
+    invitations = []
     for line, cells in rows:
         try:
             with transaction.atomic():
@@ -530,10 +586,11 @@ def run_job(job: ImportJob, request) -> ImportJob:
             continue
         result = RowResult(line, "created")
         if job.kind == ImportJob.KIND_STAFF and created is not None:
-            # After the row's savepoint closed: the account exists whatever
-            # happens to the email, exactly as on the single form.
-            outcome = send_staff_invitation(created.user, _set_password_url(created.user), request.user.organization)
-            result.email_status = outcome.value
+            # Sent once the whole run has committed (review batch 63): sent
+            # here, inside the run's transaction, a later failure rolled the
+            # accounts back after their invitations had gone out.
+            invitations.append(created.user)
+            result.email_status = "queued"
         results.append(result)
     failed = sum(1 for result in results if result.status == "failed")
     job.created_count = len(results) - failed
@@ -544,6 +601,14 @@ def run_job(job: ImportJob, request) -> ImportJob:
     job.report = {**(job.report or {}), "run": [result.as_dict() for result in results]}
     job.save()
     _tell(job)
+    organization = request.user.organization
+
+    def send_invitations():
+        for user in invitations:
+            send_staff_invitation(user, _set_password_url(user), organization)
+
+    if invitations:
+        transaction.on_commit(send_invitations)
     return job
 
 

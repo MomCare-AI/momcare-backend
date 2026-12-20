@@ -92,3 +92,18 @@ def put(client, url, headers, body=None):
 
 def patch(client, url, headers, body=None):
     return client.patch(url, data=body or {}, content_type="application/json", **headers)
+
+
+@pytest.fixture
+def make_hospital(make_hospital):
+    """The shared fixture, with the hospital registered a year ago: a month that
+    ended before a hospital existed is never invoiced (review batch 63)."""
+    from momcare_platform.core.organization.models import Organization  # noqa: PLC0415
+
+    def _make(name, **kwargs):
+        hospital = make_hospital(name, **kwargs)
+        Organization.objects.filter(pk=hospital.org.pk).update(created_at=timezone.now() - timedelta(days=400))
+        hospital.org.refresh_from_db()
+        return hospital
+
+    return _make

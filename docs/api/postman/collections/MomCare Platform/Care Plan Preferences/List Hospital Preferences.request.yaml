@@ -1,0 +1,19 @@
+$kind: http-request
+description: |-
+  This hospital's care-plan preferences, newest first, standard pagination. Optional `status`: suggested / approved / rejected / inactive.
+
+  Permissions: IsAuthenticated + hospital_admin only.
+
+  A preference is created as `suggested` automatically when 3 distinct staff members in this hospital correct the same item (same region, trimester and section). Only `approved` preferences are added to later AI prompts, as plain data -- never as instructions. Nothing crosses hospitals.
+url: "{{base_url}}/api/care-plan-preferences/?status=suggested"
+method: GET
+queryParams:
+  status: suggested
+scripts:
+  - type: afterResponse
+    code: |-
+      const body = pm.response.json();
+      const value = (body.results && body.results[0]) ? body.results[0].id : null;
+      if (value) pm.collectionVariables.set('preference_id', value);
+    language: text/javascript
+order: 1000

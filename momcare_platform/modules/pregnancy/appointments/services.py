@@ -319,7 +319,34 @@ def reschedule(
         video_fields=video_fields,
     )
     _tell(new, Notification.TYPE_APPOINTMENT_RESCHEDULED, by=by, what="moved")
+    # Review batch 65: moved by her to another clinician, the one she left
+    # still held "she booked" as their last word on it.
+    patient = related_or_none(appointment, "patient")
+    if patient is not None and by is not None and by.pk == patient.user_id and appointment.staff_id != new.staff_id:
+        when = local_when(appointment.starts_at, appointment.location)
+        notify(
+            _staff_user(appointment),
+            notification_type=Notification.TYPE_APPOINTMENT_CANCELLED,
+            text=f"{patient.full_name} moved her appointment ({label_for(appointment)}) on {when} "
+            "to another clinician.",
+            target_kind=Notification.TARGET_APPOINTMENT,
+            target_id=appointment.pk,
+        )
     return new
+
+
+def cancel_upcoming_for_patient(patient, *, reason: str) -> int:
+    """Her booked visits that have not happened yet, each cancelled through
+    ``cancel`` (the slot is freed). Review batch 65: closing her record or her
+    account left them booked -- the slot held, the video link served."""
+    upcoming = Appointment.objects.filter(
+        patient=patient, status=Appointment.STATUS_BOOKED, starts_at__gt=timezone.now()
+    )
+    count = 0
+    for appointment in upcoming:
+        cancel(appointment, by=None, reason=reason)
+        count += 1
+    return count
 
 
 @transaction.atomic
@@ -396,16 +423,21 @@ def _tell(appointment: Appointment, notification_type: str, *, by, what: str) ->
 # ── Reminders (MC-031) ────────────────────────────────────────────────────────
 
 
+def _video_on(appointment) -> bool:
+    return feature_enabled(TELECONSULT, appointment.organization_id)
+
+
 def _reminder_context(appointment, user) -> dict:
     # Her own appointment to her own address: the type, the time and the
     # place, nothing clinical. The same P1 outbox rules as alert email apply.
     when = local_when(appointment.starts_at, appointment.location)
     # Phase 19: a video appointment's reminder never carries the link.
-    where = (
-        "by video call. Open the MomCare app at that time to join"
-        if appointment.mode == MODE_VIDEO
-        else f"at {appointment.location.name}"
-    )
+    if appointment.mode != MODE_VIDEO:
+        where = f"at {appointment.location.name}"
+    elif _video_on(appointment):
+        where = "by video call. Open the MomCare app at that time to join"
+    else:
+        where = "by phone. Your clinician will call you at that time"
     return {
         "first_name": getattr(user, "first_name", "") or "patient",
         "appointment_type": TYPE_LABELS[appointment.appointment_type].lower(),
@@ -434,17 +466,24 @@ def send_appointment_reminders(*, now: datetime | None = None) -> int:
     # A booking left on an ended episode is never reminded (review batch 31:
     # she was emailed about an antenatal visit after a loss). Ending the
     # episode now cancels them; this covers any booked before that fix.
-    due = Appointment.objects.filter(
-        Q(pregnancy__isnull=True) | Q(pregnancy__status=Pregnancy.STATUS_ACTIVE),
-        status=Appointment.STATUS_BOOKED,
-        reminder_sent_at__isnull=True,
-        starts_at__gt=now,
-        starts_at__lte=now + REMINDER_LEAD,
-        # Review batch 45: never a reminder for a doctor who left, a closed
-        # branch or a record the hospital closed -- she came in for nobody.
-        patient__is_active=True,
-        **BOOKABLE_STAFF_AND_BRANCH,
-    ).values_list("pk", flat=True)
+    due = (
+        Appointment.objects.filter(
+            Q(pregnancy__isnull=True) | Q(pregnancy__status=Pregnancy.STATUS_ACTIVE),
+            status=Appointment.STATUS_BOOKED,
+            reminder_sent_at__isnull=True,
+            starts_at__gt=now,
+            starts_at__lte=now + REMINDER_LEAD,
+            # Review batch 45: never a reminder for a doctor who left, a closed
+            # branch or a record the hospital closed -- she came in for nobody.
+            patient__is_active=True,
+            **BOOKABLE_STAFF_AND_BRANCH,
+        )
+        .exclude(
+            # Review batch 65: nor for a woman whose account was closed.
+            patient__user__is_active=False
+        )
+        .values_list("pk", flat=True)
+    )
     for pk in list(due):
         try:
             with transaction.atomic():
@@ -474,7 +513,14 @@ def send_appointment_reminders(*, now: datetime | None = None) -> int:
 def _remind(appointment: Appointment) -> None:
     when = local_when(appointment.starts_at, appointment.location)
     label = label_for(appointment)
-    where = ". Open the app to join" if appointment.mode == MODE_VIDEO else f" at {appointment.location.name}"
+    if appointment.mode != MODE_VIDEO:
+        where = f" at {appointment.location.name}"
+    elif _video_on(appointment):
+        where = ". Open the app to join"
+    else:
+        # Teleconsult switched off since she booked: the join link is refused,
+        # so the reminder never tells her to use it (review batch 65).
+        where = ". Your clinician will call you"
     notify(
         recipients.patient_user(appointment.patient),
         notification_type=Notification.TYPE_APPOINTMENT_REMINDER,
@@ -520,6 +566,13 @@ def join(appointment: Appointment, *, side: str, now: datetime | None = None) ->
     require_feature(TELECONSULT, appointment.organization_id)
     if appointment.status not in (Appointment.STATUS_BOOKED, Appointment.STATUS_COMPLETED):
         raise JoinRefused("This appointment is not taking place.", "not_joinable", status=appointment.status)
+    # A closed record or a closed account takes no call (review batch 65).
+    if (
+        not Appointment.objects.filter(pk=appointment.pk, patient__is_active=True)
+        .exclude(patient__user__is_active=False)
+        .exists()
+    ):
+        raise JoinRefused("This appointment is not taking place.", "not_joinable", status="closed")
     now = now or timezone.now()
     opens, closes = join_window(appointment)
     if not opens <= now <= closes:

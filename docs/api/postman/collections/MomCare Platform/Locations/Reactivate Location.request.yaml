@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  Restore a previously deactivated location -- clears `deactivated_at`/`deactivated_by`/`deactivation_reason` and flips `is_active` back to true.
+
+  Permissions: IsAuthenticated + hospital_admin only -- deliberately NOT extended to the location's own (former) manager, unlike Update/Deactivate/Move Patients above. Resurrecting a closed site is a hospital-level call; closing one operationally is not. Matches Neuro_RPM's own Admin-only create/reactivate split.
+url: "{{base_url}}/api/locations/{{location_id}}/reactivate/"
+method: POST
+order: 9000

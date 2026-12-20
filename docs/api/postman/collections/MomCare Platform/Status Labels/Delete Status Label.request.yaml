@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  Hard delete -- the catalogue entry only, never the patient statuses already logged with that name (they're free text, not a foreign key -- see Log Patient Status below).
+
+  Permissions: IsAuthenticated + hospital_admin only.
+url: "{{base_url}}/api/status-labels/{{label_id}}/"
+method: DELETE
+order: 6000

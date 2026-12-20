@@ -1,0 +1,13 @@
+$kind: http-request
+description: Reword a suggestion's guidance before approving it. Only a `suggested` preference can be reworded (409 otherwise). Text mentioning medicines, supplements, doses or calorie/weight targets returns 400. hospital_admin only.
+url: "{{base_url}}/api/care-plan-preferences/{{preference_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "guidance": "Prefer local breakfast foods such as paratha or roti."
+    }
+order: 3000

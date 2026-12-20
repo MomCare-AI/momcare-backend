@@ -1,0 +1,29 @@
+$kind: http-request
+description: |-
+  Add, replace or remove an item in the AI-generated nutrition or exercise section.
+
+  Permissions: IsAuthenticated + any hospital-side role (hospital_admin, provider, nurse, care_manager).
+
+  `action` is `add` (new item; `content.text` required), `edit` (replace a generated item, identified by `item_key`) or `remove` (hide a generated item). `list_name` is one of meals / foods_to_eat / foods_to_avoid (nutrition) or activities / avoid (exercise).
+
+  Adjustments are a layer applied on top of the newest generated version, so regenerating never destroys them, and a removed item is never shown again for this patient. `content.text` is checked: mention of medicines, tablets, supplements, doses or calorie/weight targets returns 400. Every edit/remove is also logged automatically as a PlanCorrection (three distinct staff correcting the same item produce a suggestion for the hospital admin).
+
+  Never physically deleted: DELETE deactivates (who/when kept). A finalized plan is locked (409) until reopened; editing a reviewed plan returns it to in_progress.
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/adjustments/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "section": "nutrition",
+      "list_name": "meals",
+      "action": "edit",
+      "item_key": "oats",
+      "content": {
+        "text": "Paratha with yogurt",
+        "slot": "breakfast"
+      }
+    }
+order: 6000

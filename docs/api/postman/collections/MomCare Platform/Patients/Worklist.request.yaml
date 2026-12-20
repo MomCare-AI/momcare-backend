@@ -1,0 +1,19 @@
+$kind: http-request
+description: |-
+  Administrative and care-continuity GAPS — cases where something procedural is missing, independent of whether today's vitals look bad.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Flags active pregnancies with: no reading in 7+ days, no obstetric risk history ever answered, or no lead clinician (including one who has since been deactivated -- an assignment to someone who has left is as good as no assignment once alerts start routing).
+
+  Rows with the MOST gaps sort first. The two day-thresholds are administrative defaults, not clinically validated.
+
+  `assigned_to=me` narrows to the caller's own caseload, same semantics as the patient list.
+
+  Paginated -- {count, page, page_size, total_pages, next, previous, results}, same envelope as every other list endpoint. `page`/`page_size` are optional (defaults: page 1, page_size 25, max 100).
+url: "{{base_url}}/api/patients/worklist/?page=1&page_size=25"
+method: GET
+queryParams:
+  page: "1"
+  page_size: "25"
+order: 13000

@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  The in-app alternative to contacting support directly to ask MomCare to close the hospital's account -- both exist side by side; this is not a replacement for calling/emailing. Creates the request only -- it never deactivates anything by itself. A platform admin reviews and decides in Django admin (the platform-admin API is deferred -- see CLAUDE.md).
+
+  Permissions: IsAuthenticated + hospital_admin only.
+
+  Writable: `reason` (optional free text).
+
+  Returns 400, not a duplicate row, while this hospital already has a request pending review.
+url: "{{base_url}}/api/organization/me/deactivation-request/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "reason": "We are merging with another facility."
+    }
+order: 5000

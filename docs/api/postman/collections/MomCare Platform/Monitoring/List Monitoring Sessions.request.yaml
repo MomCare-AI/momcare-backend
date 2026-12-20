@@ -1,0 +1,15 @@
+$kind: http-request
+description: |-
+  This patient's sessions for one calendar month, no note pairing -- "how much time has been logged."
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  `year`/`month` (both optional) pick which calendar month -- defaults to the current month in the patient's location timezone. The response carries a top-level `totals: {total_seconds, total_formatted}` block for that same month, plus the echoed `year`/`month`. 400 if `month` is outside 1-12 or either value isn't an integer.
+url: "{{base_url}}/api/patients/{{patient_id}}/monitoring/sessions/?year=&month=&page=1&page_size=20"
+method: GET
+queryParams:
+  year: ""
+  month: ""
+  page: "1"
+  page_size: "20"
+order: 11000

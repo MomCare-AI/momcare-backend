@@ -1,0 +1,40 @@
+$kind: http-request
+description: |-
+  Create a staff account and email them an invitation to activate it.
+
+  Permissions: IsAuthenticated, and either hospital_admin (any location) or a location's own manager (only into location(s) they themselves manage). A staff member who manages no location gets 403.
+
+  **No password is accepted.** The account is created with an UNUSABLE password and cannot be signed into at all; MomCare emails a one-time link and the staff member chooses their own password. Nobody — not even the admin who created the account — ever knows it. That is what makes "this clinician acknowledged the alert" provable rather than merely recorded.
+
+  Required: `email` (globally unique — 400 if registered anywhere on the platform), `role_code` (`hospital_admin`/`provider`/`nurse`/`care_manager`, never `platform_admin` or `patient`).
+  Optional: `first_name`, `last_name`.
+  `locations`: required (at least one) for provider/nurse/care_manager; optional for hospital_admin. A non-admin caller may only list locations they manage.
+
+  **The activation flow**
+  1. This call → account created, `has_activated: false`, invitation emailed.
+  2. Staff clicks the link → frontend calls `Auth > Verify Reset Token` to check it is still valid.
+  3. They choose a password → `Auth > Reset Password` with the `uid`/`token` from the link. This clears `requires_password_reset` and they can sign in.
+
+  The link is single-use by construction: the token is derived partly from the password hash, so setting a password invalidates it. If it expires, they use `Auth > Forgot Password` for a fresh one — no admin involvement needed.
+
+  Returns 201. `has_activated` on the staff row stays `false` until step 3.
+
+  **`phone` is optional contact information, not a credential.** Sign-in is by email only (see Auth > Login). It is stored so the hospital can reach a clinician about an alert away from the portal. It is UNIQUE platform-wide, so a number already held by another account — at any hospital — returns **400**, not 500. Omit it or send `""` and it is stored as NULL.
+url: "{{base_url}}/api/staff/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "email": "nadia.nurse@sunrisematernity.test",
+      "first_name": "Nadia",
+      "last_name": "Nurse",
+      "phone": "+923001234567",
+      "role_code": "nurse",
+      "locations": [
+        "{{location_id}}"
+      ]
+    }
+order: 2000

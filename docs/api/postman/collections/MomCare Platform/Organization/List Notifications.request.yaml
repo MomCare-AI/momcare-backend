@@ -1,0 +1,14 @@
+$kind: http-request
+description: |-
+  The bell icon's feed -- "something needs your attention," newest first. Currently the only producer is a new patient join request (see Patient Requests -> Requests From Patients), but `notification_type` is a string code so a second producer is a new value here, not a schema change.
+
+  Permissions: IsAuthenticated + any hospital-side role -- same visibility as the request queue these notifications point at, not admin-only.
+
+  Optional `is_read=true`/`false` narrows the list. The response always carries a top-level `unread_count` -- the true unread total, computed independently of whatever filter is applied, so the badge number stays correct even while viewing a filtered slice.
+
+  No email, no push. This is the entire notification mechanism -- purely something the portal shows when staff are logged in and looking.
+url: "{{base_url}}/api/organization/me/notifications/?is_read="
+method: GET
+queryParams:
+  is_read: ""
+order: 8000

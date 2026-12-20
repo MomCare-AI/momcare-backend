@@ -3,6 +3,8 @@ a 400, so a typo never silently drops what she meant to record."""
 
 from __future__ import annotations
 
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
 from momcare_platform.core.common import sync
@@ -21,9 +23,26 @@ def _client_time(value):
     return value
 
 
+class ZonedDateTimeField(serializers.DateTimeField):
+    """A time that must carry its zone, like the contraction timer's. DRF reads
+    a time without one as UTC before any validator sees it (review batch 52:
+    her local time an hour ago became "in the future" and a reduced-movement
+    log was refused, so its alert was never filed)."""
+
+    def to_internal_value(self, value):
+        if isinstance(value, str):
+            try:
+                parsed = parse_datetime(value.strip())
+            except ValueError:
+                parsed = None
+            if parsed is not None and timezone.is_naive(parsed):
+                raise serializers.ValidationError("The time must carry its zone (ISO 8601 with an offset).")
+        return super().to_internal_value(value)
+
+
 class MovementLogInputSerializer(StrictSerializer):
     client_id = serializers.UUIDField(required=False, allow_null=True)
-    started_at = serializers.DateTimeField()
+    started_at = ZonedDateTimeField()
     duration_minutes = serializers.IntegerField(
         required=False, allow_null=True, min_value=1, max_value=services.MAX_DURATION_MINUTES
     )

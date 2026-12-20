@@ -56,6 +56,7 @@ CRITERION_1_MAX_BIAS = 5.0  # mmHg, absolute mean difference
 CRITERION_1_MAX_SD = 8.0  # mmHg
 MIN_SUBJECTS = 85
 MIN_PAIRS = 255  # 85 subjects x 3 paired determinations
+PAIRS_PER_SUBJECT = 3  # ISO 81060-2: three paired determinations a woman
 NOT_A_VALIDATION = (
     "Screening against ISO 81060-2:2018 criterion 1 only. Not a formal validation: the standard's population, "
     "reference method (two observers, auscultation), measurement sequence, pregnancy requirements and "
@@ -242,8 +243,10 @@ def void_check(check: DeviceCalibrationCheck, *, by, reason: str) -> DeviceCalib
     return check
 
 
-def iso_81060_2_criterion_1(stats: dict, *, pairs: int, subjects: int) -> dict:
-    """Criterion 1 for one of systolic / diastolic, with the minimum sample."""
+def iso_81060_2_criterion_1(stats: dict, *, pairs: int, subjects: int, differences=None) -> dict:
+    """Criterion 1 for one of systolic / diastolic, with the minimum sample.
+    Judged on the unrounded mean and SD of ``differences`` when given (review
+    batch 62: a bias of 5.004 mmHg rounds to 5.00 and read as met)."""
     out = {
         "max_abs_bias": CRITERION_1_MAX_BIAS,
         "max_sd": CRITERION_1_MAX_SD,
@@ -258,7 +261,12 @@ def iso_81060_2_criterion_1(stats: dict, *, pairs: int, subjects: int) -> dict:
             f"{MIN_SUBJECTS} women are needed."
         )
         return out
-    met = abs(stats["bias"]) <= CRITERION_1_MAX_BIAS and stats["sd"] <= CRITERION_1_MAX_SD
+    bias, sd = stats["bias"], stats["sd"]
+    if differences is not None:
+        values = [float(d) for d in differences]
+        if len(values) >= 2:
+            bias, sd = statistics.fmean(values), statistics.stdev(values)
+    met = abs(bias) <= CRITERION_1_MAX_BIAS and sd <= CRITERION_1_MAX_SD
     out["met"] = met
     out["reason"] = (
         f"Mean difference {stats['bias']:+.2f} mmHg (limit +/-{CRITERION_1_MAX_BIAS:g}), "
@@ -286,25 +294,47 @@ def report(checks, *, include_hospitals: bool = False) -> dict:
             "id",
         )
     )
-    # One pair per band window. A window holds one band value, so three cuff
-    # readings taken during it are one band measurement, not three: counted
-    # as three, 85 band values could pass the 255-pair gate. The cuff reading
-    # closest in time to the band's own measurement is kept.
-    best: dict = {}
-    for row in matched:
-        key = row[6] or row[7]
-        gap = abs(row[5]) if row[5] is not None else float("inf")
-        if key not in best or gap < best[key][0]:
-            best[key] = (gap, row)
-    rows = [kept for _, kept in best.values()]
+
+    # One pair per band window and per vital. A window holds one band value,
+    # so three cuff readings taken during it are one band measurement, not
+    # three: counted as three, 85 band values could pass the 255-pair gate.
+    # The cuff reading closest in time to the band's own measurement is kept,
+    # chosen among the checks that carry that vital (review batch 52: a
+    # pulse-only check closer in time dropped the window's BP pair).
+    def one_per_window(candidates):
+        best: dict = {}
+        for row in candidates:
+            key = row[6] or row[7]
+            gap = abs(row[5]) if row[5] is not None else float("inf")
+            if key not in best or gap < best[key][0]:
+                best[key] = (gap, row)
+        return [kept for _, kept in best.values()]
+
+    rows = one_per_window(matched)
     same_window = len(matched) - len(rows)
-    bp_rows = [row for row in rows if row[2] is not None and row[3] is not None]
-    bp_subjects = len({row[0] for row in bp_rows})
+    bp_windows = one_per_window(row for row in matched if row[2] is not None and row[3] is not None)
+    hr_rows = one_per_window(row for row in matched if row[4] is not None)
+    # ISO 81060-2's 255 pairs are 85 women x 3: at most three pairs a woman
+    # (her closest in time), and a woman counts as a subject only with three
+    # (review batch 52: one woman's 171 pairs plus 84 women's one each passed).
+    per_woman: dict = {}
+    for row in bp_windows:
+        per_woman.setdefault(row[0], []).append(row)
+    bp_rows = []
+    bp_subjects = 0
+    for own in per_woman.values():
+        own.sort(key=lambda row: abs(row[5]) if row[5] is not None else float("inf"))
+        bp_rows.extend(own[:PAIRS_PER_SUBJECT])
+        bp_subjects += len(own) >= PAIRS_PER_SUBJECT
     systolic = agreement(float(row[2]) for row in bp_rows)
     diastolic = agreement(float(row[3]) for row in bp_rows)
-    systolic["criterion_1"] = iso_81060_2_criterion_1(systolic, pairs=len(bp_rows), subjects=bp_subjects)
-    diastolic["criterion_1"] = iso_81060_2_criterion_1(diastolic, pairs=len(bp_rows), subjects=bp_subjects)
-    heart_rate = agreement(float(row[4]) for row in rows if row[4] is not None)
+    systolic["criterion_1"] = iso_81060_2_criterion_1(
+        systolic, pairs=len(bp_rows), subjects=bp_subjects, differences=[row[2] for row in bp_rows]
+    )
+    diastolic["criterion_1"] = iso_81060_2_criterion_1(
+        diastolic, pairs=len(bp_rows), subjects=bp_subjects, differences=[row[3] for row in bp_rows]
+    )
+    heart_rate = agreement(float(row[4]) for row in hr_rows)
     heart_rate["criterion"] = None
     heart_rate["note"] = "Reported only: no accuracy criterion for band pulse against cuff pulse has been adopted."
 

@@ -165,6 +165,11 @@ def onboard_from_join_request(
         link_user_contacts_to_patient(patient)
         # Phase 19: and the birth plan she drafted (core never imports modules).
         importlib.import_module("momcare_platform.modules.pregnancy.companion.services").link_unattached_plan(patient)
+        # Review batch 66: an SOS she pressed before any hospital had her joins
+        # this one (else her hospital could neither see nor request for her).
+        importlib.import_module("momcare_platform.modules.pregnancy.emergencies.services").adopt_open_case(
+            patient, by=decided_by
+        )
         # Phase 13: a closure request she sent before any hospital had her was the
         # console's to decide (organization NULL). Her hospital decides from now
         # on, as after a transfer; left NULL, the console could close the account
@@ -249,6 +254,12 @@ def create_pregnancy(*, patient: Patient, data: dict) -> Pregnancy:
 def deactivate_patient(patient: Patient, *, by=None, reason: str = "") -> Patient:
     """Deactivate a patient — never delete. Clinical records survive."""
     patient.deactivate(by=by, reason=reason)
+    # Review batch 65: her booked visits are cancelled (the slot freed, no
+    # reminder, no video link for a closed record). Core reaches the module
+    # by importlib (import-linter: core never imports modules).
+    importlib.import_module("momcare_platform.modules.pregnancy.appointments.services").cancel_upcoming_for_patient(
+        patient, reason="Cancelled: her record was closed."
+    )
     # core.ai is another core app -- no import-linter concern reaching it
     # directly, unlike modules.pregnancy.vitals elsewhere in this file.
     # Local import purely to avoid a hard top-level circular dependency

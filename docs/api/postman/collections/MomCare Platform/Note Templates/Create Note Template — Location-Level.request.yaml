@@ -1,0 +1,15 @@
+$kind: http-request
+description: Create a template visible only at one branch. Same rules as the org-level variant above.
+url: "{{base_url}}/api/note-templates/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "title": "Missed Appointment",
+      "content": "Attempted contact by phone, no answer. Will retry tomorrow.",
+      "location": "{{location_id}}"
+    }
+order: 3000

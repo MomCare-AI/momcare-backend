@@ -150,6 +150,26 @@ def suspend_user(target, *, by, reason: str, request=None) -> int:
     return ended
 
 
+def suspended_by_platform(user) -> bool:
+    """Whether the console's last word on this account is a suspension (review
+    batch 57: an NGO admin's "reactivate member" undid it, and the console still
+    read the account as suspended). Only the console lifts it."""
+    from momcare_platform.core.common.rls import bypass_rls  # noqa: PLC0415
+
+    with bypass_rls():
+        last = (
+            PlatformAuditLog.objects.filter(
+                target_type=PlatformAuditLog.TARGET_USER,
+                target_id=str(user.pk),
+                action__in=("user.suspend", "user.reactivate"),
+            )
+            .order_by("-created_at", "-id")
+            .values_list("action", flat=True)
+            .first()
+        )
+    return last == "user.suspend"
+
+
 def reactivate_user(target, *, by, note: str = "", request=None) -> None:
     _guard(target, by)
     if target.is_active:
@@ -268,13 +288,19 @@ def _networks_after(*, change=None, new=None) -> list:
     is_active) or ``new`` (cidr, is_active) is applied."""
     import ipaddress  # noqa: PLC0415
 
+    from momcare_platform.core.platform_admin import ip_rules  # noqa: PLC0415
     from momcare_platform.core.platform_admin.models import PlatformAdminIpRule  # noqa: PLC0415
 
     networks = []
     for rule in PlatformAdminIpRule.objects.filter(is_active=True):
         if change is not None and rule.pk == change[0].pk:
             continue
-        networks.append(ipaddress.ip_network(rule.cidr))
+        try:
+            networks.append(ipaddress.ip_network(rule.cidr))
+        except ValueError:
+            # The same stand-in as enforcement (batch 62): an unreadable row no
+            # longer makes every change to the list a 500.
+            networks.append(ip_rules.UNREADABLE_RULE)
     if change is not None and change[2]:
         networks.append(change[1])
     if new is not None and new[1]:

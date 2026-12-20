@@ -1,0 +1,20 @@
+$kind: http-request
+description: |-
+  Deactivate -- never delete. hospital_admin or a manager of (at least one of) this staff member's locations, same split as Update above.
+
+  Permissions: IsAuthenticated + hospital_admin or a manager of this staff member.
+
+  Writable: `reason` (optional free text).
+
+  Blocked with 400 while the real active-caseload count (see Get Staff Assignment Status) is non-zero -- reassign those patients first.
+url: "{{base_url}}/api/staff/{{staff_id}}/deactivate/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "reason": "Left the team."
+    }
+order: 8000

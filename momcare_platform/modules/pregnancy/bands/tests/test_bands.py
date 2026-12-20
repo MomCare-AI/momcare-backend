@@ -155,8 +155,9 @@ def test_lend_to_an_unknown_or_unapproved_hospital(client, ngo, make_hospital):
 def test_live_status_offline_and_low_battery(client, ngo, make_hospital):
     hospital = make_hospital("Live Hospital")
     band = services.add_bands(ngo.ngo, batch="LS", by=ngo.admin, quantity=1)[0]
-    services.lend_to_hospital(band, organization_id=hospital.org.pk, by=ngo.admin, subsidy_level="standard")
+    loan = services.lend_to_hospital(band, organization_id=hospital.org.pk, by=ngo.admin, subsidy_level="standard")
     now = timezone.now()
+    BandLoan.objects.filter(pk=loan.pk).update(loaned_at=now - timedelta(days=1))  # syncs below are this loan's
     Device.objects.filter(pk=band.pk).update(last_seen_at=now - timedelta(minutes=5), battery_pct=80)
     assert client.get(f"{BANDS}{band.pk}/", **ngo.headers).json()["status"] == "deployed"
     Device.objects.filter(pk=band.pk).update(battery_pct=12)

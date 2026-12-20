@@ -1,0 +1,8 @@
+$kind: http-request
+description: |-
+  Remove a session. If it has a linked note, the note is deleted too (a real mistake, not two separate corrections) -- deleting a note on its own never touches its session.
+
+  Permissions: owner or hospital_admin, same as Update Session.
+url: "{{base_url}}/api/monitoring-sessions/{{session_id}}/"
+method: DELETE
+order: 14000

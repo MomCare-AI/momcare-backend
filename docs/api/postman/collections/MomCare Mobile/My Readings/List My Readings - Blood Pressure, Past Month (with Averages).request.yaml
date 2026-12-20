@@ -1,0 +1,13 @@
+$kind: http-request
+description: |-
+  `reading_type` adds the `statistics` block for exactly one group: `blood_pressure`, `temperature`, `blood_glucose`, `hemoglobin` or `wellness`.
+
+  `statistics` has `average`, `min`, `max` and `readings_count` per vital, and `categories` -- for each clinical category (for example `bp_category`) the guideline it follows and the count and percentage in each band. The same numbers the hospital sees. Blood pressure and heart rate are whole numbers; the other vitals keep one decimal.
+
+  **Read-only.** Readings are recorded by the hospital (or a device), never by the patient: there is no way to add or change one from the app. Permissions: IsAuthenticated + **IsPatient**, her own pregnancy only (anyone else's, even at the same hospital, is 404). `pregnancy_id` comes from `GET /auth/me/`.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/my-readings/?period=1_month&reading_type=blood_pressure"
+method: GET
+queryParams:
+  period: 1_month
+  reading_type: blood_pressure
+order: 4000

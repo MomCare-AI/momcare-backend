@@ -1,0 +1,12 @@
+$kind: http-request
+description: |-
+  This hospital's alerts, newest first.
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  `assigned_to=me` follows CARE-TEAM ASSIGNMENT, not location: a nurse legitimately needs to see an alert for a patient outside her usual ward if she is on that patient's care team. A hospital_admin gets an honest empty list for that filter.
+
+  Alerts are raised inside the request that recorded the triggering reading, not by a scheduler - a dangerous value escalates immediately.
+url: "{{base_url}}/api/alerts/"
+method: GET
+order: 1000

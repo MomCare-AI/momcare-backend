@@ -134,7 +134,7 @@ def test_a_dry_run_with_a_bad_row_creates_nothing_and_echoes_no_value(client, ho
     assert refused.status_code == 409 and refused.json()["code"] == "dry_run_has_errors"
 
 
-def test_running_a_clean_file_invites_each_person_passwordless(client, hospital):
+def test_running_a_clean_file_invites_each_person_passwordless(client, hospital, django_capture_on_commit_callbacks):
     text = staff_file(
         "amna.nurse@import.test,Amna,Raza,03001112233,nurse,Main Branch",
         "kamran.cm@import.test,Kamran,Ali,,care_manager,Main Branch;City Clinic",
@@ -144,7 +144,8 @@ def test_running_a_clean_file_invites_each_person_passwordless(client, hospital)
     job = upload(client, hospital.headers, "staff", text).json()
     assert job["status"] == "validated" and job["can_run"] is True
     assert mail.outbox == [] and not User.objects.filter(email="amna.nurse@import.test").exists()
-    response = client.post(f"{URL}{job['id']}/run/", **hospital.headers)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.post(f"{URL}{job['id']}/run/", **hospital.headers)
     assert response.status_code == 200, response.content
     body = response.json()
     assert body["status"] == "completed" and body["created_count"] == 3 and body["failed_count"] == 0

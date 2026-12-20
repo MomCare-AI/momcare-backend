@@ -1,0 +1,5 @@
+$kind: http-request
+description: "The single most recent reading event, or `{\"reading\": null, \"total_count\": 0}` when there isn't one yet -- deliberately never a fabricated normal-looking value."
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/readings/latest/"
+method: GET
+order: 12000

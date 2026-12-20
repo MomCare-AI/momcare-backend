@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  Organization-wide Staff/Patient totals across EVERY location, matching Neuro_RPM's own `quick-lookup-kpis`: `{staff: {total, active, inactive}, patients: {total, active, inactive}}`.
+
+  Deliberately separate from Get Dashboard KPIs above -- that one always respects `?location=`/`?assigned_to=me`; this one never does, for any caller, even if you pass `?location=` it has no effect at all. The point is a whole-hospital total that doesn't move when a dashboard's own location filter changes.
+
+  Adapted for multi-tenancy, not ported literally: Neuro_RPM's own version applies zero scoping at all (no organization filter), because that codebase is single-tenant -- one hospital per deployment. MomCare is shared-schema multi-tenant, so here 'no location/role scoping' means skip the roster filters only -- the organization filter itself always applies; dropping it would be a cross-tenant PHI leak.
+url: "{{base_url}}/api/patients/quick-lookup-kpis/"
+method: GET
+order: 3000

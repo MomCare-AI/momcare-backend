@@ -79,7 +79,12 @@ def placeholders_in(text: str) -> list[str]:
 
 # Never in a subject (review batch 50): secrets (link, code) and values that
 # may span lines (address, reason, message).
-SUBJECT_BARRED = frozenset({"link", "code", "address", "reason", "message"})
+# Review batch 61: also every name whose value may hold a line break -- a
+# subject passed its one-line sample at approval and then fell back on every
+# real send with a multi-line note.
+SUBJECT_BARRED = frozenset(
+    {"link", "links", "code", "address", "reason", "message", "note", "note_block", "reason_block", "app_link_block"}
+)
 
 
 def check(template: EmailTemplate, subject, body) -> dict[str, list[str]]:

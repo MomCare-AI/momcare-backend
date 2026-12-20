@@ -1,0 +1,13 @@
+$kind: http-request
+description: "Reword a medication line. Permissions: provider only."
+url: "{{base_url}}/api/care-plans/{{care_plan_id}}/medications/{{care_plan_medication_id}}/"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "text": "As prescribed in clinic"
+    }
+order: 10000

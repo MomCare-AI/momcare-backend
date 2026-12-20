@@ -1,0 +1,8 @@
+$kind: http-request
+description: start_date/end_date (YYYY-MM-DD), inclusive both ends. Takes precedence over `period` if both are given. start_date after end_date returns 400.
+url: "{{base_url}}/api/pregnancies/{{pregnancy_id}}/readings/?start_date=2026-08-01&end_date=2026-08-31"
+method: GET
+queryParams:
+  start_date: 2026-08-01
+  end_date: 2026-08-31
+order: 10000

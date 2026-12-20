@@ -367,7 +367,7 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
     One result per window, in the order sent: ``created``, ``duplicate`` (the
     stored result of an earlier upload) or ``rejected`` with a reason the phone
     can act on (drop it, do not retry). A window is rejected when it ends in
-    the future, or ended before the band was handed to her -- a band keeps its
+    the future, or started before the band was handed to her -- a band keeps its
     own buffer, and a previous wearer's data must never land on her record.
     """
     now = now or timezone.now()
@@ -388,6 +388,13 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
     pregnancy = device.assigned_pregnancy
     assert pregnancy is not None  # assigned_pregnancy_id checked above
     unverified = not device.is_verified
+    # Review batch 62: a window buffered before the band last confirmed its OLD
+    # firmware (the latest real change, one known version to another) was not
+    # made by the firmware reported now: it keeps no firmware and, when the
+    # model's validation is per firmware, is unverified -- it was stored as made
+    # by the new firmware, read as verified and counted as calibration evidence.
+    firmware_since = _old_firmware_confirmed_at(device)
+    per_firmware = bool(device.model is not None and device.model.validated_firmware)
     results = []
     newest_data: datetime | None = None
 
@@ -402,7 +409,10 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
         if window.window_end > now + RECORDED_AT_SKEW:
             results.append(_result(window, "rejected", reason="This window ends in the future."))
             continue
-        if device.assigned_at and window.window_end <= device.assigned_at:
+        # Review batch 57: a window that only ENDED after the hand-over was taken whole --
+        # up to 299 of its seconds, and a BP spot reading, from the previous wearer
+        # stored and scored on her record. Only windows wholly hers are kept.
+        if locked.assigned_at and window.window_start < locked.assigned_at:
             results.append(_result(window, "rejected", reason="This window was recorded before your pairing."))
             continue
         # A window shifted by a few seconds (a retrying or buggy phone) is a
@@ -416,6 +426,7 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
             continue
 
         summary = summarise_window(window)
+        older_firmware = firmware_since is not None and window.window_start < firmware_since
         try:
             # A savepoint: a racing duplicate rolls back only this window, and
             # the reading plus its risk row and alert stay one unit.
@@ -429,8 +440,8 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
                     window_end=window.window_end,
                     sample_counts=summary["sample_counts"],
                     window_quality=summary["window_quality"],
-                    unverified_device=unverified,
-                    device_firmware=device.firmware,
+                    unverified_device=unverified or (older_firmware and per_firmware),
+                    device_firmware="" if older_firmware else device.firmware,
                     **summary["values"],
                 )
         except IntegrityError:
@@ -459,3 +470,25 @@ def ingest_windows(device: Device, windows: list[ParsedWindow], *, now: datetime
         ).update(resolved_at=now)
     device.refresh_from_db()
     return results
+
+
+def _old_firmware_confirmed_at(device) -> datetime | None:
+    """When the firmware before the band's latest real firmware change was last
+    confirmed (the event's ``previous_report_at``; an older event without it:
+    the change itself, the cautious bound). None = no such change."""
+    event = (
+        DeviceEvent.objects.filter(
+            device=device, event_type=DeviceEvent.TYPE_VERSION_CHANGED, detail__from__has_key="firmware"
+        )
+        .exclude(detail__from__firmware="")
+        .order_by("-created_at")
+        .first()
+    )
+    if event is None:
+        return None
+    stamped = (event.detail or {}).get("previous_report_at")
+    if stamped:
+        parsed = parse_datetime(stamped)
+        if parsed is not None:
+            return parsed
+    return event.created_at

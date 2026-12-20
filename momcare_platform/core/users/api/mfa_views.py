@@ -38,7 +38,7 @@ from momcare_platform.core.platform_admin import audit
 from momcare_platform.core.platform_admin.models import PlatformAuditLog
 from momcare_platform.core.users import auth_events, mfa, password_check
 from momcare_platform.core.users import sessions as auth_sessions
-from momcare_platform.core.users.api.auth import _signed_in_response, _tenant_access_error
+from momcare_platform.core.users.api.auth import _signed_in_response, _tenant_access_error, ip_refusal
 from momcare_platform.core.users.models import AuthEvent, AuthSession, User
 
 INVALID_TOKEN = {
@@ -174,9 +174,13 @@ class MFARecoveryCodesView(MFAManagementView):
                 {"detail": "Two-factor sign-in is not on for this account.", "code": "mfa_not_enabled"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if password_check.code_attempts_locked(request):
+            return password_check.locked_response(request)
         try:
             codes = mfa.regenerate_recovery_codes(request.user, _code(request))
         except mfa.MFAError as exc:
+            if exc.code == "invalid_code":
+                password_check.count_wrong_code(request)
             return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_400_BAD_REQUEST)
         _audit(request, "mfa.recovery_codes_regenerated")
         return Response({"recovery_codes": codes})
@@ -211,7 +215,10 @@ class MFADisableView(MFAManagementView):
                 {"detail": "Your password is not correct.", "code": "invalid_password"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if password_check.code_attempts_locked(request):
+            return password_check.locked_response(request)
         if mfa.verify_code(request.user, code=_code(request), recovery_code=_code(request, "recovery_code")) is None:
+            password_check.count_wrong_code(request)
             return Response(INVALID_CODE, status=status.HTTP_400_BAD_REQUEST)
         mfa.disable(request.user)
         current = _current_session_id(request)
@@ -268,6 +275,12 @@ class MFAVerifyView(APIView):
                 {"detail": "Enter the code from your authenticator app, or a recovery code."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # Review batch 62: before the code is checked -- from a refused address
+        # the recovery code was spent (and audited as used) for a sign-in that
+        # the allow-list then refused.
+        outside = ip_refusal(request, user)
+        if outside is not None:
+            return outside
         method = mfa.verify_code(user, code=code, recovery_code=recovery_code)
         if method is None:
             LoginFailureLimiter.record_failure(user.email)

@@ -1,0 +1,5 @@
+$kind: http-request
+description: A single status entry by id -- flat, same reasoning as Sessions/Notes above. Another hospital's entry resolves to 404.
+url: "{{base_url}}/api/patient-statuses/{{status_id}}/"
+method: GET
+order: 18000

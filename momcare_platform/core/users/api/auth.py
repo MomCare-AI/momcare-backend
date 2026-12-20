@@ -309,7 +309,7 @@ class LoginView(APIView):
         return _signed_in_response(request, user, {})
 
 
-def ip_refusal(request, user) -> Response | None:
+def ip_refusal(request, user, *, where: str = "sign_in") -> Response | None:
     """Phase 23 (design A6): a platform admin signing in from outside the admin
     IP allow-list (while one is enforced) gets no token -- checked after the
     password (so the answer says nothing to someone without it) and again
@@ -318,7 +318,7 @@ def ip_refusal(request, user) -> Response | None:
 
     if not ip_rules.is_platform_account(user) or ip_rules.allows(request):
         return None
-    ip_rules.record_refusal(request, user, where="sign_in")
+    ip_rules.record_refusal(request, user, where=where)
     return Response(ip_rules.IP_NOT_ALLOWED, status=status.HTTP_403_FORBIDDEN)
 
 
@@ -486,6 +486,15 @@ class RefreshView(APIView):
             if client_type == AuthSession.CLIENT_WEB:
                 response.delete_cookie(REFRESH_COOKIE, **_cookie_attrs())
             return response
+
+        # Review batch 62: the admin IP allow-list held at sign-in and on the
+        # console, but a platform admin's refresh token (7 days web, 30 days
+        # mobile, rotated) kept minting tokens from any address. Refused, not
+        # revoked: back inside the allowed network the session goes on.
+        outside = ip_refusal(request, user, where="refresh")
+        if outside is not None:
+            transaction.set_rollback(False)
+            return outside
 
         # SIMPLE_JWT above hardcodes rotation on, with no env override — so
         # unlike the rest of this file, there is no reusing-the-same-refresh-

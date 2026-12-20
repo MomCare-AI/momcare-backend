@@ -122,6 +122,11 @@ def _ensure_consent(her, *, given: bool, text_version: str) -> None:
     )
 
 
+def _lock_her(her) -> None:
+    with bypass_rls():
+        type(her).objects.select_for_update().filter(pk=her.pk).values_list("pk", flat=True).get()
+
+
 def live_grants(her):
     return FamilyAccessGrant.objects.filter(patient_user=her, status__in=FamilyAccessGrant.LIVE_STATUSES)
 
@@ -129,13 +134,15 @@ def live_grants(her):
 @transaction.atomic
 def invite(her, data: dict):
     """Her invitation. Returns ``(grant, email_outcome)``."""
+    # Her row locked: two invitations at once both counted one below the cap.
+    # Under the bypass: before enrolment her own User row is outside every tenant.
+    # Locked BEFORE her consent is read (review batch 64): a withdrawal takes
+    # the same lock (``on_consent_changed``), so an invitation can no longer
+    # pass the consent check, wait out the withdrawal and be created after it.
+    _lock_her(her)
     _ensure_consent(
         her, given=bool(data.get("family_access_consent")), text_version=data.get("consent_text_version", "")
     )
-    # Her row locked: two invitations at once both counted one below the cap.
-    # Under the bypass: before enrolment her own User row is outside every tenant.
-    with bypass_rls():
-        type(her).objects.select_for_update().filter(pk=her.pk).values_list("pk", flat=True).get()
     if live_grants(her).count() >= settings.MOMCARE_FAMILY_MAX_GRANTS:
         raise FamilyError(
             f"You can share with at most {settings.MOMCARE_FAMILY_MAX_GRANTS} family members at a time. "
@@ -274,6 +281,9 @@ def on_consent_changed(sender, consent, previous_status: str, **kwargs) -> None:
             user = User.objects.filter(pk=user).first() if user else None
     if user is None:
         return
+    # The invitation's lock (review batch 64): an invitation in flight is
+    # either refused by the withdrawn consent or committed first and revoked here.
+    _lock_her(user)
     for grant in FamilyAccessGrant.objects.filter(patient_user=user, status__in=FamilyAccessGrant.LIVE_STATUSES):
         revoke(grant, by=consent.recorded_by, reason=FamilyAccessGrant.REVOKED_CONSENT_WITHDRAWN)
 
@@ -301,6 +311,10 @@ def grant_for_link(invitation, token) -> FamilyAccessGrant:
     if grant.effective_status == FamilyAccessGrant.STATUS_EXPIRED:
         raise FamilyError(INVALID_LINK, code="invalid_invitation", status=404)
     if not grant.patient_user.is_active or not has_consent(grant.patient_user, CONSENT_FAMILY_ACCESS):
+        raise FamilyError(INVALID_LINK, code="invalid_invitation", status=404)
+    # A family account suspended since the invitation (review batch 64): the
+    # link set a password on it and told her it was accepted.
+    if not grant.family_user.is_active:
         raise FamilyError(INVALID_LINK, code="invalid_invitation", status=404)
     return grant
 

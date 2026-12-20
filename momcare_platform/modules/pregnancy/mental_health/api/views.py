@@ -20,6 +20,8 @@ label; a self-harm answer shows the crisis text.
 
 from __future__ import annotations
 
+import uuid
+
 from django.db.models import Prefetch
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -326,6 +328,20 @@ class InstrumentDetailView(APIView):
 class MyScreeningListCreateView(FeatureGatedView, HerView):
     feature_key = FEATURE
 
+    def _stored_replay(self, request):
+        client_id = request.data.get("client_id") if isinstance(request.data, dict) else None
+        try:
+            client_id = uuid.UUID(str(client_id)) if client_id else None
+        except ValueError:
+            return None
+        if client_id is None:
+            return None
+        return (
+            self.her_rows(MentalHealthScreening.objects.filter(client_id=client_id))
+            .select_related("organization", "patient__location__organization")
+            .first()
+        )
+
     def get(self, request):
         if request.user.organization_id is None:
             return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
@@ -342,6 +358,12 @@ class MyScreeningListCreateView(FeatureGatedView, HerView):
     def post(self, request):
         pregnancy = self.her_pregnancy()
         if pregnancy is None:
+            # Review batch 64: her app's replay of a screening saved before the
+            # discharge gets the stored row, never "enrolment required" (the
+            # service's replay rule was never reached from her app).
+            stored = self._stored_replay(request)
+            if stored is not None:
+                return Response(her_payload(stored, stored.organization), status=status.HTTP_200_OK)
             return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
         serializer = ScreeningInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

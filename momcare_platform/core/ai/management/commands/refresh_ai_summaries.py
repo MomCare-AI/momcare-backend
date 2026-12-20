@@ -23,6 +23,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from momcare_platform.core.ai.services import generate_patient_summary
+from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.common.rls import bypass_rls
 from momcare_platform.core.patients.models import Patient
 
@@ -53,9 +54,15 @@ class Command(BaseCommand):
 
         refreshed = 0
         failed = 0
+        switched_off = 0
         for patient_id in patient_ids:
             with bypass_rls():
                 patient = Patient.objects.get(pk=patient_id)
+            # Review batch 59: a hospital with the AI summary switched off is not a
+            # failure; counted as one on every run, the warning hid real outages.
+            if not feature_enabled("ai_summary", patient.organization_id):
+                switched_off += 1
+                continue
             # generate_patient_summary() never raises; it reports whether a new
             # summary was actually written. Counting every attempt as a success
             # once hid a production outage (every call was rejected with 401
@@ -66,6 +73,8 @@ class Command(BaseCommand):
                 failed += 1
 
         message = f"Refreshed {refreshed} AI summary(ies); {failed} failed."
+        if switched_off:
+            message += f" {switched_off} skipped (AI summary switched off for their hospital)."
         if failed:
             self.stderr.write(self.style.WARNING(message))
         else:

@@ -155,6 +155,14 @@ def deactivate_member(member: User, *, by: User) -> int:
 def reactivate_member(member: User) -> None:
     if member.is_active:
         raise NgoError("This member is already active.", "already_active")
+    from momcare_platform.core.platform_admin.services import suspended_by_platform  # noqa: PLC0415
+
+    if suspended_by_platform(member):
+        raise NgoError(
+            "MomCare suspended this account. Contact MomCare support to have it reactivated.",
+            "suspended_by_platform",
+            status=409,
+        )
     member.is_active = True
     member.save(update_fields=["is_active", "updated_at"])
 

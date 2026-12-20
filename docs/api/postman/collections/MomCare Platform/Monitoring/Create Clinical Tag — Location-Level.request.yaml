@@ -1,0 +1,17 @@
+$kind: http-request
+description: |-
+  Create a tag visible only at one specific location/branch, not the rest of the hospital.
+
+  Permissions: IsAuthenticated + hospital_admin only. `location` must belong to your own hospital -- another tenant's location id returns 400.
+url: "{{base_url}}/api/clinical-tags/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "NICU Referral",
+      "location": "{{location_id}}"
+    }
+order: 3000

@@ -1,0 +1,10 @@
+$kind: http-request
+description: |-
+  The platform-wide AI Summary configuration -- `current_model` (an OpenRouter model id), `max_words` (default 130). Exactly one row exists; created from settings on first read if it doesn't exist yet.
+
+  Permissions: IsAuthenticated + ROLE_PLATFORM_ADMIN only -- not visible to any hospital-side role.
+
+  The summary's wording and layout live in the platform summary templates, not here -- see List/Create/Activate Platform Summary Template below. `max_words` is the hard limit on every saved summary and on every template an admin writes.
+url: "{{base_url}}/api/platform-admin/ai-config/"
+method: GET
+order: 1000

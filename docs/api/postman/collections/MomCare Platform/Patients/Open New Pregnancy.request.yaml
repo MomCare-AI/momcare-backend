@@ -1,0 +1,26 @@
+$kind: http-request
+description: |-
+  Open a new pregnancy episode for an existing patient (she came back pregnant again).
+
+  Permissions: IsAuthenticated + any hospital-side role.
+
+  Requires at least `lmp` or `edd`. EDD is derived from LMP (Naegele's rule) when not supplied.
+
+  400 if she already has an ACTIVE pregnancy -- at most one at a time, enforced by a database constraint too, because 'which pregnancy is this reading for?' must always be answerable. Close the current one first (set its `status`).
+
+  The same care-team validation as onboarding applies to `provider`/`nurse`/`care_manager`.
+url: "{{base_url}}/api/patients/{{patient_id}}/pregnancies/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "lmp": "2026-03-15",
+      "gravida": 3,
+      "para": 2,
+      "provider": "{{provider_staff_id}}",
+      "previous_c_section": "yes"
+    }
+order: 10000

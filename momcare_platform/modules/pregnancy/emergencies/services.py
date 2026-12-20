@@ -257,6 +257,78 @@ def ambulance_cover_for(user_id) -> bool | None:
 # ── Her SOS ─────────────────────────────────────────────────────────────────
 
 
+def _owner_verified(case: EmergencyCase) -> bool:
+    """Review batch 66: a suspended (or otherwise no longer verified) owner NGO
+    cannot sign in, so a press folded into its case reached nobody."""
+    from momcare_platform.core.ngo.models import Ngo  # noqa: PLC0415
+
+    return Ngo.objects.filter(pk=case.owner_ngo_id, status=Ngo.STATUS_VERIFIED).exists()
+
+
+def _adopt(case: EmergencyCase, patient: Patient, *, by) -> bool:
+    """Review batch 66: a case she opened before any hospital had her
+    (``organization`` and ``patient`` empty) joins the hospital that has now
+    enrolled her. Left alone, for up to MOMCARE_EMERGENCY_GRANT_MAX_HOURS her
+    later presses only moved its pin (no SOS alert, no hospital notice) and her
+    hospital's own request was refused ``case_already_open`` for a case it could
+    not see or cancel. Runs under the bypass, with the case row locked."""
+    if case.organization_id is not None or case.patient_id is not None or patient.user_id != case.patient_user_id:
+        return False
+    case.patient = patient
+    case.organization_id = patient.organization_id
+    fields = ["patient", "organization", "updated_at"]
+    if case.destination_organization_id is None:
+        case.destination_organization_id = patient.organization_id
+        case.destination_name = patient.organization.name
+        fields += ["destination_organization", "destination_name"]
+    pregnancy = patient.current_pregnancy
+    if case.source == S.SOURCE_SOS and case.alert_id is None and pregnancy is not None:
+        from momcare_platform.modules.pregnancy.alerts.models import Alert  # noqa: PLC0415
+        from momcare_platform.modules.pregnancy.alerts.services import raise_source_alert  # noqa: PLC0415
+
+        case.alert = raise_source_alert(
+            pregnancy,
+            source=Alert.SOURCE_SOS,
+            level=Alert.LEVEL_HIGH,
+            reason="She pressed SOS in her app; emergency transport requested",
+            actor=by,
+        )
+        fields.append("alert")
+    case.save(update_fields=fields)
+    waiting = case.status == S.STATUS_REQUESTED and (
+        case.transport_escalated_at is not None
+        or not EmergencyOffer.objects.filter(case=case, declined_at__isnull=True).exists()
+    )
+    _tell(
+        hospital_people(case),
+        "She asked for emergency help before she was enrolled and no responder has accepted: please arrange transport."
+        if waiting
+        else f"She asked for emergency help before she was enrolled; the case is {case.get_status_display().lower()}.",
+        case,
+        kind=Notification.TYPE_EMERGENCY_REQUESTED if waiting else Notification.TYPE_EMERGENCY_UPDATED,
+    )
+    return True
+
+
+def adopt_open_case(patient: Patient, *, by=None) -> bool:
+    """Called at enrolment (core via importlib): her open pre-enrolment case, if
+    any, joins this hospital."""
+    if patient.user_id is None:
+        return False
+    with bypass_rls():
+        case = (
+            EmergencyCase.objects.select_for_update()
+            .filter(
+                patient_user_id=patient.user_id,
+                status__in=S.OPEN_STATUSES,
+                organization__isnull=True,
+                patient__isnull=True,
+            )
+            .first()
+        )
+        return case is not None and _adopt(case, patient, by=by)
+
+
 def _open_case_for_user(user):
     return EmergencyCase.objects.select_for_update().filter(patient_user=user, status__in=S.OPEN_STATUSES).first()
 
@@ -318,7 +390,7 @@ def send_sos(
         elif (
             existing is not None
             and existing.owner_ngo_id is not None
-            and active_grant(existing, existing.owner_ngo_id) is None
+            and (active_grant(existing, existing.owner_ngo_id) is None or not _owner_verified(existing))
         ):
             # Review batch 48: an accepted case whose access has ended (never
             # closed, past MOMCARE_EMERGENCY_GRANT_MAX_HOURS) is over too: the
@@ -332,7 +404,27 @@ def send_sos(
                 tell_her=False,
             )
             existing = None
+        elif (
+            existing is not None
+            and existing.status == S.STATUS_REQUESTED
+            and existing.requested_at < timezone.now() - timedelta(hours=settings.MOMCARE_EMERGENCY_GRANT_MAX_HOURS)
+        ):
+            # Review batch 58: a request nobody accepted and nobody closed (the
+            # hospital handled her alert, the case stayed "requested") swallowed
+            # every later press: weeks on, a new emergency reached no hospital, NGO
+            # or alert. Past the same limit as a responder's access it is over.
+            cancel(
+                existing,
+                side=S.SIDE_SYSTEM,
+                by=None,
+                reason="Ended by a new SOS long after the request was made.",
+                tell_her=False,
+            )
+            existing = None
         if existing is not None:
+            hers_now = Patient.objects.filter(user=user, is_active=True).select_related("organization").first()
+            if hers_now is not None:
+                _adopt(existing, hers_now, by=user)
             _update_location(
                 existing, latitude=latitude, longitude=longitude, accuracy_m=accuracy_m, address=address, by=user
             )
@@ -447,7 +539,11 @@ def request_for_patient(
     with bypass_rls():
         any_open = EmergencyCase.objects.filter(hers, status__in=S.OPEN_STATUSES).exists()
     if any_open:
-        open_case = EmergencyCase.objects.filter(hers, status__in=S.OPEN_STATUSES).first()
+        # Scoped in the app too (review batch 66), not only by RLS: the id is
+        # named only for a case this hospital owns.
+        open_case = EmergencyCase.objects.filter(
+            hers, status__in=S.OPEN_STATUSES, organization_id=organization.pk
+        ).first()
         raise EmergencyError(
             "She already has an emergency case in progress.",
             "case_already_open",
@@ -710,6 +806,14 @@ def accept(case: EmergencyCase, *, ngo_id, by) -> EmergencyCase:
         raise EmergencyError("This request was not sent to your NGO.", "not_offered", status=404)
     now = timezone.now()
     with transaction.atomic():
+        # Review batch 58: the declined check above ran unlocked, so a colleague's
+        # Decline committing in between (the case already escalated to the hospital
+        # as "every NGO declined") still let this NGO take the case and a grant to
+        # her location. Lock the case (decline's own first lock) and read the offer
+        # again: a new statement sees the committed decline.
+        EmergencyCase.objects.select_for_update().filter(pk=case.pk).first()
+        if not EmergencyOffer.objects.filter(case_id=case.pk, ngo_id=ngo_id, declined_at__isnull=True).exists():
+            raise EmergencyError("This request was not sent to your NGO.", "not_offered", status=404)
         won = EmergencyCase.objects.filter(pk=case.pk, status=S.STATUS_REQUESTED).update(
             status=S.STATUS_ACCEPTED, owner_ngo_id=ngo_id, accepted_at=now, updated_at=now
         )
@@ -780,6 +884,16 @@ def _require_owner(case: EmergencyCase, ngo_id) -> None:
         raise EmergencyError("Accept the case before updating it.", "not_owner", status=403)
 
 
+def _require_access(case: EmergencyCase, ngo_id) -> None:
+    """The owner AND its access still live (review batch 66): once the grant has
+    ended the owner can no longer read where she is, and her next press ends the
+    case -- it must not dispatch on it or choose which hospital reads her
+    location. Closing and cancelling keep the plain owner check."""
+    _require_owner(case, ngo_id)
+    if active_grant(case, ngo_id) is None:
+        raise EmergencyError("Your access to this case has ended.", "access_ended", status=409)
+
+
 def _eta(eta_minutes) -> datetime | None:
     if eta_minutes is None:
         return None
@@ -792,7 +906,7 @@ def _eta(eta_minutes) -> datetime | None:
 def advance(case: EmergencyCase, *, action: str, ngo_id, by, ambulance_id=None, eta_minutes=None, note: str = ""):
     """dispatch (an available ambulance of this NGO) / en_route / arrive / hand_over."""
     case = _locked(case)
-    _require_owner(case, ngo_id)
+    _require_access(case, ngo_id)
     from_status, to_status = NGO_TRANSITIONS[action]
     if case.status != from_status:
         raise EmergencyError(
@@ -849,7 +963,7 @@ def advance(case: EmergencyCase, *, action: str, ngo_id, by, ambulance_id=None, 
 @transaction.atomic
 def update_eta(case: EmergencyCase, *, ngo_id, by, eta_minutes) -> EmergencyCase:
     case = _locked(case)
-    _require_owner(case, ngo_id)
+    _require_access(case, ngo_id)
     if case.status not in (S.STATUS_ACCEPTED, S.STATUS_DISPATCHED, S.STATUS_EN_ROUTE):
         raise EmergencyError("The arrival time can change only before the ambulance arrives.", "invalid_transition")
     case.eta_at = _eta(eta_minutes)
@@ -865,7 +979,7 @@ def set_destination(case: EmergencyCase, *, ngo_id, by, organization_id) -> Emer
     with no hospital, the receiving hospital also becomes the case's hospital,
     so it can read the case and the coordination notes."""
     case = _locked(case)
-    _require_owner(case, ngo_id)
+    _require_access(case, ngo_id)
     if not case.is_open or case.status == S.STATUS_HANDED_TO_HOSPITAL:
         raise EmergencyError("The destination can change only before the handover.", "invalid_transition")
     from momcare_platform.core.organization.models import Organization  # noqa: PLC0415
@@ -913,6 +1027,37 @@ def _revoke(case: EmergencyCase, reason: str) -> int:
     if revoked:
         _event(case, EmergencyEvent.TYPE_ACCESS_REVOKED, side=S.SIDE_SYSTEM, note=f"Case {reason}")
     return revoked
+
+
+def release_suspended_ngo(ngo_id) -> int:
+    """Review batch 66: the NGO was suspended. Its access to every open case it
+    owns ends now, the hospital is asked to arrange transport, and she is told
+    to press SOS again if she still needs help (that press is routed anew: see
+    ``_owner_verified``). Called from ``core/ngo/review.py`` inside the decision's
+    transaction. Returns the number of cases released."""
+    released = 0
+    with bypass_rls():
+        cases = list(
+            EmergencyCase.objects.select_for_update()
+            .filter(owner_ngo_id=ngo_id, status__in=S.OPEN_STATUSES)
+            .order_by("pk")
+        )
+        for case in cases:
+            _revoke(case, "ended: the responder was suspended")
+            if case.status == S.STATUS_HANDED_TO_HOSPITAL:
+                continue  # she is with the hospital already: only the access ends
+            _tell(
+                hospital_people(case),
+                "The responder handling her emergency can no longer act on it: please arrange transport.",
+                case,
+                kind=Notification.TYPE_EMERGENCY_UNACCEPTED,
+            )
+            _tell_her(
+                case,
+                "The responder handling your request can no longer help. If you still need help, press SOS again.",
+            )
+            released += 1
+    return released
 
 
 @transaction.atomic

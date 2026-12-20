@@ -1,0 +1,21 @@
+$kind: http-request
+description: |-
+  Create a hospital-wide status label, visible from every one of this hospital's locations.
+
+  Permissions: IsAuthenticated + hospital_admin only -- a label, even a location-scoped one, is shared configuration, so adding one is a deliberate admin action, same rule as the Clinical Tag catalogue above.
+
+  Exactly one of `organization`/`location` is required, and it must be your own hospital -- naming another tenant's id returns 400, not a leaked confirmation that it exists. `color` is optional, must be a hex code like `#RRGGBB` when given.
+url: "{{base_url}}/api/status-labels/"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |-
+    {
+      "name": "Critical",
+      "description": "Needs urgent review",
+      "organization": "{{organization_id}}",
+      "color": "#ff0000"
+    }
+order: 2000

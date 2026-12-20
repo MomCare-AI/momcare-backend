@@ -13,8 +13,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from django.db import transaction
-from django.db.models import DateField, Exists, OuterRef, Q, Subquery
-from django.db.models.functions import TruncDate
+from django.db.models import DateField, Exists, F, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from momcare_platform.core.common.obstetrics import (
@@ -24,6 +23,7 @@ from momcare_platform.core.common.obstetrics import (
 )
 from momcare_platform.core.common.ordering import NEWEST_FIRST
 from momcare_platform.core.common.people import related_or_none
+from momcare_platform.core.common.timezones import days_from_today, local_date_expression, with_today
 from momcare_platform.core.patients.models import Pregnancy
 from momcare_platform.modules.pregnancy.reminders import catalogue
 from momcare_platform.modules.pregnancy.reminders.catalogue import ReminderSpec
@@ -114,19 +114,24 @@ def state_of(
 def _birth_day():
     from momcare_platform.modules.pregnancy.delivery.models import BirthRecord  # noqa: PLC0415
 
+    # Review batch 58: the birth's calendar day in HER branch's zone (else her
+    # hospital's, else UTC: ``BirthRecord.delivered_on``), not the caller's. In the
+    # request's zone (staff default to UTC) a birth at 02:00 in Karachi was a day
+    # earlier, so the care activity listed her as due while her reminder said "not yet".
+    local = local_date_expression(F("delivered_at"), "pregnancy__patient__location")
     return Subquery(
-        BirthRecord.objects.filter(pregnancy=OuterRef("pk")).annotate(day=TruncDate("delivered_at")).values("day")[:1],
+        BirthRecord.objects.filter(pregnancy=OuterRef("pk")).annotate(day=local).values("day")[:1],
         output_field=DateField(),
     )
 
 
-def _open_action_q(prefix: str, today: date) -> Q:
+def _open_action_q(prefix: str) -> Q:
     return Q(**{f"{prefix}_action__isnull": True}) | Q(
-        **{f"{prefix}_action": catalogue.ACTION_DEFERRED, f"{prefix}_deferred__lte": today}
+        **{f"{prefix}_action": catalogue.ACTION_DEFERRED, f"{prefix}_deferred__lte": F("_today")}
     )
 
 
-def pregnancies_with_due_screen(pregnancies, *, today: date):
+def pregnancies_with_due_screen(pregnancies, *, today: date | None = None):
     """The depression screen (Phase 18) as SQL: before the birth, no screening
     and no closing action yet; from postnatal day 14, no screening and no
     closing action since the birth."""
@@ -137,7 +142,7 @@ def pregnancies_with_due_screen(pregnancies, *, today: date):
     actions = ClinicalReminderAction.objects.filter(pregnancy=OuterRef("pk"), code=catalogue.EPDS_SCREEN)
     since_birth = actions.filter(created_at__gte=OuterRef("_birth_at")).order_by(*LATEST_FIRST)
     latest = actions.order_by(*LATEST_FIRST)
-    queryset = pregnancies.filter(status=Pregnancy.STATUS_ACTIVE).annotate(
+    queryset = with_today(pregnancies.filter(status=Pregnancy.STATUS_ACTIVE), today).annotate(
         _birth_at=birth_at,
         _birth_day=_birth_day(),
         _a_action=Subquery(latest.values("action")[:1]),
@@ -146,16 +151,16 @@ def pregnancies_with_due_screen(pregnancies, *, today: date):
         _p_deferred=Subquery(since_birth.values("deferred_until")[:1]),
     )
     screenings = MentalHealthScreening.objects.filter(pregnancy=OuterRef("pk"))
-    antenatal = Q(_birth_at__isnull=True) & ~Q(Exists(screenings)) & _open_action_q("_a", today)
+    antenatal = Q(_birth_at__isnull=True) & ~Q(Exists(screenings)) & _open_action_q("_a")
     postnatal = (
-        Q(_birth_day__lte=today - timedelta(days=catalogue.POSTNATAL_SCREEN_FROM_DAY))
+        Q(_birth_day__lte=days_from_today(-catalogue.POSTNATAL_SCREEN_FROM_DAY))
         & ~Q(Exists(screenings.filter(completed_at__gte=OuterRef("_birth_at"))))
-        & _open_action_q("_p", today)
+        & _open_action_q("_p")
     )
     return queryset.filter(antenatal | postnatal)
 
 
-def pregnancies_with_due_reminder(pregnancies, spec: ReminderSpec, *, today: date):
+def pregnancies_with_due_reminder(pregnancies, spec: ReminderSpec, *, today: date | None = None):
     """Active pregnancies whose ``spec`` reminder is in one of
     ``spec.care_activity_states`` today -- ``state_of`` written as SQL."""
     if spec.phase == catalogue.PHASE_BOTH:
@@ -165,14 +170,14 @@ def pregnancies_with_due_reminder(pregnancies, spec: ReminderSpec, *, today: dat
     # Phase 18: an antenatal reminder is never due after the recorded birth.
     pregnancies = pregnancies.exclude(Exists(BirthRecord.objects.filter(pregnancy=OuterRef("pk"))))
     latest = ClinicalReminderAction.objects.filter(pregnancy=OuterRef("pk"), code=spec.code).order_by(*LATEST_FIRST)
-    queryset = pregnancies.filter(status=Pregnancy.STATUS_ACTIVE).annotate(
+    queryset = with_today(pregnancies.filter(status=Pregnancy.STATUS_ACTIVE), today).annotate(
         _r_action=Subquery(latest.values("action")[:1]),
         _r_deferred=Subquery(latest.values("deferred_until")[:1]),
         _r_next=Subquery(latest.values("next_due_on")[:1]),
     )
-    still_open = Q(_r_action__isnull=True) | Q(_r_action=catalogue.ACTION_DEFERRED, _r_deferred__lte=today)
+    still_open = Q(_r_action__isnull=True) | Q(_r_action=catalogue.ACTION_DEFERRED, _r_deferred__lte=F("_today"))
     if spec.allows_dose:
-        still_open |= Q(_r_action=catalogue.ACTION_DONE, _r_next__lte=today)
+        still_open |= Q(_r_action=catalogue.ACTION_DONE, _r_next__lte=F("_today"))
     queryset = queryset.filter(still_open)
     if spec.code == catalogue.GDM_SCREEN:
         queryset = queryset.exclude(diabetes=Pregnancy.YES)
@@ -184,12 +189,12 @@ def pregnancies_with_due_reminder(pregnancies, spec: ReminderSpec, *, today: dat
     if spec.window_from_days is not None:
         # GA(today) >= from  <=>  edd <= today + 280 - from
         queryset = queryset.filter(
-            edd__isnull=False, edd__lte=today + timedelta(days=PREGNANCY_LENGTH_DAYS - spec.window_from_days)
+            edd__isnull=False, edd__lte=days_from_today(PREGNANCY_LENGTH_DAYS - spec.window_from_days)
         )
         after = spec.after_window in spec.care_activity_states
         if not after and spec.window_until_days is not None:
             # GA(today) <= until  <=>  edd >= today + 280 - until
-            queryset = queryset.filter(edd__gte=today + timedelta(days=PREGNANCY_LENGTH_DAYS - spec.window_until_days))
+            queryset = queryset.filter(edd__gte=days_from_today(PREGNANCY_LENGTH_DAYS - spec.window_until_days))
     return queryset
 
 
@@ -199,7 +204,6 @@ def patients_with_due_reminder(queryset, code: str, today: date | None = None):
     core.patients via importlib)."""
     from django.db.models import Exists  # noqa: PLC0415
 
-    today = today or timezone.localdate()
     spec = catalogue.BY_CODE[code]
     due = pregnancies_with_due_reminder(Pregnancy.objects.filter(patient=OuterRef("pk")), spec, today=today)
     return queryset.filter(Exists(due))
@@ -465,7 +469,8 @@ def pnc_contact_payload(pregnancy, *, now) -> dict:
 def reminders_for(pregnancy, *, today: date, organization_id, screening_details: bool = True) -> dict:
     grouped = actions_by_code(pregnancy, organization_id)
     tasks = open_tasks_by_code(pregnancy)
-    age = calculate_gestational_age(pregnancy.edd, today) if pregnancy.edd else None
+    # Gestational age is frozen at the birth (Phase 18): never counted on past it.
+    age = calculate_gestational_age(pregnancy.edd, pregnancy.delivered_on or today) if pregnancy.edd else None
     return {
         "pregnancy_id": str(pregnancy.pk),
         "as_of": today,

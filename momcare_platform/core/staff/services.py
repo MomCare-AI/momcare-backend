@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from django.apps import apps
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.db.models.functions import TruncDate
@@ -128,6 +128,10 @@ def can_manage_staff(requester, staff) -> bool:
     return staff.user.locations.filter(location_manager=requester).exists()
 
 
+def last_admin_lock_key(organization_id) -> str:
+    return f"last-hospital-admin:{organization_id}"
+
+
 def is_last_hospital_admin(staff) -> bool:
     """Whether ``staff`` is the only active, activated hospital admin of their
     hospital. Review batch 43: an admin could deactivate or demote themselves
@@ -139,6 +143,12 @@ def is_last_hospital_admin(staff) -> bool:
         return False
     from momcare_platform.core.users.models import User  # noqa: PLC0415
 
+    # Review batch 56: two admins removing each other at the same moment each saw
+    # the other still active and both succeeded, leaving the hospital with none.
+    # One check per hospital at a time, held to the end of the request's
+    # transaction (ATOMIC_REQUESTS), so the second sees the first's change.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [last_admin_lock_key(user.organization_id)])
     # Accounts, not Staff rows: the hospital's founding admin may have none.
     others = (
         User.objects.filter(

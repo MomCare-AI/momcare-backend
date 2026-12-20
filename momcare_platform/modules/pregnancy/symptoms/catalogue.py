@@ -387,9 +387,19 @@ def advice_for(codes, severity: str, display: Display | None = None) -> dict:
     advice = display.advice if display is not None else ADVICE
     newborn = display.newborn_advice if display is not None else NEWBORN_ADVICE
     worst_newborn = worst_severity([c for c in codes if c in NEWBORN_CODES])
+    worst_hers = worst_severity([c for c in codes if c not in NEWBORN_CODES])
     if severity in newborn and worst_newborn == severity:
+        if worst_hers == severity and severity in advice:
+            # Both of them (review batch 54): her own emergency was dropped
+            # from what she read when her baby's was as serious.
+            return {lang: f"{advice[severity][lang]} {text}" for lang, text in newborn[severity].items()}
         return newborn[severity]
     return advice.get(severity, advice[SEVERITY_NONE])
+
+
+def worst_first(codes) -> list[str]:
+    """Her codes ordered by severity, worst first, her order kept among equals."""
+    return sorted(codes, key=lambda c: -_RANK[SIGNS_BY_CODE[c].severity] if c in SIGNS_BY_CODE else 0)
 
 
 def catalogue_payload(phase: str | None = None, display: Display | None = None) -> dict:

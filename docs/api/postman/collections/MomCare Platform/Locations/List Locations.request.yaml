@@ -1,0 +1,16 @@
+$kind: http-request
+description: |-
+  Every site this hospital has -- active or not, own branch or main. Scoped by `request.user.organization`, the same direct-FK pattern as `Device`.
+
+  Permissions: IsAuthenticated + any hospital staff (read-only for everyone; write access varies per action below -- see each request's own description).
+
+  Optional query param: `is_active` (`true`/`false`) to filter.
+
+  Pagination envelope: `{count, page, page_size, total_pages, next, previous, results}`. Another hospital's locations never appear here -- there is no way to ask for them by id either; see Get Location Detail's 404 note.
+url: "{{base_url}}/api/locations/"
+method: GET
+queryParams:
+  - key: is_active
+    value: "true"
+    disabled: true
+order: 1000
