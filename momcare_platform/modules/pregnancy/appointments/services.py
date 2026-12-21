@@ -13,7 +13,7 @@ from django.utils import timezone
 from momcare_platform.core.common import email_templates
 from momcare_platform.core.common.gating import feature_enabled, require_feature
 from momcare_platform.core.common.people import related_or_none
-from momcare_platform.core.common.timezones import resolve_location_tz
+from momcare_platform.core.common.timezones import UTC, resolve_location_tz
 from momcare_platform.core.notifications import recipients
 from momcare_platform.core.notifications.channels import EMAIL, IN_APP, EmailContent, notify
 from momcare_platform.core.notifications.models import EmailOutbox, Notification
@@ -106,10 +106,19 @@ def _staff_user(appointment_or_slot):
 # ── Slots ─────────────────────────────────────────────────────────────────────
 
 
+def overlaps(a_start, a_end, b_start, b_end) -> bool:
+    """Two stretches of time overlap (touching ends do not). ``_overlap_q`` is
+    the same rule in SQL; the weekly create applies it in Python to the rows
+    one query fetched."""
+    return a_start < b_end and a_end > b_start
+
+
+def _overlap_q(starts_at, ends_at) -> Q:
+    return Q(starts_at__lt=ends_at, ends_at__gt=starts_at)
+
+
 def _overlapping(staff, starts_at, ends_at, *, exclude_pk=None):
-    queryset = AvailabilitySlot.objects.filter(
-        staff=staff, is_active=True, starts_at__lt=ends_at, ends_at__gt=starts_at
-    )
+    queryset = AvailabilitySlot.objects.filter(_overlap_q(starts_at, ends_at), staff=staff, is_active=True)
     if exclude_pk is not None:
         queryset = queryset.exclude(pk=exclude_pk)
     return queryset.exists()
@@ -119,19 +128,33 @@ def _overlapping(staff, starts_at, ends_at, *, exclude_pk=None):
 # join-window arithmetic (500 on booking and on her list).
 MAX_SLOT_AHEAD = timedelta(days=730)
 MAX_SLOT_AHEAD_MESSAGE = "A slot can be at most two years ahead."
+MAX_SLOT_LENGTH = timedelta(hours=12)
+MAX_SLOT_LENGTH_MESSAGE = "A slot is at most 12 hours long."
 
 
-@transaction.atomic
-def create_slot(
-    *, location, staff, starts_at, ends_at, appointment_type: str, notes: str, by, mode: str = "in_person"
-) -> AvailabilitySlot:
-    if mode == MODE_VIDEO:
-        require_feature(TELECONSULT, location.organization_id)
-    # Lock the staff row so two overlapping slots cannot be created at once.
+def slot_time_problem(starts_at, ends_at, *, now: datetime | None = None) -> tuple[str, str] | None:
+    """A new slot's time rules, as ``(field, message)`` or None: the single
+    create and the weekly create both ask this, so there is one set of rules."""
+    now = now or timezone.now()
+    if ends_at <= starts_at:
+        return "ends_at", "Must be after the start."
+    if starts_at <= now:
+        return "starts_at", "Must be in the future."
+    if starts_at > now + MAX_SLOT_AHEAD:
+        return "starts_at", MAX_SLOT_AHEAD_MESSAGE
+    if ends_at - starts_at > MAX_SLOT_LENGTH:
+        return "ends_at", MAX_SLOT_LENGTH_MESSAGE
+    return None
+
+
+def _lock_staff(staff) -> None:
+    """Lock the staff row so two overlapping slots cannot be created at once
+    (the single create, the weekly create and a PATCH all take it)."""
     type(staff).objects.select_for_update().filter(pk=staff.pk).first()
-    if _overlapping(staff, starts_at, ends_at):
-        raise AppointmentError("This overlaps another slot of the same staff member.")
-    return AvailabilitySlot.objects.create(
+
+
+def _new_slot(*, location, staff, starts_at, ends_at, appointment_type: str, notes: str, by, mode: str):
+    return AvailabilitySlot(
         organization_id=location.organization_id,
         location=location,
         staff=staff,
@@ -142,6 +165,148 @@ def create_slot(
         mode=mode,
         created_by=by,
     )
+
+
+@transaction.atomic
+def create_slot(
+    *, location, staff, starts_at, ends_at, appointment_type: str, notes: str, by, mode: str = "in_person"
+) -> AvailabilitySlot:
+    if mode == MODE_VIDEO:
+        require_feature(TELECONSULT, location.organization_id)
+    _lock_staff(staff)
+    if _overlapping(staff, starts_at, ends_at):
+        raise AppointmentError("This overlaps another slot of the same staff member.")
+    slot = _new_slot(
+        location=location,
+        staff=staff,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        appointment_type=appointment_type,
+        notes=notes,
+        by=by,
+        mode=mode,
+    )
+    slot.save(force_insert=True)
+    return slot
+
+
+# ── Weekly availability (many slots at once) ──────────────────────────────────
+
+MAX_WEEKLY_SLOTS = 500
+MAX_WEEKLY_DAYS = 56
+WEEKLY_PREVIEW_COUNT = 20
+
+
+class SlotRuleError(Exception):
+    """A generated slot broke one of ``slot_time_problem``'s rules (400)."""
+
+    def __init__(self, field: str, message: str):
+        super().__init__(message)
+        self.field = field
+
+
+def _wall_time_exists(local: datetime) -> bool:
+    """False for a wall-clock time inside a spring-forward gap (e.g. 02:30 on
+    the night the clocks go from 02:00 to 03:00): it never happens there."""
+    round_trip = local.astimezone(UTC).astimezone(local.tzinfo)
+    return round_trip.replace(tzinfo=None) == local.replace(tzinfo=None)
+
+
+def weekly_slot_times(
+    *, tz, days_of_week, start_time, end_time, slot_minutes: int, from_date, to_date
+) -> list[tuple[datetime, datetime]]:
+    """Back-to-back slots from ``start_time`` on each chosen weekday (Monday = 0)
+    between the two dates, in the location's zone ``tz``, as aware UTC
+    ``(starts_at, ends_at)``. Fitting is judged on the wall clock: a last slot
+    that would end after ``end_time`` is dropped. Each slot lasts exactly
+    ``slot_minutes``. Around a clock change: a wall time that does not exist
+    that day (spring forward) is dropped; a repeated one (fall back) is its
+    first occurrence (``fold=0``)."""
+    step = timedelta(minutes=slot_minutes)
+    wanted = set(days_of_week)
+    times: list[tuple[datetime, datetime]] = []
+    for offset in range((to_date - from_date).days + 1):
+        day = from_date + timedelta(days=offset)
+        if day.weekday() not in wanted:
+            continue
+        wall = datetime.combine(day, start_time)
+        last_end = datetime.combine(day, end_time)
+        while wall + step <= last_end:
+            local = wall.replace(tzinfo=tz, fold=0)
+            if _wall_time_exists(local):
+                starts_at = local.astimezone(UTC)
+                times.append((starts_at, starts_at + step))
+            wall += step
+    return times
+
+
+@transaction.atomic
+def create_weekly_slots(
+    *,
+    location,
+    staff,
+    times: list[tuple[datetime, datetime]],
+    appointment_type: str,
+    notes: str,
+    by,
+    mode: str = "in_person",
+    preview: bool = False,
+) -> dict:
+    """Many slots of one staff member at one location, through the single
+    create's rules: the teleconsult switch for video, ``slot_time_problem`` per
+    slot, the staff-row lock and the same overlap rule -- except that a slot in
+    the past or overlapping an active slot of the same staff member (or an
+    earlier one of this batch) is skipped and counted, never an error. The
+    single create inserts the row and nothing else (no signal, no notice), so
+    one ``bulk_create`` is the same write. ``preview`` saves nothing."""
+    if len(times) > MAX_WEEKLY_SLOTS:
+        raise ValueError("too many slots")  # the view refuses first (400 too_many_slots)
+    if mode == MODE_VIDEO:
+        require_feature(TELECONSULT, location.organization_id)
+    now = timezone.now()
+    future = [(s, e) for s, e in times if s > now]
+    skipped_past = len(times) - len(future)
+    for starts_at, ends_at in future:
+        problem = slot_time_problem(starts_at, ends_at, now=now)
+        if problem is not None:
+            raise SlotRuleError(*problem)
+    if not preview:
+        _lock_staff(staff)
+    taken: list[tuple[datetime, datetime]] = []
+    if future:
+        taken = list(
+            AvailabilitySlot.objects.filter(
+                _overlap_q(min(s for s, _ in future), max(e for _, e in future)), staff=staff, is_active=True
+            ).values_list("starts_at", "ends_at")
+        )
+    new: list[AvailabilitySlot] = []
+    skipped_existing = 0
+    for starts_at, ends_at in future:
+        if any(overlaps(starts_at, ends_at, s, e) for s, e in taken):
+            skipped_existing += 1
+            continue
+        taken.append((starts_at, ends_at))
+        new.append(
+            _new_slot(
+                location=location,
+                staff=staff,
+                starts_at=starts_at,
+                ends_at=ends_at,
+                appointment_type=appointment_type,
+                notes=notes,
+                by=by,
+                mode=mode,
+            )
+        )
+    if not preview and new:
+        AvailabilitySlot.objects.bulk_create(new)
+    return {
+        "created": len(new),
+        "skipped_existing": skipped_existing,
+        "skipped_past": skipped_past,
+        "total_requested": len(times),
+        "first": [{"starts_at": slot.starts_at, "ends_at": slot.ends_at} for slot in new[:WEEKLY_PREVIEW_COUNT]],
+    }
 
 
 def slot_is_held(slot: AvailabilitySlot) -> bool:
@@ -171,9 +336,9 @@ def update_slot(slot: AvailabilitySlot, *, changes: dict) -> AvailabilitySlot:
         setattr(slot, key, value)
     if slot.ends_at <= slot.starts_at:
         raise AppointmentError("The slot must end after it starts.")
-    if slot.ends_at - slot.starts_at > timedelta(hours=12):
+    if slot.ends_at - slot.starts_at > MAX_SLOT_LENGTH:
         # The POST's rule; a PATCH stretched one slot over the doctor's month.
-        raise AppointmentError("A slot is at most 12 hours long.")
+        raise AppointmentError(MAX_SLOT_LENGTH_MESSAGE)
     if moving and _overlapping(slot.staff, slot.starts_at, slot.ends_at, exclude_pk=slot.pk):
         raise AppointmentError("This overlaps another slot of the same staff member.")
     slot.save()

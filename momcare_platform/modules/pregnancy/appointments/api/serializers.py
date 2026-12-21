@@ -10,6 +10,7 @@ from momcare_platform.modules.pregnancy.appointments.models import (
     Appointment,
     AvailabilitySlot,
 )
+from momcare_platform.modules.pregnancy.appointments.services import MAX_WEEKLY_DAYS
 
 REASON_MAX = 500
 
@@ -45,6 +46,38 @@ class SlotWriteSerializer(serializers.Serializer):
     notes = serializers.CharField(required=False, allow_blank=True, max_length=300)
     # Phase 19: a video slot (needs the hospital's teleconsult switch).
     mode = serializers.ChoiceField(choices=MODE_CHOICES, required=False)
+
+
+class WeeklySlotsSerializer(serializers.Serializer):
+    """``POST /api/availability-slots/bulk/``: a weekly pattern of slots. Times
+    are wall-clock in the location's zone; the slot fields are the single
+    create's (``SlotWriteSerializer``)."""
+
+    location = serializers.UUIDField()
+    staff = serializers.UUIDField(required=False)
+    appointment_type = serializers.ChoiceField(choices=TYPE_CHOICES, required=False, allow_blank=True)
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=300)
+    mode = serializers.ChoiceField(choices=MODE_CHOICES, required=False)
+    days_of_week = serializers.ListField(
+        child=serializers.IntegerField(min_value=0, max_value=6), allow_empty=False, max_length=7
+    )
+    start_time = serializers.TimeField(input_formats=["%H:%M"])
+    end_time = serializers.TimeField(input_formats=["%H:%M"])
+    slot_minutes = serializers.IntegerField(min_value=10, max_value=120)
+    from_date = serializers.DateField()
+    to_date = serializers.DateField()
+    preview = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if attrs["end_time"] <= attrs["start_time"]:
+            raise serializers.ValidationError({"end_time": ["Must be after the start time."]})
+        if attrs["to_date"] < attrs["from_date"]:
+            raise serializers.ValidationError({"to_date": ["Must be on or after from_date."]})
+        if attrs["to_date"].year > 2100:
+            raise serializers.ValidationError({"to_date": ["Use a date before 2100."]})
+        if (attrs["to_date"] - attrs["from_date"]).days > MAX_WEEKLY_DAYS:
+            raise serializers.ValidationError({"to_date": [f"At most {MAX_WEEKLY_DAYS} days after from_date."]})
+        return attrs
 
 
 class SlotSerializer(serializers.ModelSerializer):
