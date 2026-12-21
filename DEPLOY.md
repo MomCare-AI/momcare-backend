@@ -480,6 +480,27 @@ privileges. Run `scripts/verify_rls.py` after the migrate.
 - `manage.py replay_band_recording` reads a file and touches no database; it is for the team's workstation (runbook
   `docs/band-hardware-runbook.md`), not a production job.
 
+### Push notifications to the app (22 Dec 2026)
+
+The app's phone notification "Your care team replied" is sent through Firebase Cloud Messaging. Two variables on
+the **`web`** service (and the **`worker`**, if one runs: the push job uses the `email` queue, no new service):
+
+| Variable | Value |
+|---|---|
+| `DJANGO_FCM_SERVICE_ACCOUNT_JSON` | The **whole** service-account key file, pasted as one value (it is JSON; Railway keeps the line breaks). |
+| `DJANGO_FCM_PROJECT_ID` | The Firebase project id (Project settings, General). Optional: empty = the `project_id` inside the JSON. |
+
+How to get the key (the owner does this and pastes it into Railway; never into chat, git or `.env.example`):
+Firebase console, the MomCare project, gear icon, **Project settings**, **Service accounts**, **Generate new private
+key**, confirm. A `.json` file downloads; open it, copy everything, paste it as the value of
+`DJANGO_FCM_SERVICE_ACCOUNT_JSON`, then delete the downloaded file. To replace a leaked key: generate a new one, paste
+it, and delete the old key in Google Cloud console (IAM, Service accounts, the firebase-adminsdk account, Keys).
+
+Without the variables push is simply off: nothing is sent, nothing fails, one INFO line `Push notifications are off`
+per process. With them, each push logs one line of counts and HTTP status codes; the key, the access token and the
+phones' tokens are never logged. Check after setting them: sign in on the app, send a message, reply from the
+portal, and the phone should show "Your care team replied".
+
 ### Plans and billing, AI usage, security centre, bulk onboarding, compliance (Phase 23)
 
 **Migrations:** `billing.0001` (`billing_plan` -- platform catalogue, **no RLS**; `billing_subscription`,

@@ -11,8 +11,8 @@ import pytest
 from django.conf import settings
 
 from momcare_platform.core.notifications.channels import (
+    REGISTRY,
     ChannelNotAvailable,
-    PushChannel,
     SmsChannel,
     notify,
 )
@@ -233,16 +233,16 @@ def test_staff_can_mute_non_critical_but_never_critical_email(client, auth, two_
 # ── The channel seam ──────────────────────────────────────────────────────────
 
 
-def test_push_and_sms_are_not_registered(two_hospitals):
+def test_sms_is_not_registered(two_hospitals):
     alpha, _ = two_hospitals
     with pytest.raises(ChannelNotAvailable):
-        notify([alpha.admin], notification_type=Notification.TYPE_ALERT_RAISED, text="x", channels=("in_app", "push"))
+        notify([alpha.admin], notification_type=Notification.TYPE_ALERT_RAISED, text="x", channels=("in_app", "sms"))
     # Nothing half-delivered: the in-app row was not written either.
     assert not Notification.objects.filter(recipient=alpha.admin).exists()
     with pytest.raises(NotImplementedError):
-        PushChannel().deliver(None)  # type: ignore[arg-type]
-    with pytest.raises(NotImplementedError):
         SmsChannel().deliver(None)  # type: ignore[arg-type]
+    # Push is registered since 22 Dec 2026 (test_push.py).
+    assert "push" in REGISTRY
 
 
 def test_notify_writes_one_row_per_distinct_recipient(two_hospitals):

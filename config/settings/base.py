@@ -254,6 +254,13 @@ MOMCARE_EMERGENCY_GRANT_MAX_HOURS = env.int("DJANGO_MOMCARE_EMERGENCY_GRANT_MAX_
 # (``MOMCARE_ROUTING_OSRM_URL``) gives road routes instead; the public OSRM
 # demo server is not for production use, so there is no default.
 MOMCARE_ROUTING_OSRM_URL = env("DJANGO_MOMCARE_ROUTING_OSRM_URL", default="")
+# Push notifications (22 Dec 2026, core/notifications/push.py): Firebase Cloud
+# Messaging HTTP v1. The whole service-account JSON as one string (Firebase
+# console -> Project settings -> Service accounts -> Generate new private key)
+# and the project id (else the JSON's own project_id). Both empty = push off:
+# nothing is sent, nothing fails. Never logged, never returned.
+FCM_SERVICE_ACCOUNT_JSON = env("DJANGO_FCM_SERVICE_ACCOUNT_JSON", default="")
+FCM_PROJECT_ID = env("DJANGO_FCM_PROJECT_ID", default="")
 MOMCARE_ROUTING_ROAD_FACTOR = env.float("DJANGO_MOMCARE_ROUTING_ROAD_FACTOR", default=1.4)
 MOMCARE_ROUTING_DEFAULT_SPEED_KMH = env.float("DJANGO_MOMCARE_ROUTING_DEFAULT_SPEED_KMH", default=30.0)
 # A position older than this is shown as stale with its ETA (the crew's phone
@@ -470,6 +477,9 @@ CELERY_TASK_ROUTES = {
     "ai.*": {"queue": "ai"},
     "care_plans.*": {"queue": "ai"},
     "email.*": {"queue": "email"},
+    # 22 Dec 2026: a push is a short HTTP call like an email; it shares that
+    # worker rather than needing a new one.
+    "push.*": {"queue": "email"},
     # Phase 6: EasyOCR holds ~1.4 GB per process and a page takes seconds, so
     # it gets its own queue and its own worker service (see DEPLOY.md).
     "ocr.*": {"queue": "ocr"},
@@ -610,6 +620,9 @@ REST_FRAMEWORK = {
         # message counts (a refused, invalid or replayed one does not).
         "care_messages": env("DJANGO_THROTTLE_CARE_MESSAGES", default="20/day"),
         "care_messages_burst": env("DJANGO_THROTTLE_CARE_MESSAGES_BURST", default="5/min"),
+        # Per account (push devices, 22 Dec 2026): the app registers its token
+        # at sign-in and when Firebase rotates it; 30 an hour is a loop, not a phone.
+        "push_devices": env("DJANGO_THROTTLE_PUSH_DEVICES", default="30/hour"),
     },
     "EXCEPTION_HANDLER": "momcare_platform.core.common.exceptions.drf_exception_handler",
     # Phase 13: hand-built APIViews documented as JSON objects, unique operation

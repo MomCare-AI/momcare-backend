@@ -13,13 +13,20 @@ Registered today:
   configured, redirected to the test inbox outside production, at most one
   email per target per recipient, non-critical email mutable by preference.
 
-``push`` and ``sms`` exist as classes so the seam is visible, but are not
-registered: asking for them raises ``ChannelNotAvailable`` rather than quietly
-dropping a message somebody thinks was sent.
+- ``push`` (22 Dec 2026) -- Firebase Cloud Messaging to the recipient's
+  registered phones (``notifications.push``), for the allow-listed types only
+  (``push.PUSH_TYPES``), with fixed words, never the notification's text. It
+  needs the ``in_app`` rows (their ids ride in the push), so a producer asks
+  for ``(IN_APP, PUSH)``. Without Firebase credentials it sends nothing.
+
+``sms`` exists as a class so the seam is visible, but is not registered:
+asking for it raises ``ChannelNotAvailable`` rather than quietly dropping a
+message somebody thinks was sent.
 """
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
@@ -137,12 +144,42 @@ class EmailChannel:
 
 
 class PushChannel:
-    """Firebase push: not built (D12 chose email and in-app for now)."""
+    """Firebase push (22 Dec 2026). One job per in-app row whose recipient has
+    an active device, through ``enqueue()`` (queue ``email``: no new worker;
+    inline without a broker). A type outside ``push.PUSH_TYPES`` never pushes,
+    whoever asks. Never raises: a push is a courtesy, the in-app row is the
+    record."""
 
     name = PUSH
 
-    def deliver(self, message: Message) -> object:
-        raise NotImplementedError("Push notifications are not built yet (decision D12).")
+    def deliver(self, message: Message) -> list:
+        from momcare_platform.core.notifications import push  # noqa: PLC0415
+
+        if not push.pushes(message.notification_type):
+            return []
+        rows = message.results.get(IN_APP) or []
+        if not rows or not push.enabled():
+            return []
+        from momcare_platform.core.common.tasks import enqueue  # noqa: PLC0415
+        from momcare_platform.core.notifications.models import PushDevice  # noqa: PLC0415
+        from momcare_platform.core.notifications.tasks import send_push_task  # noqa: PLC0415
+
+        with_devices = set(
+            PushDevice.objects.filter(user_id__in=[row.recipient_id for row in rows], is_active=True).values_list(
+                "user_id", flat=True
+            )
+        )
+        queued = []
+        for row in rows:
+            if row.recipient_id not in with_devices:
+                continue
+            try:
+                enqueue(send_push_task, str(row.pk), inline=functools.partial(push.send_notification_push, row.pk))
+            except Exception:  # noqa: BLE001 - never break the producer
+                logger.exception("Push: could not start the push job.")
+                continue
+            queued.append(row.pk)
+        return queued
 
 
 class SmsChannel:
@@ -154,10 +191,11 @@ class SmsChannel:
         raise NotImplementedError("SMS notifications are not built yet (decision D12).")
 
 
-# Only what really works is registered. Push/SMS are added here when built.
+# Only what really works is registered. SMS is added here when built.
 REGISTRY: dict[str, Channel] = {
     IN_APP: InAppChannel(),
     EMAIL: EmailChannel(),
+    PUSH: PushChannel(),
 }
 
 

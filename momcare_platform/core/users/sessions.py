@@ -148,7 +148,15 @@ def revoke(session: AuthSession, reason: str) -> bool:
     session.revoked_at = timezone.now()
     session.revoked_reason = reason
     session.save(update_fields=["revoked_at", "revoked_reason"])
+    # 22 Dec 2026: the phone this sign-in registered stops receiving pushes.
+    _push().deactivate_for_session(session.pk)
     return True
+
+
+def _push():
+    from momcare_platform.core.notifications import push  # noqa: PLC0415 - avoids an import cycle
+
+    return push
 
 
 def revoke_all(user, reason: str, *, except_session_id=None) -> int:
@@ -159,6 +167,11 @@ def revoke_all(user, reason: str, *, except_session_id=None) -> int:
     count = 0
     for session in sessions:
         count += int(revoke(session, reason))
+    if except_session_id is None:
+        # Signed out everywhere (password change or reset, "sign out
+        # everywhere", account closure, suspension): no device of the account
+        # keeps receiving pushes, including one registered before sessions.
+        _push().deactivate_for_user(user)
     return count
 
 

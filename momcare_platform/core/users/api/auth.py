@@ -586,6 +586,14 @@ class LogoutView(APIView):
             session = AuthSession.objects.filter(pk=current, user=request.user).first()
             if session is not None:
                 auth_sessions.revoke(session, AuthSession.REVOKED_LOGOUT)
+        # 22 Dec 2026: ending the session already stops the pushes of the phone
+        # it registered; the app may also name its push token (``push_token``),
+        # which stops that device even if it was registered under another sign-in.
+        push_token = request.data.get("push_token") if hasattr(request.data, "get") else None
+        if isinstance(push_token, str) and push_token:
+            from momcare_platform.core.notifications.push import deactivate_token  # noqa: PLC0415
+
+            deactivate_token(request.user, push_token)
         auth_events.record(AuthEvent.KIND_SESSION_REVOKED, request=request, user=request.user, reason="logout")
 
         response = Response({"detail": "Logged out."}, status=status.HTTP_200_OK)

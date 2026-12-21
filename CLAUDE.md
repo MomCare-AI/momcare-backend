@@ -51,7 +51,7 @@ SecondaryProvider, PatientJoinRequest, DeviceEvent, OrganizationDeactivationRequ
 Device → organization OR loaned_organization OR wearer's hospital (assigned_pregnancy) OR owner_ngo (Phase 10A;
   exactly one owner: organization XOR owner_ngo). Hospital views use `devices.hospital_devices()`
 Notification → organization (= recipient's; NULL for her pre-enrolment rows) + ALWAYS recipient=request.user
-EmailOutbox → organization (the alert's hospital); NotificationPreference → user only, NO RLS
+EmailOutbox → organization (the alert's hospital); NotificationPreference, PushDevice (22 Dec 2026) → user only, NO RLS
 EmergencyContact → organization (= patient's hospital; NULL = on her account before enrolment)
 DeviceModel, DeviceModelValidation → none (platform band catalogue + its evidence, no RLS, like geo)
 DeviceCalibrationCheck → organization (Phase 15; the measuring hospital; band values copied, never joined)
@@ -397,8 +397,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   failure that is not the photo's fault never closes a review. Her care team is notified only once her upload passes.
   Photo thresholds are settings, calibrated on synthetic pages only.
 - **Notifications and alert email (Phase 7, `docs/design/2026-12-01-phase-7-notifications-design.md`)**:
-  every producer calls `core/notifications/channels.notify()` (in_app always; email; push/SMS are
-  unregistered stubs). Feeds are per person (`/api/notifications/`, her `/api/my-notifications/` -- she may DELETE one of her own notices (11 Dec
+  every producer calls `core/notifications/channels.notify()` (in_app always; email; push since 22 Dec 2026, below;
+  SMS an unregistered stub). Feeds are per person (`/api/notifications/`, her `/api/my-notifications/` -- she may DELETE one of her own notices (11 Dec
   2026, her row only; the alert itself stays);
   `/api/organization/me/notifications/` = alias for the live portal). Alert emails returned only
   with the P1 safeguards (commit `da94b70` removed the unguarded ones — shared Resend quota):
@@ -918,6 +918,22 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `GET|POST /api/patients/{id}/messages/`, `POST …/messages/handled/`. Text 1–1000 chars (DB CHECK), never edited or
   deleted (trigger; read/handled stamps set once). Transfer: **kept with the sender**, open ones closed `transferred`,
   her task cancelled with her other tasks; her data export holds every message (`care_messages` section).
+- **Push notifications (22 Dec 2026, `core/notifications/push.py`, `docs/design/2026-12-22-push-notifications-design.md`)**:
+  Firebase Cloud Messaging HTTP v1 as the registered `push` channel of `notify()`; a producer asks for `(IN_APP, PUSH)`
+  (the push carries the in-app row's id). **Allow-list `push.PUSH_TYPES`** = `care_message_reply` only: a type not in it
+  never pushes, whoever asks; each entry has FIXED words (en + ur by `User.language`), the app route and the Android
+  channel (`care_messages`). Payload = those words + `data {type, route, notification_id}` -- **never the notification's
+  text, a name or anything clinical** (tested with a marker, fault-injected). A muted in-app type writes no row, so it
+  never pushes. Devices: `PushDevice` (token unique, never logged or returned; a token re-registered by another account
+  moves to it; `session` = the sign-in that registered it); app accounts only (`portals.APP_ONLY_ROLES`, no superuser
+  bypass) `POST /api/my-push-devices/` `{token, platform, app_version?}` 201/200 and `DELETE` `{token}` 204, throttle
+  `push_devices` 30/hour. `sessions.revoke()` deactivates that session's devices (so logout does; logout also takes an
+  optional `push_token`); `revoke_all` without a kept session (password change/reset, `end_all`, closure, suspension)
+  deactivates every device of the account. Credentials `DJANGO_FCM_SERVICE_ACCOUNT_JSON` (+ optional
+  `DJANGO_FCM_PROJECT_ID`): unset = off (one INFO line, nothing sent, never raises). The JWT is signed with `google-auth`
+  and exchanged at the fixed Google token URL (never the JSON's `token_uri`) over `httpx`; access token cached in memory.
+  Job `push.send` through `enqueue()` on the `email` queue (inline without a broker). FCM 404/`UNREGISTERED` deactivates
+  the device; any other failure is counted and logged (counts + HTTP status only), never raised.
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred); a payment
   gateway; tax invoicing.
 

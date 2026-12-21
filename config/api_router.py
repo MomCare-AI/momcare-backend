@@ -97,6 +97,7 @@ from momcare_platform.core.ngo.api.views import (
     ServiceAreaDetailView,
     ServiceAreaListView,
 )
+from momcare_platform.core.notifications.api.push_views import MyPushDevicesView
 from momcare_platform.core.notifications.api.views import (
     MyNotificationDeleteView,
     MyNotificationListView,
@@ -895,6 +896,8 @@ core_urlpatterns = [
     re_path(r"^my-consents/(?P<purpose>[a-z_]+)/?$", MyConsentDetailView.as_view(), name="my-consent-detail"),
     # Her notification feed, emergency contacts and alert history (Phase 7).
     re_path(r"^my-notifications/?$", MyNotificationListView.as_view(), name="my-notifications"),
+    # 22 Dec 2026: her phone's push registration (app accounts only).
+    re_path(r"^my-push-devices/?$", MyPushDevicesView.as_view(), name="my-push-devices"),
     re_path(
         r"^my-notifications/unread-count/?$",
         MyNotificationUnreadCountView.as_view(),

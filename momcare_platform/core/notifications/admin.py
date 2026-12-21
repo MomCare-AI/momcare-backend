@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from momcare_platform.core.notifications.models import EmailOutbox, Notification
+from momcare_platform.core.notifications.models import EmailOutbox, Notification, PushDevice
 
 
 @admin.register(Notification)
@@ -38,4 +38,21 @@ class EmailOutboxAdmin(admin.ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PushDevice)
+class PushDeviceAdmin(admin.ModelAdmin):
+    """Read-only, and never the token (a device secret)."""
+
+    list_display = ["user", "platform", "app_version", "is_active", "last_seen_at", "created_at"]
+    list_filter = ["platform", "is_active"]
+    search_fields = ["user__email"]
+    fields = ("user", "platform", "app_version", "is_active", "last_seen_at", "deactivated_at", "created_at")
+    readonly_fields = ("user", "platform", "app_version", "is_active", "last_seen_at", "deactivated_at", "created_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False

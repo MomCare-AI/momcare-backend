@@ -11,6 +11,7 @@ import pytest
 from django.conf import settings
 
 from momcare_platform.core.locations.models import Location
+from momcare_platform.core.notifications.tests.fcm_fake import fcm, fcm_off  # noqa: F401 - push fixtures
 from momcare_platform.modules.pregnancy.transfers.tests.conftest import (  # noqa: F401 - Phase 11 fixtures
     completed,
     requested,
