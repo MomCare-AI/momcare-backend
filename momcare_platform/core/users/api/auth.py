@@ -474,6 +474,7 @@ class RefreshView(APIView):
             gate = {"detail": "Account is inactive.", "code": "auth.staff_deactivated"}
         session_id = auth_sessions.session_id_from(old_refresh)
         if gate is not None:
+            auth_sessions.lock_sessions(user, [session_id])
             try:
                 old_refresh.blacklist()
             except AttributeError, TokenError:
@@ -567,6 +568,12 @@ class LogoutView(APIView):
             raw = request.data.get("refresh") if hasattr(request.data, "get") else None
         else:
             raw = request.COOKIES.get(REFRESH_COOKIE)
+        current = auth_sessions.session_id_from(request.auth)
+        payload = auth_sessions.decode_signed(raw) if raw and isinstance(raw, str) else None
+        # Lock this sign-in's session row(s) before any token is blacklisted:
+        # a refresh in flight locks the session first, so logout must queue
+        # behind it rather than cross it (a deadlock, 500 on 19 Dec 2026).
+        auth_sessions.lock_sessions(request.user, [current, (payload or {}).get(auth_sessions.SESSION_CLAIM)])
         if raw and isinstance(raw, str):
             if client_type == AuthSession.CLIENT_WEB:
                 try:
@@ -575,7 +582,6 @@ class LogoutView(APIView):
                     pass  # Already invalid — still clear the cookie
             auth_sessions.revoke_by_refresh_token(raw, request.user, AuthSession.REVOKED_LOGOUT)
 
-        current = auth_sessions.session_id_from(request.auth)
         if current:
             session = AuthSession.objects.filter(pk=current, user=request.user).first()
             if session is not None:

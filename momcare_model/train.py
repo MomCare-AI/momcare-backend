@@ -103,6 +103,11 @@ def main(version: str = "v1") -> None:
         "validation_accuracy": round(float(val_accuracy), 4),
         "test_accuracy": round(float(test_accuracy), 4),
         "test_confusion_matrix": matrix.tolist(),
+        # predict() names any input outside these (out_of_range), so a value the
+        # model never saw is sent for review instead of trusted.
+        "training_ranges": {
+            col: [round(float(train_df[col].min()), 2), round(float(train_df[col].max()), 2)] for col in FEATURE_COLS
+        },
     }
     (out_dir / "metadata.json").write_text(json.dumps(metadata, indent=2))
     print(f"\nSaved artifact to {out_dir}")

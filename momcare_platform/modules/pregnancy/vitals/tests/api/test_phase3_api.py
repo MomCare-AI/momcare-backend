@@ -125,8 +125,10 @@ def test_hemoglobin_platform_default_follows_her_trimester(client, make_hospital
     [
         {"metric": "systolic_bp", "normal_min": 85, "normal_max": 139},  # below the <90 severe line
         {"metric": "systolic_bp", "normal_min": 100, "normal_max": 160},  # at the >=160 severe line
-        {"metric": "diastolic_bp", "normal_min": 50, "normal_max": 89},  # low side not checked
-        {"metric": "hemoglobin", "normal_min": 10, "normal_max": 16},  # high side not checked
+        {"metric": "diastolic_bp", "normal_min": 50, "normal_max": 89},  # no severe line below 57: no loosening
+        {"metric": "diastolic_bp", "normal_min": None, "normal_max": 89},  # low side checked: min required
+        {"metric": "hemoglobin", "normal_min": 10, "normal_max": 17},  # no severe line above 16.0: no loosening
+        {"metric": "hemoglobin", "normal_min": 10, "normal_max": None},  # high side checked: max required
         {"metric": "spo2", "normal_min": 92, "normal_max": None},
         {"metric": "systolic_bp", "normal_min": 130, "normal_max": 120},
         {"metric": "systolic_bp", "normal_min": 100, "normal_max": None},  # both sides required
@@ -372,7 +374,7 @@ def test_reading_validation(client, make_hospital, auth, patient_for, body, fiel
     assert response.status_code == 400
     assert field in response.json()
     if field == "spo2":
-        assert response.json()["spo2"] == ["SpO2 must be between 50 and 100 %. Please correct it."]
+        assert response.json()["spo2"] == ["SpO2 must be between 50 and 100 % to be recorded. Please correct it."]
 
 
 def test_the_risk_endpoint_shows_model_net_and_final(client, make_hospital, auth, patient_for):

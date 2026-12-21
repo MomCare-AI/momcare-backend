@@ -130,6 +130,31 @@ SOURCES: dict[str, Source] = {
             "V-secondary",
         ),
         Source(
+            "MEWS-UK24",
+            "Gerry S, Bedford J, Redfern OC, et al. Development of a national maternity early warning score: "
+            "centile based score development and Delphi informed escalation pathways. BMJ Med 2024;3(1):e000748. "
+            "doi:10.1136/bmjmed-2023-000748",
+            "Table 2 (antenatal): diastolic <=56 mmHg scores 2 points, 57-61 scores 1; temperature >=37.6 degC "
+            "scores 2 (full text read through PMC11097818, 21 Dec 2026)",
+            "V-search",
+        ),
+        Source(
+            "WHO-PV16",
+            "Arber DA et al. The 2016 revision to the World Health Organization classification of myeloid neoplasms "
+            "and acute leukemia. Blood 2016;127(20):2391-2405. doi:10.1182/blood-2016-03-643544",
+            "Polycythaemia vera major criterion: hemoglobin >16.0 g/dL in women (as quoted in PMC5915302, Table 1)",
+            "V-secondary",
+        ),
+        Source(
+            "INTERBIO23",
+            "Ohuma EO et al. Association between maternal haemoglobin concentrations and maternal and neonatal "
+            "outcomes: the INTERBIO-21st fetal study. Lancet Haematol 2023;10(9):e756-e766. "
+            "doi:10.1016/S2352-3026(23)00170-9",
+            "Abstract: against 110 g/L, preterm birth risk more than doubled at 165 g/L and pregnancy-induced "
+            "hypertension at 170 g/L; the authors ask for a high-Hb threshold in pregnancy (PubMed 37482061)",
+            "V-search",
+        ),
+        Source(
             "BUILDER",
             "MomCare builder's call (Phase 3 design doc)",
             "A choice made where no source draws the line; recorded for obstetrician review",
@@ -180,10 +205,19 @@ def _rule(**kwargs: Any) -> MetricRule:
 
 # Hemoglobin's normal minimum depends on the trimester (WHO 2024 Table 3); the
 # T1/T3 value is the base rule and ``platform_rule("hemoglobin", weeks)`` swaps
-# in the T2 one.
+# in the T2 one. The high side (21 Dec 2026) is the same in every trimester:
+# above 16.0 g/dL is WHO's line for too many red cells in women (WHO-PV16), and
+# a pregnancy cohort found preterm-birth risk doubled from 16.5 (INTERBIO23).
+# No source gives a severe high line, so a high value is Medium, never High.
 HB_T1_T3_NORMAL_MIN = 11.0
 HB_T2_NORMAL_MIN = 10.5
+HB_HIGH_NORMAL_MAX = 16.0
 HB_SEVERE = 7.0
+# Diastolic low side (21 Dec 2026): England's 2024 national maternity early
+# warning score gives 2 points (its red zone) at <=56 mmHg. Used here as
+# Medium, not High (the user's choice): the red line alone flags about one
+# reading in ten in our training data, and no other source draws one.
+DIASTOLIC_LOW_NORMAL_MIN = 57
 T2_FIRST_WEEK = 14  # 14+0
 T3_FIRST_WEEK = 28  # 28+0
 
@@ -216,14 +250,15 @@ PLATFORM_RULES: dict[str, MetricRule] = {
             plain_label="blood pressure",
             unit="mmHg",
             group="blood_pressure",
-            normal_min=None,
+            normal_min=DIASTOLIC_LOW_NORMAL_MIN,
             normal_max=89,
             severe_low=None,
             severe_high=110,
-            sources={"medium_high": ("ACOG222",), "severe_high": ("ACOG222",)},
+            sources={"medium_low": ("MEWS-UK24", "BUILDER"), "medium_high": ("ACOG222",), "severe_high": ("ACOG222",)},
             notes=(
                 "Severe line >=110 follows ACOG PB 222. MEOWS and MERC call >100 red -- disagreement recorded for "
-                "obstetrician review. Low side not checked: no published line (low systolic catches hypotension)."
+                "obstetrician review. Low side: <=56 is Medium, from the national MEWS 2024 red line (2 points), "
+                "softened to Medium by choice; its 57-61 one-point band is not used. No High on the low side."
             ),
         ),
         _rule(
@@ -266,14 +301,15 @@ PLATFORM_RULES: dict[str, MetricRule] = {
             unit="°C",
             group="temperature",
             normal_min=36.0,
-            normal_max=38.0,
+            normal_max=37.99,
             severe_low=35.0,
             severe_high=38.0,
-            severe_high_inclusive=False,
-            sources={"severe_low": ("MEOWS",), "medium_low": ("MEOWS",), "severe_high": ("MEOWS",)},
+            severe_high_inclusive=True,
+            sources={"severe_low": ("MEOWS",), "medium_low": ("MEOWS",), "severe_high": ("MEOWS", "MEWS-UK24")},
             notes=(
-                "Readings are stored in °F and converted here. No published Medium on the high side: above 38.0 is "
-                "High; 38.0 exactly is Normal (the table says '>38')."
+                "Readings are stored in °F and converted here. No published Medium on the high side: 38.0 and above "
+                "is High. MEOWS writes '>38'; 38.0 itself (100.4 °F, the fever line the label uses) counts as High "
+                "because the national MEWS 2024 already scores >=37.6 as 2 points."
             ),
         ),
         _rule(
@@ -296,14 +332,18 @@ PLATFORM_RULES: dict[str, MetricRule] = {
             unit="g/dL",
             group="hemoglobin",
             normal_min=HB_T1_T3_NORMAL_MIN,
-            normal_max=None,
+            normal_max=HB_HIGH_NORMAL_MAX,
             severe_low=HB_SEVERE,
             severe_high=None,
-            sources={"severe_low": ("WHO-HB24",), "medium_low": ("WHO-HB24",)},
+            sources={
+                "severe_low": ("WHO-HB24",),
+                "medium_low": ("WHO-HB24",),
+                "medium_high": ("WHO-PV16", "INTERBIO23"),
+            },
             notes=(
                 "Normal >=11.0 g/dL in trimesters 1 and 3, >=10.5 in trimester 2 (weeks 14+0 to 27+6). Unknown "
-                "gestational age uses 11.0, the more sensitive line. No altitude or smoking adjustment. High side "
-                "not checked (anaemia only)."
+                "gestational age uses 11.0, the more sensitive line. No altitude or smoking adjustment. Above 16.0 "
+                "is Medium in every trimester (WHO's line for women; no source gives a severe high line)."
             ),
         ),
         _rule(
@@ -473,6 +513,18 @@ def classify(rule: MetricRule, value: float, normal_min: float | None, normal_ma
     return LOW, "normal"
 
 
+def merged_bounds(
+    rule: MetricRule, normal_min: float | None, normal_max: float | None
+) -> tuple[float | None, float | None]:
+    """A custom range with the platform's line filled in on any side it leaves
+    NULL. A row saved before a side was checked (hemoglobin's high side and
+    diastolic's low side were added on 21 Dec 2026) must not silence the new
+    line for that hospital, branch or patient."""
+    low = rule.normal_min if normal_min is None else normal_min
+    high = rule.normal_max if normal_max is None else normal_max
+    return low, high
+
+
 def validate_custom_bounds(metric: str, normal_min: float | None, normal_max: float | None) -> list[str]:
     """Why a custom normal range for ``metric`` is refused (empty when fine).
 
@@ -481,6 +533,10 @@ def validate_custom_bounds(metric: str, normal_min: float | None, normal_max: fl
     otherwise a hospital could set a "normal" that the guidelines call severe
     and silence the net. Hemoglobin is checked against its severe line only;
     the trimester-specific normal is the platform default a custom value replaces.
+
+    A side with no severe line (hemoglobin's high side, diastolic's low side)
+    has nothing to sit inside, so there the platform's own line is the limit: a
+    custom range may narrow it, never move it outward.
     """
     rule = PLATFORM_RULES.get(metric)
     if rule is None:
@@ -504,6 +560,18 @@ def validate_custom_bounds(metric: str, normal_min: float | None, normal_max: fl
         errors.append(
             f"normal_max for {rule.label} must be {op} {_fmt(rule.severe_high)} {rule.unit} (the severe line)."
         )
+    if normal_min is not None and rule.severe_low is None and rule.normal_min is not None:
+        if normal_min < rule.normal_min:
+            errors.append(
+                f"normal_min for {rule.label} cannot be below {_fmt(rule.normal_min)} {rule.unit}: no published "
+                "severe line sits below it, so it cannot be loosened."
+            )
+    if normal_max is not None and rule.severe_high is None and rule.normal_max is not None:
+        if normal_max > rule.normal_max:
+            errors.append(
+                f"normal_max for {rule.label} cannot be above {_fmt(rule.normal_max)} {rule.unit}: no published "
+                "severe line sits above it, so it cannot be loosened."
+            )
     if normal_min is not None and normal_max is not None and normal_min > normal_max:
         errors.append(f"normal_min for {rule.label} cannot be higher than normal_max.")
     return errors
@@ -595,6 +663,7 @@ def evaluate(
             normal_min, normal_max = bound.get("normal_min"), bound.get("normal_max")
             normal_min = None if normal_min is None else float(normal_min)
             normal_max = None if normal_max is None else float(normal_max)
+            normal_min, normal_max = merged_bounds(rule, normal_min, normal_max)
             bound_level = bound["source_level"]
         else:
             normal_min, normal_max, bound_level = rule.normal_min, rule.normal_max, "platform"
@@ -725,12 +794,14 @@ def reference_table() -> dict[str, Any]:
             "trimester_3": {"weeks": "28+0 onwards", "normal_min": HB_T1_T3_NORMAL_MIN},
             "unknown": {"normal_min": HB_T1_T3_NORMAL_MIN},
             "severe_below": HB_SEVERE,
+            "normal_max": HB_HIGH_NORMAL_MAX,
         },
         "glucose_context_metric": GLUCOSE_METRIC_BY_CONTEXT,
         "temperature_note": "Readings are stored in °F; the net converts to °C before comparing.",
         "custom_bounds_rule": (
             "Hospitals, branches and patients may set a custom normal range. It must check the same sides as the "
-            "platform and sit inside the severe lines; the severe lines themselves never change."
+            "platform and sit inside the severe lines; the severe lines themselves never change. On a side with no "
+            "severe line it may only narrow the platform's range."
         ),
         "metrics": rows,
         "sources": [

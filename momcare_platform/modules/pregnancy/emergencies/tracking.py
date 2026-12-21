@@ -22,7 +22,10 @@ Every ETA names its ``provider`` and says ``estimate`` (``routing.py``). The
 newest fix of a batch also refreshes ``EmergencyCase.eta_at`` while she is
 being reached, with ``eta_provider`` saying it was computed. Nobody but the
 owning NGO's track view ever sees the history of fixes; the hospital sees the
-latest fix, her app only the ETA.
+latest fix. Her app (21 Dec 2026) sees the ETA and, only while the ambulance
+is coming to her (dispatched / en route) and the owning NGO's grant is live,
+the latest fix (``her_ambulance_position``) -- so her map can show it moving
+towards her, as a ride app does. Never the track, never after it reaches her.
 """
 
 from __future__ import annotations
@@ -162,6 +165,32 @@ def latest_position(case: EmergencyCase) -> AmbulancePosition | None:
     """The newest fix the caller may read (each caller's own RLS applies;
     her app calls this under the bypass, keyed on her own case)."""
     return AmbulancePosition.objects.filter(case=case).order_by("-recorded_at").first()
+
+
+def her_ambulance_position(case: EmergencyCase, *, now: datetime | None = None) -> dict | None:
+    """The latest fix of the ambulance coming to her, for her own app, or
+    None. Only while the case is dispatched or en route (on its way to her:
+    once it has arrived she is with the crew) and only while the owning NGO's
+    access grant is live -- the same window in which the crew may post fixes
+    at all. Caller holds the bypass, keyed on her own case. A point, a heading
+    and how old it is; never the track, accuracy or speed."""
+    if case.status not in (S.STATUS_DISPATCHED, S.STATUS_EN_ROUTE) or case.owner_ngo_id is None:
+        return None
+
+    if active_grant(case, case.owner_ngo_id) is None:
+        return None
+    position = latest_position(case)
+    if position is None:
+        return None
+    now = now or timezone.now()
+    age = now - position.recorded_at
+    return {
+        "latitude": float(position.latitude),
+        "longitude": float(position.longitude),
+        "heading_deg": position.heading_deg,
+        "recorded_at": position.recorded_at,
+        "stale": age > timedelta(minutes=settings.MOMCARE_AMBULANCE_POSITION_STALE_MINUTES),
+    }
 
 
 def destination_point(case: EmergencyCase) -> dict:

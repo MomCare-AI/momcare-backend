@@ -5,13 +5,23 @@ artifact is loaded once per process and cached at module level — with two
 gunicorn workers on a memory-constrained instance, re-reading the model files
 from disk on every single reading would be pure waste.
 
-Returns ``None`` when every one of FEATURE_COLS is missing. With zero real
-vitals, the imputer would fill all nine inputs from training medians and the
+Returns ``None`` when none of the measured vitals (``MEASURED_VITALS``: blood
+pressure, temperature, heart rate, hemoglobin, glucose) is present. With none
+of them, the imputer would fill those inputs from training medians and the
 model would still confidently return a risk level — a fabricated guess
-wearing a real confidence score, built from no actual reading. Callers must
-treat ``None`` as "not enough data to assess," the same way the rules-engine
-seam already leaves ``score``/``confidence`` null rather than inventing
-numbers — never as an error to work around.
+wearing a real confidence score, built from no actual reading. Age is not
+enough: it comes from her date of birth, so it is always present, and on its
+own the model answered "low" at 0.82 for a 27-year-old and "high" for a
+40-year-old (found 21 Dec 2026, on readings that carried only SpO2). Nor are
+the band's stress and activity scores, which are not vitals. Callers must
+treat ``None`` as "not enough data to assess," never as an error to work
+around.
+
+``out_of_range`` names every input outside the range the model was trained
+on (``training_ranges()``, stored in the artifact's metadata). Outside it the
+trees answer from their last split, with confidence as high as anywhere else:
+a hemoglobin of 25 g/dL came back "low" at 1.000. The caller sends such an
+assessment for review; this function never changes the answer itself.
 
 Deliberately does NOT apply the Africa+Medium->High rule or the confidence
 threshold — those are postprocessing decisions for
@@ -33,6 +43,7 @@ from a request or an external source.
 
 from __future__ import annotations
 
+import json
 import math
 
 import joblib
@@ -42,8 +53,13 @@ from xgboost import XGBClassifier
 from momcare_model import clinical_categories
 from momcare_model.config import FEATURE_COLS, LABEL_BY_CODE, artifact_dir
 
+# The inputs that are a measurement of her body. At least one must be present
+# for the model to answer (see the module docstring).
+MEASURED_VITALS = ("systolic_bp", "diastolic_bp", "body_temp_f", "heart_rate", "hemoglobin", "blood_glucose")
+
 _model: XGBClassifier | None = None
 _imputer: SimpleImputer | None = None
+_ranges: dict[str, tuple[float, float]] | None = None
 
 
 def _clean(value) -> float:
@@ -61,13 +77,36 @@ def _load() -> tuple[XGBClassifier, SimpleImputer]:
     return _model, _imputer
 
 
+def training_ranges() -> dict[str, tuple[float, float]]:
+    """``{feature: (min, max)}`` the active model was trained on, from its
+    ``metadata.json``. Empty for an artifact that does not record them."""
+    global _ranges
+    if _ranges is None:
+        metadata = json.loads((artifact_dir() / "metadata.json").read_text())
+        _ranges = {k: (float(v[0]), float(v[1])) for k, v in metadata.get("training_ranges", {}).items()}
+    return _ranges
+
+
+def out_of_training_range(vitals: dict) -> list[str]:
+    """The provided features outside the active model's training range."""
+    ranges = training_ranges()
+    out = []
+    for col in FEATURE_COLS:
+        value, bounds = vitals.get(col), ranges.get(col)
+        if value is None or bounds is None:
+            continue
+        if not bounds[0] <= float(value) <= bounds[1]:
+            out.append(col)
+    return out
+
+
 def predict(vitals: dict) -> dict | None:
     """``vitals``: any subset of FEATURE_COLS; missing entries as None or absent.
 
-    Returns None if none of the nine were actually provided — see module
-    docstring.
+    Returns None if none of ``MEASURED_VITALS`` was actually provided — see
+    module docstring.
     """
-    if all(vitals.get(col) is None for col in FEATURE_COLS):
+    if all(vitals.get(col) is None for col in MEASURED_VITALS):
         return None
 
     model, imputer = _load()
@@ -82,5 +121,6 @@ def predict(vitals: dict) -> dict | None:
     return {
         "risk_level": LABEL_BY_CODE[code],
         "confidence": confidence,
+        "out_of_range": out_of_training_range(vitals),
         **clinical_categories.categorize(vitals),
     }

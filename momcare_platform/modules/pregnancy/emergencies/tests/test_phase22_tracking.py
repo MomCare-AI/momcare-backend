@@ -187,7 +187,8 @@ def test_every_eta_names_its_provider_and_says_it_is_an_estimate(client, world, 
 
     ngo_view = client.get(f"/api/ngo/emergencies/{case_id}/", **world.ngo_one()).json()
     assert ngo_view["eta"]["provider"] == "straight_line" and ngo_view["eta_provider"] == "straight_line"
-    # Her app: time, distance, provider -- never where the ambulance is.
+    # Her app: time, distance, provider inside the ETA (the ambulance's point
+    # is its own key, tested below).
     mine = client.get("/api/my-emergency/", **world.enrolled_auth()).json()["case"]
     assert mine["eta"]["provider"] == "straight_line" and mine["eta"]["estimate"] is True
     assert not {"latitude", "longitude", "ambulance_position", "positions"} & keys_in(mine["eta"])
@@ -196,6 +197,46 @@ def test_every_eta_names_its_provider_and_says_it_is_an_estimate(client, world, 
     assert hospital["eta"]["provider"] == "straight_line"
     assert hospital["eta"]["ambulance_position"]["latitude"] == 31.5
     assert "positions" not in keys_in(hospital)
+
+
+def test_her_app_sees_the_ambulance_only_while_it_is_coming_to_her(client, world, crew):
+    """21 Dec 2026: her map shows the ambulance moving towards her -- its
+    latest fix only, never the track, and only while it is on its way and the
+    NGO's access is live."""
+    case_id = _dispatched(client, world)
+
+    def mine():
+        return client.get("/api/my-emergency/", **world.enrolled_auth()).json()["case"]
+
+    assert mine()["ambulance_position"] is None  # dispatched, no fix yet
+    _positions(client, crew.auth(), [_fix(2, lat="31.400000"), _fix(1, lat="31.450000")])
+    seen = mine()["ambulance_position"]
+    assert seen["latitude"] == 31.45 and seen["longitude"] == 74.3  # the newest fix only
+    assert set(seen) == {"latitude", "longitude", "heading_deg", "recorded_at", "stale"}
+    assert seen["stale"] is False
+    assert "positions" not in keys_in(mine())  # never the track
+
+    post(client, f"/api/ngo/emergencies/{case_id}/en-route/", world.ngo_one())
+    assert mine()["ambulance_position"]["latitude"] == 31.45
+
+    # The NGO's access ends: so does her view of the ambulance.
+    grants = EmergencyAccessGrant.objects.filter(case_id=uuid.UUID(case_id))
+    expiry = grants.get().expires_at
+    grants.update(expires_at=timezone.now() - timedelta(minutes=1))
+    assert mine()["ambulance_position"] is None
+    grants.update(expires_at=expiry)
+
+    # Once it has reached her she is with the crew: no point any more.
+    post(client, f"/api/ngo/emergencies/{case_id}/arrive/", world.ngo_one())
+    assert mine()["ambulance_position"] is None
+
+
+def test_an_old_fix_is_marked_stale_for_her(client, world, crew):
+    _dispatched(client, world)
+    minutes = settings.MOMCARE_AMBULANCE_POSITION_STALE_MINUTES + 1
+    _positions(client, crew.auth(), [_fix(minutes)])
+    seen = client.get("/api/my-emergency/", **world.enrolled_auth()).json()["case"]["ambulance_position"]
+    assert seen is not None and seen["stale"] is True
 
 
 def test_the_eta_to_the_hospital_needs_its_coordinates(client, world, crew):

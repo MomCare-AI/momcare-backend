@@ -209,7 +209,12 @@ def reassess_risk(pregnancy, reading: VitalReading | None = None) -> RiskAssessm
       organisation -> platform) and the trimester for hemoglobin.
     - **Final** = the higher of the two; ``final_source`` says which.
     - The confidence gate is unchanged: below the hospital's threshold sets
-      ``flagged_for_review`` and never changes the final level.
+      ``flagged_for_review`` and never changes the final level. So does an
+      input outside the model's training range (``inputs_used.model_out_of_range``,
+      21 Dec 2026): there its confidence means nothing (Hb 25 came back
+      "low" at 1.000).
+    - The five display labels use her trimester and the glucose sample's
+      timing, so they never read "Normal" over a value the net raised.
     - A missing value never makes a reading look Low: the net reports it in
       ``missing_metrics`` and ``completeness`` instead of guessing.
 
@@ -279,20 +284,21 @@ def reassess_risk(pregnancy, reading: VitalReading | None = None) -> RiskAssessm
 
     confidence = None
     flagged_for_review = False
+    out_of_range: list[str] = []
     if result is not None:
         threshold = location.organization.effective_confidence_threshold
         confidence = Decimal(str(round(result["confidence"], 3)))
-        flagged_for_review = confidence < threshold
+        out_of_range = result["out_of_range"]
+        flagged_for_review = confidence < threshold or bool(out_of_range)
 
-    categories = (
-        {key: result[key] for key in clinical_categories.categorize({})}
-        if result
-        else clinical_categories.categorize(vitals)
+    categories = clinical_categories.categorize(
+        {**vitals, "glucose_context": net_values["glucose_context"]}, gestational_weeks=weeks
     )
 
     inputs_used = {
         "age": age,
         "gestational_weeks": weeks,
+        "model_out_of_range": out_of_range,
         **{
             field: (
                 {**carried[field], "carried_forward": True}
@@ -679,13 +685,19 @@ READING_TYPE_CATEGORIES = {
 }
 
 # How to classify one raw row (a dict of field values) per category key --
-# bp_category is the only one needing two fields from the same row.
+# bp_category needs two fields from the same row, glucose its sample timing,
+# and hemoglobin her gestational age at the reading (``_weeks``, the
+# trimester's anaemia lines; None = unknown, the more sensitive lines).
 _CATEGORY_CLASSIFIERS = {
     "bp_category": lambda row: clinical_categories.bp_category(row.get("systolic_bp"), row.get("diastolic_bp")),
     "heart_rate_category": lambda row: clinical_categories.heart_rate_category(row.get("heart_rate")),
     "temperature_category": lambda row: clinical_categories.temperature_category(row.get("body_temp_f")),
-    "glucose_category": lambda row: clinical_categories.glucose_category(row.get("blood_glucose")),
-    "hemoglobin_category": lambda row: clinical_categories.hemoglobin_category(row.get("hemoglobin")),
+    "glucose_category": lambda row: clinical_categories.glucose_category(
+        row.get("blood_glucose"), row.get("glucose_context")
+    ),
+    "hemoglobin_category": lambda row: clinical_categories.hemoglobin_category(
+        row.get("hemoglobin"), row.get("_weeks")
+    ),
 }
 
 
@@ -725,9 +737,13 @@ def resolve_custom_reading_range(start_date: str, end_date: str, tzinfo) -> tupl
     return start, end
 
 
-def compute_reading_statistics(queryset, reading_type: str) -> dict:
+def compute_reading_statistics(queryset, reading_type: str, *, weeks_at=None) -> dict:
     """Average/min/max/count plus category-percentage breakdown for exactly
     one ``reading_type`` group, over an already date-filtered ``queryset``.
+
+    ``weeks_at(recorded_at) -> int | None`` gives her completed gestational
+    weeks at a reading, for hemoglobin's trimester lines; without it every
+    hemoglobin is labelled with the unknown-age (more sensitive) lines.
 
     Real DB aggregation (``.aggregate()``), not Neuro_RPM's Python-list
     approach -- that existed only to solve a multi-table field-remapping
@@ -761,7 +777,9 @@ def compute_reading_statistics(queryset, reading_type: str) -> dict:
     categories = {}
     category_keys = READING_TYPE_CATEGORIES[reading_type]
     if category_keys:
-        rows = list(queryset.values(*fields))
+        rows = list(queryset.values(*fields, "glucose_context", "recorded_at"))
+        for row in rows:
+            row["_weeks"] = weeks_at(row["recorded_at"]) if weeks_at else None
         for category_key in category_keys:
             classify = _CATEGORY_CLASSIFIERS[category_key]
             tallied = Counter(classify(row) for row in rows)
@@ -821,7 +839,13 @@ def readings_in_window(pregnancy, params) -> tuple:
     statistics: dict = {}
     reading_type = params.get("reading_type")
     if reading_type:
-        statistics = compute_reading_statistics(readings, reading_type)
+        from momcare_platform.core.common.obstetrics import calculate_gestational_age  # noqa: PLC0415
+
+        def weeks_at(recorded_at):
+            age = calculate_gestational_age(pregnancy.edd, timezone.localtime(recorded_at, timezone=tzinfo).date())
+            return age.weeks if age else None
+
+        statistics = compute_reading_statistics(readings, reading_type, weeks_at=weeks_at)
     return readings, statistics
 
 

@@ -317,7 +317,13 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   inside the platform severe lines; Medium/High derived). `final_risk_level` = max(model, net);
   `final_source` model/safety_net/both; also `safety_net_reasons`, `bounds_snapshot`, `completeness`,
   `missing_metrics`, `level_changed`. Confidence below the threshold → `flagged_for_review`, never
-  changes the final level. A missing value never reads as Low. `current_risk()` = latest by
+  changes the final level. A missing value never reads as Low. **Since 21 Dec 2026** (design doc
+  "Revision, 21 Dec 2026"): Hb > 16.0 and diastolic ≤ 56 are Medium, 38.0 °C is High; a NULL custom
+  side takes the platform line, and a side with no severe line can only be narrowed; the five labels take
+  the net's lines (a label never reads "Normal" over a raised vital; glucose is Low/Normal/High by timing);
+  `predict()` returns None without a measured vital (age alone is not one) and an input outside the
+  training range → `flagged_for_review` + `inputs_used.model_out_of_range`. Known, not fixed: with the
+  band's stress/activity scores present the v1 model ignores Hb (the net catches it). `current_risk()` = latest by
   `reading__recorded_at`. Her latest *reading* (summary, snapshot, lists, carry-forward) orders by
   `core/common/ordering.NEWEST_FIRST` = recorded_at then created_at: two lab reports collected the same day are both
   stamped 09:00 (10 Dec 2026: without it the older report's values were shown as her latest). Thresholds/sources: never edit without the design doc's source table.
@@ -792,7 +798,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `/api/ngo/field/ambulance/` (+`positions/`), portal relay `/api/ngo/ambulances/{id}/positions/`, owner track
   `/api/ngo/emergencies/{id}/track/`; **ETA derived on read** (`routing.py`: `straight_line` default = haversine × 1.4 at
   30 km/h, `estimate: true`; `osrm` with `MOMCARE_ROUTING_OSRM_URL`, falls back `provider_unavailable`), refreshes
-  `eta_at` + `eta_provider`; her app gets the ETA only, the hospital + the latest fix, the owner the track; prune after
+  `eta_at` + `eta_provider`; her app gets the ETA and (21 Dec 2026, `tracking.her_ambulance_position`) the latest fix while dispatched/en_route AND the grant is live -- never the track --, the hospital + the latest fix, the owner the track; prune after
   30 days (first/last kept). **NGO-raised case**: `POST /api/ngo/referrals/{id}/emergency/` from an open EMERGENCY
   referral, owned at once (`source=ngo_field`, basis `ngo_recorded`), never routed. **Rota/training** (`rota.py`): no
   overlapping shifts per person (crew row lock), on duty derived, never changes the ambulance's status; a record
