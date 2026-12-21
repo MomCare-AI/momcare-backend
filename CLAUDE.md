@@ -881,9 +881,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   (`/api/platform-admin/retention/{key}/`, reason, audited); every prune command, `cleanup_media` and every generated
   file read `retention.effective(key)` — never the setting directly.
 - **Her AI assistant (21 Dec 2026, `modules/pregnancy/assistant`, no models, `docs/design/2026-12-21-patient-ai-assistant-design.md`)**:
-  her `GET /api/my-assistant/` (status, `questions_left_today`) and `POST /api/my-assistant/ask/` (`IsPatient` via `HerView`,
-  before enrolment too). Switch `ai_assistant`: her hospital's once enrolled (`FeatureGatedView`), the app-wide
-  `MOMCARE_APP_FEATURES_ENABLED` key before (403); consent `ai_assistant` (D22, 409 `consent_required`, checked every ask);
+  her `GET /api/my-assistant/` (status, `enrolled`, `questions_left_today`) and `POST /api/my-assistant/ask/` (`IsPatient` via
+  `HerView`). **Enrolled women only** (owner, 21 Dec 2026: a fixed rule in `assistant/api/views.py`, never a setting -- before
+  enrolment 403 `enrolment_required`, the app-wide list is not read). Switch `ai_assistant`: her hospital's (`FeatureGatedView`, 403); consent `ai_assistant` (D22, 409 `consent_required`, checked every ask);
   throttle scopes `assistant` 10/day + `assistant_burst` 5/min per account, counted by the view only after consent and the
   500-character check (`assistant/throttles.py`). Self-harm words → `crisis` (helplines for her country from the content
   layer, none seeded) and danger signs (`screening.py`: the catalogue's en/ur labels + keywords) → `danger_sign` with the

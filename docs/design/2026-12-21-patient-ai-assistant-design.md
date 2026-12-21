@@ -11,7 +11,7 @@ Deviations and additions made while building (`modules/pregnancy/assistant`):
   counts a question itself, after the feature switch, the 500-character check and her consent, so a refused or invalid
   request never uses her day; a question answered with `danger_sign` or `crisis` does count.
 - **The status GET is not gated**: it answers 200 with `enabled: false` when the switch is off, so her app can say why;
-  the ask is gated (403). Before enrolment the gate is only the app-wide key (as decided); once enrolled only her
+  the ask is gated (403). Only once she is enrolled (see decision 2, revised), then only her
   hospital's switch (the same rule `FeatureGatedView` applies to every her-app feature; the app's `features` map is
   global AND hospital, as for the others).
 - **Her own first and last name are also stripped** from the question (whole words), besides phone, email and ID shapes.
@@ -101,5 +101,7 @@ Connect the sheet: ask for consent the first time, send, show typing/loading, an
 ## Decisions (owner, 21 Dec 2026)
 
 1. Daily limit: **10 questions a day** per woman (and 5 a minute).
-2. Before enrolment: **allowed** (general information only), under the app-wide switch until a hospital enrols her.
+2. Before enrolment: ~~allowed under the app-wide switch~~ **revised the same day: enrolled women only, a fixed rule in
+   the code** (`assistant/api/views.py::is_enrolled`): before enrolment `ask` answers 403 `enrolment_required` and the
+   status says `enrolled: false, enabled: false`, whatever `MOMCARE_APP_FEATURES_ENABLED` lists.
 3. Her gestational week (a number) and phase **are sent**; nothing else about her.

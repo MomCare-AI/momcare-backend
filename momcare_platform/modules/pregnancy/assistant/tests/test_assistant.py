@@ -116,23 +116,25 @@ def test_staff_me_is_not_given_the_key(client, clinic):
     assert "features" not in client.get("/api/auth/me/", **clinic.provider_auth).json()
 
 
-def test_before_enrolment_the_app_wide_switch_decides(client, settings):
+def test_before_enrolment_she_is_refused_whatever_the_app_wide_list_says(client, settings):
+    """The owner's fixed rule (21 Dec 2026): never before a hospital enrols
+    her -- even with the key in the app-wide rollout list."""
     make_app_mother("early@app.test")
     headers = login(client, "early@app.test", APP_MOTHER_PASSWORD)
     consent(client, headers)
-    settings.MOMCARE_APP_FEATURES_ENABLED = []
-    with patch(GENERATE, side_effect=no_ai_call):
-        off = ask(client, headers)
-    assert off.status_code == 403 and off.json()["code"] == "feature_disabled"
-    assert client.get(STATUS, **headers).json()["enabled"] is False
+    for listed in ([], ["ai_assistant"]):
+        settings.MOMCARE_APP_FEATURES_ENABLED = listed
+        with patch(GENERATE, side_effect=no_ai_call):
+            refused = ask(client, headers)
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "enrolment_required"
+        state = client.get(STATUS, **headers).json()
+        assert state["enabled"] is False and state["enrolled"] is False
 
-    settings.MOMCARE_APP_FEATURES_ENABLED = ["ai_assistant"]
-    with patch(GENERATE, return_value="Leafy greens, lentils and fruit are good choices.") as call:
-        on = ask(client, headers)
-    assert on.status_code == 200 and on.json()["kind"] == "answer"
-    prompt = call.call_args.args[0]
-    # No pregnancy on record: no phase, no week.
-    assert "not known" in prompt and "Pregnancy week" not in prompt and "Phase:" not in prompt
+
+def test_her_status_says_she_is_enrolled(client, her):
+    state = client.get(STATUS, **her.mother_auth).json()
+    assert state["enrolled"] is True and state["enabled"] is True
 
 
 # ── Who may ask ───────────────────────────────────────────────────────────────
