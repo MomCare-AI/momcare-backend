@@ -425,6 +425,26 @@ def build_sections(user) -> list[tuple[str, object]]:
     from momcare_platform.modules.pregnancy.community.api.her_views import her_community_export  # noqa: PLC0415
 
     community_records = her_community_export(user)
+    # Care messaging (21 Dec 2026): every message between her and a care team,
+    # at any hospital that had her (kept with the sender on a transfer), as her
+    # app shows them -- never the urgency flag, a handling note or who handled it.
+    from momcare_platform.modules.pregnancy.messaging.models import CareMessage  # noqa: PLC0415
+
+    care_messages = [
+        {
+            "sent_at": m.created_at,
+            "hospital": m.organization.name,
+            "from": "you" if m.direction == CareMessage.FROM_PATIENT else "care_team",
+            "author": (m.author.get_full_name() or "") if m.direction == CareMessage.FROM_TEAM else None,
+            "text": m.text,
+            "pregnancy_id": m.pregnancy_id,
+            "read_at": m.read_by_patient_at,
+            "answered": m.handled_at is not None if m.direction == CareMessage.FROM_PATIENT else None,
+        }
+        for m in CareMessage.objects.filter(patient_id__in=patient_ids)
+        .select_related("organization", "author")
+        .order_by("created_at")
+    ]
     readings = (
         VitalReading.objects.filter(pregnancy_id__in=pregnancy_ids).order_by("recorded_at").values(*READING_FIELDS)
     )
@@ -460,6 +480,7 @@ def build_sections(user) -> list[tuple[str, object]]:
         ("birth_plans", birth_plans),
         ("family_access", family_access),
         ("community_records", community_records),
+        ("care_messages", care_messages),
         ("readings", readings.iterator(chunk_size=2000)),
     ]
 

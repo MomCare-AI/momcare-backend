@@ -104,6 +104,13 @@ def _hospital(organization) -> dict | None:
     return {"name": organization.name, "phone": organization.phone or None}
 
 
+def crisis_help(user, organization) -> dict:
+    """The help shown with the crisis text: her country's helplines (content
+    layer, none seeded) and her hospital's name and phone. Shared with her
+    care messages (``messaging``)."""
+    return {"helplines": _helplines(user, organization), "hospital": _hospital(organization)}
+
+
 def _body(kind: str, answer: str, language: str, **extra) -> dict:
     return {
         "kind": kind,
@@ -126,7 +133,7 @@ def ask(user, question: str, *, language: str | None, pregnancy, organization) -
             texts.pick(texts.CRISIS, language),
             language,
             danger_signs=screening.sign_rows(codes, language),
-            help={"helplines": _helplines(user, organization), "hospital": _hospital(organization)},
+            help=crisis_help(user, organization),
         )
 
     codes = screening.danger_signs(question)

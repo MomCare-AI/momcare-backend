@@ -80,6 +80,10 @@ GATED = [
     # Her AI assistant (21 Dec 2026): asking is gated (an empty body is a 400
     # while it is on); her status GET stays open so the app can say why.
     ("ai_assistant", "mother_auth", "POST /api/my-assistant/ask/"),
+    # Care messaging (21 Dec 2026): her conversation and the staff inbox.
+    ("care_messages", "mother_auth", "/api/my-messages/"),
+    ("care_messages", "provider_auth", "/api/care-messages/inbox/"),
+    ("care_messages", "admin_auth", "/api/patients/{patient}/messages/"),
 ]
 
 

@@ -199,6 +199,16 @@ FEATURES: tuple[Feature, ...] = (
         "questions answer 403; danger-sign reports and SOS are unchanged.",
         app_key="ai_assistant",
     ),
+    # ── Care messaging (21 Dec 2026) ──────────────────────────────────────────
+    Feature(
+        "care_messages",
+        "Messages with her care team",
+        "Two-way messages between an enrolled woman and her care team: each of her messages becomes a task "
+        "for a named person, due within 24 hours; danger words flag it urgent and tell the team at once (no "
+        "alert: danger-sign reports and SOS stay the urgent route). Off: the message endpoints answer 403; "
+        "open message tasks stay in the task inbox.",
+        app_key="care_messages",
+    ),
 )
 
 BY_KEY: dict[str, Feature] = {feature.key: feature for feature in FEATURES}

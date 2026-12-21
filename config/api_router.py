@@ -484,6 +484,13 @@ from momcare_platform.modules.pregnancy.mental_health.api.views import (
     ScreeningDetailView,
     ScreeningFollowUpView,
 )
+from momcare_platform.modules.pregnancy.messaging.api.views import InboxView as CareMessageInboxView
+from momcare_platform.modules.pregnancy.messaging.api.views import (
+    MyMessagesReadView,
+    MyMessagesView,
+    PatientMessagesHandledView,
+    PatientMessagesView,
+)
 from momcare_platform.modules.pregnancy.nutrition.api.views import (
     MyEntryDetailView,
     MyEntryListCreateView,
@@ -2564,6 +2571,19 @@ phase_23_urlpatterns = [
     re_path(rf"^bulk-imports/(?P<job_id>{_ID})/report/?$", ImportReportView.as_view(), name="bulk-import-report"),
 ]
 
+# Care messaging (21 Dec 2026, docs/design/2026-12-21-care-messaging-design.md).
+care_message_urlpatterns = [
+    re_path(r"^my-messages/?$", MyMessagesView.as_view(), name="my-messages"),
+    re_path(r"^my-messages/read/?$", MyMessagesReadView.as_view(), name="my-messages-read"),
+    re_path(r"^care-messages/inbox/?$", CareMessageInboxView.as_view(), name="care-messages-inbox"),
+    re_path(rf"^patients/(?P<patient_id>{_ID})/messages/?$", PatientMessagesView.as_view(), name="patient-messages"),
+    re_path(
+        rf"^patients/(?P<patient_id>{_ID})/messages/handled/?$",
+        PatientMessagesHandledView.as_view(),
+        name="patient-messages-handled",
+    ),
+]
+
 # Her AI assistant (21 Dec 2026, docs/design/2026-12-21-patient-ai-assistant-design.md).
 assistant_urlpatterns = [
     re_path(r"^my-assistant/?$", MyAssistantView.as_view(), name="my-assistant"),
@@ -2590,4 +2610,5 @@ urlpatterns = (
     + phase_12_urlpatterns
     + phase_13_urlpatterns
     + assistant_urlpatterns
+    + care_message_urlpatterns
 )

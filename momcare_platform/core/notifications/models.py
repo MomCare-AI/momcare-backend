@@ -94,6 +94,11 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     # bulk import finished (to the administrator who ran it).
     TYPE_INVOICE_ISSUED = "invoice_issued"
     TYPE_IMPORT_COMPLETED = "import_completed"
+    # 21 Dec 2026 (care messaging). Never the message's text: who, and that it
+    # waits (staff), or that the team wrote (her).
+    TYPE_CARE_MESSAGE_RECEIVED = "care_message_received"
+    TYPE_CARE_MESSAGE_URGENT = "care_message_urgent"
+    TYPE_CARE_MESSAGE_REPLY = "care_message_reply"
     TYPE_CHOICES = [
         (TYPE_PATIENT_JOIN_REQUEST, "Patient join request"),
         (TYPE_ALERT_RAISED, "Alert raised"),
@@ -137,6 +142,9 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TYPE_CERTIFICATION_EXPIRING, "Training certificate expiring"),
         (TYPE_INVOICE_ISSUED, "Invoice issued"),
         (TYPE_IMPORT_COMPLETED, "Bulk import finished"),
+        (TYPE_CARE_MESSAGE_RECEIVED, "New message from a patient"),
+        (TYPE_CARE_MESSAGE_URGENT, "Urgent message from a patient"),
+        (TYPE_CARE_MESSAGE_REPLY, "Your care team wrote to you"),
     ]
 
     # What the deep link opens. The client maps (kind, id) to a screen.
@@ -163,6 +171,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
     TARGET_COMMUNITY_REFERRAL = "community_referral"
     TARGET_INVOICE = "invoice"  # Phase 23
     TARGET_IMPORT_JOB = "import_job"  # Phase 23
+    TARGET_CARE_MESSAGE = "care_message"  # 21 Dec 2026
     TARGET_CHOICES = [
         (TARGET_ALERT, "Alert"),
         (TARGET_JOIN_REQUEST, "Join request"),
@@ -187,6 +196,7 @@ class Notification(UUIDPrimaryKeyModel, TimeStampedModel):
         (TARGET_COMMUNITY_REFERRAL, "Community referral"),
         (TARGET_INVOICE, "Invoice"),
         (TARGET_IMPORT_JOB, "Bulk import"),
+        (TARGET_CARE_MESSAGE, "Care message"),
     ]
 
     # In-app types a person may mute (Phase 10B NGO settings). Emergencies and

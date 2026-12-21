@@ -37,12 +37,15 @@ class ClinicalTask(UUIDPrimaryKeyModel, TimeStampedModel):
     SOURCE_HANDOVER = "handover"
     SOURCE_REFERRAL = "referral"  # Phase 21 (community referrals)
     SOURCE_ALERT = "alert"
+    # 21 Dec 2026 (care messaging): her messages waiting for a reply.
+    SOURCE_MESSAGE = "message"
     SOURCE_CHOICES = [
         (SOURCE_MANUAL, "Written by staff"),
         (SOURCE_REMINDER, "From a clinical reminder"),
         (SOURCE_HANDOVER, "From a shift handover"),
         (SOURCE_REFERRAL, "From a community referral"),
         (SOURCE_ALERT, "From an alert"),
+        (SOURCE_MESSAGE, "Her messages waiting for a reply"),
     ]
 
     STATUS_OPEN = "open"
@@ -100,6 +103,12 @@ class ClinicalTask(UUIDPrimaryKeyModel, TimeStampedModel):
                 fields=["pregnancy", "source_code"],
                 condition=models.Q(status="open", source="reminder"),
                 name="one_open_task_per_reminder",
+            ),
+            # Her open messages are one piece of work: one open task per woman.
+            models.UniqueConstraint(
+                fields=["patient"],
+                condition=models.Q(status="open", source="message"),
+                name="one_open_message_task_per_patient",
             ),
             models.CheckConstraint(
                 condition=models.Q(pregnancy__isnull=True) | models.Q(patient__isnull=False),

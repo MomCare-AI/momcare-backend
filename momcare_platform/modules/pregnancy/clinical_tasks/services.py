@@ -196,6 +196,12 @@ def complete_task(task: ClinicalTask, *, by, note: str = "") -> ClinicalTask:
         locked.completed_by = by
         locked.completion_note = note
         locked.save(update_fields=["status", "completed_at", "completed_by", "completion_note", "updated_at"])
+        if locked.source == ClinicalTask.SOURCE_MESSAGE:
+            # Her messages' task (care messaging): done here = her open
+            # messages handled, in the same transaction.
+            from momcare_platform.modules.pregnancy.messaging.services import handled_by_task  # noqa: PLC0415
+
+            handled_by_task(locked, by=by, note=note)
     return locked
 
 
@@ -203,6 +209,13 @@ def cancel_task(task: ClinicalTask, *, by, reason: str) -> ClinicalTask:
     with transaction.atomic():
         locked = ClinicalTask.objects.select_for_update().get(pk=task.pk)
         _refuse_unless_open(locked)
+        if locked.source == ClinicalTask.SOURCE_MESSAGE:
+            # Her message is owned work: answered or handled, never dropped.
+            raise TaskError(
+                "Her messages cannot be cancelled: reply, mark them handled, or complete the task.",
+                code="message_task",
+                status=409,
+            )
         locked.status = ClinicalTask.STATUS_CANCELLED
         locked.cancelled_at = timezone.now()
         locked.cancelled_by = by

@@ -63,6 +63,10 @@ def test_shape_with_an_empty_roster(client, make_hospital, auth):
         "pending_join_requests": 0,
         # Phase 21: NGOs' community referrals still open here.
         "community_referrals_pending": 0,
+        # Care messaging (21 Dec 2026): conversations waiting for an answer,
+        # and those past the 24-hour reply target.
+        "care_messages_open": 0,
+        "care_messages_overdue": 0,
         "risk": {
             "latest": {"low": 0, "medium": 0, "high": 0, "not_assessed": 0},
             "this_month": {"low": 0, "medium": 0, "high": 0, "not_assessed": 0},

@@ -187,6 +187,9 @@ LOCAL_APPS = [
     # clinical safety), and bulk onboarding by CSV through the existing services.
     "momcare_platform.core.billing",
     "momcare_platform.core.bulk_import",
+    # 21 Dec 2026: safe two-way messages between her and her care team
+    # (docs/design/2026-12-21-care-messaging-design.md).
+    "momcare_platform.modules.pregnancy.messaging",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
@@ -602,6 +605,11 @@ REST_FRAMEWORK = {
         # crisis replies included (assistant/throttles.py).
         "assistant": env("DJANGO_THROTTLE_ASSISTANT", default="10/day"),
         "assistant_burst": env("DJANGO_THROTTLE_ASSISTANT_BURST", default="5/min"),
+        # Per account (care messaging, 21 Dec 2026): her messages to her care
+        # team, 20 a day (a rolling 24 hours) and 5 a minute. Only a stored
+        # message counts (a refused, invalid or replayed one does not).
+        "care_messages": env("DJANGO_THROTTLE_CARE_MESSAGES", default="20/day"),
+        "care_messages_burst": env("DJANGO_THROTTLE_CARE_MESSAGES_BURST", default="5/min"),
     },
     "EXCEPTION_HANDLER": "momcare_platform.core.common.exceptions.drf_exception_handler",
     # Phase 13: hand-built APIViews documented as JSON objects, unique operation
@@ -699,6 +707,9 @@ MOMCARE_APP_FEATURE_KEYS = [
     # Her AI assistant (21 Dec 2026): the global rollout switch; once she is
     # enrolled her hospital's ``ai_assistant`` switch applies as well.
     "ai_assistant",
+    # Care messaging (21 Dec 2026): the global rollout of the app's Messages
+    # screen; her hospital's ``care_messages`` switch decides the endpoints.
+    "care_messages",
 ]
 MOMCARE_APP_FEATURES_ENABLED = env.list("DJANGO_MOMCARE_APP_FEATURES_ENABLED", default=[])
 
