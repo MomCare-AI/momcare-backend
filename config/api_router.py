@@ -292,6 +292,7 @@ from momcare_platform.modules.pregnancy.appointments.api.views import (
     MyAppointmentRescheduleView,
     MyAvailableSlotsView,
 )
+from momcare_platform.modules.pregnancy.assistant.api.views import MyAssistantAskView, MyAssistantView
 
 # Config wiring is allowed to import modules.pregnancy directly: routes are
 # mounted explicitly here, by name, rather than through the ProgramSpec
@@ -2563,6 +2564,12 @@ phase_23_urlpatterns = [
     re_path(rf"^bulk-imports/(?P<job_id>{_ID})/report/?$", ImportReportView.as_view(), name="bulk-import-report"),
 ]
 
+# Her AI assistant (21 Dec 2026, docs/design/2026-12-21-patient-ai-assistant-design.md).
+assistant_urlpatterns = [
+    re_path(r"^my-assistant/?$", MyAssistantView.as_view(), name="my-assistant"),
+    re_path(r"^my-assistant/ask/?$", MyAssistantAskView.as_view(), name="my-assistant-ask"),
+]
+
 urlpatterns = (
     router.urls
     + auth_urlpatterns
@@ -2582,4 +2589,5 @@ urlpatterns = (
     + phase_11_urlpatterns
     + phase_12_urlpatterns
     + phase_13_urlpatterns
+    + assistant_urlpatterns
 )

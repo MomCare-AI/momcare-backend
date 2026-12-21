@@ -733,6 +733,10 @@ CONSENT_AI_MEAL_RECOGNITION = "ai_meal_recognition"
 # Phase 19 (design X5): the family members she invites may read five fixed,
 # read-only views of her pregnancy. Withdrawing it revokes every grant.
 CONSENT_FAMILY_ACCESS = "family_access"
+# Her AI assistant (21 Dec 2026, docs/design/2026-12-21-patient-ai-assistant-design.md):
+# her typed question (identifiers stripped) goes to an external AI model
+# (OpenRouter). Without it no question leaves the platform.
+CONSENT_AI_ASSISTANT = "ai_assistant"
 CONSENT_PURPOSE_CHOICES = [
     (CONSENT_FAMILY_ALERTS, "Email alerts to her family members"),
     (CONSENT_NGO_BAND_PROGRAMME, "NGO health-band programme"),
@@ -740,6 +744,7 @@ CONSENT_PURPOSE_CHOICES = [
     (CONSENT_DOCUMENT_STORAGE, "Store her documents"),
     (CONSENT_AI_MEAL_RECOGNITION, "Send her meal photos to an AI model to recognise the food"),
     (CONSENT_FAMILY_ACCESS, "Let the family members she invites follow her pregnancy"),
+    (CONSENT_AI_ASSISTANT, "Send her questions to an AI model to answer them"),
 ]
 
 CONSENT_GRANTED = "granted"

@@ -880,6 +880,18 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   unsaved uploads/bulk files) vs operational periods a platform admin may change inside code bounds
   (`/api/platform-admin/retention/{key}/`, reason, audited); every prune command, `cleanup_media` and every generated
   file read `retention.effective(key)` — never the setting directly.
+- **Her AI assistant (21 Dec 2026, `modules/pregnancy/assistant`, no models, `docs/design/2026-12-21-patient-ai-assistant-design.md`)**:
+  her `GET /api/my-assistant/` (status, `questions_left_today`) and `POST /api/my-assistant/ask/` (`IsPatient` via `HerView`,
+  before enrolment too). Switch `ai_assistant`: her hospital's once enrolled (`FeatureGatedView`), the app-wide
+  `MOMCARE_APP_FEATURES_ENABLED` key before (403); consent `ai_assistant` (D22, 409 `consent_required`, checked every ask);
+  throttle scopes `assistant` 10/day + `assistant_burst` 5/min per account, counted by the view only after consent and the
+  500-character check (`assistant/throttles.py`). Self-harm words → `crisis` (helplines for her country from the content
+  layer, none seeded) and danger signs (`screening.py`: the catalogue's en/ur labels + keywords) → `danger_sign` with the
+  catalogue's advice (without "your care team has been told") -- **neither reaches the AI**. Sent: a fixed system text +
+  her question with identifiers and her own name stripped (`core/support/phi.py`'s patterns, imported) + her phase and
+  week number, nothing else (`MOMCARE_ASSISTANT_MODEL`, 15 s, `ai_usage("assistant")`). `checks.py`: a dose unit or
+  diagnosis phrasing → `not_answered`, the `[[URGENT]]` token → `danger_sign`, answers cut at 1200 chars; no key / a
+  failure → `unavailable` (200). **Nothing is stored or logged**: no history, no staff view, no alert from a question.
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred); a payment
   gateway; tax invoicing.
 
