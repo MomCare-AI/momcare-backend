@@ -113,6 +113,10 @@ Phase 22 (NGO tenant): SupplyItem, StockMovement (append-only), CrewShift, Train
   supply_item, training_record ; Location.latitude/longitude (hospital admin, the ETA's destination)
 Phase 23: Subscription, Invoice, ImportJob → organization ; Plan, RetentionSetting → none (platform numbers, no RLS) ;
   PlatformAdminIpRule → PLATFORM-ONLY RLS (bypass only)
+Care messaging (21 Dec 2026): CareMessage → organization (her hospital when written; kept with the sender on transfer;
+  append-only trigger except organization_id + the read/handled stamps) + her views ALWAYS patient__user ; staff reach
+  in messaging/services.reachable_patients (admin all; provider/nurse/care_manager their branches + her care team +
+  her message task's owner)
 Phase 13: VitalReading, RiskAssessment, Alert, AlertEvent ALSO carry a database-derived organization_id: their RLS
   policy compares it directly (the app-level path above is unchanged) ; PatientDataExport, AccountClosureRequest
   → organization (her hospital at the request; NULL = never enrolled) + ALWAYS user filter on her side
@@ -296,8 +300,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   the requested branch, else the hospital default. Patients have **no gender field** (women only;
   `User.gender` stays for staff). The identity-document field is `national_id`, never `cnic`.
   Her care plan is **read-only** (`current-care-plan/` + `nutrition|exercise|medications|notes`,
-  `/my-care-plans/`); she can never write to it, and **replies to notes were rejected on purpose**
-  (nobody watches that channel — urgency goes through readings/alerts).
+  `/my-care-plans/`); she can never write to it. Replies to notes were once rejected on purpose
+  (nobody watched that channel); since 21 Dec 2026 she writes to her care team only through **care messaging** (bullet
+  below: owned, 24 h target, danger words flagged) — urgency still goes through readings, danger signs and SOS.
   Her readings/risk are read-only too: `pregnancies/{id}/my-readings|my-readings/latest|my-vitals-summary|my-risk`
   (patient serializers hide the device id and every staff review field; staff review filters are
   ignored for her). **A patient can never type or edit a reading** (manual entry is hospital-side);
@@ -424,7 +429,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   the P1 outbox, `audience=patient`). Weekly opening (21 Dec 2026): `POST /api/availability-slots/bulk/` (days_of_week,
   HH:MM wall-clock in the location's zone, slot_minutes, ≤ 56 days, ≤ 500 slots, `preview`) runs the single create's
   rules (`services.slot_time_problem`, staff lock, same overlap rule) and skips+counts past/overlapping slots. Instructions are **one-way** (clinician writes; no reply endpoint,
-  on purpose). `clinical_baseline` (MC-004: DOB, EDD, gravida, blood group, Hb + glucose this pregnancy)
+  on purpose; her questions go through care messaging, 21 Dec 2026). `clinical_baseline` (MC-004: DOB, EDD, gravida, blood group, Hb + glucose this pregnancy)
   is on her home and on `GET /api/patients/{id}/`. Tips are sourced platform content (`guidance/tips_seed.py`).
 - **Alert escalation** climbs only when the sweep runs: `manage.py escalate_alerts` (Railway cron,
   every 5 min) or the beat task `alerts.escalate_due_alerts` (every minute, under `bypass_rls()`);
@@ -817,7 +822,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `MOMCARE_VIDEO_JITSI_BASE_URL`, labelled a demo service while it is public meet.jit.si; `none` = phone call). The
   link leaves **only** through `GET /api/appointments/{id}/join/` (the appointment's own clinician) and
   `/api/my-appointments/{id}/join/`, 15 min before start to 30 min after end, audited; never in lists, emails or
-  notifications. No chat, no recording: messaging stays one-way.
+  notifications. No chat in the call, no recording (written messages: care messaging only).
 - **Content override layer (Phase 20, A4/X10, `docs/design/2026-12-04-phase-20-content-support-design.md`)**: kinds
   `tip`, `weekly_content`, `consent_text`, `email_template`, `danger_sign_text`, `crisis_helpline`. **Code defaults
   always stay**; a published `ContentVersion` overrides its key only while it passes its kind's checks, **re-run on every
@@ -894,6 +899,25 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   week number, nothing else (`MOMCARE_ASSISTANT_MODEL`, 15 s, `ai_usage("assistant")`). `checks.py`: a dose unit or
   diagnosis phrasing → `not_answered`, the `[[URGENT]]` token → `danger_sign`, answers cut at 1200 chars; no key / a
   failure → `unavailable` (200). **Nothing is stored or logged**: no history, no staff view, no alert from a question.
+- **Care messaging (21 Dec 2026, owner's "safe messaging" decision, `modules/pregnancy/messaging`, `docs/design/2026-12-21-care-messaging-design.md`)**:
+  two-way messages between an enrolled woman and her care team; replaces the old "no replies" rule with five safeguards.
+  (1) Enrolled only (403 `enrolment_required` before; sending needs her open pregnancy, so after discharge she reads her
+  history but cannot send), switch `care_messages` (403 `feature_disabled`; app rollout key of the same name).
+  (2) **Every message of hers is owned**: it opens or joins the ONE open `ClinicalTask(source="message")` of her
+  conversation (partial unique index; patient row locked), assigned to her care manager, else provider, else nurse, else
+  unassigned (admins told), due 24 h after her oldest open message; overdue is in the inbox and `dashboard-kpis`
+  (`care_messages_open|overdue|urgent`, null when off). A reply, `handled/`, or completing the task in the task inbox closes
+  every open message and the task together; a message task cannot be cancelled (409 `message_task`). (3) Danger words
+  (`assistant/screening.py`, imported) → `urgent` + `urgent_reason` danger_sign|self_harm + catalogue codes (never her
+  words), her whole care team told in-app at once, her response `show: danger_sign|crisis` (crisis `help` = the assistant's
+  `crisis_help`) — **never an Alert** (the ladder comes only from her danger-sign report or SOS). (4) "For anything urgent
+  use SOS" is in the API's `status.urgent_notice`. (5) **No message text in any notification, email, task, log or Sentry
+  event** (tested with a marker; staff read it only in the portal). Her `GET|POST /api/my-messages/` (`client_id` replay,
+  throttle scopes `care_messages` 20/day + `care_messages_burst` 5/min, counted only for a message about to be stored),
+  `POST my-messages/read/`; staff `GET /api/care-messages/inbox/?status=open|overdue|urgent|handled&location=`,
+  `GET|POST /api/patients/{id}/messages/`, `POST …/messages/handled/`. Text 1–1000 chars (DB CHECK), never edited or
+  deleted (trigger; read/handled stamps set once). Transfer: **kept with the sender**, open ones closed `transferred`,
+  her task cancelled with her other tasks; her data export holds every message (`care_messages` section).
 - **Not built yet** (see the roadmap): `.claude/skills/momcare-*` content; SSE/WebSocket (decided: deferred); a payment
   gateway; tax invoicing.
 

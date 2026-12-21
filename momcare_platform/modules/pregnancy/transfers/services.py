@@ -154,6 +154,11 @@ KEPT_WITH_SENDER = {
     # (no patient on it) -- never part of her record.
     ("billing", "Invoice"): "the hospital's own bill; its PDF has no patient on it",
     ("bulk_import", "ImportJob"): "the sender's own import record; its CSV has no patient on it",
+    # Care messaging (21 Dec 2026): a conversation with the sender's staff is
+    # their work record; its open messages are closed as "transferred" (and
+    # their task cancelled with her other open tasks). Her data export still
+    # holds every message (it reads by her patient row, under the bypass).
+    ("messaging", "CareMessage"): "a conversation with the sender's staff; open messages closed as transferred",
 }
 
 
@@ -600,6 +605,10 @@ def accept_transfer(transfer_id, *, by, location_id=None, mrn: str | None = None
         )
 
         cancelled_tasks = cancel_open_tasks_for_transfer(patient, sender_id=sender_id, receiver_name=receiver.name)
+        # Her messages there (care messaging): kept with the sender, closed.
+        from momcare_platform.modules.pregnancy.messaging.services import close_for_transfer  # noqa: PLC0415
+
+        close_for_transfer(patient, sender_id=sender_id)
         _event(
             transfer,
             PatientTransferEvent.KIND_TASKS_CANCELLED,

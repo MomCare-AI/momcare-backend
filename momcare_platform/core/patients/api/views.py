@@ -598,6 +598,17 @@ class PatientListCreateView(PatientScopedView):
         return Response(body, status=status.HTTP_201_CREATED)
 
 
+def _care_message_counts(user, organization_id) -> dict:
+    if not feature_enabled("care_messages", organization_id):
+        return {"care_messages_open": None, "care_messages_overdue": None, "care_messages_urgent": None}
+    counts = importlib.import_module("momcare_platform.modules.pregnancy.messaging.services").open_counts(user)
+    return {
+        "care_messages_open": counts["open"],
+        "care_messages_overdue": counts["overdue"],
+        "care_messages_urgent": counts["urgent"],
+    }
+
+
 class PatientDashboardKpisView(PatientScopedView):
     """The single Dashboard KPIs endpoint -- MomCare's own three
     workflows/care-activities plus the roster's total/active/inactive
@@ -671,6 +682,11 @@ class PatientDashboardKpisView(PatientScopedView):
                     if feature_enabled("community_referrals", org.pk)
                     else None
                 ),
+                # Care messaging (21 Dec 2026): her conversations waiting for an
+                # answer in this account's reach, and those past the 24-hour
+                # target. Like referrals, not narrowed by the roster filters.
+                # None when the care_messages switch is off.
+                **_care_message_counts(request.user, org.pk),
                 "risk": vitals_services.risk_level_breakdown(roster),
                 "workflow": {
                     "risk_review": vitals_services.patients_needing_risk_review(roster).count(),
