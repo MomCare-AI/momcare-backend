@@ -42,6 +42,7 @@ dependencies = [
   "pypdfium2>=4.30",
   "pyotp>=2.12.2",
   "reportlab>=4.4",
+  "google-auth>=2.40",
 ]
 
 [dependency-groups]

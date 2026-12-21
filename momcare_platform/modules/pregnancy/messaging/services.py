@@ -34,7 +34,7 @@ from momcare_platform.core.common.scoping import (
     user_location_ids,
 )
 from momcare_platform.core.notifications import recipients
-from momcare_platform.core.notifications.channels import notify
+from momcare_platform.core.notifications.channels import IN_APP, PUSH, notify
 from momcare_platform.core.notifications.models import Notification
 from momcare_platform.core.patients.models import Patient, Pregnancy
 from momcare_platform.modules.pregnancy.assistant import screening
@@ -306,6 +306,8 @@ def reply(patient, *, by, text: str) -> tuple[CareMessage, int]:
         text="Your care team sent you a message.",
         target_kind=Notification.TARGET_CARE_MESSAGE,
         target_id=message.pk,
+        # 22 Dec 2026: and a push to her phone, fixed words only, never the text.
+        channels=(IN_APP, PUSH),
     )
     return message, handled
 

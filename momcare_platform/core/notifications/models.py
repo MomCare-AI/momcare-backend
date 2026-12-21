@@ -408,3 +408,59 @@ class EmailOutbox(UUIDPrimaryKeyModel):
 
     def __str__(self) -> str:
         return f"{self.target_kind}:{self.target_id} -> {self.recipient_label or self.audience} ({self.status})"
+
+
+class PushDevice(UUIDPrimaryKeyModel, TimeStampedModel):
+    """A phone (or browser) that may receive push notifications for one account
+    (22 Dec 2026, docs/design/2026-12-22-push-notifications-design.md).
+
+    ``token`` is the Firebase Cloud Messaging registration token the app got
+    from Firebase. It is a secret of the device: never logged, never returned
+    by the API. Unique: one phone shared by two accounts (she signs out, her
+    sister signs in) belongs to whoever registered it last.
+
+    ``session`` is the sign-in that registered it, so ending that session
+    (logout, "sign out of that device") ends its pushes too; revoking every
+    session (password change, account closure, suspension) deactivates every
+    device of the account (``core/users/sessions.py``).
+
+    Not tenant data: about a person's phone, nothing clinical, read and written
+    only by its own user (every query filters ``user=request.user``) or by the
+    push channel for a notification's own recipient. No RLS, like
+    ``NotificationPreference``.
+    """
+
+    PLATFORM_ANDROID = "android"
+    PLATFORM_IOS = "ios"
+    PLATFORM_WEB = "web"
+    PLATFORM_CHOICES = [
+        (PLATFORM_ANDROID, "Android"),
+        (PLATFORM_IOS, "iOS"),
+        (PLATFORM_WEB, "Web"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="push_devices",
+    )
+    session = models.ForeignKey(
+        "users.AuthSession",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="push_devices",
+    )
+    token = models.CharField(max_length=512, unique=True)
+    platform = models.CharField(max_length=10, choices=PLATFORM_CHOICES)
+    app_version = models.CharField(max_length=50, blank=True)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    is_active = models.BooleanField(default=True)
+    deactivated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "is_active"], name="push_device_user_active_idx")]
+
+    def __str__(self) -> str:
+        # Never the token.
+        return f"{self.platform} device of {self.user_id} ({'active' if self.is_active else 'inactive'})"

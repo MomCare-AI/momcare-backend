@@ -16,6 +16,16 @@ def send_outbox_email_task(outbox_id: str) -> None:
     deliver(outbox_id)
 
 
+@shared_task(name="push.send")
+def send_push_task(notification_id: str) -> dict:
+    """22 Dec 2026: push one notification to its recipient's phones (routed to
+    the ``email`` queue, ``CELERY_TASK_ROUTES``). Not retried: a push is a
+    courtesy beside the in-app row, and a late one is worse than none."""
+    from momcare_platform.core.notifications.push import send_notification_push  # noqa: PLC0415
+
+    return send_notification_push(notification_id)
+
+
 @shared_task(name="common.check_heartbeats")
 def check_heartbeats_task() -> dict:
     """Phase 13: email the operator when the escalation clock has stopped
