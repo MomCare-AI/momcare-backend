@@ -596,6 +596,12 @@ REST_FRAMEWORK = {
         # Per user (Phase 13): her data export gathers her whole record and
         # stores a file; one in flight at a time is enforced separately.
         "data_export": env("DJANGO_THROTTLE_DATA_EXPORT", default="5/day"),
+        # Per account (her AI assistant, 21 Dec 2026, owner's decision): 10
+        # questions a day (a rolling 24 hours) and 5 a minute. Every question
+        # that passes her consent and the length check counts, danger-sign and
+        # crisis replies included (assistant/throttles.py).
+        "assistant": env("DJANGO_THROTTLE_ASSISTANT", default="10/day"),
+        "assistant_burst": env("DJANGO_THROTTLE_ASSISTANT_BURST", default="5/min"),
     },
     "EXCEPTION_HANDLER": "momcare_platform.core.common.exceptions.drf_exception_handler",
     # Phase 13: hand-built APIViews documented as JSON objects, unique operation
@@ -690,6 +696,9 @@ MOMCARE_APP_FEATURE_KEYS = [
     # hospital switch: these are the only rollout switches.
     "community_link",
     "surveys",
+    # Her AI assistant (21 Dec 2026): the global rollout switch; once she is
+    # enrolled her hospital's ``ai_assistant`` switch applies as well.
+    "ai_assistant",
 ]
 MOMCARE_APP_FEATURES_ENABLED = env.list("DJANGO_MOMCARE_APP_FEATURES_ENABLED", default=[])
 
@@ -706,6 +715,8 @@ MOMCARE_CONSENT_TEXT_VERSIONS = {
     # Phase 19 (design X5): letting the family members she invites read the
     # five fixed views of her pregnancy.
     "family_access": ["2026-12-03"],
+    # Her AI assistant (21 Dec 2026): her typed questions go to an AI model.
+    "ai_assistant": ["2026-12-21"],
 }
 
 # Phase 21 (design X5): the NGO-side consent store's text versions, kept apart
@@ -914,6 +925,12 @@ MOMCARE_MEAL_RECOGNITION_ENGINE = env(
 # Default checked live on 2 Dec 2026 (a biryani photo was named and weighed);
 # the previous default, gemini-2.5-flash, had been retired by OpenRouter.
 MOMCARE_MEAL_VISION_MODEL = env("DJANGO_MOMCARE_MEAL_VISION_MODEL", default="google/gemini-3.8-flash")
+
+# Her AI assistant (21 Dec 2026, docs/design/2026-12-21-patient-ai-assistant-design.md):
+# general pregnancy questions, answered through OpenRouter only with her
+# ai_assistant consent. Its own setting (default: the platform's summary
+# default), so the admin's summary model choice never changes what she reads.
+MOMCARE_ASSISTANT_MODEL = env("DJANGO_MOMCARE_ASSISTANT_MODEL", default=MOMCARE_AI_SUMMARY_DEFAULT_MODEL)
 
 # Phase 3 (D20): staff onboarding requires the date of birth and, with a pregnancy,
 # first-visit hemoglobin + glucose -- they are the risk engine's carried-forward

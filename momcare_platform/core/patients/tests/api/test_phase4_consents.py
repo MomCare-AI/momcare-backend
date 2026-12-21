@@ -50,7 +50,7 @@ def test_before_any_answer_every_purpose_is_not_recorded(client, registered_pati
 
     body = client.get(MY_CONSENTS, **headers).json()
 
-    assert body["count"] == 6
+    assert body["count"] == 7
     assert {row["status"] for row in body["results"]} == {"not_recorded"}
     assert set(by_purpose(body)) == {
         "family_alerts",
@@ -60,6 +60,8 @@ def test_before_any_answer_every_purpose_is_not_recorded(client, registered_pati
         "ai_meal_recognition",
         # Phase 19 (design X5).
         "family_access",
+        # Her AI assistant (21 Dec 2026).
+        "ai_assistant",
     }
 
 

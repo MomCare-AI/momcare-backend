@@ -64,6 +64,12 @@ _DIGIT_DOT = re.compile(r"(?<=\d)[.\u00a0](?=\d)")
 _LABELLED = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{1,10})[\s:#]{1,3}(\d[A-Za-z0-9/_-]{2,30})")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
+# Public names for reuse elsewhere (her AI assistant strips these shapes from
+# her question before it leaves the platform): one set of patterns, never a copy.
+EMAIL = _EMAIL
+NUMBER = _NUMBER
+INVISIBLE = _INVISIBLE
+
 KIND_LABELS = {
     "national_id_number": "a national ID number",
     "patient_identifier": "a patient's MRN, national ID or phone number",
@@ -106,6 +112,11 @@ def _plain(text: str) -> str:
     text = _INVISIBLE.sub("", text)
     text = _DIGIT_DOT.sub("-", _DASHES.sub("-", text)).replace("\u00a0", " ")
     return "".join(str(unicodedata.digit(ch)) if not ch.isascii() and ch.isdigit() else ch for ch in text)
+
+
+# Public for reuse (see EMAIL above). Without invisible characters in the input
+# the result has the same length, character for character.
+plain = _plain
 
 
 def screen(texts, *, organization_id=None) -> None:

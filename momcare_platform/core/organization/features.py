@@ -189,6 +189,16 @@ FEATURES: tuple[Feature, ...] = (
         "Inviting staff and registering patients from a CSV file (a dry run first; every row through the same "
         "checks as the single forms). Off: the import endpoints answer 403; one-by-one onboarding is unchanged.",
     ),
+    # ── Her AI assistant (21 Dec 2026) ────────────────────────────────────────
+    # Before enrolment only the global rollout key applies (no hospital).
+    Feature(
+        "ai_assistant",
+        "AI assistant in her app",
+        "Her general pregnancy questions answered by an AI model, with her consent (never a diagnosis or a "
+        "dose; danger signs and self-harm words are answered by the app's own text, never the AI). Off: her "
+        "questions answer 403; danger-sign reports and SOS are unchanged.",
+        app_key="ai_assistant",
+    ),
 )
 
 BY_KEY: dict[str, Feature] = {feature.key: feature for feature in FEATURES}

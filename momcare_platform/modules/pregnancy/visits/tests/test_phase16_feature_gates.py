@@ -77,6 +77,9 @@ GATED = [
     ("community_referrals", "admin_auth", "/api/community-referrals/"),
     # Phase 23: bulk onboarding by CSV (hospital administrators).
     ("bulk_import", "admin_auth", "/api/bulk-imports/"),
+    # Her AI assistant (21 Dec 2026): asking is gated (an empty body is a 400
+    # while it is on); her status GET stays open so the app can say why.
+    ("ai_assistant", "mother_auth", "POST /api/my-assistant/ask/"),
 ]
 
 

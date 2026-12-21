@@ -128,6 +128,8 @@ class AIUsageEvent(UUIDPrimaryKeyModel):
     FEATURE_POPULATION_INSIGHT = "population_insight"
     FEATURE_MEAL_PHOTO = "meal_photo"
     FEATURE_TEMPLATE_ENHANCE = "template_enhance"
+    # Her AI assistant (21 Dec 2026): numbers only, like every row here.
+    FEATURE_ASSISTANT = "assistant"
     # A call made outside any ``ai_usage()`` block: recorded, never dropped,
     # so a forgotten call site shows up on the dashboard instead of vanishing.
     FEATURE_UNATTRIBUTED = "unattributed"
@@ -140,6 +142,7 @@ class AIUsageEvent(UUIDPrimaryKeyModel):
         (FEATURE_POPULATION_INSIGHT, "Population insight"),
         (FEATURE_MEAL_PHOTO, "Meal photo recognition"),
         (FEATURE_TEMPLATE_ENHANCE, "Summary template review"),
+        (FEATURE_ASSISTANT, "Her AI assistant"),
         (FEATURE_UNATTRIBUTED, "Unattributed"),
     ]
 
