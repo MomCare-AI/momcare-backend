@@ -146,13 +146,21 @@ conversations with nothing open, latest first):
   "patient": {"id": "…", "name": "Ayesha Khan", "mrn": "…", "location": {"id": "…", "name": "…"}},
   "open_count": 2, "urgent_count": 1, "overdue_count": 0, "oldest_due_at": "…", "overdue": false,
   "last_message_at": "…",
-  "last_message": {"id": "…", "text": "first 140 characters", "created_at": "…", "urgent": true},
+  "last_message": {"id": "…", "text": "first 140 characters", "created_at": "…", "urgent": true,
+                   "urgent_reason": "danger_sign", "danger_signs": [{"code": "…", "label": "…", "severity": "…"}]},
+  "has_open_self_harm": false,
+  "open_danger_signs": [{"code": "…", "label": "…", "severity": "…"}],
   "owner": {"staff_id": "…", "name": "…"}, "task_id": "…"
 }]}
 ```
 
-`GET /api/patients/{id}/messages/` → the envelope of staff message rows plus `patient`, `open_count`, `owner`,
-`task_id`. A staff row:
+`urgent_reason` is `danger_sign`, `self_harm` or null. `danger_signs` and `open_danger_signs` (the distinct signs across
+her OPEN urgent messages) are catalogue rows, never her words; `has_open_self_harm` is true while any open message of
+hers was flagged self-harm. Fixed query count: the flags are aggregates, the signs one query for the page.
+
+`GET /api/patients/{id}/messages/` → the envelope of staff message rows plus `patient` (the inbox's patient object +
+`phone` (her contact phone, null when blank) + `has_app_account` -- both already on `GET /api/patients/{id}/` for any
+staff member of her hospital), `open_count`, `owner`, `task_id`. A staff row:
 
 ```json
 {"id": "…", "direction": "from_patient", "author": {"id": "…", "name": "…", "role": "patient", "role_label": "Patient"},
@@ -168,8 +176,9 @@ her open messages (`handled_how: "reply"`), completes the task, tells her in-app
 
 `POST /api/patients/{id}/messages/handled/` `{"note?": "…"}` → `{"handled": n}`; 409 `nothing_open`.
 
-`GET /api/patients/dashboard-kpis/` adds `care_messages_open` and `care_messages_overdue` (conversations in the
-caller's reach; `null` when the switch is off; two queries whatever the volume).
+`GET /api/patients/dashboard-kpis/` adds `care_messages_open`, `care_messages_overdue` and `care_messages_urgent`
+(conversations in the caller's reach -- open, past the 24-hour target, with an open urgent message; `null` when the
+switch is off; three queries whatever the volume).
 
 ### Notifications (in-app only)
 

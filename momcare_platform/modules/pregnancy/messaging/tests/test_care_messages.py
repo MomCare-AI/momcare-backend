@@ -278,6 +278,7 @@ def test_switched_off_answers_403_everywhere_and_kpis_are_null(client, ward):
         assert response.json()["code"] == "feature_disabled"
     kpis = client.get(KPIS, **ward.admin_auth).json()
     assert kpis["care_messages_open"] is None and kpis["care_messages_overdue"] is None
+    assert kpis["care_messages_urgent"] is None
     # Hospital B is untouched.
     assert client.get(MINE, **ward.other_mother_auth).status_code == 200
     # Her open message stays owned in the task inbox.
@@ -379,6 +380,42 @@ def test_the_inbox_puts_urgent_first_then_overdue_then_the_oldest_due(client, wa
 
     kpis = client.get(KPIS, **ward.admin_auth).json()
     assert kpis["care_messages_open"] == 3 and kpis["care_messages_overdue"] == 1
+    assert kpis["care_messages_urgent"] == 1
+
+
+def test_inbox_rows_name_the_danger_signs_and_self_harm_never_her_words(client, ward):
+    send(client, ward.mother_auth, DANGER)
+    send(client, ward.mother_auth, "Just a question about my diet")
+    rows = {r["patient"]["id"]: r for r in client.get(INBOX, **ward.admin_auth).json()["results"]}
+    mine = rows[str(ward.patient.pk)]
+    # The latest message is the plain one; the open danger sign still shows on the row.
+    assert mine["last_message"]["urgent"] is False
+    assert mine["last_message"]["urgent_reason"] is None and mine["last_message"]["danger_signs"] == []
+    assert [s["code"] for s in mine["open_danger_signs"]] == ["severe_headache_blurred_vision"]
+    assert set(mine["open_danger_signs"][0]) == {"code", "label", "severity"}
+    assert mine["has_open_self_harm"] is False
+
+    send(client, ward.neighbour_auth, CRISIS)
+    rows = {r["patient"]["id"]: r for r in client.get(INBOX, **ward.admin_auth).json()["results"]}
+    hers = rows[str(ward.neighbour.pk)]
+    assert hers["has_open_self_harm"] is True
+    assert hers["last_message"]["urgent_reason"] == "self_harm"
+    assert hers["last_message"]["danger_signs"] == [] and hers["open_danger_signs"] == []
+    assert client.get(KPIS, **ward.admin_auth).json()["care_messages_urgent"] == 2
+
+    # Answered: nothing open, so nothing flagged.
+    post(client, conversation(ward.neighbour), ward.admin_auth, {"text": "We are calling you now"})
+    handled = client.get(INBOX, {"status": "handled"}, **ward.admin_auth).json()["results"]
+    assert handled[0]["has_open_self_harm"] is False and handled[0]["open_danger_signs"] == []
+    assert client.get(KPIS, **ward.admin_auth).json()["care_messages_urgent"] == 1
+
+
+def test_the_thread_names_her_phone_and_whether_she_has_the_app(client, ward):
+    send(client, ward.mother_auth)
+    body = client.get(conversation(ward.patient), **ward.provider_auth).json()
+    detail = client.get(f"/api/patients/{ward.patient.pk}/", **ward.provider_auth).json()
+    assert body["patient"]["has_app_account"] is True == detail["has_app_account"]
+    assert body["patient"]["phone"] == (detail["phone"] or None)
 
 
 def test_a_reply_answers_her_closes_the_task_and_tells_her_without_the_text(client, ward):
@@ -596,7 +633,7 @@ def _selects(client, url, headers, params=None) -> int:
 
 
 def test_inbox_conversation_and_kpis_cost_a_fixed_number_of_queries(client, ward):
-    send(client, ward.mother_auth)
+    send(client, ward.mother_auth, DANGER)
     # One answered message first: a page with a "handled by" prefetches it.
     post(client, conversation(ward.patient), ward.provider_auth, {"text": "Answer"})
     send(client, ward.mother_auth)
@@ -608,7 +645,7 @@ def test_inbox_conversation_and_kpis_cost_a_fixed_number_of_queries(client, ward
     kpis = _selects(client, KPIS, ward.provider_auth)
     for number in range(3):
         extra = enrolled_mother(ward.a.org, f"more{number}@clinic.test", first_name=f"More{number}")
-        send(client, login(client, f"more{number}@clinic.test", MOTHER_PASSWORD), "Hello")
+        send(client, login(client, f"more{number}@clinic.test", MOTHER_PASSWORD), DANGER if number else CRISIS)
         assert extra.location_id == ward.main.pk
     for _ in range(3):
         send(client, ward.mother_auth, "Another")

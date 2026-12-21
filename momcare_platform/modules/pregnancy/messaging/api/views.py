@@ -211,6 +211,21 @@ def _patient_row(patient: Patient | None) -> dict | None:
     }
 
 
+def _thread_patient(patient: Patient) -> dict:
+    """The thread's ``patient``: the inbox row plus her contact phone and
+    whether she has the app -- both already on ``GET /api/patients/{id}/``
+    for any staff member of her hospital, so nothing new is exposed."""
+    row = _patient_row(patient) or {}
+    row["phone"] = patient.phone or None
+    row["has_app_account"] = patient.has_app_account
+    return row
+
+
+def _sign_labels(codes) -> list[dict]:
+    """Catalogue labels only (``{code, label, severity}``), never her words."""
+    return screening.sign_rows(list(codes or []), "en")
+
+
 def _owner(task: ClinicalTask | None) -> dict | None:
     if task is None or task.assigned_to is None:
         return None
@@ -221,8 +236,10 @@ def _owner(task: ClinicalTask | None) -> dict | None:
 class InboxView(StaffMessageBase):
     """One row per conversation: ``{patient: {id, name, mrn, location}, open_count,
     urgent_count, overdue_count, oldest_due_at, overdue, last_message_at,
-    last_message: {id, text, created_at, urgent}, owner: {staff_id, name} | null,
-    task_id}``. Urgent first, then overdue, then the oldest due. ``handled``:
+    last_message: {id, text, created_at, urgent, urgent_reason, danger_signs},
+    has_open_self_harm, open_danger_signs, owner: {staff_id, name} | null,
+    task_id}``. ``danger_signs``/``open_danger_signs`` = catalogue rows
+    ``{code, label, severity}``, never her words. Urgent first, then overdue, then the oldest due. ``handled``:
     conversations with nothing open, latest first."""
 
     def get(self, request):
@@ -247,6 +264,7 @@ class InboxView(StaffMessageBase):
             .annotate(
                 open_count=Count("pk", filter=open_q),
                 urgent_count=Count("pk", filter=open_q & Q(urgent=True)),
+                self_harm_count=Count("pk", filter=open_q & Q(urgent_reason=CareMessage.URGENT_SELF_HARM)),
                 overdue_count=Count("pk", filter=open_q & Q(due_at__lt=now)),
                 oldest_due_at=Min("due_at", filter=open_q),
                 last_message_at=Max("created_at"),
@@ -280,6 +298,17 @@ class InboxView(StaffMessageBase):
             .order_by("patient_id", "-created_at")
             .distinct("patient_id")
         }
+        # One query for the page: every open urgent message's sign codes.
+        open_codes: dict = {}
+        for patient_id, codes in CareMessage.objects.filter(
+            organization_id=user.organization_id,
+            patient_id__in=ids,
+            direction=CareMessage.FROM_PATIENT,
+            handled_at__isnull=True,
+            urgent=True,
+        ).values_list("patient_id", "danger_codes"):
+            bucket = open_codes.setdefault(patient_id, [])
+            bucket.extend(code for code in codes or [] if code not in bucket)
         tasks = {
             t.patient_id: t
             for t in ClinicalTask.objects.filter(
@@ -307,9 +336,13 @@ class InboxView(StaffMessageBase):
                         "text": message.text[:140],
                         "created_at": message.created_at,
                         "urgent": message.urgent,
+                        "urgent_reason": message.urgent_reason or None,
+                        "danger_signs": _sign_labels(message.danger_codes),
                     }
                     if message is not None
                     else None,
+                    "has_open_self_harm": row["self_harm_count"] > 0,
+                    "open_danger_signs": _sign_labels(open_codes.get(row["patient_id"])),
                     "owner": _owner(task),
                     "task_id": str(task.pk) if task is not None else None,
                 }
@@ -319,7 +352,7 @@ class InboxView(StaffMessageBase):
 
 class PatientMessagesView(StaffMessageBase):
     """GET: her conversation (newest first, paginated, staff payload) plus
-    ``patient``, ``open_count``, ``owner``, ``task_id``. POST ``{text}``: a reply
+    ``patient`` (+ ``phone``, ``has_app_account``), ``open_count``, ``owner``, ``task_id``. POST ``{text}``: a reply
     -> 201 ``{message, handled}`` (``handled``: how many of her messages it
     answered)."""
 
@@ -342,7 +375,7 @@ class PatientMessagesView(StaffMessageBase):
             .select_related("assigned_to__user")
             .first()
         )
-        response.data["patient"] = _patient_row(patient)
+        response.data["patient"] = _thread_patient(patient)
         response.data["open_count"] = messages.filter(
             direction=CareMessage.FROM_PATIENT, handled_at__isnull=True
         ).count()

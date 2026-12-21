@@ -23,7 +23,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Min, Q
+from django.db.models import Count, Min, Q
 from django.utils import timezone
 
 from momcare_platform.core.common import sync
@@ -354,13 +354,17 @@ def close_for_transfer(patient, *, sender_id) -> int:
 
 def open_counts(user) -> dict[str, int]:
     """Conversations waiting in this account's reach (dashboard KPIs): open
-    ones, and those with a message past its 24-hour target. Two aggregate
-    queries at most, however many messages there are."""
+    ones, those with a message past its 24-hour target, and those with an open
+    urgent message. Three aggregate queries at most, however many messages there are."""
     org_id = user.organization_id
     rows = (
         her_messages(org_id, reachable_patients(user).values("pk"))
         .filter(direction=CareMessage.FROM_PATIENT, handled_at__isnull=True)
         .values("patient_id")
-        .annotate(oldest_due=Min("due_at"))
+        .annotate(oldest_due=Min("due_at"), urgent_open=Count("pk", filter=Q(urgent=True)))
     )
-    return {"open": rows.count(), "overdue": rows.filter(oldest_due__lt=timezone.now()).count()}
+    return {
+        "open": rows.count(),
+        "overdue": rows.filter(oldest_due__lt=timezone.now()).count(),
+        "urgent": rows.filter(urgent_open__gt=0).count(),
+    }

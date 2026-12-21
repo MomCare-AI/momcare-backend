@@ -904,7 +904,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   (2) **Every message of hers is owned**: it opens or joins the ONE open `ClinicalTask(source="message")` of her
   conversation (partial unique index; patient row locked), assigned to her care manager, else provider, else nurse, else
   unassigned (admins told), due 24 h after her oldest open message; overdue is in the inbox and `dashboard-kpis`
-  (`care_messages_open|overdue`, null when off). A reply, `handled/`, or completing the task in the task inbox closes
+  (`care_messages_open|overdue|urgent`, null when off). A reply, `handled/`, or completing the task in the task inbox closes
   every open message and the task together; a message task cannot be cancelled (409 `message_task`). (3) Danger words
   (`assistant/screening.py`, imported) → `urgent` + `urgent_reason` danger_sign|self_harm + catalogue codes (never her
   words), her whole care team told in-app at once, her response `show: danger_sign|crisis` (crisis `help` = the assistant's

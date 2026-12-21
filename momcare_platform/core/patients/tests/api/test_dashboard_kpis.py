@@ -67,6 +67,7 @@ def test_shape_with_an_empty_roster(client, make_hospital, auth):
         # and those past the 24-hour reply target.
         "care_messages_open": 0,
         "care_messages_overdue": 0,
+        "care_messages_urgent": 0,
         "risk": {
             "latest": {"low": 0, "medium": 0, "high": 0, "not_assessed": 0},
             "this_month": {"low": 0, "medium": 0, "high": 0, "not_assessed": 0},

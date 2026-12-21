@@ -600,9 +600,13 @@ class PatientListCreateView(PatientScopedView):
 
 def _care_message_counts(user, organization_id) -> dict:
     if not feature_enabled("care_messages", organization_id):
-        return {"care_messages_open": None, "care_messages_overdue": None}
+        return {"care_messages_open": None, "care_messages_overdue": None, "care_messages_urgent": None}
     counts = importlib.import_module("momcare_platform.modules.pregnancy.messaging.services").open_counts(user)
-    return {"care_messages_open": counts["open"], "care_messages_overdue": counts["overdue"]}
+    return {
+        "care_messages_open": counts["open"],
+        "care_messages_overdue": counts["overdue"],
+        "care_messages_urgent": counts["urgent"],
+    }
 
 
 class PatientDashboardKpisView(PatientScopedView):
