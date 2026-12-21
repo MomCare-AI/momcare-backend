@@ -5,6 +5,8 @@ another hospital's slot or appointment is a 404):
 
 - ``GET|POST /api/availability-slots/`` (``?from=&to=`` dates, ``?staff=``,
   ``?location=``, ``?type=``, ``?available=true``).
+- ``POST /api/availability-slots/bulk/`` -- a weekly pattern of slots at once
+  (``preview: true`` counts them, saves nothing).
 - ``GET|PATCH|DELETE /api/availability-slots/{id}/`` (DELETE withdraws).
 - ``GET|POST /api/appointments/`` -- the calendar (``?from=&to=&staff=&location=
   &status=&patient=&type=``, ``?assigned_to=me``); POST books for a patient.
@@ -35,6 +37,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -60,6 +63,7 @@ from momcare_platform.modules.pregnancy.appointments.api.serializers import (
     SlotSerializer,
     SlotWriteSerializer,
     StaffBookSerializer,
+    WeeklySlotsSerializer,
 )
 from momcare_platform.modules.pregnancy.appointments.models import (
     MODE_CHOICES,
@@ -199,6 +203,24 @@ class SlotStaffView(FeatureGatedView, StaffScopedView):
             pk=pk, is_active=True, user__is_active=True, user__organization_id=self.request.user.organization_id
         ).first()
 
+    def slot_staff(self, request, staff_id):
+        """The staff member a new slot is for, or a refusal: named staff must be
+        an active member of this hospital; none named = the caller; a clinician
+        adds availability only for themselves (an admin for anyone)."""
+        if staff_id:
+            staff = self.org_staff(staff_id)
+            if staff is None:
+                return None, Response({"staff": ["Not an active staff member of this hospital."]}, status=400)
+        else:
+            staff = getattr(request.user, "staff", None)
+            if staff is None:
+                return None, Response({"staff": ["Choose the staff member this slot is for."]}, status=400)
+        if not self.is_admin() and staff.user_id != request.user.pk:
+            return None, Response(
+                {"detail": "You can add availability only for yourself."}, status=status.HTTP_403_FORBIDDEN
+            )
+        return staff, None
+
     def org_location(self, location_id):
         pk = as_uuid(location_id)
         if pk is None:
@@ -231,29 +253,15 @@ class AvailabilitySlotListCreateView(SlotStaffView):
         missing = [f for f in ("location", "starts_at", "ends_at") if not data.get(f)]
         if missing:
             return Response({f: ["This field is required."] for f in missing}, status=status.HTTP_400_BAD_REQUEST)
-        if data.get("staff"):
-            staff = self.org_staff(data["staff"])
-            if staff is None:
-                return Response({"staff": ["Not an active staff member of this hospital."]}, status=400)
-        else:
-            staff = getattr(request.user, "staff", None)
-            if staff is None:
-                return Response({"staff": ["Choose the staff member this slot is for."]}, status=400)
-        if not self.is_admin() and staff.user_id != request.user.pk:
-            return Response(
-                {"detail": "You can add availability only for yourself."}, status=status.HTTP_403_FORBIDDEN
-            )
+        staff, refused = self.slot_staff(request, data.get("staff"))
+        if refused is not None:
+            return refused
         location = self.org_location(data["location"])
         if location is None:
             return Response({"location": ["Not an active location of this hospital."]}, status=400)
-        if data["ends_at"] <= data["starts_at"]:
-            return Response({"ends_at": ["Must be after the start."]}, status=400)
-        if data["starts_at"] <= timezone.now():
-            return Response({"starts_at": ["Must be in the future."]}, status=400)
-        if data["starts_at"] > timezone.now() + services.MAX_SLOT_AHEAD:
-            return Response({"starts_at": [services.MAX_SLOT_AHEAD_MESSAGE]}, status=400)
-        if data["ends_at"] - data["starts_at"] > timedelta(hours=12):
-            return Response({"ends_at": ["A slot is at most 12 hours long."]}, status=400)
+        problem = services.slot_time_problem(data["starts_at"], data["ends_at"])
+        if problem is not None:
+            return Response({problem[0]: [problem[1]]}, status=400)
         try:
             slot = services.create_slot(
                 location=location,
@@ -268,6 +276,65 @@ class AvailabilitySlotListCreateView(SlotStaffView):
         except services.AppointmentError as exc:
             return _conflict(exc)
         return Response(SlotSerializer(self.get_slot(slot.pk)).data, status=status.HTTP_201_CREATED)
+
+
+class AvailabilitySlotBulkCreateView(SlotStaffView):
+    """``POST /api/availability-slots/bulk/``: a weekly pattern of slots for one
+    staff member at one location, e.g. Mon-Fri 09:00-13:00 in 20-minute slots
+    for the next four weeks. Same permission, scoping and rules as the single
+    create; times are wall-clock in the location's zone. A slot already in the
+    past or overlapping an active slot of the same staff member is skipped and
+    counted. ``preview: true`` saves nothing (200)."""
+
+    @extend_schema(request=WeeklySlotsSerializer)
+    def post(self, request):
+        serializer = WeeklySlotsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        staff, refused = self.slot_staff(request, data.get("staff"))
+        if refused is not None:
+            return refused
+        location = self.org_location(data["location"])
+        if location is None:
+            return Response({"location": ["Not an active location of this hospital."]}, status=400)
+        tz = resolve_location_tz(location)
+        if data["from_date"] < timezone.localtime(timezone.now(), tz).date():
+            return Response({"from_date": ["Must be today or later (the location's date)."]}, status=400)
+        times = services.weekly_slot_times(
+            tz=tz,
+            days_of_week=data["days_of_week"],
+            start_time=data["start_time"],
+            end_time=data["end_time"],
+            slot_minutes=data["slot_minutes"],
+            from_date=data["from_date"],
+            to_date=data["to_date"],
+        )
+        if len(times) > services.MAX_WEEKLY_SLOTS:
+            return Response(
+                {
+                    "detail": f"At most {services.MAX_WEEKLY_SLOTS} slots at once; this asks for {len(times)}.",
+                    "code": "too_many_slots",
+                    "total_requested": len(times),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        preview = data["preview"]
+        try:
+            result = services.create_weekly_slots(
+                location=location,
+                staff=staff,
+                times=times,
+                appointment_type=data.get("appointment_type") or "",
+                notes=data.get("notes") or "",
+                by=request.user,
+                mode=data.get("mode") or "in_person",
+                preview=preview,
+            )
+        except services.SlotRuleError as exc:
+            # The single create's rule, said in this request's own fields.
+            field = {"starts_at": "to_date", "ends_at": "slot_minutes"}.get(exc.field, exc.field)
+            return Response({field: [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_200_OK if preview else status.HTTP_201_CREATED)
 
 
 class AvailabilitySlotDetailView(SlotStaffView):
