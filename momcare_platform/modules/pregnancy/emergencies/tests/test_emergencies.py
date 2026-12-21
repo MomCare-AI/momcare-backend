@@ -119,7 +119,7 @@ def test_her_sos_carries_her_latest_vitals_to_the_care_team_only(client, world):
         spo2=95,
     )
     case = EmergencyCase.objects.get(pk=sos(client, world.enrolled_auth()).json()["case"]["id"])
-    alert = Alert.objects.get(pk=case.alert_id)
+    alert = Alert.objects.get(emergency_cases=case)
     assert "BP 152/98" in alert.reason_text and "HR 104" in alert.reason_text and "SpO2 95%" in alert.reason_text
     assert "Latest reading" in alert.reason_text
     # Staff see it on the alert...
@@ -137,7 +137,8 @@ def test_her_sos_carries_her_latest_vitals_to_the_care_team_only(client, world):
 
 def test_an_sos_with_no_reading_says_so(client, world):
     case = EmergencyCase.objects.get(pk=sos(client, world.enrolled_auth()).json()["case"]["id"])
-    assert "No reading on record yet" in Alert.objects.get(pk=case.alert_id).reason_text
+    assert case.alert is not None
+    assert "No reading on record yet" in case.alert.reason_text
 
 
 def test_standing_consent_is_the_basis_when_she_gave_it(client, world):
