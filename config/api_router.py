@@ -283,6 +283,7 @@ from momcare_platform.modules.pregnancy.appointments.api.views import (
     AppointmentNoShowView,
     AppointmentRescheduleView,
     AppointmentTodayView,
+    AvailabilitySlotBulkCreateView,
     AvailabilitySlotDetailView,
     AvailabilitySlotListCreateView,
     MyAppointmentCancelView,
@@ -1638,6 +1639,7 @@ clinical_workflow_urlpatterns = [
     ),
     # Availability and appointments (MC-029...031, MC-045).
     re_path(r"^availability-slots/?$", AvailabilitySlotListCreateView.as_view(), name="availability-slots"),
+    re_path(r"^availability-slots/bulk/?$", AvailabilitySlotBulkCreateView.as_view(), name="availability-slots-bulk"),
     re_path(
         rf"^availability-slots/{_UUID.format('slot_id')}/?$",
         AvailabilitySlotDetailView.as_view(),

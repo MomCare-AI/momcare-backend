@@ -421,7 +421,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   3 days in a row with a dose not taken → `MedicationMissedFlag` (once per streak, cleared by a taken
   dose). Appointments: capacity-1 slots, no double booking (row lock + partial unique index), reschedule
   = old `rescheduled` + new booked with `rescheduled_from`; reminders 24 h before (beat/command, email via
-  the P1 outbox, `audience=patient`). Instructions are **one-way** (clinician writes; no reply endpoint,
+  the P1 outbox, `audience=patient`). Weekly opening (21 Dec 2026): `POST /api/availability-slots/bulk/` (days_of_week,
+  HH:MM wall-clock in the location's zone, slot_minutes, ≤ 56 days, ≤ 500 slots, `preview`) runs the single create's
+  rules (`services.slot_time_problem`, staff lock, same overlap rule) and skips+counts past/overlapping slots. Instructions are **one-way** (clinician writes; no reply endpoint,
   on purpose). `clinical_baseline` (MC-004: DOB, EDD, gravida, blood group, Hb + glucose this pregnancy)
   is on her home and on `GET /api/patients/{id}/`. Tips are sourced platform content (`guidance/tips_seed.py`).
 - **Alert escalation** climbs only when the sweep runs: `manage.py escalate_alerts` (Railway cron,
