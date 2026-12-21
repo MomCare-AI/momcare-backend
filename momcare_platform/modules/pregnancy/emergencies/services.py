@@ -292,7 +292,7 @@ def _adopt(case: EmergencyCase, patient: Patient, *, by) -> bool:
             pregnancy,
             source=Alert.SOURCE_SOS,
             level=Alert.LEVEL_HIGH,
-            reason="She pressed SOS in her app; emergency transport requested",
+            reason=sos_alert_reason(pregnancy),
             actor=by,
         )
         fields.append("alert")
@@ -489,7 +489,7 @@ def send_sos(
                 pregnancy,
                 source=Alert.SOURCE_SOS,
                 level=Alert.LEVEL_HIGH,
-                reason="She pressed SOS in her app; emergency transport requested",
+                reason=sos_alert_reason(pregnancy),
                 actor=user,
             )
             case.save(update_fields=["alert", "updated_at"])
@@ -506,6 +506,53 @@ def send_sos(
             ),
         )
     return case, True
+
+
+SOS_REASON = "She pressed SOS in her app; emergency transport requested"
+
+# Her latest values, in the order a clinician reads them, with their units.
+_SOS_VITALS = (
+    ("heart_rate", "HR {}"),
+    ("spo2", "SpO2 {}%"),
+    ("body_temp_f", "Temp {}F"),
+    ("respiratory_rate", "RR {}"),
+    ("hemoglobin", "Hb {}"),
+    ("blood_glucose", "glucose {}"),
+)
+
+
+def _plain_number(value) -> str:
+    """118.00 -> 118, 99.10 -> 99.1 (readings are stored as decimals)."""
+    text = f"{value}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def sos_alert_reason(pregnancy) -> str:
+    """The SOS alert's reason with her latest reading on it (21 Dec 2026: her
+    vitals go with her SOS). Read from what is stored -- she never types a
+    reading -- and frozen in the alert's own text, so the care team sees the
+    values as they stood when she pressed, with when they were taken. Only
+    staff read this text: her app, her family's email and the NGO get the plain
+    words of ``alerts.notifications.plain_reasons``, never a number."""
+    from momcare_platform.modules.pregnancy.vitals.services import latest_readings  # noqa: PLC0415
+
+    reading = latest_readings(pregnancy)
+    if reading is None:
+        return f"{SOS_REASON}. No reading on record yet."
+    parts = []
+    if reading.systolic_bp is not None and reading.diastolic_bp is not None:
+        parts.append(f"BP {_plain_number(reading.systolic_bp)}/{_plain_number(reading.diastolic_bp)}")
+    for name, template in _SOS_VITALS:
+        value = getattr(reading, name, None)
+        if value is not None:
+            parts.append(template.format(_plain_number(value)))
+    zone = getattr(pregnancy.patient.location.organization, "timezone", None)
+    when = timezone.localtime(reading.recorded_at, zone) if zone else reading.recorded_at
+    stamp = f"{when.day} {when:%b %H:%M}"
+    values = ", ".join(parts) if parts else "no values"
+    return f"{SOS_REASON}. Latest reading {stamp}: {values}"[:255]
 
 
 # ── A hospital's request ────────────────────────────────────────────────────
