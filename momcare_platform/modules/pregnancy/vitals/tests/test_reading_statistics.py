@@ -179,7 +179,8 @@ def test_single_field_reading_types(make_hospital, pregnancy_for):
     hospital = make_hospital("Single Field Types Hospital")
     pregnancy = pregnancy_for(hospital)
     _reading(pregnancy, body_temp_f="101.5")
-    _reading(pregnancy, blood_glucose="130")
+    _reading(pregnancy, blood_glucose="130")  # timing unknown: the random range, 70-139
+    _reading(pregnancy, blood_glucose="130", glucose_context="fasting")  # above the fasting 91
     _reading(pregnancy, hemoglobin="9")
 
     temp_stats = compute_reading_statistics(pregnancy.readings.all(), "temperature")
@@ -188,8 +189,10 @@ def test_single_field_reading_types(make_hospital, pregnancy_for):
 
     glucose_stats = compute_reading_statistics(pregnancy.readings.all(), "blood_glucose")
     assert glucose_stats["average"] == {"blood_glucose": 130.0}
-    diabetes_band = next(b for b in glucose_stats["categories"]["glucose_category"]["bands"] if b["key"] == "Diabetes")
-    assert diabetes_band["count"] == 1
+    # 21 Dec 2026: one value is never called "Diabetes", and its timing decides
+    # the band (130 after a meal or at random is normal; fasting it is high).
+    counts = {b["key"]: b["count"] for b in glucose_stats["categories"]["glucose_category"]["bands"]}
+    assert counts == {"Low": 0, "Normal": 1, "High": 1}
 
     hb_stats = compute_reading_statistics(pregnancy.readings.all(), "hemoglobin")
     assert hb_stats["average"] == {"hemoglobin": 9.0}

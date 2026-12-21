@@ -23,8 +23,11 @@ EDGES = [
     ("systolic_bp", 159, {}, "systolic_bp", MEDIUM, "above_normal"),
     ("systolic_bp", 159.99, {}, "systolic_bp", MEDIUM, "above_normal"),
     ("systolic_bp", 160, {}, "systolic_bp", HIGH, "severe_high"),
-    # Diastolic: low side unchecked | Normal <90 | Medium 90-109 | High >=110
-    ("diastolic_bp", 20, {}, "diastolic_bp", LOW, "normal"),
+    # Diastolic: Medium <=56 (national MEWS 2024 red line, used as Medium) | Normal 57-89 | Medium 90-109 | High >=110
+    ("diastolic_bp", 20, {}, "diastolic_bp", MEDIUM, "below_normal"),
+    ("diastolic_bp", 56, {}, "diastolic_bp", MEDIUM, "below_normal"),
+    ("diastolic_bp", 56.9, {}, "diastolic_bp", MEDIUM, "below_normal"),
+    ("diastolic_bp", 57, {}, "diastolic_bp", LOW, "normal"),
     ("diastolic_bp", 89, {}, "diastolic_bp", LOW, "normal"),
     ("diastolic_bp", 90, {}, "diastolic_bp", MEDIUM, "above_normal"),
     ("diastolic_bp", 109, {}, "diastolic_bp", MEDIUM, "above_normal"),
@@ -45,12 +48,13 @@ EDGES = [
     ("respiratory_rate", 21, {}, "respiratory_rate", MEDIUM, "above_normal"),
     ("respiratory_rate", 30, {}, "respiratory_rate", MEDIUM, "above_normal"),
     ("respiratory_rate", 31, {}, "respiratory_rate", HIGH, "severe_high"),
-    # Temperature (°F in, °C bands): High <35 | Medium 35-35.9 | Normal 36-38 | High >38
+    # Temperature (°F in, °C bands): High <35 | Medium 35-35.9 | Normal 36-37.9 | High >=38 (100.4 °F)
     ("body_temp_f", 94.9, {}, "body_temp_c", HIGH, "severe_low"),  # 34.94 °C
     ("body_temp_f", 95.0, {}, "body_temp_c", MEDIUM, "below_normal"),  # 35.0
     ("body_temp_f", 96.7, {}, "body_temp_c", MEDIUM, "below_normal"),  # 35.94
     ("body_temp_f", 96.8, {}, "body_temp_c", LOW, "normal"),  # 36.0
-    ("body_temp_f", 100.4, {}, "body_temp_c", LOW, "normal"),  # 38.0
+    ("body_temp_f", 100.3, {}, "body_temp_c", LOW, "normal"),  # 37.94
+    ("body_temp_f", 100.4, {}, "body_temp_c", HIGH, "severe_high"),  # 38.0: the fever line
     ("body_temp_f", 100.5, {}, "body_temp_c", HIGH, "severe_high"),  # 38.06
     # SpO2: High <95 | Normal >=95
     ("spo2", 94, {}, "spo2", HIGH, "severe_low"),
@@ -62,7 +66,13 @@ EDGES = [
     ("hemoglobin", 7.0, {"_weeks": 10}, "hemoglobin", MEDIUM, "below_normal"),
     ("hemoglobin", 10.9, {"_weeks": 10}, "hemoglobin", MEDIUM, "below_normal"),
     ("hemoglobin", 11.0, {"_weeks": 10}, "hemoglobin", LOW, "normal"),
-    ("hemoglobin", 18.0, {"_weeks": 10}, "hemoglobin", LOW, "normal"),  # high side unchecked
+    # High side (WHO line for women, > 16.0 g/dL): Medium, never past it unchecked
+    ("hemoglobin", 16.0, {"_weeks": 10}, "hemoglobin", LOW, "normal"),
+    ("hemoglobin", 16.1, {"_weeks": 10}, "hemoglobin", MEDIUM, "above_normal"),
+    ("hemoglobin", 18.0, {"_weeks": 10}, "hemoglobin", MEDIUM, "above_normal"),
+    ("hemoglobin", 25.0, {"_weeks": 32}, "hemoglobin", MEDIUM, "above_normal"),
+    ("hemoglobin", 16.1, {"_weeks": 20}, "hemoglobin", MEDIUM, "above_normal"),  # T2 keeps the high line
+    ("hemoglobin", 16.1, {"_weeks": None}, "hemoglobin", MEDIUM, "above_normal"),
     # Hemoglobin, trimester 2 (20 weeks): Normal >=10.5
     ("hemoglobin", 6.9, {"_weeks": 20}, "hemoglobin", HIGH, "severe_low"),
     ("hemoglobin", 10.4, {"_weeks": 20}, "hemoglobin", MEDIUM, "below_normal"),
@@ -219,14 +229,18 @@ def test_platform_bound_entry_is_ignored_in_favour_of_the_rule():
         ("systolic_bp", 100, 159.99, True),
         ("heart_rate", 40, 120, True),  # >120 is severe, so 120 itself may be normal
         ("heart_rate", 40, 121, False),
-        ("body_temp_c", 35, 38, True),
-        ("body_temp_c", 35, 38.1, False),
-        ("diastolic_bp", 60, 89, False),  # low side not checked: min must be null
-        ("diastolic_bp", None, 109, True),
-        ("diastolic_bp", None, 110, False),
-        ("hemoglobin", 7.0, None, True),
-        ("hemoglobin", 6.9, None, False),
-        ("hemoglobin", 10, 15, False),  # high side not checked
+        ("body_temp_c", 35, 37.99, True),
+        ("body_temp_c", 35, 38, False),  # 38.0 is the fever line itself (>= since 21 Dec 2026)
+        ("diastolic_bp", 60, 89, True),
+        ("diastolic_bp", 57, 109, True),
+        ("diastolic_bp", None, 109, False),  # the low side is checked now: min required
+        ("diastolic_bp", 50, 89, False),  # no severe line below: may not loosen past 57
+        ("diastolic_bp", 60, 110, False),
+        ("hemoglobin", 7.0, 16.0, True),
+        ("hemoglobin", 10, 15, True),  # narrowing is allowed
+        ("hemoglobin", 6.9, 16.0, False),
+        ("hemoglobin", 7.0, None, False),  # the high side is checked now: max required
+        ("hemoglobin", 11, 17, False),  # no severe line above: may not loosen past 16.0
         ("spo2", 95, None, True),
         ("spo2", 94, None, False),
         ("spo2", None, None, False),  # checked side required
@@ -238,6 +252,26 @@ def test_platform_bound_entry_is_ignored_in_favour_of_the_rule():
 )
 def test_validate_custom_bounds(metric, normal_min, normal_max, ok):
     assert (net.validate_custom_bounds(metric, normal_min, normal_max) == []) is ok
+
+
+def test_a_custom_bound_saved_before_a_side_was_checked_keeps_the_platform_line():
+    # Hemoglobin rows saved when only the low side was checked have normal_max
+    # NULL. That NULL must not silence the new high line for that hospital.
+    bounds = {"hemoglobin": {"normal_min": 10.0, "normal_max": None, "source_level": "organization"}}
+    assert net.evaluate({"hemoglobin": 10.5}, gestational_weeks=32, bounds=bounds)["level"] == LOW
+    result = net.evaluate({"hemoglobin": 25}, gestational_weeks=32, bounds=bounds)
+    assert result["level"] == MEDIUM
+    assert result["metrics"]["hemoglobin"]["normal_max"] == net.HB_HIGH_NORMAL_MAX
+    old_diastolic = {"diastolic_bp": {"normal_min": None, "normal_max": 85, "source_level": "patient"}}
+    assert net.evaluate({"systolic_bp": 115, "diastolic_bp": 25}, bounds=old_diastolic)["level"] == MEDIUM
+
+
+def test_every_checked_side_says_where_its_line_comes_from():
+    for rule in net.PLATFORM_RULES.values():
+        if rule.normal_min is not None and rule.severe_low is None:
+            assert rule.sources.get("medium_low"), rule.metric
+        if rule.normal_max is not None and rule.severe_high is None:
+            assert rule.sources.get("medium_high"), rule.metric
 
 
 def test_carried_forward_values_are_marked_on_their_reason():

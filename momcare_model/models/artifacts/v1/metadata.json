@@ -32,5 +32,44 @@
       3,
       446
     ]
-  ]
+  ],
+  "training_ranges": {
+    "age": [
+      10.0,
+      60.0
+    ],
+    "systolic_bp": [
+      68.0,
+      227.0
+    ],
+    "diastolic_bp": [
+      30.0,
+      100.0
+    ],
+    "body_temp_f": [
+      95.0,
+      103.0
+    ],
+    "heart_rate": [
+      48.0,
+      131.0
+    ],
+    "hemoglobin": [
+      3.9,
+      19.0
+    ],
+    "blood_glucose": [
+      62.56,
+      342.35
+    ],
+    "stress_score": [
+      0.22,
+      9.46
+    ],
+    "phys_activity_score": [
+      1.0,
+      10.0
+    ]
+  },
+  "training_ranges_note": "Min and max of each feature in momcare_train_final.csv (before SMOTE), added 21 Dec 2026 so predict() can name inputs outside what the model saw. The model files are unchanged."
 }

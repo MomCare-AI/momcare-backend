@@ -74,9 +74,13 @@ def effective_bounds(
         }
         custom = chosen.get(metric)
         if custom is not None:
+            # A side the row leaves NULL keeps the platform line: rows saved
+            # before hemoglobin's high side or diastolic's low side was checked
+            # (21 Dec 2026) must not silence it -- the same merge the net does.
+            low, high = safety_net.merged_bounds(rule, _number(custom.normal_min), _number(custom.normal_max))
             entry.update(
-                normal_min=_number(custom.normal_min),
-                normal_max=_number(custom.normal_max),
+                normal_min=low,
+                normal_max=high,
                 source_level=custom.level,
                 is_custom=True,
                 updated_at=custom.updated_at,
