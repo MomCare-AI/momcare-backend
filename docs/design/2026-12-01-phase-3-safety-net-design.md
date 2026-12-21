@@ -139,7 +139,7 @@ Risk`, `Patients`, `Alerts`; mobile `My Readings`).
 1. **Diastolic severe line ≥110** per ACOG PB 222 (BP follows WHO/ACOG). MEOWS and MERC call >100 red,
    so 101–109 is Medium here but High there — **recorded for obstetrician review**; the conservative
    alternative is High at >100.
-2. **Diastolic low side not checked** — no published line (MEOWS/MERC/ACOG); low systolic already
+2. **(Superseded 21 Dec 2026: ≤56 is now Medium, see the revision below.)** **Diastolic low side not checked** — no published line (MEOWS/MERC/ACOG); low systolic already
    catches hypotension. The custom-bound API refuses a diastolic `normal_min`.
 3. **Glucose by context.** Fasting bands (70–91 / 92–125 / ≥126) only for `fasting`; `random` and
    `unknown` use the random bands (normal 70–139, Medium 140–199, High ≥200); 1 h post-meal 70–139 /
@@ -149,11 +149,11 @@ Risk`, `Patients`, `Alerts`; mobile `My Readings`).
 4. **Systolic and diastolic count as one parameter** for "Medium on two or more = High": ACOG grades
    hypertension by either number, so 145/95 is one non-severe finding (Medium), not two (High). MEOWS
    charts list them separately — flagged for obstetrician review.
-5. **Edges:** heart rate 100 is Normal (tachycardia >100); temperature 38.0 °C exactly is Normal (">38").
+5. **Edges:** heart rate 100 is Normal (tachycardia >100); temperature 38.0 °C exactly is Normal (">38") **(superseded 21 Dec 2026: 38.0 °C is High, see the revision below)**.
    Normal ranges are inclusive; where a source says "≥140", the platform normal max is 139, so a
    fractional 139.5 counts Medium (the conservative side). Severe lines keep the source's exact operator.
 6. **Hemoglobin:** trimester from completed weeks, T2 = 14+0–27+6 (conventional boundaries); unknown
-   gestational age uses 11.0 (more sensitive); no altitude/smoking adjustment; high side not checked. A
+   gestational age uses 11.0 (more sensitive); no altitude/smoking adjustment; high side not checked **(superseded 21 Dec 2026: above 16.0 is Medium)**. A
    custom hemoglobin bound applies in every trimester. The effective-bounds API shows the platform default
    for her *current* trimester; scoring uses the trimester at the reading's date.
 7. **Sustained normal = 30 minutes AND at least 6 consecutive Low assessments** after the newest abnormal
@@ -371,3 +371,36 @@ partial`, never assumed normal) and her age falls back to the reading's `age`. T
 Railway (`DJANGO_MOMCARE_STRICT_ONBOARDING=true` on `web`) once the portal sends both fields.
 Tests: `test_with_strict_onboarding_off_dob_and_labs_are_optional`,
 `test_strict_onboarding_is_off_in_production_until_the_portal_sends_the_fields`.
+
+## Revision, 21 Dec 2026: the gaps a teammate found
+
+A teammate entered a high haemoglobin and the system answered as if it were normal. A full audit of the
+net, the labels and the model then found these gaps; each is fixed, with a test that fails without the fix
+(`momcare_model/tests/test_safety_net.py`, `test_clinical_categories.py`, `test_predict.py`,
+`modules/pregnancy/vitals/tests/api/test_risk_engine_gaps.py`). Sources were read at source where marked.
+
+| Gap (before) | Now | Source |
+|---|---|---|
+| Hb had no high side: 25 g/dL was Low risk, label "Normal" | > 16.0 g/dL is **Medium** in every trimester (no High: no source draws a severe high line) | WHO 2016 polycythaemia criterion for women, Hb > 16.0 g/dL (Arber 2016, quoted in PMC5915302 Table 1: V-secondary); INTERBIO-21st (Ohuma, Lancet Haematol 2023;10:e756, abstract read on PubMed: preterm risk doubled from 165 g/L) |
+| Diastolic low side unchecked: 115/25 was Low | **≤ 56 mmHg is Medium** (user's choice, from three options) | England's national maternity early warning score, Gerry et al. BMJ Med 2024;3:e000748, Table 2 (read in full via PMC11097818): ≤56 scores 2 points (red). Softened to Medium on purpose; its 57–61 one-point band is not used. Flag rate in our training data: 10.5% of rows (5% Africa/Asia) |
+| 38.0 °C (100.4 °F) exactly was Normal while the label said "Fever" | **≥ 38.0 °C is High** | MEOWS writes ">38"; the national MEWS 2024 already scores ≥37.6 as 2 points, so 38.0 is red in both |
+| A custom range could leave a newly checked side NULL | A NULL side takes the platform line (in the net and in `effective_bounds`); on a side with no severe line a custom value may only **narrow** the platform line (diastolic min ≥ 57, Hb max ≤ 16.0) | builder's call |
+| Labels contradicted the net: glucose 40 "Normal" (High risk), random glucose 130 "Diabetes" (Low risk), systolic 95 or diastolic 50 "Normal" (Medium), Hb 10.7 at 20 weeks "Mild Anemia" (WHO: normal in T2) | Labels take the net's lines: glucose **Low / Normal / High** by sample timing (user: three words, no "very"); Hb by trimester (WHO 2024 Table 3) plus **High** > 16.0; BP gains **Low** (systolic 90–99 or diastolic < 57). Rule, tested over every accepted value: a label never reads "Normal" when the net raised that vital | the net's own sources |
+| The model answered from her age alone (SpO2-only readings: "low" at 0.82 for 27 years, "high" for 40) | `predict()` returns None unless a measured vital (BP, temperature, heart rate, Hb, glucose) is present; the net scores the reading alone | — |
+| The model was certain far outside its training data (Hb 25: "low" at 1.000) | `predict()` names inputs outside the v1 training range (`training_ranges` in `metadata.json`, from the training CSV); such an assessment is `flagged_for_review`, listed in `inputs_used.model_out_of_range` | — |
+| "Hemoglobin must be between 2 and 25 g/dL" was read as the normal range | The refusal now says "… to be recorded" (API and portal) | — |
+
+**Not changed here, recorded for the model work:** once the band's stress and activity scores are present the
+v1 model ignores haemoglobin completely (Hb 4 and Hb 14 both "low" at 1.00), because those scores exist only
+in the non-African training rows while Hb drives the African labels. The net catches every Hb below 11.0, so
+the final level is right; the model itself needs retraining to fix it. Also left as published names: a label
+may be more cautious than the risk (heart rate 50–59 "Bradycardia", 120–139 systolic "Elevated"/"Stage 1",
+99–100.3 °F "Low Grade Fever" over a Low risk); only the reassuring direction is forbidden.
+
+Effect on the training data (`momcare_model/data`, all three splits, 10,512 rows, platform lines, glucose
+timing unknown), old net against new net: Low 57.0% → 52.4%, Medium 32.2% → 34.4%, High 10.3% → 12.6%; of
+the women the data labels Low, 23.3% → 31.5% are now flagged Medium or High. Most of the rise is the
+diastolic line (the American rows alone have 42% of diastolic values ≤56), partly through the "two Mediums
+make High" rule. Watch the alert volume; the obstetrician review should look at this line first. None of
+this has been reviewed by an obstetrician.
+

@@ -187,7 +187,7 @@ def clean_results(results: list) -> tuple[list[dict], dict]:
         low, high = (limits[0], limits[1]) if limits else (Decimal("0"), GENERIC_MAX)
         if not (low <= value <= high) or value <= 0:
             errors[f"{prefix}.value"] = (
-                f"{analyte.label} must be between {num_str(low)} and {num_str(high)} {analyte.unit}."
+                f"{analyte.label} must be between {num_str(low)} and {num_str(high)} {analyte.unit} to be recorded."
                 if limits
                 else f"{analyte.label} must be a positive number."
             )

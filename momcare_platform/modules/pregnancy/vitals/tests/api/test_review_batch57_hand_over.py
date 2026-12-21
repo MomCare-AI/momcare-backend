@@ -22,6 +22,7 @@ pytestmark = pytest.mark.django_db
 def test_a_window_begun_before_the_hand_over_is_refused(hospital):  # noqa: F811
     device, _patient = worn_device(hospital, ago=timedelta(minutes=2))
     device = Device.objects.select_related("assigned_pregnancy").get(pk=device.pk)
+    assert device.assigned_at is not None
     start = device.assigned_at - timedelta(minutes=4)
     window = simulator.make_window(start, rng=random.Random(1))
     window["bp"] = [{"systolic": 172, "diastolic": 115, "measured_at": (start + timedelta(seconds=30)).isoformat()}]
@@ -34,6 +35,7 @@ def test_a_window_begun_before_the_hand_over_is_refused(hospital):  # noqa: F811
 def test_a_window_begun_at_the_hand_over_is_kept(hospital):  # noqa: F811
     device, _patient = worn_device(hospital, ago=timedelta(minutes=6))
     device = Device.objects.select_related("assigned_pregnancy").get(pk=device.pk)
+    assert device.assigned_at is not None
     window = simulator.make_window(device.assigned_at, rng=random.Random(2))
     result = ingest_windows(device, parse_batch({"windows": [window]}))
     assert result[0]["status"] == "created", result

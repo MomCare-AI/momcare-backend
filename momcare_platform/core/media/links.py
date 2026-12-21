@@ -122,9 +122,9 @@ def download(request, asset_id):
     # Review batch 59: a name outside Latin-1 (an Urdu file name, kept by
     # ``sanitize_filename``) made Django MIME-encode the whole header, losing
     # ``inline`` and the name. An ASCII fallback plus RFC 6266 ``filename*``.
-    response["Content-Disposition"] = content_disposition_header(
-        disposition == "attachment", asset.original_filename or "document"
-    )
+    header = content_disposition_header(disposition == "attachment", asset.original_filename or "document")
+    if header:  # always: Django returns None only when there is no file name
+        response["Content-Disposition"] = header
     response["Content-Length"] = str(asset.size_bytes)
     response["Cache-Control"] = f"private, max-age={settings.MOMCARE_MEDIA_LINK_MAX_AGE}"
     response["X-Content-Type-Options"] = "nosniff"

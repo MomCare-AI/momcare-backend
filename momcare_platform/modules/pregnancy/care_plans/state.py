@@ -41,11 +41,21 @@ VITAL_AXES = (
 
 # Higher = worse. A category absent from here is unknown ("") and never ranked.
 _SEVERITY = {
-    "bp": {"Normal": 0, "Elevated": 1, "Hypotensive": 1, "Stage 1": 2, "Stage 2": 3, "Hypertensive Crisis": 4},
+    "bp": {
+        "Normal": 0,
+        "Elevated": 1,
+        "Low": 1,
+        "Hypotensive": 1,
+        "Stage 1": 2,
+        "Stage 2": 3,
+        "Hypertensive Crisis": 4,
+    },
     "heart_rate": {"Normal": 0, "Bradycardia": 1, "Tachycardia": 1},
     "temperature": {"Normal": 0, "Low": 1, "Low Grade Fever": 1, "Fever": 2, "Hypothermia": 2},
-    "glucose": {"Normal": 0, "Prediabetes": 1, "Diabetes": 2},
-    "hemoglobin": {"Normal": 0, "Mild Anemia": 1, "Moderate Anemia": 2, "Severe Anemia": 3},
+    # Low / Normal / High since 21 Dec 2026; the old words stay so a plan built
+    # on them still compares correctly.
+    "glucose": {"Normal": 0, "Low": 1, "High": 1, "Prediabetes": 1, "Diabetes": 2},
+    "hemoglobin": {"Normal": 0, "High": 1, "Mild Anemia": 1, "Moderate Anemia": 2, "Severe Anemia": 3},
     "stress": {"Low": 0, "Moderate": 1, "High": 2},
     # Low activity is the concerning direction here, not high.
     "activity": {"Moderate": 0, "High": 0, "Low": 1},
@@ -109,16 +119,19 @@ def age_band(age) -> str:
     return "18_to_34"
 
 
-def vitals_from_reading(reading) -> dict[str, str]:
-    """Category per axis from one ``VitalReading``-like object ("" when missing)."""
+def vitals_from_reading(reading, gestational_weeks=None) -> dict[str, str]:
+    """Category per axis from one ``VitalReading``-like object ("" when missing).
+
+    ``gestational_weeks`` (at the reading) picks the trimester's anaemia lines;
+    the glucose label follows the reading's own sample timing."""
     from momcare_model import clinical_categories as cc  # noqa: PLC0415
 
     return {
         "bp": cc.bp_category(reading.systolic_bp, reading.diastolic_bp),
         "heart_rate": cc.heart_rate_category(reading.heart_rate),
         "temperature": cc.temperature_category(reading.body_temp_f),
-        "glucose": cc.glucose_category(reading.blood_glucose),
-        "hemoglobin": cc.hemoglobin_category(reading.hemoglobin),
+        "glucose": cc.glucose_category(reading.blood_glucose, getattr(reading, "glucose_context", None)),
+        "hemoglobin": cc.hemoglobin_category(reading.hemoglobin, gestational_weeks),
         "stress": stress_category(reading.stress_score),
         "activity": activity_category(reading.phys_activity_score),
     }

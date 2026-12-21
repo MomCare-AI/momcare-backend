@@ -198,6 +198,15 @@ def _patient_age(patient: Patient, reading) -> int | None:
     return getattr(reading, "age", None)
 
 
+def _weeks_at(pregnancy: Pregnancy, recorded_at) -> int | None:
+    """Her completed gestational weeks on the reading's local date (None if unknown)."""
+    if recorded_at is None:
+        return None
+    day = timezone.localtime(recorded_at, timezone=pregnancy.patient.location.timezone).date()
+    age = calculate_gestational_age(pregnancy.edd, day)
+    return age.weeks if age else None
+
+
 def build_state(plan: CarePlan, pregnancy: Pregnancy, assessment, reading) -> CareState:
     patient = pregnancy.patient
     previous_vitals = (plan.current_state or {}).get("vitals")
@@ -207,7 +216,9 @@ def build_state(plan: CarePlan, pregnancy: Pregnancy, assessment, reading) -> Ca
     return CareState(
         trimester=trimester_for(calculate_gestational_age(pregnancy.edd)),
         risk=assessment.final_risk_level,
-        vitals=carry_forward_unknown_vitals(vitals_from_reading(reading), previous_vitals),
+        vitals=carry_forward_unknown_vitals(
+            vitals_from_reading(reading, _weeks_at(pregnancy, getattr(reading, "recorded_at", None))), previous_vitals
+        ),
         region=patient.organization.region or "",
         age_band=age_band(_patient_age(patient, reading)),
         allergies=tuple(sorted({a.strip().lower() for a in (patient.food_allergies or []) if str(a).strip()})),
@@ -398,7 +409,7 @@ def _rows(pregnancy: Pregnancy, start_day, end_day) -> list[ReadingRow]:
             ReadingRow(
                 recorded_at=r.recorded_at,
                 risk=a.final_risk_level,
-                vitals=vitals_from_reading(r),
+                vitals=vitals_from_reading(r, _weeks_at(pregnancy, r.recorded_at)),
                 values={
                     "systolic_bp": r.systolic_bp,
                     "diastolic_bp": r.diastolic_bp,

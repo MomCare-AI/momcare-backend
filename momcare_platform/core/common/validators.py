@@ -387,7 +387,12 @@ def vital_range_message(field: str) -> str:
     """
     low, high, unit, label = VITAL_LIMITS[field]
     unit_text = "" if unit == "score" else f" {unit}"
-    return f"{label} must be between {low:f} and {high:f}{unit_text}. Please correct it.".replace("%", "%%")
+    # "to be recorded": a teammate read "Hemoglobin must be between 2 and 25"
+    # as the normal range (21 Dec 2026). These are only the widest values a
+    # person can have; the normal ranges are the safety net's.
+    return f"{label} must be between {low:f} and {high:f}{unit_text} to be recorded. Please correct it.".replace(
+        "%", "%%"
+    )
 
 
 # ── Serializer wiring ────────────────────────────────────────────────────────

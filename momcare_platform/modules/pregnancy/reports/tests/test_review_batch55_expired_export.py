@@ -21,6 +21,7 @@ def test_an_expired_export_is_neither_linked_nor_served(client, hospital):
     link = body["download"]["url"].replace("http://testserver", "")
     with bypass_rls():
         asset_id = ReportExport.objects.get(pk=body["id"]).asset_id
+        assert asset_id is not None
         MediaAsset.objects.filter(pk=asset_id).update(expires_at=timezone.now() - timedelta(minutes=1))
     later = get(client, f"{URL}{body['id']}/", hospital.admin_auth).json()
     assert later["download"] is None

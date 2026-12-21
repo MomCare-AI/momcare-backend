@@ -22,7 +22,9 @@ def _lock_is_free_elsewhere(key: str) -> bool:
     with psycopg.connect(
         **{k: v for k, v in params.items() if k in ("dbname", "user", "password", "host", "port")}
     ) as other:
-        free = other.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s))", [key]).fetchone()[0]
+        row = other.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s))", [key]).fetchone()
+        assert row is not None
+        free = row[0]
         other.rollback()
     return free
 
