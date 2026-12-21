@@ -102,6 +102,44 @@ def test_sos_when_enrolled_raises_an_sos_alert_and_never_a_risk_change(client, w
     assert hospital_view["location"]["latitude"] == 31.5204
 
 
+def test_her_sos_carries_her_latest_vitals_to_the_care_team_only(client, world):
+    """21 Dec 2026: her vitals go with her SOS -- her latest stored reading on
+    the SOS alert her care team reads; never in her own, her family's or the
+    NGO's words."""
+    from momcare_platform.modules.pregnancy.alerts.notifications import plain_reasons  # noqa: PLC0415
+    from momcare_platform.modules.pregnancy.vitals.models import VitalReading  # noqa: PLC0415
+
+    VitalReading.objects.create(
+        pregnancy=world.patient.current_pregnancy,
+        recorded_at=timezone.now() - timedelta(minutes=20),
+        source=VitalReading.SOURCE_MANUAL,
+        systolic_bp=152,
+        diastolic_bp=98,
+        heart_rate=104,
+        spo2=95,
+    )
+    case = EmergencyCase.objects.get(pk=sos(client, world.enrolled_auth()).json()["case"]["id"])
+    alert = Alert.objects.get(pk=case.alert_id)
+    assert "BP 152/98" in alert.reason_text and "HR 104" in alert.reason_text and "SpO2 95%" in alert.reason_text
+    assert "Latest reading" in alert.reason_text
+    # Staff see it on the alert...
+    staff = client.get(f"/api/alerts/{alert.pk}/", **world.hospital_admin()).json()
+    assert any("BP 152/98" in line for line in staff["reasons"])
+    # ...her app and her family's email never carry a number.
+    assert not any(ch.isdigit() for line in plain_reasons(alert) for ch in line)
+    mine = client.get("/api/my-alerts/", **world.enrolled_auth()).json()
+    rows = mine["results"] if isinstance(mine, dict) else mine
+    assert rows and not any("152" in line for row in rows for line in row["reasons"])
+    # The NGO's view of the case has no reading in it.
+    ngo = client.get(_ngo_url(case.pk), **world.ngo_one()).json()
+    assert "152" not in json.dumps(ngo)
+
+
+def test_an_sos_with_no_reading_says_so(client, world):
+    case = EmergencyCase.objects.get(pk=sos(client, world.enrolled_auth()).json()["case"]["id"])
+    assert "No reading on record yet" in Alert.objects.get(pk=case.alert_id).reason_text
+
+
 def test_standing_consent_is_the_basis_when_she_gave_it(client, world):
     record_consent(
         purpose=CONSENT_EMERGENCY_LOCATION,
