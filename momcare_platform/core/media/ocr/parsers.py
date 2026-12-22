@@ -927,6 +927,24 @@ def match_analyte_loosely(text: str) -> tuple[Analyte, str, str] | None:
     return None
 
 
+# Words and units only a lab report prints. Used to stop reading early when the
+# first page shows none of them and no known test name either.
+_LAB_SIGNS = re.compile(
+    r"\b(g/dl|mg/dl|mmol/l|iu/ml|miu/l|uiu/ml|ng/ml|cells/(?:cu)?mm|/cmm|x\s?10|laborator|pathology|"
+    r"specimen|reference range|normal range|ref\.? range|biological reference|haemat|hemat)",
+    re.IGNORECASE,
+)
+
+
+def looks_like_lab_report(texts: list[str]) -> bool:
+    """Whether any of these lines shows a test this system reads, or a word or
+    unit only a lab report prints. False means: not a lab report at all."""
+    for text in texts:
+        if match_analyte(text) or match_analyte_loosely(text) or _LAB_SIGNS.search(text):
+            return True
+    return False
+
+
 _RESULT_HEADER = re.compile(r"^(result|results|value|observed( value)?|your value)$", re.IGNORECASE)
 
 

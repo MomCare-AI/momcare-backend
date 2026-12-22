@@ -42,6 +42,16 @@ def ocr_heartbeat_task() -> None:
     heartbeat.beat(heartbeat.OCR_WORKER)
 
 
+@shared_task(name="media.expire_stuck_extractions")
+def expire_stuck_extractions_task() -> int:
+    """Every few minutes from beat: readings killed at the time limit, or never
+    picked up, end as failed instead of "processing" for ever."""
+    from momcare_platform.core.media.services import expire_stuck_extractions  # noqa: PLC0415
+
+    with bypass_rls():
+        return expire_stuck_extractions()
+
+
 @shared_task(name="media.cleanup")
 def cleanup_media_task() -> dict:
     from momcare_platform.core.media.services import cleanup  # noqa: PLC0415

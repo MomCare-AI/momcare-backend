@@ -136,7 +136,21 @@ class EasyOCREngine:
                         box=[min(xs), min(ys), max(xs), max(ys)],
                     )
                 )
+            if number == 1 and len(pages) > 1 and not_a_lab_report(hint, out):
+                # Each page takes seconds to read on this CPU worker: a
+                # document whose first page shows no test is not read on.
+                break
         return out
+
+
+def not_a_lab_report(hint: str, lines: list[OCRLine]) -> bool:
+    """A lab report whose first page was read and shows nothing a lab report
+    prints. Other purposes (ID cards and the like) are always read in full."""
+    if hint != "lab_report" or not lines:
+        return False
+    from momcare_platform.core.media.ocr.parsers import looks_like_lab_report  # noqa: PLC0415
+
+    return not looks_like_lab_report([line.text for line in lines])
 
 
 def get_engine() -> OCREngine:

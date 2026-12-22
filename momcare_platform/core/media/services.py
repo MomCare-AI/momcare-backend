@@ -29,6 +29,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from momcare_platform.core.common import retention
@@ -417,6 +418,40 @@ def _fail(extraction: DocumentExtraction, code: str, message: str) -> None:
     extraction.error_code = code
     extraction.error = message
     extraction.fields = {}
+
+
+# ── Readings that never finished ───────────────────────────────────────────────
+
+# The OCR task is killed at five minutes (tasks.py). A killed job never reaches
+# its own finish, so without this sweep its reading stayed "running" for ever
+# and the person who uploaded it saw "processing" with no end.
+STUCK_RUNNING_AFTER = timedelta(minutes=7)
+# A job nobody picked up (the OCR worker down): the queue is one at a time, so
+# this is generous.
+STUCK_QUEUED_AFTER = timedelta(minutes=45)
+
+
+def expire_stuck_extractions(now=None) -> int:
+    """End readings that ran out of time or were never picked up, as failed
+    (`ocr_timeout`), and announce them like any other finish. Returns how many."""
+    now = now or timezone.now()
+    stuck = DocumentExtraction.objects.filter(
+        Q(status=DocumentExtraction.STATUS_RUNNING, started_at__lt=now - STUCK_RUNNING_AFTER)
+        | Q(status=DocumentExtraction.STATUS_QUEUED, created_at__lt=now - STUCK_QUEUED_AFTER)
+    )
+    count = 0
+    for extraction in stuck.select_related("asset"):
+        _fail(
+            extraction,
+            "ocr_timeout",
+            "Reading this document took too long. If it is not a lab report, upload the report itself; "
+            "otherwise fill the form by hand.",
+        )
+        extraction.finished_at = now
+        extraction.save(update_fields=["status", "error_code", "error", "fields", "finished_at", "updated_at"])
+        _announce_finished(extraction)
+        count += 1
+    return count
 
 
 # ── Cleanup ───────────────────────────────────────────────────────────────────

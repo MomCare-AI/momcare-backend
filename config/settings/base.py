@@ -509,6 +509,8 @@ CELERY_BEAT_SCHEDULE = {
     "escalate-unaccepted-emergencies": {"task": "emergencies.escalate_unaccepted", "schedule": 60.0},
     # Phase 6: expired unattached uploads and soft-deleted blobs past their grace.
     "cleanup-media": {"task": "media.cleanup", "schedule": 60 * 60.0},
+    # A reading killed at the OCR time limit, or never picked up, ends as failed.
+    "expire-stuck-extractions": {"task": "media.expire_stuck_extractions", "schedule": 5 * 60.0},
     # Phase 8: the 24-hour appointment reminder (once per appointment) and the
     # "3 days of missed medicines" flag (each woman's own day, so hourly).
     "appointment-reminders": {"task": "appointments.send_reminders", "schedule": 15 * 60.0},

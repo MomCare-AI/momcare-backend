@@ -90,8 +90,8 @@ REASONS = {
         "We could not read this report. Take a clear photo of the whole page in good light and upload it again."
     ),
     LabReview.CHECK_NO_RESULTS: (
-        "We could not find any test results in this report. Take a clear photo of the page that shows the "
-        "results and upload it again."
+        "This does not look like a lab report: we could not find any test results on it. Upload a clear "
+        "photo of the lab report page that shows the results."
     ),
     LabReview.CHECK_NAME_MISMATCH: (
         "The name on this report ({name}) is not your name. Please upload your own report."
