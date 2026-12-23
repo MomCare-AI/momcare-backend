@@ -267,6 +267,7 @@ from momcare_platform.modules.pregnancy.adherence.api.views import (
     MyDoseListView,
     MyExerciseLogView,
     MyExerciseView,
+    MyScheduleListView,
 )
 from momcare_platform.modules.pregnancy.alerts.api.views import (
     AcknowledgePresenceView,
@@ -1574,6 +1575,7 @@ clinical_workflow_urlpatterns = [
         name="exercise-logs",
     ),
     re_path(r"^my-medicines/doses/?$", MyDoseListView.as_view(), name="my-medicine-doses"),
+    re_path(r"^my-medicines/schedules/?$", MyScheduleListView.as_view(), name="my-medicine-schedules"),
     re_path(
         rf"^my-medicines/doses/{_UUID.format('dose_id')}/confirm/?$",
         MyDoseConfirmView.as_view(),

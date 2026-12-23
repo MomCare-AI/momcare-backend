@@ -424,7 +424,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   clinician; her app's optional `client_id` replays the stored report, `services.file_report`, 11 Dec). **Symptoms never write a RiskAssessment (D19).** Medicines: `MedicationSchedule` on a
   `CarePlanMedication` (provider-only PUT), doses generated lazily, she confirms today/yesterday only;
   3 days in a row with a dose not taken → `MedicationMissedFlag` (once per streak, cleared by a taken
-  dose). Appointments: capacity-1 slots, no double booking (row lock + partial unique index), reschedule
+  dose). Her `GET /api/my-medicines/schedules/` (24 Dec 2026, read-only, enrolment required like her doses) lists her running
+  schedules (active, medicine active, end_date null or >= her today) with `time_zone` (her location's zone, the doses' zone)
+  and `today`, so her app sets local reminders; never staff fields. Appointments: capacity-1 slots, no double booking (row lock + partial unique index), reschedule
   = old `rescheduled` + new booked with `rescheduled_from`; reminders 24 h before (beat/command, email via
   the P1 outbox, `audience=patient`). Weekly opening (21 Dec 2026): `POST /api/availability-slots/bulk/` (days_of_week,
   HH:MM wall-clock in the location's zone, slot_minutes, ≤ 56 days, ≤ 500 slots, `preview`) runs the single create's

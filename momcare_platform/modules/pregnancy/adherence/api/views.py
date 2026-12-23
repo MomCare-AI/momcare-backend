@@ -13,6 +13,8 @@ Mobile (hers; enrolled pregnancy required, D18):
 
 - ``GET /api/my-medicines/doses/?date=`` -- today's (or yesterday's) doses.
 - ``POST /api/my-medicines/doses/{dose_id}/confirm/`` -- ``{"status": "taken"|"skipped"}``.
+- ``GET /api/my-medicines/schedules/`` -- her running schedules (times in her
+  location's zone, named in the body) so her app can set local reminders.
 - ``GET /api/my-exercise/?date=`` -- this week's plan activities with done flags.
 - ``POST /api/my-exercise/log/`` -- ``{"item_key", "done", "date"?}``.
 """
@@ -21,11 +23,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from django.db.models import Q
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from momcare_platform.core.common.permissions import IsProvider
+from momcare_platform.core.common.timezones import resolve_location_tz
 from momcare_platform.modules.pregnancy.adherence import services
 from momcare_platform.modules.pregnancy.adherence.api.serializers import (
     ConfirmDoseSerializer,
@@ -235,6 +239,52 @@ class MyDoseListView(HerView):
                 "today": today,
                 "doses": [_my_dose_body(d, today) for d in doses],
                 "all_taken": bool(doses) and all(d.status == MedicationDose.STATUS_TAKEN for d in doses),
+            }
+        )
+
+
+class MyScheduleListView(HerView):
+    """Her medicine times, for reminders her phone schedules itself.
+
+    Read-only, her active pregnancy only (enrolment required, like her
+    doses). The slot times are wall-clock in her location's zone -- the zone
+    her doses are generated in -- and the body names it. Only a running
+    schedule: active and not ended before her today. Nothing staff-side
+    (who wrote it, why it stopped) is sent.
+    """
+
+    def get(self, request):
+        pregnancy = self.her_pregnancy()
+        if pregnancy is None:
+            return Response(ENROLMENT_REQUIRED, status=status.HTTP_403_FORBIDDEN)
+        zone = resolve_location_tz(pregnancy.patient.location)
+        today = local_today(pregnancy)
+        schedules = (
+            MedicationSchedule.objects.filter(
+                organization_id=request.user.organization_id,
+                pregnancy=pregnancy,
+                pregnancy__patient__user=request.user,
+                is_active=True,
+                medication__is_active=True,
+            )
+            .filter(Q(end_date__isnull=True) | Q(end_date__gte=today))
+            .select_related("medication")
+            .order_by("start_date", "created_at", "id")
+        )
+        return Response(
+            {
+                "time_zone": zone.key,
+                "today": today,
+                "results": [
+                    {
+                        "id": str(schedule.pk),
+                        "medicine": schedule.medication.text,
+                        "times": sorted(schedule.times),
+                        "start_date": schedule.start_date,
+                        "end_date": schedule.end_date,
+                    }
+                    for schedule in schedules
+                ],
             }
         )
 
