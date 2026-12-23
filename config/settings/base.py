@@ -387,7 +387,11 @@ MANAGERS = ADMINS
 # ------------------------------------------------------------------------------
 LOGGING = {
     "version": 1,
-    "disable_existing_loggers": True,
+    # False: LOGGING is applied more than once (Django's setup, then the Celery
+    # worker's setup_logging handler in config/celery_app.py). With True, the
+    # second pass disabled every logger made in between -- our own modules'
+    # included -- so a worker logged nothing from them.
+    "disable_existing_loggers": False,
     "formatters": {
         "json": {
             "()": "momcare_platform.core.common.request_logging.JsonFormatter",
