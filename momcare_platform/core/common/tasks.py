@@ -5,10 +5,10 @@ reading advice, emails -- is started through :func:`enqueue`, never through
 ``task.delay()`` directly. One function decides, from one setting, whether a
 broker exists:
 
-- **No broker** (production today: ``REDIS_URL`` unset; local and CI:
-  ``memory://``): the job runs inline, immediately, in the caller's transaction
-  and tenant context -- exactly the behaviour before Phase 2.
-- **Broker** (``REDIS_URL`` is a real ``redis://``): the job is sent to its queue
+- **No broker** (``REDIS_URL`` unset or ``memory://``: local, CI, tests): the
+  job runs inline, immediately, in the caller's transaction and tenant context
+  -- exactly the behaviour before Phase 2.
+- **Broker** (``REDIS_URL`` is a real ``redis://``: production): the job is sent to its queue
   (``default``, ``ai`` or ``email``; see ``CELERY_TASK_ROUTES``) **after the
   surrounding transaction commits**, so a worker never picks up a job for a row
   that was rolled back or is not yet visible to it. If the broker refuses the

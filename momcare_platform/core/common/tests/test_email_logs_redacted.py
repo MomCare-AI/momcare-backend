@@ -5,6 +5,10 @@ whole message: a sign-up code, a password-reset or invitation link valid for
 days, her address -- into the Railway logs, through the JSON formatter's copy
 of Celery's log data. The task's printed arguments are now "(redacted)" on every
 way it is sent, and the HTTPS backend shows a recipient as "d***@example.com".
+
+24 Dec 2026: no log line names the subject either. Two family emails carry her
+first name in theirs ("MomCare: <first name> may need you"), and every line
+the backend wrote quoted it.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from celery.app.task import Context, Task
 from django.core.mail import EmailMessage
 
 from momcare_platform.core.common.email_backends import ResendHTTPEmailBackend, masked
-from momcare_platform.core.common.mail import send_password_reset
+from momcare_platform.core.common.mail import EmailOutcome, _send_inline, send_password_reset
 from momcare_platform.core.common.tasks import REDACTED, enqueue, send_email_task
 from momcare_platform.core.users.models import User
 
@@ -140,3 +144,71 @@ def test_a_resend_refusal_logs_no_full_address(settings, caplog):
     assert "m***@example.test" in text
     assert ADDRESS not in text
     assert SECRET_LINK not in text
+
+
+# -- no subject in a log line (24 Dec 2026) ----------------------------------
+
+FIRST_NAME = "Zainabmarker"
+FAMILY_SUBJECT = f"MomCare: {FIRST_NAME} may need you"
+
+
+class _Accepted:
+    """What ``urlopen`` hands back when Resend takes the message."""
+
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _urlopen(outcome: str) -> dict:
+    if outcome == "accepted":
+        return {"return_value": _Accepted()}
+    if outcome == "refused":
+        body = BytesIO(b'{"message":"domain not verified"}')
+        return {
+            "side_effect": urllib.error.HTTPError("https://api.resend.com/emails", 403, "Forbidden", Message(), body)
+        }
+    return {"side_effect": urllib.error.URLError("timed out")}
+
+
+@pytest.mark.parametrize(
+    ("outcome", "said"),
+    [
+        ("accepted", "Resend accepted"),
+        ("refused", "Resend refused"),
+        ("unreachable", "Could not reach Resend"),
+    ],
+)
+def test_no_backend_line_names_the_subject(settings, caplog, outcome, said):
+    settings.RESEND_API_KEY = "re_test_key"
+    message = EmailMessage(subject=FAMILY_SUBJECT, body="x", from_email="x@momcare.test", to=[ADDRESS])
+    with (
+        caplog.at_level(logging.INFO, logger="momcare_platform.core.common.email_backends"),
+        patch("urllib.request.urlopen", **_urlopen(outcome)),
+    ):
+        sent = ResendHTTPEmailBackend(fail_silently=True).send_messages([message])
+
+    text = caplog.text
+    assert sent == (1 if outcome == "accepted" else 0)
+    assert said in text  # the line is still written ...
+    assert "m***@example.test" in text  # ... with what a delivery problem is diagnosed by
+    assert FIRST_NAME not in text
+
+
+def test_a_failed_send_logs_neither_the_subject_nor_the_address(caplog):
+    with (
+        caplog.at_level(logging.ERROR, logger="momcare_platform.core.common.mail"),
+        patch("momcare_platform.core.common.mail.deliver_now", side_effect=OSError("connection reset")),
+    ):
+        outcome = _send_inline(FAMILY_SUBJECT, "x", ADDRESS)
+
+    text = caplog.text
+    assert outcome is EmailOutcome.FAILED
+    assert "Failed to send an email" in text
+    assert "connection reset" in text  # the cause is still there
+    assert FIRST_NAME not in text
+    assert ADDRESS not in text

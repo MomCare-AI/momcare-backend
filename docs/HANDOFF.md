@@ -1,4 +1,4 @@
-# Handoff: where the work stands (last updated 22 Dec 2026)
+# Handoff: where the work stands (last updated 24 Dec 2026)
 
 **A new chat starts here.** Read this file, then `CLAUDE.md` (architecture and domain rules) and `AGENTS.md` (method).
 The full index of what was built, phase by phase, is `docs/design/2026-12-02-backend-completion-report.md`.
@@ -139,7 +139,8 @@ Every phase of the roadmap (0–15) and of the expansion (16–23) is merged int
 | Risk engine gaps (a teammate's high haemoglobin read as normal; full audit of the net, labels and model; every fix fault-injected, `docs/design/2026-12-01-phase-3-safety-net-design.md` "Revision, 21 Dec 2026"): Hb > 16.0 g/dL Medium (WHO women's line), diastolic <= 56 Medium (national MEWS 2024), 38.0 °C High; a NULL custom side keeps the platform line; the five labels take the net's lines (glucose Low/Normal/High by timing, Hb by trimester); `predict()` never answers from age alone and flags inputs outside its training range; "... to be recorded" on the range refusal. Frontend PR beside it (legend bands, review-flag reason, Hb 16 chart line) | 21 Dec |
 | Emails fixed in production (no code change): every email had been refused by Resend with 403 "The momcare.solutions domain is not verified" (worker log, 13-16 Dec, all 28 attempts). The domain IS verified, but in the Resend team `ahmednawazes81`; the key in Railway came from another Resend team. A new **Sending access** key `momcare_production` from that team (domain momcare.solutions) is now web's `DJANGO_EMAIL_HOST_PASSWORD` (worker, beat and ocr-worker reference it; `DJANGO_RESEND_API_KEY` is not set, the backend falls back to it). Checked live: a password reset reached the owner's Gmail. Same day: worker, beat and ocr-worker deployed at `71a6ded` (they were on 10 Dec commits; the old worker still logged whole emails), `/health/` all ok, rls-check "All checks passed" | 16 Dec, no PR |
 | CI back to green (PR for the email notes): `main` failed `mypy` with 17 errors from review batches 53-66, unseen because CI runs on pull requests only and those batches were pushed straight to `main` -- so the test suite had not run on them either. Typing-only fixes in 11 files, and one real bug: batch 65 gave the contraction timer's race path the movement log's answer check, which reads `pattern` (a session has none), so a copy racing its own earlier upload answered 500; it answers the stored session again, like the replay before it (test fault-injected: 500 without the fix). Until CI also runs on pushes to `main`, run `uv run mypy momcare_platform` and the suite before pushing straight to it | 20 Dec |
-| Push notifications (`core/notifications/push.py`, `docs/design/2026-12-22-push-notifications-design.md`): Firebase Cloud Messaging HTTP v1 as the `push` channel; allow-list `PUSH_TYPES` = `care_message_reply` only, fixed words (en/ur), never the text; `POST|DELETE /api/my-push-devices/` for app accounts; sign-out deactivates devices; off until the owner sets `DJANGO_FCM_SERVICE_ACCOUNT_JSON` in Railway (`DEPLOY.md`). New dependency `google-auth`. Branch `push-notifications`, not pushed | 22 Dec |
+| Push notifications (`core/notifications/push.py`, `docs/design/2026-12-22-push-notifications-design.md`): Firebase Cloud Messaging HTTP v1 as the `push` channel; allow-list `PUSH_TYPES` = `care_message_reply` only, fixed words (en/ur), never the text; `POST|DELETE /api/my-push-devices/` for app accounts; sign-out deactivates devices; off until the owner sets `DJANGO_FCM_SERVICE_ACCOUNT_JSON` in Railway (`DEPLOY.md`). New dependency `google-auth`. Merged as PR #73 | 22 Dec, #73 |
+| Log privacy and the daily jobs (24 Dec 2026, found by reading production's logs after the worker deploy; every protection fault-injected): `httpx`/`httpcore` at WARNING (their INFO line printed each outbound URL: FatSecret's query string holds her food search, OSRM's path her coordinates); the JSON formatter prints a `request` extra as `method` + `path` only, cuts a `path` field at `?`, and removes what a Postgres error quotes below its first line (`DETAIL`, `LINE n:`, `HINT`, `QUERY`, `CONTEXT`) from the message, the traceback and Celery's `data`; no email log line names the subject (two family subjects hold her first name: the masked recipient, the status and Resend's own refusal text only). The four daily beat jobs moved from a 24-hour interval, which restarted with every beat deploy, to clock times (21:10 to 21:40 UTC). Tests: `core/common/tests/test_log_privacy.py`, `test_email_logs_redacted.py`, `test_phase2_background_jobs.py`. Still open: the list "Log privacy found on 24 Dec 2026, not fixed" in §5. | 24 Dec |
 
 Since 9 Dec, changes went straight to `main` from a local checkout because `gh` is not signed in there (no PR to open).
 Local full suite on 9 Dec before the lab-report push: 3733 passed, 1 skipped.
@@ -169,12 +170,26 @@ The only open PR is **#26**, a Dependabot dependency bump. It is untouched, and 
 | Postgres | `3f5c43de-09c2-46f2-95e8-a16b8a98ec3b` | the app connects as the restricted `momcare_app` role |
 | rls-check | `d5cc6d31-8ba9-4231-9d9b-354c755c959c` | runs `python scripts/verify_rls.py --fresh` as the owner role. Redeploy it at a SHA to check production. |
 | food-check | `9b58a14a-1688-4773-a8ed-96318868118f` | one-off job runner, using web's variables (restricted role) |
-| ai-sweeps, escalate-alerts | `76de7ce0-…`, `b585277a-…` | old crons, schedule removed (beat does their work). They can be deleted. |
+| ai-sweeps, escalate-alerts | `76de7ce0-…`, `b585277a-…` | old crons, schedule removed (beat does their work); each still runs once on every push to `main`. They can be deleted. |
 
 **Auto-deploy for worker, beat and ocr-worker is still missing.** They were created through the API, and a project
 token cannot create the GitHub trigger. Until 4 Dec they were stuck on a pre-Phase-16 commit. **The owner was asked to**
 open each one → Settings → Source → connect `MomCare-AI/momcare-backend`, branch `main`, automatic deploys on. Until
 that is done, deploy all three yourself after every merge (§4).
+
+**24 Dec 2026: that step was missed for nine days.** From 15 to 24 Dec the three stayed on `ce5cbca` while web moved 65
+commits ahead. Every scheduled job (alert escalation, AI sweeps, reminders), every queued job (emails, exports, AI
+summaries) and every document reading ran the 15 Dec code; the stuck-reading sweep added on 22 Dec was never
+scheduled; and because of that commit's logging bug (fixed by PR #76) their logs showed tasks arriving but never a
+result. All three were deployed at `75dc517` on 24 Dec; `/health/` and `rls-check` passed at that commit (168 tables
+compared, 128 RLS tables identical to the migrations).
+
+Two things to know when reading the deployment list:
+
+- A row whose reason is `redeploy` restarted the SAME commit. A variable change on web cascades one to every service
+  (16 Dec, 23 Dec), and it also re-runs `rls-check` and whatever script is left in `food-check`. It is never an update.
+- "web is live" is not "the merge is live". Compare the commit of all four services before saying so.
+
 
 **Variables on web** (names only; worker, beat and ocr-worker reference web's):
 
@@ -240,6 +255,27 @@ curl -s -X POST https://backboard.railway.com/graphql/v2 -H "Content-Type: appli
    `All checks passed` or `check(s) failed`.
 5. Confirm all four services (web, worker, beat, ocr-worker) show the same commit.
 
+**The same routine from a local chat, with the Railway CLI** (run in the backend folder, linked to the project and
+signed in as the owner; first used on 24 Dec 2026):
+
+- Which commit a service runs: `railway deployment list -s <service> --json`, first row: `status` and
+  `meta.commitHash` (`meta.reason` = `redeploy` means the same commit was restarted).
+- Deploy the newest `main` commit: `railway redeploy -s <service> --from-source -y`. Without `--from-source` the
+  command restarts the commit the service already has. It deploys whatever `main` is at that moment, so fetch and
+  compare with web's commit first.
+- Order: worker and ocr-worker first, beat last. A newer beat sends tasks an older worker does not know, and the
+  worker drops them. Wait for `SUCCESS`, and for the worker's start banner to list the new task names.
+- Then step 3, then `railway redeploy -s rls-check --from-source -y` and read `railway logs -s rls-check -n 1000`
+  until `All checks passed` or `check(s) failed`.
+- Time taken on 24 Dec: worker 3 minutes, ocr-worker 4, beat 1.5, rls-check 3.5 (build plus a 2.5 minute run).
+- The four daily jobs (token flush and the three prunes) run at clock times, 21:10, 21:20, 21:30 and 21:40 UTC
+  (02:10 to 02:40 in Pakistan), so a beat deploy does not move them. One is missed only when no beat that started before its
+  minute is running at it (a deploy across that minute), and it then runs the next night; two beats alive across it
+  send it twice, which is harmless (each job deletes by a cut-off). Before that change they were on a 24-hour interval that restarted
+  whenever beat was deployed: they last ran on 22 Dec (19:27 UTC) and not again for the two days until this change.
+- Never read a service's variables into the chat: print names or "is set" only.
+
+
 **A one-off job on production** (read-only checks, data questions):
 
 - Set food-check's start command with
@@ -291,6 +327,20 @@ successfully: `serviceCreate`, `serviceInstanceUpdate` (start/build command, cro
   - Appointments gain `mode` and `join_window`.
 
 **Model work found on 21 Dec 2026:** with the band's stress and activity scores present the v1 model ignores haemoglobin (Hb 4 and Hb 14 both "low" at 1.00), because those scores exist only in the non-African training rows. The safety net catches it; only retraining fixes the model. The new diastolic line raises the flag rate on the training data from 23.3% to 31.5% of women labelled Low: the obstetrician review should look at it first. The Flutter app may still show the old glucose words ("Prediabetes", "Diabetes") for older assessments.
+
+**Log privacy found on 24 Dec 2026, not fixed** (by the review of the log-privacy change; each is older than it):
+
+- gunicorn's own error log prints the full request line, query string included, when a request passes
+  `GUNICORN_TIMEOUT` or fails outside Django ("Error handling request GET /api/patients/?search=..."). Read in gunicorn
+  26.2 (`workers/base.py`), not run: gunicorn does not import on Windows. `access_log_format` does not cover that logger.
+- A worker that does not know a task prints the task's whole message at ERROR. Every task but `email.send` takes ids,
+  so nothing personal today: a new task takes ids only, or reaches the workers before web.
+- Sentry (if a DSN is set): its scrubber cuts `DETAIL` only, not the `LINE n:` statement excerpt the log formatter now
+  cuts; and with `SENTRY_TRACES_SAMPLE_RATE` above 0 its httpx spans would carry outbound URLs.
+- The log formatter's cut has known limits, none with a producer in the code today: a database error inside an
+  `ExceptionGroup` keeps its `LINE n:`, `HINT`, `QUERY` and `CONTEXT` lines (Python indents them behind `| `; `DETAIL`
+  is still cut); an extra that is a set, a dict key or another object is not walked; the walk has no size budget (a
+  100,000-item extra takes about 150 ms to format, inside the log handler's lock); labels are matched in English only.
 
 **Engineering not built (only on request):** `.claude/skills/momcare-*` content; SSE/WebSocket (deferred by decision);
 a payment gateway; tax invoicing; Urdu shaping in PDFs (a spike found it unreliable).

@@ -55,6 +55,11 @@ to stdout so the platform captures them.
 
 ## What is actually deployed (verified 1 Dec 2026)
 
+> **Out of date (checked 24 Dec 2026).** Production now also runs Redis, `worker`, `beat`, `ocr-worker`, `rls-check`
+> and `food-check`. `ai-sweeps` and `escalate-alerts` have no schedule any more: beat does their work, and each runs
+> once per push to `main`. Background jobs are queued to the worker, not run inline. The current list and the
+> after-merge routine are in `docs/HANDOFF.md` §3 and §4; the table below is kept as history.
+
 Checked in the Railway dashboard, project `momcare`, environment `production`.
 Everything else in this file is how to build it; this table is what is there.
 
@@ -585,11 +590,9 @@ training NGO-only; the fixes shared only while her location is; the ledger and f
 
 - **New periodic job (optional):** `prune_ambulance_positions` (daily is plenty; beat
   `emergencies.prune_ambulance_positions` where a worker runs). Without it, fixes are simply kept longer -- nothing
-  breaks. Production has no beat: add a Railway cron `uv run python manage.py prune_ambulance_positions` (daily) when
-  the ambulance tracking is in real use.
+  breaks. Production's beat runs it every night (21:40 UTC).
 - **`generate_ngo_tasks` now also opens/closes `low_stock` and `certification_expiring` tasks.** It is a beat task
-  (every 15 minutes) and a command; production has no beat and no cron for it (unchanged since Phase 10A), so these
-  tasks appear only once a cron `uv run python manage.py generate_ngo_tasks` (every 15 minutes) is added. The low-stock
+  (every 15 minutes) and a command; production's beat runs it. The low-stock
   and expiring lists (`/api/ngo/supplies/low-stock/`, `/api/ngo/training-records/expiring/`) are computed on read and
   work without it.
 - **New variables (all optional):** `DJANGO_MOMCARE_ROUTING_OSRM_URL` (empty = labelled straight-line estimates),
@@ -744,7 +747,7 @@ and its append-only trigger, the NULL-hospital AI usage row).
 - **Sign-in events** are recorded from this deploy on (never the email address: an HMAC with `DJANGO_SECRET_KEY`,
   so **rotating the secret key changes the hashes** -- old and new events of one address no longer match; never the
   full IP: a /24 or /48 prefix, through `DJANGO_NUM_PROXIES`).
-- **Prune (new periodic job):** beat runs `users.prune_auth_events` daily (the `beat` service picks it up from the
+- **Prune (new periodic job):** beat runs `users.prune_auth_events` daily, at 21:30 UTC (the `beat` service picks it up from the
   code; nothing to add). Where there is no beat, a daily cron service `python manage.py prune_auth_events`
   (variables as references to `web` like the other crons) does the same.
 - **PDF font:** report PDFs now embed DejaVu Sans (in the repository, `core/common/fonts/`, Bitstream Vera licence);
@@ -772,7 +775,7 @@ Railway's Postgres. Behind a connection pooler that refuses startup parameters (
 `DJANGO_MOMCARE_OPS_ALERT_EMAIL=${{web.DJANGO_MOMCARE_OPS_ALERT_EMAIL}}`, …), plus `DJANGO_MOMCARE_OPS_ALERT_EMAIL`
 on `web` itself. It exits 1 while escalation is stale (the cron's run shows red) and emails once an hour at most.
 With beat running, `common.check_heartbeats` does the same every 5 minutes and the cron can go. Optional daily cron
-`python manage.py prune_notifications` (beat: `notifications.prune`).
+`python manage.py prune_notifications` (beat: `notifications.prune`, daily at 21:20 UTC).
 
 **Uptime monitor (outside Railway; the only thing that notices if *everything* stops):** a free UptimeRobot or Better
 Stack HTTP monitor on `https://api.momcare.solutions/health/` every 5 minutes, alerting the same address when the
@@ -898,9 +901,16 @@ ever rebuilt, recreate it from these steps.
 
 | Queue | Jobs |
 |---|---|
-| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily), `monitoring.check_device_offline` (beat, every 15 min, Phase 5), `appointments.send_reminders` (beat, every 15 min, Phase 8), `adherence.sweep_missed_medication` (beat, hourly, Phase 8), `bands.generate_ngo_tasks` (beat, every 15 min, Phase 10A; Phase 22 adds low stock and expiring certificates), `emergencies.prune_ambulance_positions` (beat, daily, Phase 22) |
+| `default` | `alerts.escalate_due_alerts` (beat, every minute), `common.heartbeat` (beat, every minute), `common.flush_expired_tokens` (beat, daily at 21:10 UTC), `monitoring.check_device_offline` (beat, every 15 min, Phase 5), `appointments.send_reminders` (beat, every 15 min, Phase 8), `adherence.sweep_missed_medication` (beat, hourly, Phase 8), `bands.generate_ngo_tasks` (beat, every 15 min, Phase 10A; Phase 22 adds low stock and expiring certificates), `emergencies.prune_ambulance_positions` (beat, daily at 21:40 UTC, Phase 22) |
 | `ai` | `ai.generate_summary` (debounced, coalesced per patient), `care_plans.process_assessment` (plan + reading advice per reading), `care_plans.run_ai_sweeps` (beat, every 15 min = the `run_ai_sweeps` command) |
 | `email` | `email.send` (OTP, password reset, staff invite/resend, hospital application emails), retried 4x with back-off |
+
+The four daily jobs run at a clock time, not every 24 hours: `common.flush_expired_tokens` 21:10 UTC,
+`notifications.prune` 21:20, `users.prune_auth_events` 21:30, `emergencies.prune_ambulance_positions` 21:40
+(02:10 to 02:40 in Pakistan). Beat's schedule file is lost on every deploy, and an interval then restarts from beat's
+start, so a 24-hour interval never came due while beat was deployed more often than once a day. A clock time is
+missed only when no beat that started before that minute is running at it (a deploy across it); the job then runs the
+next night. Two beats alive across a clock time send that job twice, which is harmless: each job deletes by a cut-off.
 
 Jobs are sent only after the request's transaction commits; if Redis refuses one at that moment
 the job runs inline instead (logged), so a Redis outage slows requests but loses nothing. The

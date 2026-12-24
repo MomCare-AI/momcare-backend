@@ -101,9 +101,10 @@ def _send_inline(subject: str, body: str, to: str) -> EmailOutcome:
     try:
         deliver_now(subject, body, to)
     except Exception:  # noqa: BLE001 - mail must never break the caller
-        # The subject only: the address is personal data and logs are not the
+        # Neither the address nor the subject: both can be personal data (a
+        # family email's subject holds her first name) and logs are not the
         # place for it.
-        logger.exception("Failed to send %r", subject)
+        logger.exception("Failed to send an email")
         return EmailOutcome.FAILED
     return EmailOutcome.SENT
 

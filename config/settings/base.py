@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import environ
+from celery.schedules import crontab
 from corsheaders.defaults import default_headers
 
 BASE_DIR = Path(__file__).resolve(strict=True).parent.parent.parent
@@ -413,6 +414,12 @@ LOGGING = {
         "django.request": {"level": "ERROR", "handlers": ["console"], "propagate": False},
         "django": {"level": "INFO", "handlers": ["console"], "propagate": False},
         "django.server": {"level": "INFO", "handlers": ["console"], "propagate": False},
+        # httpx prints every outbound call's full URL at INFO, and ours carry
+        # patient data: the food she searched for (FatSecret's query string),
+        # where she is (OSRM's coordinates in the path). httpcore is the layer
+        # below it. Their warnings still show.
+        "httpx": {"level": "WARNING", "handlers": ["console"], "propagate": False},
+        "httpcore": {"level": "WARNING", "handlers": ["console"], "propagate": False},
     },
 }
 
@@ -490,8 +497,14 @@ CELERY_TASK_ROUTES = {
 }
 # The schedule lives in code (one reviewed source), and beat keeps its own
 # bookkeeping in a local file: no database tables, no grants for the restricted
-# role, nothing to edit by hand in Django admin. A lost file only means beat
-# starts its intervals afresh after a redeploy.
+# role, nothing to edit by hand in Django admin. The file is lost on every
+# deploy, and an interval then counts afresh from beat's start. That is fine for
+# the minute and hour jobs, but a 24-hour interval never comes due while beat is
+# deployed more often than once a day (December 2026: no daily job ran for two
+# days). So the daily jobs run at a clock time (crontab, read in CELERY_TIMEZONE
+# = UTC), which a restart cannot move: 21:10 to 21:40 UTC, ten minutes apart,
+# past 2 am in Pakistan. A night is missed only when no beat that started before
+# that minute is running at it (a deploy across it); the job runs the next night.
 CELERY_BEAT_SCHEDULER = env("CELERY_BEAT_SCHEDULER", default="celery.beat:PersistentScheduler")
 CELERY_BEAT_SCHEDULE = {
     # The tightest escalation deadline is five minutes, so the clock must tick
@@ -502,7 +515,7 @@ CELERY_BEAT_SCHEDULE = {
     # The run_ai_sweeps logic: care plan sweep, then the AI summary refresh.
     "ai-sweeps": {"task": "care_plans.run_ai_sweeps", "schedule": 15 * 60.0},
     # simplejwt's blacklist grows with every rotation; daily is plenty.
-    "flush-expired-tokens": {"task": "common.flush_expired_tokens", "schedule": 24 * 60 * 60.0},
+    "flush-expired-tokens": {"task": "common.flush_expired_tokens", "schedule": crontab(hour=21, minute=10)},
     # Phase 5: a paired band silent for 4 hours tells her and the care team.
     # Every 15 minutes is ample for a 4-hour threshold.
     "check-device-offline": {"task": "monitoring.check_device_offline", "schedule": 15 * 60.0},
@@ -522,12 +535,15 @@ CELERY_BEAT_SCHEDULE = {
     # Phase 13: email the operator when escalation stops (cooldown inside), and
     # drop notifications read long ago (never audit or append-only tables).
     "check-heartbeats": {"task": "common.check_heartbeats", "schedule": 5 * 60.0},
-    "prune-notifications": {"task": "notifications.prune", "schedule": 24 * 60 * 60.0},
+    "prune-notifications": {"task": "notifications.prune", "schedule": crontab(hour=21, minute=20)},
     # Phase 16: sign-in events older than MOMCARE_AUTH_EVENT_RETENTION_DAYS.
-    "prune-auth-events": {"task": "users.prune_auth_events", "schedule": 24 * 60 * 60.0},
+    "prune-auth-events": {"task": "users.prune_auth_events", "schedule": crontab(hour=21, minute=30)},
     # Phase 22: a finished emergency's ambulance fixes past their retention
     # (first and last kept). Daily is plenty for a 30-day rule.
-    "prune-ambulance-positions": {"task": "emergencies.prune_ambulance_positions", "schedule": 24 * 60 * 60.0},
+    "prune-ambulance-positions": {
+        "task": "emergencies.prune_ambulance_positions",
+        "schedule": crontab(hour=21, minute=40),
+    },
 }
 # Phase 9: the OCR worker's own heartbeat (routed to the ocr queue by its name).
 # Opt-in, because with a broker but no OCR worker each beat would wait in Redis

@@ -106,10 +106,11 @@ def check(template: EmailTemplate, subject, body) -> dict[str, list[str]]:
             errors.setdefault(name, []).extend(exc.errors["template"])
             continue
         if name == "subject":
-            # Review batch 50: a subject is logged when a send fails and is a
-            # single header line. A one-time link or code must never reach a
-            # log, and an address or a free-text value can hold line breaks
-            # that make every send fail.
+            # Review batch 50: a subject is a single header line, shown before
+            # the email is opened (and, until 24 Dec 2026, logged when a send
+            # failed). A one-time link or code does not belong there, and an
+            # address or a free-text value can hold line breaks that make
+            # every send fail.
             barred = sorted(set(names) & SUBJECT_BARRED)
             if barred:
                 errors.setdefault(name, []).append(
