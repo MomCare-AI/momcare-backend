@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
 from celery.app.task import Task
+from celery.beat import ScheduleEntry
+from celery.schedules import crontab
+from celery.schedules import schedule as interval
 from django.apps import apps as django_apps
 from django.conf import settings
 from django.core import mail
@@ -144,12 +147,73 @@ def test_beat_schedules_every_job_the_crons_run():
     assert schedule["alerts.escalate_due_alerts"] == 60.0
     assert schedule["common.heartbeat"] == 60.0
     assert schedule["care_plans.run_ai_sweeps"] == 15 * 60.0
-    assert schedule["common.flush_expired_tokens"] == 24 * 60 * 60.0
+    assert schedule["common.flush_expired_tokens"] == crontab(hour=21, minute=10)
     from config.celery_app import app  # noqa: PLC0415
 
     app.loader.import_default_modules()
     for task_name in schedule:
         assert task_name in app.tasks, f"beat would send {task_name}, which no worker knows"
+
+
+# -- the daily jobs run at a clock time ---------------------------------------
+
+# Beat keeps "last run" in a local file that every deploy loses, and a fresh
+# file stamps each entry "last run: now". A 24-hour interval then comes due 24
+# hours after beat's start: with beat deployed more often than once a day, never.
+DAILY_JOBS = {
+    "flush-expired-tokens": (21, 10),
+    "prune-notifications": (21, 20),
+    "prune-auth-events": (21, 30),
+    "prune-ambulance-positions": (21, 40),
+}
+
+
+def test_the_daily_jobs_are_on_a_clock_time_and_no_job_waits_a_day_from_start():
+    # The hours below are read in this zone: 21:10 UTC is 02:10 in Pakistan.
+    assert settings.CELERY_TIMEZONE == "UTC"
+    for name, (hour, minute) in DAILY_JOBS.items():
+        when = settings.CELERY_BEAT_SCHEDULE[name]["schedule"]
+        assert isinstance(when, crontab), f"{name} is an interval, not a clock time"
+        # Equal to the plain daily crontab: every day of the week, month and year.
+        assert when == crontab(hour=hour, minute=minute), name
+
+    for name, entry in settings.CELERY_BEAT_SCHEDULE.items():
+        when = entry["schedule"]
+        if isinstance(when, crontab):
+            continue
+        # An interval, however it is written: seconds, a timedelta, or
+        # Celery's own schedule object around either.
+        every = when.run_every if isinstance(when, interval) else when
+        seconds = every.total_seconds() if isinstance(every, timedelta) else every
+        assert isinstance(seconds, int | float), f"{name}: a kind of schedule this test cannot read"
+        assert seconds < 24 * 60 * 60, f"{name}: an interval of a day or more restarts with every beat deploy"
+
+
+@pytest.mark.parametrize(
+    "started",
+    [
+        datetime(2026, 12, 24, 3, 0, tzinfo=UTC),
+        datetime(2026, 12, 24, 14, 0, tzinfo=UTC),
+        datetime(2026, 12, 24, 20, 59, tzinfo=UTC),  # a second deploy the same day
+        datetime(2026, 12, 24, 23, 30, tzinfo=UTC),  # after the hour: the next night
+    ],
+)
+def test_a_beat_restart_does_not_move_a_daily_job(started):
+    """Celery's own entry, built the way beat builds it from a fresh schedule
+    file (no ``last_run_at``): whenever beat started, the job is first sent at
+    its next clock time, not at start and not 24 hours after it."""
+    from config.celery_app import app  # noqa: PLC0415
+
+    for name, (hour, minute) in DAILY_JOBS.items():
+        with patch.object(app, "now", return_value=started):
+            entry = ScheduleEntry(**dict(settings.CELERY_BEAT_SCHEDULE[name], name=name, app=app))
+            due, seconds = entry.is_due()
+        expected = started.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if expected <= started:
+            expected += timedelta(days=1)
+
+        assert due is False, f"{name} would run the moment beat starts"
+        assert started + timedelta(seconds=seconds) == expected, name
 
 
 # -- the reading POST makes no AI call when a broker exists -----------------

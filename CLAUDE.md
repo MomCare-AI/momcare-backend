@@ -280,7 +280,17 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   link tokens, so a sign-in ends any reset link issued before it). Staff/secondary-provider routes are hospital-staff only (patient → 404).
   Staff invitations use their own 72 h token (`core/users/tokens.py`); `email_sent` in responses.
 - **No PHI in logs**: request logs print the path only (middleware, gunicorn `%(U)s`, Sentry
-  `before_send`). Audit rows are written in their own transaction inside the tenant context.
+  `before_send`). Since 24 Dec 2026 also for loggers that are not ours: outbound URLs are not logged (`httpx`,
+  `httpcore` at WARNING in `LOGGING`: FatSecret's query string holds her search words, OSRM's path her coordinates);
+  the JSON formatter (`core/common/request_logging.py`) prints a `request` extra as `method` + `path` only (Django's
+  loggers pass the request object, whose text form has the query string), cuts a `path` field at `?`, and removes what
+  a Postgres error quotes below its first line (`DETAIL` = row values; `LINE n:` = the statement with its parameters as
+  literals; `HINT`, `QUERY`, `CONTEXT`) from the message, the traceback and extras that are text, exceptions, dicts or
+  lists (Celery's `data`). No email log line names the subject (`email_backends.py`, `mail.py`: two family subjects
+  hold her first name; the masked recipient, the status and Resend's own refusal text only). That covers log records only. Not covered: a value in an error's first line; an error Python
+  prints itself (a crash at start, the release-phase `migrate`); gunicorn's own error log, which prints the full request
+  line when a request times out or fails outside Django (`docs/HANDOFF.md` §5).
+  Audit rows are written in their own transaction inside the tenant context.
 - **Gestational age has one home**: `core/common/obstetrics.py::calculate_gestational_age()`,
   derived from EDD on read, never stored, never recomputed elsewhere. `gestational_age_long_display`
   (4-week "months") is additive, display-only.
@@ -402,7 +412,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   2026, her row only; the alert itself stays);
   `/api/organization/me/notifications/` = alias for the live portal). Alert emails returned only
   with the P1 safeguards (commit `da94b70` removed the unguarded ones — shared Resend quota):
-  `MOMCARE_ALERT_EMAILS_ENABLED` (**off in production by default**), every email to
+  `MOMCARE_ALERT_EMAILS_ENABLED` (**off in production by default**; the live deployment sets it on), every email to
   `MOMCARE_TEST_INBOX` when set (outside production a real backend without one sends no alert
   email), one email per alert per recipient, plus one critical (High) email if the alert worsened after a non-critical one (`EmailOutbox.dedupe_key`, `:critical` suffix, + partial unique index; review batch 44),
   every decision an outbox row shown as the alert's `email_deliveries`. Critical = High (cannot be
@@ -433,8 +443,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   rules (`services.slot_time_problem`, staff lock, same overlap rule) and skips+counts past/overlapping slots. Instructions are **one-way** (clinician writes; no reply endpoint,
   on purpose; her questions go through care messaging, 21 Dec 2026). `clinical_baseline` (MC-004: DOB, EDD, gravida, blood group, Hb + glucose this pregnancy)
   is on her home and on `GET /api/patients/{id}/`. Tips are sourced platform content (`guidance/tips_seed.py`).
-- **Alert escalation** climbs only when the sweep runs: `manage.py escalate_alerts` (Railway cron,
-  every 5 min) or the beat task `alerts.escalate_due_alerts` (every minute, under `bypass_rls()`);
+- **Alert escalation** climbs only when the sweep runs: the beat task `alerts.escalate_due_alerts` (every minute,
+  under `bypass_rls()`; production's only clock) or `manage.py escalate_alerts` (the old Railway cron: no schedule any more);
   both write the escalation heartbeat `/health/` reports. Idempotent, tier computed from the clock.
   `AlertEvent` is append-only (Phase 3: events carry `reading` + `rule`). `Alert.source` =
   vitals/symptom/lab/sos/mental_health (Phase 18), one live alert per pregnancy **per source**; only vitals alerts follow
@@ -443,8 +453,8 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   closes it. A carried value a clinician already handled does not re-raise. Resolving by a clinician
   starts a **48-hour watch** (`Pregnancy.watch_until`): any measured net breach → High, tiers 1+2 told.
 - **Background jobs (Phase 2)**: start slow work only through `core/common/tasks.py::enqueue()`,
-  never `task.delay()`. No broker (`REDIS_URL` unset or `memory://`, production today, local, CI,
-  tests) = runs inline, as before; a real `redis://` = sent after commit to queue `default`
+  never `task.delay()`. No broker (`REDIS_URL` unset or `memory://`: local, CI, tests) = runs inline, as before; a real
+  `redis://` (production: Redis, `worker`, `beat` and `ocr-worker` on Railway) = sent after commit to queue `default`
   (escalation, heartbeat, token flush), `ai` (summaries, care plans + reading advice, AI sweeps) or
   `email` (every email). A worker has no tenant: tasks load by id under `bypass_rls()`. Emails
   return `EmailOutcome` sent/queued/failed (truthy unless failed); staff invite/resend responses
@@ -454,7 +464,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   `ai.services._from_verified_report`: rare, clinician-signed, else the summary quoted the older value as her latest).
   RiskAssessment `post_save` hooks (AI, care plan)
   fire on **create only**; a review save triggers nothing. Beat schedule is in `CELERY_BEAT_SCHEDULE`
-  (code, file scheduler). Gunicorn options live in `gunicorn.conf.py` (path-only access log).
+  (code, file scheduler). The file is lost on every deploy, so an interval restarts from beat's start: the four
+  daily jobs (token flush, the three prunes) are `crontab` entries at 21:10, 21:20, 21:30, 21:40 UTC, never a
+  24-hour interval (tested). Gunicorn options live in `gunicorn.conf.py` (path-only access log).
   Production `NUM_PROXIES` defaults to 1. Patient search uses the `patient_search_trgm` trigram
   index (`PATIENT_SEARCH_FULL_NAME` must match it).
 - **Risk review workflow**: `review_status` = pending/reviewed/escalated; `review`/`escalate`
@@ -963,6 +975,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
 ## Deployment
 Live: frontend `https://momcare.solutions` (Vercel, auto-deploys `main`), API
 `https://api.momcare.solutions`. Read `DEPLOY.md` before touching anything deployment-related.
+**A merge to `main` deploys only `web`.** `worker`, `beat` and `ocr-worker` have no auto-deploy: after every backend
+merge deploy all three at the same commit, then check `/health/` and run `rls-check` (`docs/HANDOFF.md` §4). "Live"
+means all four services show main's commit.
 
 ## Read the reference (`docs/CLAUDE-reference.md`) before changing…
 | Area | Section in the reference |
