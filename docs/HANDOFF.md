@@ -330,9 +330,11 @@ successfully: `serviceCreate`, `serviceInstanceUpdate` (start/build command, cro
 
 **Log privacy found on 24 Dec 2026, not fixed** (by the review of the log-privacy change; each is older than it):
 
-- gunicorn's own error log prints the full request line, query string included, when a request passes
-  `GUNICORN_TIMEOUT` or fails outside Django ("Error handling request GET /api/patients/?search=..."). Read in gunicorn
-  26.2 (`workers/base.py`), not run: gunicorn does not import on Windows. `access_log_format` does not cover that logger.
+- **Fixed (24 Dec 2026):** gunicorn's own error log printed the full request line, query string included, when a request
+  passed `GUNICORN_TIMEOUT` or failed outside Django. `gunicorn.conf.py` now attaches a `PathOnly` filter to the
+  `gunicorn.error` logger. Tests: `core/common/tests/test_gunicorn_error_log.py`; its two tests that start the real
+  gunicorn run on Linux only (CI), never on Windows. Still printed: the traceback under such a line, and what a
+  malformed request holds outside an address (a header line with no colon, the text after a raw space in a request line).
 - A worker that does not know a task prints the task's whole message at ERROR. Every task but `email.send` takes ids,
   so nothing personal today: a new task takes ids only, or reaches the workers before web.
 - Sentry (if a DSN is set): its scrubber cuts `DETAIL` only, not the `LINE n:` statement excerpt the log formatter now

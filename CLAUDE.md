@@ -288,8 +288,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   literals; `HINT`, `QUERY`, `CONTEXT`) from the message, the traceback and extras that are text, exceptions, dicts or
   lists (Celery's `data`). No email log line names the subject (`email_backends.py`, `mail.py`: two family subjects
   hold her first name; the masked recipient, the status and Resend's own refusal text only). That covers log records only. Not covered: a value in an error's first line; an error Python
-  prints itself (a crash at start, the release-phase `migrate`); gunicorn's own error log, which prints the full request
-  line when a request times out or fails outside Django (`docs/HANDOFF.md` §5).
+  prints itself (a crash at start, the release-phase `migrate`). gunicorn's own error log ("Error handling request GET
+  <address>" when a request times out or fails outside Django, "Invalid request from ip=...") is cut to the path by the
+  `PathOnly` filter in `gunicorn.conf.py`; the traceback under it is not touched (`docs/HANDOFF.md` §5).
   Audit rows are written in their own transaction inside the tenant context.
 - **Gestational age has one home**: `core/common/obstetrics.py::calculate_gestational_age()`,
   derived from EDD on read, never stored, never recomputed elsewhere. `gestational_age_long_display`
