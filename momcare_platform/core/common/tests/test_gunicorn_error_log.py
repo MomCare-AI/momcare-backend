@@ -280,6 +280,9 @@ import time
 
 
 def app(environ, start_response):
+    if environ["PATH_INFO"] == "/api/fine/":
+        start_response("200 OK", [("Content-Length", "0")])
+        return []
     if environ["PATH_INFO"].startswith("/api/slow/"):
         time.sleep(300)  # past the timeout: gunicorn aborts the worker inside this request
     raise RuntimeError("an error that escapes the application")
@@ -382,6 +385,9 @@ def _exchange(server: subprocess.Popen, address: Path, raw: bytes, printed: Path
 
 def _requests(marker: str) -> list[bytes]:
     return [
+        # answered normally: its access line has the path (gunicorn writes "None"
+        # there for a request that failed outside the application)
+        f"GET /api/fine/?search={marker} HTTP/1.1\r\nHost: api.example.test\r\n\r\n".encode(),
         # an error that escapes the application
         f"GET /api/patients/?search={marker}&page=2 HTTP/1.1\r\nHost: api.example.test\r\n\r\n".encode(),
         # a request line gunicorn refuses (no HTTP version)
@@ -405,7 +411,7 @@ def test_the_real_gunicorn_prints_no_query_string_in_either_log():
     assert "[ERROR] Error handling request GET /api/slow/\n" in printed
     assert "SystemExit: 1" in printed
     # The access log has the path-only lines too.
-    assert '"GET /api/patients/" 500' in printed
+    assert '"GET /api/fine/" 200' in printed
     assert MARKER not in printed
     assert "search" not in printed
 
@@ -421,6 +427,6 @@ def test_without_the_filter_the_real_gunicorn_prints_the_search_words():
     assert any("Error handling request" in line and f"/api/patients/?search={MARKER}" in line for line in lines)
     assert any("Invalid request from ip=" in line and f"/api/staff/?search={MARKER}" in line for line in lines)
     # Only the error log: the access log's format already prints the path alone.
-    access = [line for line in lines if '"GET /api/patients/' in line]
+    access = [line for line in lines if '"GET /api/fine/' in line]
     assert access
     assert not any(MARKER in line for line in access)
