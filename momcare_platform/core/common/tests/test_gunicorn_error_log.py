@@ -302,7 +302,7 @@ needs_gunicorn = pytest.mark.skipif(
 )
 
 
-def printed_by_gunicorn(config: Path | None, requests: list[bytes]) -> str:
+def printed_by_gunicorn(config: Path | None, requests: list[bytes], *options: str) -> str:
     """Start gunicorn with ``config`` (None: the settings above, no filter),
     send each raw request to it over a Unix socket and wait for its answer, stop
     it, and return everything it printed: access log and error log."""
@@ -336,6 +336,7 @@ def printed_by_gunicorn(config: Path | None, requests: list[bytes]) -> str:
                     str(folder),
                     # gunicorn's control socket would otherwise be made in the home folder
                     "--no-control-socket",
+                    *options,
                     "failing_app:app",
                 ],
                 stdout=sink,
@@ -399,7 +400,8 @@ def _requests(marker: str) -> list[bytes]:
 def test_the_real_gunicorn_prints_no_query_string_in_either_log():
     slow = f"GET /api/slow/?search={MARKER} HTTP/1.1\r\nHost: api.example.test\r\n\r\n".encode()
 
-    printed = printed_by_gunicorn(CONFIG, [*_requests(MARKER), slow])
+    # Only a sync worker is aborted inside a request (gunicorn runs "sync" as gthread unless threads is 1).
+    printed = printed_by_gunicorn(CONFIG, [*_requests(MARKER), slow], "--worker-class", "sync", "--threads", "1")
 
     # Each failure was logged, by its path.
     assert "[ERROR] Error handling request GET /api/patients/\n" in printed
@@ -414,6 +416,16 @@ def test_the_real_gunicorn_prints_no_query_string_in_either_log():
     assert '"GET /api/fine/" 200' in printed
     assert MARKER not in printed
     assert "search" not in printed
+
+
+@needs_gunicorn
+def test_the_configured_worker_prints_no_query_string_either():
+    printed = printed_by_gunicorn(CONFIG, _requests(MARKER))
+
+    assert "Using worker: gthread" in printed
+    assert "[ERROR] Error handling request GET /api/patients/\n" in printed
+    assert "Invalid HTTP request line: " in printed
+    assert MARKER not in printed
 
 
 @needs_gunicorn
