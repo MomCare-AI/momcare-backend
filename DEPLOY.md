@@ -30,7 +30,8 @@ gunicorn config.wsgi:application
 
 Every gunicorn option lives in **`gunicorn.conf.py`** at the repository root, which gunicorn
 loads automatically from its working directory (since Phase 2): `bind 0.0.0.0:$PORT`,
-`workers 2` (`WEB_CONCURRENCY`), `timeout 60` (`GUNICORN_TIMEOUT`), access and error logs to
+`workers 2` (`WEB_CONCURRENCY`) of 4 threads each (`GUNICORN_THREADS`, worker class `gthread`, so a slowly
+arriving photo holds one thread and not half the API; up to 8 database connections), `timeout 60` (`GUNICORN_TIMEOUT`), access and error logs to
 stdout, and the access-log format that prints the **path only** (`%(U)s`, never the query string
 -- patient searches travel in `?search=`). The same file cuts the query string from gunicorn's
 **error** log (the `PathOnly` filter, 24 Dec 2026). So a dashboard start command of plain

@@ -25,6 +25,18 @@ bind = f"0.0.0.0:{os.environ.get('PORT', '8000')}"
 # instance has ~0.5-1 GB (see DEPLOY.md, "What runs, and when").
 workers = int(os.environ.get("WEB_CONCURRENCY", "2"))
 timeout = int(os.environ.get("GUNICORN_TIMEOUT", "60"))
+# Threads, so that a slow request holds one thread and not a whole worker. With
+# the default sync worker a photo arriving slowly from a phone (1 to 9 kB/s was
+# seen) blocked one of the two workers and was killed at the timeout: six meal
+# photos were lost that way on 22 Dec 2026, and two at once stopped the API for
+# 54 seconds. With gthread the timeout watches the worker's own loop and no
+# longer ends a slow request; every outbound call must keep its own timeout.
+# Each thread holds its own database connection: workers x threads in all.
+worker_class = os.environ.get("GUNICORN_WORKER_CLASS", "gthread")
+threads = int(os.environ.get("GUNICORN_THREADS", "4"))
+# One request per connection, as the sync worker did: an idle connection closed
+# here just as the proxy in front reuses it would be a lost request.
+keepalive = 0
 # Each worker is replaced after about this many requests, so memory a heavy
 # request took (a PDF, an export, a photo check) is given back. Railway showed
 # web holding ~500 MB for days after such requests (15 Dec 2026); ~220 MB is
@@ -40,8 +52,8 @@ access_log_format = '%(h)s %(t)s "%(m)s %(U)s" %(s)s %(b)s %(M)sms'
 # ------------------------------------------------------------------------------
 # When a request fails outside Django, gunicorn 26 logs it on "gunicorn.error"
 # as "Error handling request GET /api/patients/?search=<name>" (workers/base.py,
-# ``req.uri``): a request that passes ``timeout`` and is aborted while it runs
-# Python code, or any error that escapes the WSGI application. A request line
+# ``req.uri``): any error that escapes the WSGI application, or (sync workers
+# only) a request aborted at ``timeout`` while it runs Python code. A request line
 # gunicorn cannot parse is quoted whole in "Invalid request from ip=...".
 # Neither line goes through ``access_log_format`` or through Django's LOGGING.
 

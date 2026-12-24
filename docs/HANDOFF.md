@@ -328,6 +328,11 @@ successfully: `serviceCreate`, `serviceInstanceUpdate` (start/build command, cro
 
 **Model work found on 21 Dec 2026:** with the band's stress and activity scores present the v1 model ignores haemoglobin (Hb 4 and Hb 14 both "low" at 1.00), because those scores exist only in the non-African training rows. The safety net catches it; only retraining fixes the model. The new diastolic line raises the flag rate on the training data from 23.3% to 31.5% of women labelled Low: the obstetrician review should look at it first. The Flutter app may still show the old glucose words ("Prediabetes", "Diabetes") for older assessments.
 
+**Food camera failures (22 Dec 2026), found 24 Dec:** six meal-photo uploads arrived at 1 to 9 kB/s and gunicorn's sync
+workers were killed at 60 s (edge log: 57 to 569 KB received). `gunicorn.conf.py` now runs `gthread` workers; tests in
+`core/common/tests/test_gunicorn_slow_upload.py` (the real server: Linux/CI only). Latent, not fixed: confirm/estimate
+look foods up one by one inside the request, and a meal-photo analysis that never finishes stays pending.
+
 **Log privacy found on 24 Dec 2026, not fixed** (by the review of the log-privacy change; each is older than it):
 
 - **Fixed (24 Dec 2026):** gunicorn's own error log printed the full request line, query string included, when a request
