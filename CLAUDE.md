@@ -111,7 +111,7 @@ Phase 22 (NGO tenant): SupplyItem, StockMovement (append-only), CrewShift, Train
   while status dispatched/en_route/arrived (shared only while her location is) ; ScreeningResult context `camp` (+ camp;
   member NULL = a camp walk-in without consent, CHECK) ; NgoTask subject = exactly one of device, community_member,
   supply_item, training_record ; Location.latitude/longitude (hospital admin, the ETA's destination)
-Phase 23: Subscription, Invoice, ImportJob → organization ; Plan, RetentionSetting → none (platform numbers, no RLS) ;
+Phase 23: Subscription, Invoice, ImportJob → organization ; PlusGrant (26 Dec 2026) → PLATFORM-ONLY RLS (bypass only) ; Plan, RetentionSetting → none (platform numbers, no RLS) ;
   PlatformAdminIpRule → PLATFORM-ONLY RLS (bypass only)
 Care messaging (21 Dec 2026): CareMessage → organization (her hospital when written; kept with the sender on transfer;
   append-only trigger except organization_id + the read/handled stamps) + her views ALWAYS patient__user ; staff reach
@@ -906,7 +906,7 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   her `GET /api/my-assistant/` (status, `enrolled`, `questions_left_today`) and `POST /api/my-assistant/ask/` (`IsPatient` via
   `HerView`). **Enrolled women only** (owner, 21 Dec 2026: a fixed rule in `assistant/api/views.py`, never a setting -- before
   enrolment 403 `enrolment_required`, the app-wide list is not read). Switch `ai_assistant`: her hospital's (`FeatureGatedView`, 403); consent `ai_assistant` (D22, 409 `consent_required`, checked every ask);
-  throttle scopes `assistant` 10/day + `assistant_burst` 5/min per account, counted by the view only after consent and the
+  throttle scopes `assistant` 3/day (30 with Plus, below) + `assistant_burst` 5/min per account, counted by the view only after consent and the
   500-character check (`assistant/throttles.py`). Self-harm words → `crisis` (helplines for her country from the content
   layer, none seeded) and danger signs (`screening.py`: the catalogue's en/ur labels + keywords) → `danger_sign` with the
   catalogue's advice (without "your care team has been told") -- **neither reaches the AI**. Sent: a fixed system text +
@@ -914,6 +914,12 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   week number, nothing else (`MOMCARE_ASSISTANT_MODEL`, 15 s, `ai_usage("assistant")`). `checks.py`: a dose unit or
   diagnosis phrasing → `not_answered`, the `[[URGENT]]` token → `danger_sign`, answers cut at 1200 chars; no key / a
   failure → `unavailable` (200). **Nothing is stored or logged**: no history, no staff view, no alert from a question.
+- **MomCare Plus (26 Dec 2026, `core/billing/plus.py`, `docs/design/2026-12-26-momcare-plus-design.md`)**: free / Plus per
+  rolling 24 h = 3 / 30 assistant questions, 1 / 10 meal scans. `PlusGrant` (organization XOR user, platform-only RLS) is given
+  only in the console (`/api/platform-admin/hospitals|users/{id}/plus/`, audited); **no payment is taken** and
+  `payments_available` says so. **Never put a limit on safety**: only those two features read `plus`; a danger-sign or
+  self-harm question is answered before any limit and never counted. Not counted either: an `unavailable` answer, a scan that
+  failed or found no food. Past the day: 429 `daily_limit_reached`; a refused photo is not stored. Her `GET /api/my-plan/`.
 - **Care messaging (21 Dec 2026, owner's "safe messaging" decision, `modules/pregnancy/messaging`, `docs/design/2026-12-21-care-messaging-design.md`)**:
   two-way messages between an enrolled woman and her care team; replaces the old "no replies" rule with five safeguards.
   (1) Enrolled only (403 `enrolment_required` before; sending needs her open pregnancy, so after discharge she reads her

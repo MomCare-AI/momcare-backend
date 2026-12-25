@@ -631,11 +631,12 @@ REST_FRAMEWORK = {
         # Per user (Phase 13): her data export gathers her whole record and
         # stores a file; one in flight at a time is enforced separately.
         "data_export": env("DJANGO_THROTTLE_DATA_EXPORT", default="5/day"),
-        # Per account (her AI assistant, 21 Dec 2026, owner's decision): 10
-        # questions a day (a rolling 24 hours) and 5 a minute. Every question
-        # that passes her consent and the length check counts, danger-sign and
-        # crisis replies included (assistant/throttles.py).
-        "assistant": env("DJANGO_THROTTLE_ASSISTANT", default="10/day"),
+        # Per account, her AI assistant: free questions a day, and with MomCare
+        # Plus (owner, 26 Dec 2026: 3 and 30; it was 10 for everyone). Always
+        # written N/day: billing/plus.py reads the number. A danger sign or
+        # self-harm words are answered past any limit and never counted.
+        "assistant": env("DJANGO_THROTTLE_ASSISTANT", default="3/day"),
+        "assistant_plus": env("DJANGO_THROTTLE_ASSISTANT_PLUS", default="30/day"),
         "assistant_burst": env("DJANGO_THROTTLE_ASSISTANT_BURST", default="5/min"),
         # Per account (care messaging, 21 Dec 2026): her messages to her care
         # team, 20 a day (a rolling 24 hours) and 5 a minute. Only a stored
@@ -971,6 +972,11 @@ MOMCARE_MEAL_RECOGNITION_ENGINE = env(
 # Default checked live on 2 Dec 2026 (a biryani photo was named and weighed);
 # the previous default, gemini-2.5-flash, had been retired by OpenRouter.
 MOMCARE_MEAL_VISION_MODEL = env("DJANGO_MOMCARE_MEAL_VISION_MODEL", default="google/gemini-3.8-flash")
+
+# Meal photos the AI looks at in 24 hours: free, and with MomCare Plus (owner,
+# 26 Dec 2026). A scan that failed is not counted; typing food has no limit.
+MOMCARE_MEAL_SCANS_FREE = env.int("DJANGO_MOMCARE_MEAL_SCANS_FREE", default=1)
+MOMCARE_MEAL_SCANS_PLUS = env.int("DJANGO_MOMCARE_MEAL_SCANS_PLUS", default=10)
 
 # Her AI assistant (21 Dec 2026, docs/design/2026-12-21-patient-ai-assistant-design.md):
 # general pregnancy questions, answered through OpenRouter only with her

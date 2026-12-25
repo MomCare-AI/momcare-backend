@@ -105,3 +105,8 @@ Connect the sheet: ask for consent the first time, send, show typing/loading, an
    the code** (`assistant/api/views.py::is_enrolled`): before enrolment `ask` answers 403 `enrolment_required` and the
    status says `enrolled: false, enabled: false`, whatever `MOMCARE_APP_FEATURES_ENABLED` lists.
 3. Her gestational week (a number) and phase **are sent**; nothing else about her.
+
+## Revision, 26 Dec 2026
+
+The daily amount is now 3 questions, 30 with MomCare Plus, and danger-sign and crisis questions are answered before
+any limit and never counted: `2026-12-26-momcare-plus-design.md`.

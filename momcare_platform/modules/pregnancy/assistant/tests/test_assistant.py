@@ -14,7 +14,6 @@ from unittest.mock import patch
 import httpx
 import pytest
 from django.conf import settings
-from rest_framework.settings import api_settings
 
 from momcare_platform.conftest import DEFAULT_PASSWORD
 from momcare_platform.core.ai.models import AIUsageEvent
@@ -93,7 +92,7 @@ def test_withdrawn_consent_is_409_and_no_ai_call(client, clinic):
 
 def test_a_refused_question_does_not_use_her_allowance(client, clinic):
     ask(client, clinic.mother_auth)  # 409, no consent
-    assert client.get(STATUS, **clinic.mother_auth).json()["questions_left_today"] == 10
+    assert client.get(STATUS, **clinic.mother_auth).json()["questions_left_today"] == 3
 
 
 # ── Feature switch ────────────────────────────────────────────────────────────
@@ -169,50 +168,81 @@ def test_family_and_ngo_accounts_are_refused(client, db):
 # ── Allowance ─────────────────────────────────────────────────────────────────
 
 
-def _no_burst_limit(settings):
+def _plus_day(settings):
+    """Her free day as large as Plus, for tests about something else."""
+    rates = settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]
     settings.REST_FRAMEWORK = {
         **settings.REST_FRAMEWORK,
-        "DEFAULT_THROTTLE_RATES": {**settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"], "assistant_burst": "1000/min"},
+        "DEFAULT_THROTTLE_RATES": {**rates, "assistant": "30/day"},
     }
-    assert api_settings.DEFAULT_THROTTLE_RATES["assistant_burst"] == "1000/min"
 
 
-def test_the_eleventh_question_in_a_day_is_429(client, her, settings):
-    _no_burst_limit(settings)
-    assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 10
+def test_the_fourth_question_in_a_day_is_refused_with_her_plan(client, her):
+    assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 3
     with patch(GENERATE, return_value="Fruit and vegetables."):
-        for number in range(10):
+        for number in range(3):
             assert ask(client, her.mother_auth).status_code == 200, number
-        assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 0
+    status = client.get(STATUS, **her.mother_auth).json()
+    assert status["questions_left_today"] == 0 and status["resets_at"]
+    with patch(GENERATE, side_effect=no_ai_call):
         response = ask(client, her.mother_auth)
     assert response.status_code == 429
+    body = response.json()
+    assert body["code"] == "daily_limit_reached" and body["feature"] == "assistant"
+    assert (body["plan"], body["limit"], body["plus_limit"]) == ("free", 3, 30)
+    assert 86000 < int(response["Retry-After"]) <= 86400
 
 
-def test_the_sixth_question_in_a_minute_is_429(client, her):
+def test_the_sixth_question_in_a_minute_is_429(client, her, settings):
+    _plus_day(settings)
     with patch(GENERATE, return_value="Fruit and vegetables."):
         for _ in range(5):
             assert ask(client, her.mother_auth).status_code == 200
-        assert ask(client, her.mother_auth).status_code == 429
+        response = ask(client, her.mother_auth)
+    assert response.status_code == 429 and response.json().get("code") != "daily_limit_reached"
     # The refused one was not counted against her day.
-    assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 5
+    assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 25
 
 
 def test_status_counts_down_her_questions(client, her):
     body = client.get(STATUS, **her.mother_auth).json()
-    assert body["questions_left_today"] == 10 and body["daily_limit"] == 10 and body["enabled"] is True
+    assert body["questions_left_today"] == 3 and body["daily_limit"] == 3 and body["enabled"] is True
+    assert body["plan"] == "free" and body["resets_at"] is None
     assert body["consent"] == "granted" and body["max_question_length"] == 500
     assert body["disclaimer"] == texts.DISCLAIMER["en"]
-    ask(client, her.mother_auth)
-    ask(client, her.mother_auth)
-    assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 8
+    with patch(GENERATE, return_value="Fruit and vegetables."):
+        ask(client, her.mother_auth)
+        ask(client, her.mother_auth)
+    assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 1
     assert client.get(STATUS + "?language=ur", **her.mother_auth).json()["disclaimer"] == texts.DISCLAIMER["ur"]
+
+
+def test_a_question_the_assistant_could_not_answer_is_given_back(client, her):
+    with patch(GENERATE, return_value=None):
+        assert ask(client, her.mother_auth).json()["kind"] == "unavailable"
+    assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 3
+
+
+@pytest.mark.parametrize(("question", "kind"), [("I am bleeding", "danger_sign"), ("I want to end my life", "crisis")])
+def test_danger_and_crisis_are_answered_after_her_day_is_used_and_never_counted(client, her, question, kind):
+    with patch(GENERATE, return_value="Fruit and vegetables."):
+        ask(client, her.mother_auth)
+        ask(client, her.mother_auth, question=question)
+        assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 2
+        ask(client, her.mother_auth)
+        ask(client, her.mother_auth)
+        assert ask(client, her.mother_auth).status_code == 429
+    with patch(GENERATE, side_effect=no_ai_call):
+        for _ in range(6):  # not held by the 5-a-minute limit either
+            response = ask(client, her.mother_auth, question=question)
+            assert response.status_code == 200 and response.json()["kind"] == kind
 
 
 def test_a_question_over_500_characters_is_400(client, her):
     with patch(GENERATE, side_effect=no_ai_call):
         response = ask(client, her.mother_auth, question="a" * 501)
     assert response.status_code == 400
-    assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 10
+    assert client.get(STATUS, **her.mother_auth).json()["questions_left_today"] == 3
 
 
 # ── Danger signs and crisis: no AI call ───────────────────────────────────────
@@ -392,7 +422,7 @@ def test_language_may_be_chosen(client, her):
 
 
 def test_the_ask_has_a_fixed_query_count(client, her, django_assert_max_num_queries):
-    with patch(GENERATE, return_value="Fruit and vegetables."), django_assert_max_num_queries(18):
+    with patch(GENERATE, return_value="Fruit and vegetables."), django_assert_max_num_queries(24):
         assert ask(client, her.mother_auth).status_code == 200
 
 

@@ -121,6 +121,12 @@ def _body(kind: str, answer: str, language: str, **extra) -> dict:
     }
 
 
+def is_urgent(question: str) -> bool:
+    """Self-harm words or a danger sign: answered here, without the AI, and
+    whatever is left of her day."""
+    return bool(screening.self_harm(question) or screening.danger_signs(question))
+
+
 def ask(user, question: str, *, language: str | None, pregnancy, organization) -> dict:
     """Her answer (see the module docstring). ``pregnancy``: her open
     hospital pregnancy or None; ``organization``: her hospital or None."""

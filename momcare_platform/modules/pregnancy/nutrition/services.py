@@ -23,11 +23,13 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from momcare_platform.core.ai.models import AIUsageEvent
 from momcare_platform.core.ai.usage import ai_usage
+from momcare_platform.core.billing import plus
 from momcare_platform.core.common import sync
 from momcare_platform.core.common.gating import feature_enabled
 from momcare_platform.core.common.obstetrics import calculate_gestational_age, trimester_for
@@ -56,6 +58,7 @@ class NutritionError(Exception):
     status: int = 400
     code: str = ""
     field: str = ""
+    extra: dict | None = None
 
     def __str__(self) -> str:
         return self.detail
@@ -361,13 +364,57 @@ def summary_lines(summary: dict) -> list[str]:
 # ── Meal photos ──────────────────────────────────────────────────────────────
 
 
+SCAN_WINDOW = timedelta(hours=24)
+# A scan still running after this long was lost: it must not cost her the day.
+SCAN_LOST_AFTER = timedelta(minutes=15)
+
+
+def scan_allowance(user, plan: str) -> plus.Allowance:
+    """Her day of meal scans (a rolling 24 hours): the photos the AI looked at,
+    or is looking at now. One that failed or found no food gave her nothing, so
+    it is not counted; nor is one waiting for her consent."""
+    now = timezone.now()
+    looked_at = (Q(analysis_status=MealPhoto.ANALYSIS_DONE) & ~Q(analysis__items=[])) | Q(
+        analysis_status=MealPhoto.ANALYSIS_PENDING, updated_at__gt=now - SCAN_LOST_AFTER
+    )
+    times = list(
+        MealPhoto.objects.filter(looked_at, patient__user=user, created_at__gt=now - SCAN_WINDOW)
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+    )
+    limit = plus.daily_limit(plus.FEATURE_MEAL_SCAN, plan)
+    resets_at = times[limit - 1] + SCAN_WINDOW if len(times) >= limit > 0 else None
+    return plus.Allowance(limit=limit, used=len(times), resets_at=resets_at)
+
+
+def _check_scans_left(user) -> None:
+    """Refuse (429) once her day's scans are used. Called inside the
+    transaction that marks the photo as being looked at: two uploads at once
+    take turns, so both cannot use the last one."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"meal-scan:{user.pk}"])
+    status = plus.plus_for(user)
+    today = scan_allowance(user, status.plan)
+    if today.left == 0:
+        raise NutritionError(
+            plus.REFUSALS[plus.FEATURE_MEAL_SCAN],
+            status=429,
+            code=plus.LIMIT_REACHED,
+            extra=plus.refusal(plus.FEATURE_MEAL_SCAN, today, status),
+        )
+
+
 def store_photo(pregnancy: Pregnancy, upload, *, by, day: date, meal_slot: str = "") -> MealPhoto:
     """Check and store the photo (unattached, expires like a pre-fill upload),
-    then ask for its analysis. Raises ``UploadRejected`` (a 400)."""
+    then ask for its analysis. Raises ``UploadRejected`` (a 400), or a 429
+    before anything is stored when her day's scans are used."""
     _check_editable(pregnancy, day)
     patient = pregnancy.patient
     engine = recognition.get_engine()
+    will_scan = engine.name != recognition.NoGuessEngine.name and _may_send(patient, engine)
     with transaction.atomic():
+        if will_scan:
+            _check_scans_left(by)
         asset = media_services.store_upload(
             upload,
             category=MediaAsset.CATEGORY_MEAL_PHOTO,
@@ -386,15 +433,16 @@ def store_photo(pregnancy: Pregnancy, upload, *, by, day: date, meal_slot: str =
             meal_slot=meal_slot,
             log_date=day,
             uploaded_by=by,
+            analysis_status=MealPhoto.ANALYSIS_PENDING if will_scan else MealPhoto.ANALYSIS_NOT_RUN,
         )
     request_analysis(photo, engine=engine)
     return photo
 
 
-def _may_send(photo: MealPhoto, engine) -> bool:
+def _may_send(patient, engine) -> bool:
     """An engine that sends the photo out of the platform runs only with her
     ``ai_meal_recognition`` consent (D22: never asked = no)."""
-    return not engine.external or has_consent(photo.patient, CONSENT_AI_MEAL_RECOGNITION)
+    return not engine.external or has_consent(patient, CONSENT_AI_MEAL_RECOGNITION)
 
 
 def _set_analysis(photo: MealPhoto, status: str, analysis: dict | None = None) -> None:
@@ -425,7 +473,7 @@ def request_analysis(photo: MealPhoto, *, engine=None) -> MealPhoto:
     if engine.name == recognition.NoGuessEngine.name:
         _set_analysis(photo, MealPhoto.ANALYSIS_NOT_RUN)
         return photo
-    if not _may_send(photo, engine):
+    if not _may_send(photo.patient, engine):
         _set_analysis(photo, MealPhoto.ANALYSIS_CONSENT_REQUIRED)
         return photo
     _set_analysis(photo, MealPhoto.ANALYSIS_PENDING)
@@ -442,7 +490,7 @@ def analyse_photo(photo: MealPhoto) -> MealPhoto:
     engine = recognition.get_engine()
     photo.engine = engine.name
     # Checked again here: consent may have been withdrawn while it was queued.
-    if not _may_send(photo, engine):
+    if not _may_send(photo.patient, engine):
         _set_analysis(photo, MealPhoto.ANALYSIS_CONSENT_REQUIRED)
         return photo
     asset = photo.asset
@@ -489,7 +537,10 @@ def _rerun_locked(photo: MealPhoto) -> MealPhoto:
         raise NutritionError("This photo's analysis cannot be run again.", status=409, code="analysis_not_rerunnable")
     if not _photo_usable(photo):
         raise NutritionError("This photo has expired. Take it again.", status=409, code="photo_expired")
-    return request_analysis(photo)
+    engine = recognition.get_engine()
+    if engine.name != recognition.NoGuessEngine.name and _may_send(photo.patient, engine):
+        _check_scans_left(photo.uploaded_by)
+    return request_analysis(photo, engine=engine)
 
 
 def estimate_items(items: list[dict]) -> dict:
