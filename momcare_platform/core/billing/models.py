@@ -169,3 +169,42 @@ class Invoice(UUIDPrimaryKeyModel, TimeStampedModel):
     @property
     def is_frozen(self) -> bool:
         return self.status != self.STATUS_DRAFT
+
+
+class PlusGrant(UUIDPrimaryKeyModel, TimeStampedModel):
+    """MomCare Plus given by the platform to a hospital (all its patients) or to
+    one mother (``billing/plus.py``). Exactly one of the two. Platform-only RLS:
+    no tenant session reads it; her app is told only her own plan."""
+
+    organization = models.ForeignKey(
+        "organization.Organization", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    # The last day it works; null = until it is ended.
+    ends_on = models.DateField(null=True, blank=True)
+    # The platform team's own note (a payment reference, say); never shown to her.
+    note = models.CharField(max_length=300, blank=True)
+    granted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(organization__isnull=False, user__isnull=True)
+                | Q(organization__isnull=True, user__isnull=False),
+                name="billing_plus_for_a_hospital_or_a_person",
+            ),
+            models.UniqueConstraint(
+                fields=["organization"], condition=Q(ended_at__isnull=True), name="billing_one_open_plus_per_hospital"
+            ),
+            models.UniqueConstraint(
+                fields=["user"], condition=Q(ended_at__isnull=True), name="billing_one_open_plus_per_person"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Plus for {self.organization_id or self.user_id}"

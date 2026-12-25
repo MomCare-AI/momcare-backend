@@ -1,5 +1,6 @@
-"""Her question allowance: throttle scopes ``assistant`` (10 a day, a rolling
-24 hours) and ``assistant_burst`` (5 a minute), per account, rates in
+"""Her question allowance: a day's questions (a rolling 24 hours; scope
+``assistant`` for the free amount, ``assistant_plus`` with MomCare Plus) and
+``assistant_burst`` (5 a minute), per account, rates in
 ``REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]`` like every other scope.
 
 DRF counts a request when its throttles run, before the view. Here the view
@@ -14,8 +15,12 @@ its own throttle classes to ``take`` / ``left_today``.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from rest_framework.settings import api_settings
 from rest_framework.throttling import UserRateThrottle
+
+from momcare_platform.core.billing import plus
 
 
 class AccountRateThrottle(UserRateThrottle):
@@ -28,7 +33,19 @@ class AccountRateThrottle(UserRateThrottle):
 
 
 class AssistantDayThrottle(AccountRateThrottle):
+    """Her free day. One history whatever her plan (the key is the scope), so
+    getting Plus never forgets what she has already asked."""
+
     scope = "assistant"
+
+
+class AssistantPlusDayThrottle(AssistantDayThrottle):
+    def get_rate(self):
+        return api_settings.DEFAULT_THROTTLE_RATES[plus.assistant_scope(plus.PLUS)]
+
+
+def day_class(plan: str) -> type[AssistantDayThrottle]:
+    return AssistantPlusDayThrottle if plan == plus.PLUS else AssistantDayThrottle
 
 
 class AssistantBurstThrottle(AccountRateThrottle):
@@ -58,11 +75,31 @@ def take(request, view, classes=None) -> float | None:
     return None
 
 
-def questions_left_today(request, view=None, day_class=None) -> int:
-    throttle = (day_class or AssistantDayThrottle)()
+def questions_left_today(request, view=None, throttle_class=None) -> int:
+    throttle = (throttle_class or AssistantDayThrottle)()
     _recent(throttle, request, view)
     return max(0, throttle.num_requests - len(throttle.history))
 
 
-def daily_limit(day_class=None) -> int:
-    return (day_class or AssistantDayThrottle)().num_requests
+def daily_limit(throttle_class=None) -> int:
+    return (throttle_class or AssistantDayThrottle)().num_requests
+
+
+def allowance(request, view, plan: str) -> plus.Allowance:
+    """Her day of questions on ``plan``."""
+    throttle = day_class(plan)()
+    _recent(throttle, request, view)
+    limit, history = throttle.num_requests, throttle.history
+    resets_at = None
+    if len(history) >= limit > 0:
+        # Newest first: the one whose end frees the next question.
+        resets_at = datetime.fromtimestamp(history[limit - 1] + throttle.duration, tz=UTC)
+    return plus.Allowance(limit=limit, used=len(history), resets_at=resets_at)
+
+
+def give_back(request, view, plan: str) -> None:
+    """Uncount her newest question: the assistant could not answer it."""
+    throttle = day_class(plan)()
+    _recent(throttle, request, view)
+    if throttle.history:
+        throttle.cache.set(throttle.key, throttle.history[1:], throttle.duration)

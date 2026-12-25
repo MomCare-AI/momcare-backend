@@ -1118,7 +1118,12 @@ def main() -> int:
                 # Phase 23: a subscription, a draft invoice and a bulk import of
                 # each hospital; an admin IP rule (platform-only) and a retention
                 # override (no RLS).
-                from momcare_platform.core.billing.models import Invoice, Plan, Subscription  # noqa: PLC0415
+                from momcare_platform.core.billing.models import (  # noqa: PLC0415
+                    Invoice,
+                    Plan,
+                    PlusGrant,
+                    Subscription,
+                )
                 from momcare_platform.core.bulk_import.models import ImportJob  # noqa: PLC0415
                 from momcare_platform.core.platform_admin.models import (  # noqa: PLC0415
                     PlatformAdminIpRule,
@@ -1144,6 +1149,7 @@ def main() -> int:
                         file_sha256="0",
                     )
                 PlatformAdminIpRule.objects.create(cidr="203.0.113.0/24", label="Verify")
+                PlusGrant.objects.create(organization_id=ours, granted_by=their_user, changed_by=their_user)
                 RetentionSetting.objects.create(key="auth_events", value=60)
 
                 # Phase 12: one report export and one population insight per
@@ -2120,16 +2126,17 @@ def main() -> int:
                             )
                             == (0, 1, 0, 0, 2),
                         )
-                    check(
-                        "platform_admin_platformadminiprule: platform-only (unscoped 0, hospital A 0, NGO A 0, bypass 1)",
-                        (
-                            seen23("platform_admin_platformadminiprule"),
-                            seen23("platform_admin_platformadminiprule", org=ours),
-                            seen23("platform_admin_platformadminiprule", ngo=ngo_a),
-                            seen23("platform_admin_platformadminiprule", bypass=True),
+                    for table in ("platform_admin_platformadminiprule", "billing_plusgrant"):
+                        check(
+                            f"{table}: platform-only (unscoped 0, hospital A 0, NGO A 0, bypass 1)",
+                            (
+                                seen23(table),
+                                seen23(table, org=ours),
+                                seen23(table, ngo=ngo_a),
+                                seen23(table, bypass=True),
+                            )
+                            == (0, 0, 0, 1),
                         )
-                        == (0, 0, 0, 1),
-                    )
                     for table, why in (
                         ("billing_plan", "the platform's plan catalogue"),
                         ("platform_admin_retentionsetting", "platform retention numbers"),

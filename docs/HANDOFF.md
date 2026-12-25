@@ -1,4 +1,4 @@
-# Handoff: where the work stands (last updated 24 Dec 2026)
+# Handoff: where the work stands (last updated 26 Dec 2026)
 
 **A new chat starts here.** Read this file, then `CLAUDE.md` (architecture and domain rules) and `AGENTS.md` (method).
 The full index of what was built, phase by phase, is `docs/design/2026-12-02-backend-completion-report.md`.
@@ -327,6 +327,11 @@ successfully: `serviceCreate`, `serviceInstanceUpdate` (start/build command, cro
   - Appointments gain `mode` and `join_window`.
 
 **Model work found on 21 Dec 2026:** with the band's stress and activity scores present the v1 model ignores haemoglobin (Hb 4 and Hb 14 both "low" at 1.00), because those scores exist only in the non-African training rows. The safety net catches it; only retraining fixes the model. The new diastolic line raises the flag rate on the training data from 23.3% to 31.5% of women labelled Low: the obstetrician review should look at it first. The Flutter app may still show the old glucose words ("Prediabetes", "Diabetes") for older assessments.
+
+**MomCare Plus, step 1 (26 Dec 2026, branch `momcare-plus`, not merged or deployed when written):** daily free amounts
+and Plus given from the console (`docs/design/2026-12-26-momcare-plus-design.md`). Deploying it lowers the assistant from
+10 questions a day to 3 for everyone without Plus. Left: a console screen in the portal; step 2, real payments, needs the
+owner's merchant account; a dietitian's review of the meal estimates before charging for them.
 
 **Food camera failures (22 Dec 2026), found 24 Dec:** six meal-photo uploads arrived at 1 to 9 kB/s and gunicorn's sync
 workers were killed at 60 s (edge log: 57 to 569 KB received). `gunicorn.conf.py` now runs `gthread` workers; tests in

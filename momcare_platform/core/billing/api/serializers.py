@@ -5,10 +5,11 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from momcare_platform.core.billing import usage as usage_module
-from momcare_platform.core.billing.models import Invoice, Plan, Subscription
+from momcare_platform.core.billing.models import Invoice, Plan, PlusGrant, Subscription
 from momcare_platform.core.common.parsers import SafeJSONField
 from momcare_platform.core.organization import features
 
@@ -87,6 +88,30 @@ class PlanInputSerializer(StrictSerializer):
                 f"Not a switchable feature: {', '.join(unknown)} (locked features are in every plan)."
             )
         return sorted(set(value))
+
+
+class PlusInputSerializer(StrictSerializer):
+    ends_on = serializers.DateField(required=False, allow_null=True, default=None)
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+
+    def validate_ends_on(self, value):
+        if value is not None and value < timezone.now().date():
+            raise serializers.ValidationError("The last day cannot be in the past.")
+        return value
+
+
+def plus_payload(grant: PlusGrant | None) -> dict:
+    """The console's view of one grant. ``active`` is false once its last day
+    has passed."""
+    if grant is None:
+        return {"active": False, "ends_on": None, "note": "", "given_at": None, "changed_at": None}
+    return {
+        "active": grant.ends_on is None or grant.ends_on >= timezone.now().date(),
+        "ends_on": grant.ends_on,
+        "note": grant.note,
+        "given_at": grant.created_at,
+        "changed_at": grant.updated_at,
+    }
 
 
 def plan_payload(plan: Plan) -> dict:

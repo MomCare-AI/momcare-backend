@@ -85,7 +85,7 @@ def _error(exc: services.NutritionError) -> Response:
     body: dict = {exc.field: [exc.detail]} if exc.field else {"detail": exc.detail}
     if exc.code:
         body["code"] = exc.code
-    return Response(body, status=exc.status)
+    return Response({**body, **(exc.extra or {})}, status=exc.status)
 
 
 def _range(request, today: date, *, default_days: int):

@@ -4,6 +4,8 @@ from rest_framework.routers import DefaultRouter, SimpleRouter
 
 from momcare_platform.core.ai.api.views import PatientAISummaryView
 from momcare_platform.core.billing.api.console_views import (
+    AccountPlusView,
+    HospitalPlusView,
     HospitalSubscriptionView,
     InvoiceActionView,
     InvoiceDetailView,
@@ -539,6 +541,7 @@ from momcare_platform.modules.pregnancy.outreach.api.views import (
     ReportExportView,
     ReportView,
 )
+from momcare_platform.modules.pregnancy.plus.views import MyPlanView
 from momcare_platform.modules.pregnancy.privacy.api.views import (
     AccountClosureCompleteView,
     AccountClosureDetailView,
@@ -2511,6 +2514,16 @@ phase_23_urlpatterns = [
         HospitalSubscriptionView.as_view(),
         name="platform-admin-hospital-subscription",
     ),
+    re_path(
+        rf"^platform-admin/hospitals/(?P<target_id>{_ID})/plus/?$",
+        HospitalPlusView.as_view(),
+        name="platform-admin-hospital-plus",
+    ),
+    re_path(
+        rf"^platform-admin/users/(?P<target_id>{_ID})/plus/?$",
+        AccountPlusView.as_view(),
+        name="platform-admin-user-plus",
+    ),
     re_path(r"^platform-admin/usage/?$", UsageView.as_view(), name="platform-admin-usage"),
     re_path(r"^platform-admin/invoices/?$", InvoiceListView.as_view(), name="platform-admin-invoices"),
     re_path(
@@ -2593,6 +2606,8 @@ care_message_urlpatterns = [
 
 # Her AI assistant (21 Dec 2026, docs/design/2026-12-21-patient-ai-assistant-design.md).
 assistant_urlpatterns = [
+    # MomCare Plus (26 Dec 2026): her plan and what is left of her day.
+    re_path(r"^my-plan/?$", MyPlanView.as_view(), name="my-plan"),
     re_path(r"^my-assistant/?$", MyAssistantView.as_view(), name="my-assistant"),
     re_path(r"^my-assistant/ask/?$", MyAssistantAskView.as_view(), name="my-assistant-ask"),
 ]

@@ -3,6 +3,7 @@ cross-tenant through ``PlatformConsoleView`` (the bypass, ``IsPlatformAdmin``).
 
 - ``GET|POST /api/platform-admin/plans/``, ``GET|PATCH .../plans/{id}/``
 - ``GET|PUT  /api/platform-admin/hospitals/{id}/subscription/``
+- ``GET|PUT|DELETE /api/platform-admin/hospitals|users/{id}/plus/`` (MomCare Plus)
 - ``GET      /api/platform-admin/usage/?organization=&month=``
 - ``GET|POST /api/platform-admin/invoices/`` (``?organization=&status=&month=``)
 - ``GET      /api/platform-admin/invoices/{id}/``
@@ -15,12 +16,13 @@ clinical. **No action here changes what a hospital can do** (design X14).
 
 from __future__ import annotations
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
-from momcare_platform.core.billing import services
+from momcare_platform.core.billing import plus, services
 from momcare_platform.core.billing import usage as usage_module
 from momcare_platform.core.billing.api.serializers import (
     InvoiceCreateSerializer,
@@ -28,9 +30,11 @@ from momcare_platform.core.billing.api.serializers import (
     InvoicePaidSerializer,
     InvoiceVoidSerializer,
     PlanInputSerializer,
+    PlusInputSerializer,
     SubscriptionInputSerializer,
     invoice_payload,
     plan_payload,
+    plus_payload,
     subscription_payload,
 )
 from momcare_platform.core.billing.models import Invoice, Plan, Subscription
@@ -39,8 +43,10 @@ from momcare_platform.core.media import links
 from momcare_platform.core.organization.models import Organization
 from momcare_platform.core.platform_admin.api.console_views import (
     HOSPITAL_NOT_FOUND,
+    USER_NOT_FOUND,
     PlatformConsoleView,
     as_uuid,
+    get_account,
     get_hospital,
 )
 
@@ -151,6 +157,63 @@ class HospitalSubscriptionView(PlatformConsoleView):
                 **subscription_payload(subscription, console=True),
             }
         )
+
+
+# ── MomCare Plus ─────────────────────────────────────────────────────────────
+
+
+class _PlusView(PlatformConsoleView):
+    """``GET`` the Plus given (``{active, ends_on, note, ...}``), ``PUT``
+    ``{ends_on?, note?}`` to give it or change it (no ``ends_on`` = until
+    ended), ``DELETE`` to end it now. Takes no payment."""
+
+    def target(self, pk) -> tuple[dict | None, Response | None]:
+        raise NotImplementedError
+
+    def get(self, request, target_id):
+        target, error = self.target(target_id)
+        return error or Response(plus_payload(plus.current_grant(**(target or {}))))
+
+    def put(self, request, target_id):
+        target, error = self.target(target_id)
+        if error:
+            return error
+        body = PlusInputSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        grant = plus.give(**(target or {}), **body.validated_data, by=request.user, request=request)
+        return Response(plus_payload(grant))
+
+    def delete(self, request, target_id):
+        target, error = self.target(target_id)
+        if error:
+            return error
+        plus.end(**(target or {}), by=request.user, request=request)
+        return Response(plus_payload(None))
+
+
+class HospitalPlusView(_PlusView):
+    """Plus for every patient of one hospital."""
+
+    def target(self, pk):
+        org = get_hospital(pk)
+        if org is None:
+            return None, Response(HOSPITAL_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        return {"organization": org}, None
+
+
+class AccountPlusView(_PlusView):
+    """Plus for one mother's account (400 ``not_a_patient`` for any other)."""
+
+    def target(self, pk):
+        user = get_account(pk)
+        if user is None:
+            return None, Response(USER_NOT_FOUND, status=status.HTTP_404_NOT_FOUND)
+        if user.role is None or user.role.code != settings.ROLE_PATIENT:
+            return None, Response(
+                {"detail": "Only a patient's account can have Plus.", "code": "not_a_patient"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return {"user": user}, None
 
 
 # ── Usage ────────────────────────────────────────────────────────────────────
