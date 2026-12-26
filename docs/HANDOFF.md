@@ -328,6 +328,11 @@ successfully: `serviceCreate`, `serviceInstanceUpdate` (start/build command, cro
 
 **Model work found on 21 Dec 2026:** with the band's stress and activity scores present the v1 model ignores haemoglobin (Hb 4 and Hb 14 both "low" at 1.00), because those scores exist only in the non-African training rows. The safety net catches it; only retraining fixes the model. The new diastolic line raises the flag rate on the training data from 23.3% to 31.5% of women labelled Low: the obstetrician review should look at it first. The Flutter app may still show the old glucose words ("Prediabetes", "Diabetes") for older assessments.
 
+**Vital labels are read with today's rules (26 Dec 2026):** a label stored before the 21 Dec 2026 revision could still say
+"Normal" beside a raised or very low value. Every payload and alert reason now recomputes the five labels from the reading
+itself (`RiskAssessment.current_categories()`); the stored columns stay as the record of the scoring day. No risk level,
+alert or stored row changes, and there is no migration.
+
 **MomCare Plus, step 1 (26 Dec 2026, branch `momcare-plus`, not merged or deployed when written):** daily free amounts
 and Plus given from the console (`docs/design/2026-12-26-momcare-plus-design.md`). Deploying it lowers the assistant from
 10 questions a day to 3 for everyone without Plus. Left: a console screen in the portal; step 2, real payments, needs the
