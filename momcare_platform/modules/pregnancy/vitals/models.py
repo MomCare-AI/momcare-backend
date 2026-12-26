@@ -691,9 +691,17 @@ class RiskAssessment(UUIDPrimaryKeyModel):
     # risk_level so the model's raw answer is never silently overwritten.
     final_risk_level = models.CharField(max_length=20, choices=LEVEL_CHOICES, db_index=True)
 
+    CATEGORY_FIELDS = (
+        "bp_category",
+        "heart_rate_category",
+        "temperature_category",
+        "glucose_category",
+        "hemoglobin_category",
+    )
     # The clinical label for each raw vital on the linked reading — "Stage 2",
     # "Mild Anemia" — computed alongside risk_level, not a verdict on their
-    # own. Blank, never guessed, when the corresponding vital is null.
+    # own. Blank, never guessed, when the corresponding vital is null. The
+    # wording of the scoring day: anything shown uses ``current_categories()``.
     bp_category = models.CharField(max_length=32, blank=True)
     heart_rate_category = models.CharField(max_length=32, blank=True)
     temperature_category = models.CharField(max_length=32, blank=True)
@@ -787,6 +795,41 @@ class RiskAssessment(UUIDPrimaryKeyModel):
             models.Index(fields=["risk_level", "-assessed_at"]),
             models.Index(fields=["organization", "-assessed_at"], name="assessment_org_assessed"),
         ]
+
+    def current_categories(self) -> dict[str, str]:
+        """The five vital labels by today's rules, worked out from the reading.
+
+        The stored ``*_category`` columns are the wording of the day the
+        reading was scored and are never rewritten. Until 21 Dec 2026 that
+        wording called every glucose below 100 "Normal", so a stored label may
+        reassure about a dangerous value: **show these, never the columns.**
+        Uses what the scoring used: the reading, and the haemoglobin or glucose
+        carried forward to it. Without a reading nothing can be recomputed and
+        the stored labels stand.
+        """
+        from momcare_model import clinical_categories  # noqa: PLC0415
+        from momcare_platform.core.common.obstetrics import calculate_gestational_age  # noqa: PLC0415
+
+        reading = self.reading
+        if reading is None:
+            return {field: getattr(self, field) for field in self.CATEGORY_FIELDS}
+        inputs = self.inputs_used or {}
+        values = {
+            field: getattr(reading, field)
+            for field in ("systolic_bp", "diastolic_bp", "heart_rate", "body_temp_f", "blood_glucose", "hemoglobin")
+        }
+        values["glucose_context"] = reading.glucose_context or None
+        for field in ("hemoglobin", "blood_glucose"):
+            carried = inputs.get(field)
+            if values[field] is None and isinstance(carried, dict):
+                values[field] = carried.get("value")
+                if field == "blood_glucose":
+                    values["glucose_context"] = carried.get("glucose_context")
+        weeks = inputs.get("gestational_weeks")
+        if weeks is None and values["hemoglobin"] is not None:
+            age = calculate_gestational_age(self.pregnancy.edd, reading.recorded_at.date())
+            weeks = age.weeks if age else None
+        return clinical_categories.categorize(values, gestational_weeks=weeks)
 
     def __str__(self) -> str:
         return f"{self.pregnancy.patient.full_name} — {self.get_risk_level_display()}"

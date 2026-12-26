@@ -336,7 +336,9 @@ URLs: `/admin/`, `/api/` (and its alias `/api/v1/`, Phase 13), `/api/docs/` (Swa
   changes the final level. A missing value never reads as Low. **Since 21 Dec 2026** (design doc
   "Revision, 21 Dec 2026"): Hb > 16.0 and diastolic ≤ 56 are Medium, 38.0 °C is High; a NULL custom
   side takes the platform line, and a side with no severe line can only be narrowed; the five labels take
-  the net's lines (a label never reads "Normal" over a raised vital; glucose is Low/Normal/High by timing);
+  the net's lines (a label never reads "Normal" over a raised vital; glucose is Low/Normal/High by timing; **every
+  payload shows `RiskAssessment.current_categories()`, never the stored `*_category` columns** -- rows scored before that day
+  still say "Normal" for a glucose of 30, 26 Dec 2026);
   `predict()` returns None without a measured vital (age alone is not one) and an input outside the
   training range → `flagged_for_review` + `inputs_used.model_out_of_range`. Known, not fixed: with the
   band's stress/activity scores present the v1 model ignores Hb (the net catches it). `current_risk()` = latest by

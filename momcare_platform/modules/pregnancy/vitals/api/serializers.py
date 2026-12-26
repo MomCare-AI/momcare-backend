@@ -519,7 +519,14 @@ def assessment_phase(serializer, obj) -> str:
     return episode_phase(_birth_times(serializer, obj).get(obj.pregnancy_id), moment)
 
 
-class RiskAssessmentSerializer(serializers.ModelSerializer):
+class _CurrentLabelsSerializer(serializers.ModelSerializer):
+    """The vital labels by today's rules, not the ones stored on the scoring day."""
+
+    def to_representation(self, instance):
+        return {**super().to_representation(instance), **instance.current_categories()}
+
+
+class RiskAssessmentSerializer(_CurrentLabelsSerializer):
     risk_level_display = serializers.CharField(source="get_risk_level_display", read_only=True)
     final_risk_level_display = serializers.CharField(source="get_final_risk_level_display", read_only=True)
     review_status_display = serializers.CharField(source="get_review_status_display", read_only=True)
@@ -579,7 +586,7 @@ class RiskAssessmentSerializer(serializers.ModelSerializer):
         return assessment_phase(self, obj)
 
 
-class PatientRiskAssessmentSerializer(serializers.ModelSerializer):
+class PatientRiskAssessmentSerializer(_CurrentLabelsSerializer):
     """A risk assessment as its owner sees it: the level that was acted on, the category of each
     vital, when, and the reading behind it. Nothing of the staff review workflow -- the model's raw
     answer, its confidence, whether it was flagged, review status, who confirmed it."""

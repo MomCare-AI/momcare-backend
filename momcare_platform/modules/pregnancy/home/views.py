@@ -72,7 +72,8 @@ def _latest_vitals(pregnancy) -> dict | None:
     assessment = reading.risk_assessments.order_by("-assessed_at").first()
     labels = {}
     if assessment is not None:
-        labels = {key: getattr(assessment, field) or None for key, field in _STATUS_FIELDS.items()}
+        current = assessment.current_categories()
+        labels = {key: current[field] or None for key, field in _STATUS_FIELDS.items()}
     return {"reading": PatientVitalReadingSerializer(reading).data, "status_labels": labels}
 
 

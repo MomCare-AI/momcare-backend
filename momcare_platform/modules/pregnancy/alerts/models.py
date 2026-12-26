@@ -219,6 +219,7 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
         return categories
 
     def _category_reasons(self) -> list[str]:
+        categories = self.assessment.current_categories() if self.assessment is not None else {}
         return [
             f"{label}: {value}"
             for field_name, label in (
@@ -228,7 +229,7 @@ class Alert(UUIDPrimaryKeyModel, TimeStampedModel):
                 ("glucose_category", "Glucose"),
                 ("hemoglobin_category", "Hemoglobin"),
             )
-            if (value := getattr(self.assessment, field_name, "")) and value != "Normal"
+            if (value := categories.get(field_name, "")) and value != "Normal"
         ]
 
 
